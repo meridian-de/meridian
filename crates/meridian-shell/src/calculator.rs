@@ -11,7 +11,11 @@ pub fn evaluate(text: &str) -> Option<f64> {
     {
         return None;
     }
-    let mut parser = Parser { tokens, at: 0 };
+    let mut parser = Parser {
+        tokens,
+        at: 0,
+        depth: 0,
+    };
     let value = parser.sum()?;
     (parser.at == parser.tokens.len() && value.is_finite()).then_some(value)
 }
@@ -79,12 +83,28 @@ fn tokens(text: &str) -> Option<Vec<Token>> {
     Some(tokens)
 }
 
+/// The deepest brackets, signs and powers nest in a sum worked out: no
+/// sum anyone means comes near, and each level is a call deeper on the
+/// shell's stack.
+const MOST_DEPTH: usize = 64;
+
 struct Parser {
     tokens: Vec<Token>,
     at: usize,
+    depth: usize,
 }
 
 impl Parser {
+    fn nested(&mut self, inner: fn(&mut Self) -> Option<f64>) -> Option<f64> {
+        if self.depth == MOST_DEPTH {
+            return None;
+        }
+        self.depth += 1;
+        let value = inner(self);
+        self.depth -= 1;
+        value
+    }
+
     fn peek(&self) -> Option<Token> {
         self.tokens.get(self.at).copied()
     }
@@ -127,8 +147,8 @@ impl Parser {
 
     fn signed(&mut self) -> Option<f64> {
         match self.operator(&['-', '+']) {
-            Some('-') => Some(-self.signed()?),
-            Some(_) => self.signed(),
+            Some('-') => Some(-self.nested(Self::signed)?),
+            Some(_) => self.nested(Self::signed),
             None => self.power(),
         }
     }
@@ -136,7 +156,7 @@ impl Parser {
     fn power(&mut self) -> Option<f64> {
         let base = self.atom()?;
         if self.operator(&['^']).is_some() {
-            return Some(base.powf(self.signed()?));
+            return Some(base.powf(self.nested(Self::signed)?));
         }
         Some(base)
     }
@@ -147,7 +167,7 @@ impl Parser {
         match token {
             Token::Number(number) => Some(number),
             Token::Open => {
-                let value = self.sum()?;
+                let value = self.nested(Self::sum)?;
                 (self.peek() == Some(Token::Close)).then(|| {
                     self.at += 1;
                     value
@@ -191,5 +211,16 @@ mod tests {
         ] {
             assert_eq!(worked(text), None, "{text}");
         }
+    }
+
+    #[test]
+    fn a_sum_nested_past_any_meant_is_none() {
+        for nesting in ["(", "-", "+", "2^"] {
+            let text = format!("{}1+1", nesting.repeat(100_000));
+            assert_eq!(worked(&text), None, "{nesting}");
+        }
+        assert_eq!(worked("-(-(2^3))").as_deref(), Some("8"));
+        let deepest = format!("{}1+1{}", "(".repeat(63), ")".repeat(63));
+        assert_eq!(worked(&deepest).as_deref(), Some("2"));
     }
 }
