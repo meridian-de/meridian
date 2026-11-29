@@ -41,7 +41,7 @@ fn the_look_is_read_and_followed_through_the_portal() {
     .expect("connected to the bus");
     let mut running = meridian_loop::Loop::new().expect("a loop");
 
-    let session = Session::portal(&connection).expect("the portal read");
+    let session = Session::portal(&connection, &connection).expect("the portal read");
     let chosen = session.choices();
     assert_eq!((chosen.scheme, chosen.accent), (Scheme::Dark, 0x0080ff));
     let told = Rc::new(Cell::new(0));

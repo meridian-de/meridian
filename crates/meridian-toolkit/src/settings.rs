@@ -37,12 +37,11 @@ use std::{
     rc::{Rc, Weak},
 };
 
-use futures_util::StreamExt;
+use futures_util::{Stream, StreamExt};
 use meridian_config::{Device, Store, groups::DeviceSettings};
-use meridian_loop::bus::Cut;
 use toml::{Table, Value as Toml};
 use zbus::{
-    Connection, MatchRule, MessageStream,
+    Connection, MatchRule, Message, MessageStream,
     message::Type,
     zvariant::{OwnedValue, Value},
 };
@@ -117,9 +116,19 @@ impl Settings {
         }
         let told = TOLD.with_borrow_mut(|told| {
             Rc::clone(told.get_or_insert_with(|| {
-                zbus::block_on(meridian_loop::bus::session())
-                    .ok()
-                    .map_or_else(|| Rc::new(Told::default()), |bus| Told::read(&bus))
+                // Read on a connection of its own: on the shared one, a
+                // stream another part follows could fill while this thread
+                // waits, and hold the answer back for good.
+                let buses = zbus::block_on(async {
+                    Ok::<_, zbus::Error>((
+                        meridian_loop::bus::session().await?,
+                        Connection::session().await?,
+                    ))
+                });
+                buses.map_or_else(
+                    |_| Rc::new(Told::default()),
+                    |(followed, read_on)| Told::read(&followed, &read_on),
+                )
             }))
         });
         Self {
@@ -127,12 +136,13 @@ impl Settings {
         }
     }
 
-    /// The desktop's settings as the Settings portal on `bus` tells them,
-    /// followed on the thread's loop. Where it tells none, each group is
-    /// its defaults.
-    pub fn portal(bus: &Connection) -> Self {
+    /// The desktop's settings as the Settings portal tells them, read on
+    /// `read_on` and followed on `followed` on the thread's loop. Where it
+    /// tells none, each group is its defaults. The thread waits for the
+    /// read, so `read_on` is best a connection nothing else follows.
+    pub fn portal(followed: &Connection, read_on: &Connection) -> Self {
         Self {
-            source: Source::Portal(Told::read(bus)),
+            source: Source::Portal(Told::read(followed, read_on)),
         }
     }
 
@@ -242,9 +252,9 @@ type Hearing = Rc<RefCell<dyn FnMut(&str)>>;
 type Namespaces = HashMap<String, HashMap<String, OwnedValue>>;
 
 impl Told {
-    fn read(bus: &Connection) -> Rc<Self> {
+    fn read(followed: &Connection, read_on: &Connection) -> Rc<Self> {
         let told = Rc::new(Self::default());
-        let Some((namespaces, changes, cut)) = zbus::block_on(read(bus)) else {
+        let Some((namespaces, changes)) = zbus::block_on(read(followed, read_on)) else {
             return told;
         };
         told.namespaces.replace(
@@ -257,7 +267,6 @@ impl Told {
             .replace(Some(meridian_loop::Task::start(changed(
                 Rc::downgrade(&told),
                 changes,
-                cut,
             ))));
         told
     }
@@ -302,7 +311,18 @@ impl Drop for Follower {
     }
 }
 
-async fn read(bus: &Connection) -> Option<(Namespaces, MessageStream, Cut)> {
+/// Meridian's namespaces as the portal tells them on `read_on`, and their
+/// changes on `followed`, listened for before they were read; none
+/// without a portal. Read and changes may be on two connections, which
+/// order nothing between them, so every change from before the answer is
+/// kept: for each key the last is what the portal holds now.
+async fn read(
+    followed: &Connection,
+    read_on: &Connection,
+) -> Option<(
+    Namespaces,
+    impl Stream<Item = zbus::Result<Message>> + Unpin + use<>,
+)> {
     let rule = MatchRule::builder()
         .msg_type(Type::Signal)
         .sender(PORTAL)
@@ -311,42 +331,40 @@ async fn read(bus: &Connection) -> Option<(Namespaces, MessageStream, Cut)> {
         .and_then(|rule| rule.member("SettingChanged"))
         .map(zbus::match_rule::Builder::build)
         .ok()?;
-    let mut changes = MessageStream::for_match_rule(rule, bus, None).await.ok()?;
-    let cut = Cut::default();
+    let mut changes = MessageStream::for_match_rule(rule, followed, None)
+        .await
+        .ok()?;
     let namespaces = (vec![NAMESPACES],);
-    let read_all = bus.call_method(
+    let read_all = read_on.call_method(
         Some(PORTAL),
         PORTAL_PATH,
         Some(PORTAL_SETTINGS),
         "ReadAll",
         &namespaces,
     );
-    let (namespaces,): (Namespaces,) = cut
-        .at(read_all, &mut changes)
-        .await
-        .inspect_err(|error| tracing::warn!("the portal told no desktop settings: {error}"))
-        .ok()?
-        .body()
-        .deserialize()
-        .ok()?;
-    Some((namespaces, changes, cut))
+    let mut early = Vec::new();
+    let (namespaces,): (Namespaces,) =
+        meridian_loop::bus::draining(read_all, &mut changes, |change| early.push(change))
+            .await
+            .inspect_err(|error| tracing::warn!("the portal told no desktop settings: {error}"))
+            .ok()?
+            .body()
+            .deserialize()
+            .ok()?;
+    Some((namespaces, futures_util::stream::iter(early).chain(changes)))
 }
 
-async fn changed(told: Weak<Told>, mut changes: MessageStream, cut: Cut) {
+async fn changed(told: Weak<Told>, mut changes: impl Stream<Item = zbus::Result<Message>> + Unpin) {
     while let Some(change) = changes.next().await {
         let Some(told) = told.upgrade() else {
             return;
         };
-        let Some((namespace, key, value)) = change
-            .ok()
-            .filter(|change| cut.passes(change))
-            .and_then(|change| {
-                change
-                    .body()
-                    .deserialize::<(String, String, OwnedValue)>()
-                    .ok()
-            })
-        else {
+        let Some((namespace, key, value)) = change.ok().and_then(|change| {
+            change
+                .body()
+                .deserialize::<(String, String, OwnedValue)>()
+                .ok()
+        }) else {
             continue;
         };
         if !namespace.starts_with(NAMESPACES.trim_end_matches('*')) {

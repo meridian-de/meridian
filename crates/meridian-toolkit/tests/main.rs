@@ -1,6 +1,7 @@
 mod app;
 mod app_window;
 mod button_layout;
+mod desktop_settings;
 mod dialogs;
 mod driving;
 mod entry;

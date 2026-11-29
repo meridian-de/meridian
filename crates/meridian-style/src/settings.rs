@@ -1,12 +1,12 @@
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
-use futures_util::StreamExt;
+use futures_util::{Stream, StreamExt};
 use meridian_config::{
     Group, Store,
     groups::{Appearance, Corners, Fonts, Glass, Motion, Style, Surfaces, Themes, WallpaperAccent},
 };
 
-use zbus::{Connection, MatchRule, MessageStream, message::Type, zvariant::OwnedValue};
+use zbus::{Connection, MatchRule, Message, MessageStream, message::Type, zvariant::OwnedValue};
 
 use crate::{Choices, Scheme};
 
@@ -108,10 +108,11 @@ impl Session {
         })
     }
 
-    /// The Settings portal's on `bus`, where there is one, followed on the
-    /// thread's loop.
-    pub fn portal(bus: &Connection) -> Option<Self> {
-        let (portal, changes) = zbus::block_on(Portal::read(bus))?;
+    /// The Settings portal's, where there is one, read on `read_on` and
+    /// followed on `followed` on the thread's loop. The thread waits for
+    /// the read, so `read_on` is best a connection nothing else follows.
+    pub fn portal(followed: &Connection, read_on: &Connection) -> Option<Self> {
+        let (portal, changes) = zbus::block_on(Portal::read(followed, read_on))?;
         let portal = Rc::new(portal);
         let weak = Rc::downgrade(&portal);
         portal
@@ -232,10 +233,19 @@ const SETTINGS: &str = "org.freedesktop.portal.Settings";
 type Namespaces = HashMap<String, HashMap<String, OwnedValue>>;
 
 impl Portal {
-    /// Reads the namespaces, waiting for the portal as a toolkit does as it
-    /// starts, so the first frame is drawn in the session's look; and
-    /// their changes from before they were read.
-    async fn read(bus: &Connection) -> Option<(Self, MessageStream)> {
+    /// Reads the namespaces on `read_on`, waiting for the portal as a
+    /// toolkit does as it starts, so the first frame is drawn in the
+    /// session's look; and their changes on `followed` from before they
+    /// were read. The two connections order nothing between them, so every
+    /// change from before the answer is kept: for each key the last is
+    /// what the portal holds now.
+    async fn read(
+        followed: &Connection,
+        read_on: &Connection,
+    ) -> Option<(
+        Self,
+        impl Stream<Item = zbus::Result<Message>> + Unpin + use<>,
+    )> {
         let rule = MatchRule::builder()
             .msg_type(Type::Signal)
             .sender(PORTAL)
@@ -244,7 +254,9 @@ impl Portal {
             .and_then(|rule| rule.member("SettingChanged"))
             .map(zbus::match_rule::Builder::build)
             .ok()?;
-        let changes = MessageStream::for_match_rule(rule, bus, None).await.ok()?;
+        let mut changes = MessageStream::for_match_rule(rule, followed, None)
+            .await
+            .ok()?;
         let namespaces = vec![
             APPEARANCE,
             INTERFACE,
@@ -252,20 +264,21 @@ impl Portal {
             MERIDIAN_MOTION,
             MERIDIAN_SURFACES,
         ];
-        let (read,): (Namespaces,) = bus
-            .call_method(
-                Some(PORTAL),
-                PORTAL_PATH,
-                Some(SETTINGS),
-                "ReadAll",
-                &(namespaces,),
-            )
-            .await
-            .ok()?
-            .body()
-            .deserialize()
-            .ok()?;
-        Some((Self::of(read), changes))
+        let asked = (namespaces,);
+        let read_all =
+            read_on.call_method(Some(PORTAL), PORTAL_PATH, Some(SETTINGS), "ReadAll", &asked);
+        let mut early = Vec::new();
+        let (read,): (Namespaces,) =
+            meridian_loop::bus::draining(read_all, &mut changes, |change| early.push(change))
+                .await
+                .ok()?
+                .body()
+                .deserialize()
+                .ok()?;
+        Some((
+            Self::of(read),
+            futures_util::stream::iter(early).chain(changes),
+        ))
     }
 
     fn of(read: Namespaces) -> Self {
@@ -370,7 +383,10 @@ fn desktop_settings() -> Store {
     }
 }
 
-async fn follow(portal: std::rc::Weak<Portal>, mut changes: MessageStream) {
+async fn follow(
+    portal: std::rc::Weak<Portal>,
+    mut changes: impl Stream<Item = zbus::Result<Message>> + Unpin,
+) {
     while let Some(change) = changes.next().await {
         let Some(portal) = portal.upgrade() else {
             return;

@@ -936,10 +936,17 @@ impl<C: Component + 'static> Running<C> {
             // An app drawing itself may be sandboxed, or under another
             // desktop: the portal tells it the session's look.
             let session = if display.draws_itself() {
-                zbus::block_on(meridian_loop::bus::session())
-                    .ok()
-                    .and_then(|bus| Session::portal(&bus))
-                    .unwrap_or_else(Session::open)
+                // Read on a connection of its own, as the desktop's
+                // settings are.
+                zbus::block_on(async {
+                    Ok::<_, zbus::Error>((
+                        meridian_loop::bus::session().await?,
+                        zbus::Connection::session().await?,
+                    ))
+                })
+                .ok()
+                .and_then(|(followed, read_on)| Session::portal(&followed, &read_on))
+                .unwrap_or_else(Session::open)
             } else {
                 Session::open()
             };
