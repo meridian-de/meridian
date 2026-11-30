@@ -441,7 +441,9 @@ impl Places {
 /// [`Places::found`], read on a thread.
 pub async fn found(panel: &Panel) -> (Vec<Found>, Vec<Unreadable>) {
     let places = Places::of(panel);
-    blocking::unblock(move || places.found()).await
+    meridian_loop::off_thread(move || places.found())
+        .await
+        .unwrap_or_default()
 }
 
 /// [`Places::runnable`], read on a thread once what is approved from a
@@ -449,7 +451,9 @@ pub async fn found(panel: &Panel) -> (Vec<Found>, Vec<Unreadable>) {
 pub async fn runnable(panel: &Panel) -> HashMap<String, Manifest> {
     let places = Places::of(panel);
     places.check_out_missing().await;
-    blocking::unblock(move || places.runnable()).await
+    meridian_loop::off_thread(move || places.runnable())
+        .await
+        .unwrap_or_default()
 }
 
 /// The applets enabled, by id: the source and the commit approved.

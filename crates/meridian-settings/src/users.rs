@@ -253,10 +253,13 @@ impl Users {
     fn ask_pin(&self, request: pin::Request, answered: fn(Option<pin::Reply>) -> Message) {
         let sender = self.sender.clone();
         meridian_loop::spawn(async move {
-            let reply = blocking::unblock(move || pin::ask(&request))
+            let reply = meridian_loop::off_thread(move || pin::ask(&request))
                 .await
-                .inspect_err(|error| tracing::debug!("mdm keeps no PIN here: {error}"))
-                .ok();
+                .ok()
+                .and_then(|res| {
+                    res.inspect_err(|error| tracing::debug!("mdm keeps no PIN here: {error}"))
+                        .ok()
+                });
             sender.send(told(answered(reply)));
         });
     }
@@ -332,7 +335,11 @@ impl Users {
                 let new = Zeroizing::new(form.new.as_str().to_owned());
                 let sender = self.sender.clone();
                 meridian_loop::spawn(async move {
-                    let changed = blocking::unblock(move || passwd::change(&current, &new)).await;
+                    let changed = meridian_loop::off_thread(move || passwd::change(&current, &new))
+                        .await
+                        .unwrap_or_else(|_| {
+                            passwd::Changed::Failed("password change panicked".to_owned())
+                        });
                     sender.send(told(Message::PasswordChanged(changed)));
                 });
             }

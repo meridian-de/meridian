@@ -65,8 +65,9 @@ async fn local(url: &str, runs: &Runs, folder: &Path) -> Option<PathBuf> {
         ("data", _) => data(url)?,
         ("file", Runs::Flatpak(app)) => {
             let (app, named) = (app.clone(), meridian_desktop::exec::path_of_uri(url)?);
-            blocking::unblock(move || exported(&app, &named))
+            meridian_loop::off_thread(move || exported(&app, &named))
                 .await
+                .ok()?
                 .map_err(|error| tracing::warn!("cover {url} not read: {error}"))
                 .ok()?
         }
@@ -79,12 +80,13 @@ async fn local(url: &str, runs: &Runs, folder: &Path) -> Option<PathBuf> {
     };
     let written = path.clone();
     let folder = folder.to_owned();
-    blocking::unblock(move || {
+    meridian_loop::off_thread(move || {
         // Written whole before it is there to read.
         meridian_files::write_whole(&written, &bytes, meridian_files::WriteOptions::DEFAULT)?;
         forget_older(&folder)
     })
     .await
+    .ok()?
     .map_err(|error| tracing::warn!("cover {url} not kept: {error}"))
     .ok()?;
     Some(path)
@@ -114,8 +116,9 @@ fn data(url: &str) -> Option<Vec<u8>> {
 /// bytes, or once nothing more comes for [`STALLED`].
 async fn fetched(url: &str) -> Option<Vec<u8>> {
     let fetching = url.to_owned();
-    blocking::unblock(move || meridian_network::fetch(&fetching, LARGEST as u64, STALLED))
+    meridian_loop::off_thread(move || meridian_network::fetch(&fetching, LARGEST as u64, STALLED))
         .await
+        .ok()?
         .map_err(|error| tracing::warn!("cover {url}: {error}"))
         .ok()
 }

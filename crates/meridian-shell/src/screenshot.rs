@@ -205,7 +205,12 @@ impl Screenshots {
             let (written, frame) = picture_window(point, &folder, small).await?;
             let png = written.png.clone();
             let shown = written.part.display().to_string();
-            let decoded = blocking::unblock(move || Pixels::from_png(&png)).await;
+            let decoded = meridian_loop::off_thread(move || Pixels::from_png(&png))
+                .await
+                .map_err(|_| {
+                    png::DecodingError::IoError(std::io::Error::other("screenshot decode panicked"))
+                })
+                .and_then(|res| res);
             match decoded {
                 Ok(pixels) => Ok((written, pixels, frame)),
                 Err(error) => {
@@ -561,8 +566,10 @@ async fn picture_window(
     }
     let frame = serde_json::from_value::<[i32; 4]>(told["frame"].clone()).unwrap_or_default();
     let read = part.clone();
-    let png = blocking::unblock(move || std::fs::read(&read))
+    let png = meridian_loop::off_thread(move || std::fs::read(&read))
         .await
+        .map_err(|_| std::io::Error::other("screenshot read panicked"))
+        .and_then(|res| res)
         .map_err(|source| ShotError::Unsaved {
             shown: part.display().to_string(),
             source,
@@ -584,7 +591,9 @@ impl Written {
     fn discard(self) {
         meridian_loop::spawn(async move {
             let part = self.part;
-            if let Err(error) = blocking::unblock(move || std::fs::remove_file(part)).await {
+            if let Ok(Err(error)) =
+                meridian_loop::off_thread(move || std::fs::remove_file(part)).await
+            {
                 tracing::warn!("a screenshot not kept is left: {error}");
             }
         });
@@ -597,8 +606,10 @@ impl Written {
                 .unwrap_or_else(|_| tr!("screenshot-png"));
         let part = self.part;
         let shown = part.display().to_string();
-        blocking::unblock(move || name_new(&part, &name))
+        meridian_loop::off_thread(move || name_new(&part, &name))
             .await
+            .map_err(|_| std::io::Error::other("screenshot rename panicked"))
+            .and_then(|res| res)
             .map_err(|source| ShotError::Unsaved { shown, source })
     }
 }
@@ -642,18 +653,22 @@ async fn part_in(folder: &Path, kind: &str) -> Result<PathBuf, ShotError> {
     ));
     let shown = folder.display().to_string();
     let folder = folder.to_owned();
-    blocking::unblock(move || std::fs::create_dir_all(folder))
+    meridian_loop::off_thread(move || std::fs::create_dir_all(folder))
         .await
+        .map_err(|_| std::io::Error::other("screenshot folder create panicked"))
+        .and_then(|res| res)
         .map_err(|source| ShotError::Unsaved { shown, source })?;
     Ok(part)
 }
 
 async fn encode(pixels: Pixels, small: bool) -> Result<Arc<[u8]>, ShotError> {
-    let png = blocking::unblock(move || pixels.png(small))
+    let png = meridian_loop::off_thread(move || pixels.png(small))
         .await
-        .map_err(|error| ShotError::Unsaved {
+        .map_err(|_| std::io::Error::other("screenshot encode panicked"))
+        .and_then(|res| res.map_err(std::io::Error::other))
+        .map_err(|source| ShotError::Unsaved {
             shown: tr!("screenshot"),
-            source: std::io::Error::other(error),
+            source,
         })?;
     Ok(Arc::from(png))
 }
@@ -662,7 +677,7 @@ async fn write_aside(png: Arc<[u8]>, folder: &Path) -> Result<Written, ShotError
     let part = part_in(folder, "screenshot").await?;
     let shown = part.display().to_string();
     let (written, path) = (png.to_vec(), part.clone());
-    blocking::unblock(move || {
+    meridian_loop::off_thread(move || {
         std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -671,6 +686,8 @@ async fn write_aside(png: Arc<[u8]>, folder: &Path) -> Result<Written, ShotError
             .write_all(&written)
     })
     .await
+    .map_err(|_| std::io::Error::other("screenshot write panicked"))
+    .and_then(|res| res)
     .map_err(|source| ShotError::Unsaved { shown, source })?;
     Ok(Written { png, part })
 }

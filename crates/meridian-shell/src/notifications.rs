@@ -798,7 +798,7 @@ impl Notifications {
                 let kept = encode_kept(&notifications.kept());
                 drop(notifications);
                 let path = kept_path();
-                let written = blocking::unblock(move || {
+                let written = meridian_loop::off_thread(move || {
                     meridian_files::write_whole(
                         &path,
                         &kept,
@@ -807,7 +807,7 @@ impl Notifications {
                     .map_err(|error| format!("{}: {error}", path.display()))
                 })
                 .await;
-                if let Err(error) = written {
+                if let Ok(Err(error)) = written {
                     tracing::warn!("the notifications were not kept in {error}");
                 }
             }

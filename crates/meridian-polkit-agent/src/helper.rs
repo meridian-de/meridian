@@ -217,7 +217,9 @@ impl Drop for Helper {
                 // Not waited for yet, its id is still its own.
                 let pid = Pid::from_raw(process.id().cast_signed());
                 let _ = nix::sys::signal::kill(pid, Signal::SIGTERM);
-                blocking::unblock(move || process.wait()).detach();
+                meridian_loop::spawn_off_thread(move || {
+                    let _ = process.wait();
+                });
             }
             None => {}
         }

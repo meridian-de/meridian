@@ -43,14 +43,16 @@ pub async fn thumbnail(uri: &str) -> Result<PathBuf, PictureError> {
         .join(CACHE)
         .join(meridian_files::thumbnail::name_of(uri));
     let (checked, wanted) = (cached.clone(), (uri.to_owned(), modified.clone()));
-    let kept = blocking::unblock(move || is_thumbnail_of(&checked, &wanted)).await;
+    let kept = meridian_loop::off_thread(move || is_thumbnail_of(&checked, &wanted))
+        .await
+        .unwrap_or(false);
     if kept {
         return Ok(cached);
     }
     let picture = meridian_picture::load(&path, Some(THUMBNAIL)).await?;
     let (width, height) = (picture.width, picture.height);
     let uri = uri.to_owned();
-    blocking::unblock(move || {
+    meridian_loop::off_thread(move || {
         let (width, height, pixels) = shrunk(
             width,
             height,
@@ -62,6 +64,7 @@ pub async fn thumbnail(uri: &str) -> Result<PathBuf, PictureError> {
         Ok(cached)
     })
     .await
+    .map_err(|_| PictureError::Unsaved(std::io::Error::other("thumbnail worker panicked")))?
 }
 
 fn is_thumbnail_of(cached: &Path, (uri, modified): &(String, String)) -> bool {

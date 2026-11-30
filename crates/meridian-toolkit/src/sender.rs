@@ -352,13 +352,18 @@ impl<M: 'static> Sender<M> {
 
     /// Runs `work`, which blocks, on a thread of the pool and tells the
     /// component what it comes to, unless the task is dropped first: work
-    /// a thread has started still runs to its end. A panic there goes on
-    /// here.
+    /// a thread has started still runs to its end. A panic in `work` is
+    /// logged and does not bring down the main loop.
     pub fn spawn_blocking(&self, work: impl FnOnce() -> M + Send + 'static) -> Task
     where
         M: Send,
     {
-        self.spawn(blocking::unblock(work))
+        let sender = self.clone();
+        meridian_loop::Task::start(async move {
+            if let Ok(message) = meridian_loop::off_thread(work).await {
+                sender.send(message);
+            }
+        })
     }
 }
 

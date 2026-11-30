@@ -191,11 +191,14 @@ impl Monitor {
         let before = self.counters.borrow().clone();
         let weak = Rc::downgrade(self);
         meridian_loop::spawn(async move {
-            let (sample, counters) = blocking::unblock(move || readings::read(&before)).await;
+            let sampled = meridian_loop::off_thread(move || readings::read(&before)).await;
             let Some(monitor) = weak.upgrade() else {
                 return;
             };
             monitor.busy.set(false);
+            let Ok((sample, counters)) = sampled else {
+                return;
+            };
             // Nothing follows any more: the next to follow starts afresh.
             if monitor.reading.borrow().is_none() {
                 return;

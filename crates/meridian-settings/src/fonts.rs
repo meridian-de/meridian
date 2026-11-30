@@ -69,8 +69,9 @@ impl Fonts {
         }
         let sender = self.sender.clone();
         meridian_loop::spawn(async move {
-            let families = blocking::unblock(meridian_text::families).await;
-            sender.send(Shown::Fonts(Message::Families(families.into())));
+            if let Ok(families) = meridian_loop::off_thread(meridian_text::families).await {
+                sender.send(Shown::Fonts(Message::Families(families.into())));
+            }
         });
     }
 

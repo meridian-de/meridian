@@ -188,14 +188,16 @@ impl Appearance {
     fn list(&self, listing: u64) {
         let sender = self.sender.clone();
         meridian_loop::spawn(async move {
-            let listed = blocking::unblock(|| {
+            if let Ok(listed) = meridian_loop::off_thread(|| {
                 let mut listed = meridian_themes::added();
                 listed.reverse();
                 listed.extend(meridian_themes::installed());
                 listed
             })
-            .await;
-            sender.send(Shown::Appearance(Message::Listed(listing, listed.into())));
+            .await
+            {
+                sender.send(Shown::Appearance(Message::Listed(listing, listed.into())));
+            }
         });
     }
 
@@ -329,7 +331,7 @@ impl Appearance {
     fn add(&self, paths: Vec<PathBuf>) {
         let sender = self.sender.clone();
         meridian_loop::spawn(async move {
-            let copied = blocking::unblock(move || {
+            let copied = meridian_loop::off_thread(move || {
                 let mime = meridian_desktop::mime::Database::load();
                 paths
                     .iter()
@@ -337,7 +339,8 @@ impl Appearance {
                     .map(|path| meridian_themes::add(path))
                     .collect::<Vec<_>>()
             })
-            .await;
+            .await
+            .unwrap_or_default();
             let mut first = None;
             for copy in copied {
                 match copy {

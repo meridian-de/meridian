@@ -377,7 +377,7 @@ async fn left_out(name: &str, folder: &Path, commit: &str) -> Result<Vec<String>
     let newest = sources::checkout_folder(name, commit);
     sources::check_out(folder, commit, &newest).await?;
     let (name, clone) = (name.to_owned(), folder.to_owned());
-    let read = blocking::unblock(move || {
+    let read = meridian_loop::off_thread(move || {
         let offered: Vec<String> = (program::scan(&newest).into_iter())
             .map(|manifest| manifest.id)
             .collect();
@@ -400,7 +400,8 @@ async fn left_out(name: &str, folder: &Path, commit: &str) -> Result<Vec<String>
         left.sort();
         left
     })
-    .await;
+    .await
+    .unwrap_or_default();
     Ok(read)
 }
 

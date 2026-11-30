@@ -201,7 +201,7 @@ fn save(
     let path = directory.join(format!("screenshot-{stamp}.png"));
     Ok(async move {
         let uri = meridian_desktop::exec::uri_of_path(&path);
-        blocking::unblock(move || {
+        meridian_loop::off_thread(move || {
             let png = pixels.png(false).map_err(std::io::Error::other)?;
             std::fs::OpenOptions::new()
                 .write(true)
@@ -210,7 +210,8 @@ fn save(
                 .open(&path)?
                 .write_all(&png)
         })
-        .await?;
+        .await
+        .map_err(|_| std::io::Error::other("screenshot write panicked"))??;
         Ok(uri)
     })
 }

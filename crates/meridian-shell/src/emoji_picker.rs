@@ -89,8 +89,11 @@ impl EmojiPicker {
         let sender = picker.app.sender();
         meridian_loop::spawn(async move {
             meridian_loop::sleep(READ_AFTER).await;
-            let groups = blocking::unblock(|| meridian_emoji::read_drawn_in(&EMOJI_FONT)).await;
-            sender.send(Message::Read(Rc::new(groups)));
+            if let Ok(groups) =
+                meridian_loop::off_thread(|| meridian_emoji::read_drawn_in(&EMOJI_FONT)).await
+            {
+                sender.send(Message::Read(Rc::new(groups)));
+            }
         });
         picker
     }

@@ -206,8 +206,10 @@ impl Screenshots {
         thumbnail: Option<zbus::zvariant::Value<'static>>,
     ) {
         let shown = part.display().to_string();
-        let named = blocking::unblock(move || name_new(&part, &name))
+        let named = meridian_loop::off_thread(move || name_new(&part, &name))
             .await
+            .map_err(|_| std::io::Error::other("recording rename panicked"))
+            .and_then(|res| res)
             .map_err(|source| ShotError::Unsaved { shown, source });
         let path = match named {
             Ok(path) => path,
@@ -248,7 +250,7 @@ async fn start(
 
 fn discard(part: PathBuf) {
     meridian_loop::spawn(async move {
-        if let Err(error) = blocking::unblock(move || std::fs::remove_file(part)).await
+        if let Ok(Err(error)) = meridian_loop::off_thread(move || std::fs::remove_file(part)).await
             && error.kind() != std::io::ErrorKind::NotFound
         {
             tracing::warn!("a recording that failed is left: {error}");

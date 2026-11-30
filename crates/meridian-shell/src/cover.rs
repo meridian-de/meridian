@@ -21,7 +21,7 @@ const SAME_ICON: f32 = 0.02;
 /// read.
 pub async fn color_of_file(path: &Path) -> Option<Color> {
     let pixels = pixels(path).await?;
-    blocking::unblock(move || {
+    meridian_loop::off_thread(move || {
         let cells = shrunk(&pixels, SAMPLED);
         most(
             cells
@@ -32,6 +32,8 @@ pub async fn color_of_file(path: &Path) -> Option<Color> {
         .map(|[red, green, blue]| [red, green, blue, 1.0])
     })
     .await
+    .ok()
+    .flatten()
 }
 
 /// The cover at `url` as a file, from the player at the bus name
@@ -61,13 +63,13 @@ async fn is_app_icon(path: &Path, entry: &str) -> bool {
     let size = cover.width;
     let file = match file {
         Some(file) => Some(file),
-        None => {
-            blocking::unblock(move || {
-                let theme = meridian_icons::IconTheme::cached(&meridian_apps::theme_name());
-                theme.find_first(&names, size, 1).map(|(_, file)| file)
-            })
-            .await
-        }
+        None => meridian_loop::off_thread(move || {
+            let theme = meridian_icons::IconTheme::cached(&meridian_apps::theme_name());
+            theme.find_first(&names, size, 1).map(|(_, file)| file)
+        })
+        .await
+        .ok()
+        .flatten(),
     };
     let Some(icon) = file else {
         return false;
@@ -75,7 +77,7 @@ async fn is_app_icon(path: &Path, entry: &str) -> bool {
     let Some(icon) = pixels(&icon).await else {
         return false;
     };
-    blocking::unblock(move || {
+    meridian_loop::off_thread(move || {
         let (cover, icon) = (shrunk(&cover, COMPARED), shrunk(&icon, COMPARED));
         let apart: f32 = cover
             .iter()
@@ -86,6 +88,7 @@ async fn is_app_icon(path: &Path, entry: &str) -> bool {
         apart / (cover.len() * 4).max(1) as f32 <= SAME_ICON
     })
     .await
+    .unwrap_or(false)
 }
 
 struct Pixels {

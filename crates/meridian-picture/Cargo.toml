@@ -10,7 +10,7 @@ repository.workspace = true
 [dependencies]
 async-channel.workspace = true
 async-process.workspace = true
-blocking.workspace = true
+meridian-loop.workspace = true
 rustix = { workspace = true, features = ["fs"] }
 thiserror.workspace = true
 

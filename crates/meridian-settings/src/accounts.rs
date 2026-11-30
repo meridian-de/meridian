@@ -215,7 +215,7 @@ pub async fn shaped_picture(chosen: PathBuf) -> Result<PathBuf, PictureError> {
     let picture = meridian_picture::load(&chosen, None).await?;
     let (width, height, stride) = (picture.width, picture.height, picture.width as usize * 4);
     let pixels = picture.pixels;
-    blocking::unblock(move || {
+    meridian_loop::off_thread(move || {
         let side = width.min(height);
         let (left, top) = ((width - side) / 2, (height - side) / 2);
         let start = top as usize * stride + left as usize * 4;
@@ -238,6 +238,7 @@ pub async fn shaped_picture(chosen: PathBuf) -> Result<PathBuf, PictureError> {
         Ok(file)
     })
     .await
+    .map_err(|_| PictureError::Unsaved(std::io::Error::other("picture worker panicked")))?
 }
 
 fn crypted(password: &str) -> Option<String> {

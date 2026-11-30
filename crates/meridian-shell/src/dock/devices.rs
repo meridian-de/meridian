@@ -76,13 +76,14 @@ pub(super) fn eject(shell: &Rc<Shell>, key: &str) {
 
 async fn ask_while_busy(shell: &Rc<Shell>, mounted: Mounted) {
     let root = mounted.root.clone();
-    let apps = blocking::unblock(move || {
+    let apps = meridian_loop::off_thread(move || {
         drives::holders(&root)
             .into_iter()
             .filter_map(crate::apps::app_of)
             .collect::<Vec<_>>()
     })
-    .await;
+    .await
+    .unwrap_or_default();
     let body = std::iter::once(tr!("apps-still-have-files-open-on"))
         .chain(app_names(shell, apps))
         .collect::<Vec<_>>()

@@ -58,7 +58,7 @@ struct Themes {
 pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
     let told = sender.clone();
     meridian_loop::spawn(async move {
-        let found = blocking::unblock(|| {
+        if let Ok(found) = meridian_loop::off_thread(|| {
             let icons = folders("icons");
             let cursors = cursor_themes(&icons)
                 .into_iter()
@@ -76,8 +76,10 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
                 cursors,
             }
         })
-        .await;
-        told.send(Shown::Themes(Message::Found(Rc::new(found))));
+        .await
+        {
+            told.send(Shown::Themes(Message::Found(Rc::new(found))));
+        }
     });
     Box::new(Themes {
         found: None,

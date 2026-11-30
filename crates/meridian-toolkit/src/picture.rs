@@ -689,7 +689,13 @@ async fn decode(
     side: Option<u32>,
 ) -> Result<Pixels, meridian_picture::LoadError> {
     let picture = meridian_picture::load_drawn(path, largest, side).await?;
-    Ok(blocking::unblock(move || in_shared_memory_order(picture)).await)
+    meridian_loop::off_thread(move || in_shared_memory_order(picture))
+        .await
+        .map_err(|_| {
+            meridian_picture::LoadError::Handover(std::io::Error::other(
+                "picture conversion panicked",
+            ))
+        })
 }
 
 fn in_shared_memory_order(mut picture: meridian_picture::Picture) -> Pixels {

@@ -189,7 +189,7 @@ async fn written(path: &Path, arguments: &[String]) -> Result<Vec<u8>, LoadError
             _ => LoadError::Ended(output.status),
         });
     }
-    blocking::unblock(move || {
+    meridian_loop::off_thread(move || {
         let mut pixels = pixels;
         let mut written = Vec::new();
         pixels.rewind()?;
@@ -197,6 +197,8 @@ async fn written(path: &Path, arguments: &[String]) -> Result<Vec<u8>, LoadError
         io::Result::Ok(written)
     })
     .await
+    .map_err(|_| io::Error::other("picture reader panicked"))
+    .and_then(|res| res)
     .map_err(LoadError::Handover)
 }
 

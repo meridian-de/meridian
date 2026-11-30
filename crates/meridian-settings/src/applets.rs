@@ -203,7 +203,9 @@ impl Applets {
             .collect();
         let (sender, owner) = (self.sender.clone(), self.owner);
         self.following = Some(self.sender.spawn(async move {
-            let folders = blocking::unblock(move || with_subfolders(roots)).await;
+            let folders = meridian_loop::off_thread(move || with_subfolders(roots))
+                .await
+                .unwrap_or_default();
             match meridian_files::Watch::new() {
                 Ok(mut watch) => {
                     for folder in &folders {

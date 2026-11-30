@@ -74,7 +74,7 @@ impl Accent {
             } else {
                 frame_of(&dark).await
             };
-            let taken = blocking::unblock(move || {
+            let Ok(taken) = meridian_loop::off_thread(move || {
                 let light_pixels = light_frame.as_ref().map(shrunk);
                 let dark_pixels = if dark == light {
                     light_pixels.clone()
@@ -86,7 +86,10 @@ impl Accent {
                     dark: accent_of(dark_pixels.as_ref(), true),
                 }
             })
-            .await;
+            .await
+            else {
+                return;
+            };
             let Some(accent) = weak.upgrade() else {
                 return;
             };

@@ -181,13 +181,13 @@ impl Screen {
         self.face = Some(face);
         let (sender, generation) = (self.sender.clone(), self.generation);
         meridian_loop::spawn(async move {
-            let state = blocking::unblock(|| pin::ask(&pin::Request::State)).await;
+            let state = meridian_loop::off_thread(|| pin::ask(&pin::Request::State)).await;
             match state {
-                Ok(pin::Reply::State {
+                Ok(Ok(pin::Reply::State {
                     length: Some(length),
                     left,
-                }) => sender.send(Message::Pin(generation, length, left)),
-                Err(error) => tracing::debug!("no PIN to ask for: {error}"),
+                })) => sender.send(Message::Pin(generation, length, left)),
+                Ok(Err(error)) => tracing::debug!("no PIN to ask for: {error}"),
                 _ => {}
             }
         });
@@ -378,7 +378,7 @@ impl Screen {
         // The password lets the PIN be tried again after wrong ones.
         let reset = self.pin.is_some_and(|(_, left)| left < pin::TRIES);
         meridian_loop::spawn(async move {
-            let verdict = blocking::unblock(move || {
+            let verdict = meridian_loop::off_thread(move || {
                 let verdict = pam::authenticate(SERVICE, &user, &password);
                 if verdict.accepted && reset {
                     let reset = pin::Request::Reset { password };
@@ -388,7 +388,11 @@ impl Screen {
                 }
                 verdict
             })
-            .await;
+            .await
+            .unwrap_or(pam::Verdict {
+                accepted: false,
+                message: None,
+            });
             sender.send(Message::Checked(generation, Rc::new(verdict)));
         });
     }
@@ -406,10 +410,16 @@ impl Screen {
         face.line = Line::Busy;
         let (sender, generation) = (self.sender.clone(), self.generation);
         meridian_loop::spawn(async move {
-            let reply = blocking::unblock(move || pin::ask(&pin::Request::Check { pin: typed }))
-                .await
-                .inspect_err(|error| tracing::warn!("the PIN could not be checked: {error}"))
-                .ok();
+            let reply =
+                meridian_loop::off_thread(move || pin::ask(&pin::Request::Check { pin: typed }))
+                    .await
+                    .ok()
+                    .and_then(|res| {
+                        res.inspect_err(|error| {
+                            tracing::warn!("the PIN could not be checked: {error}");
+                        })
+                        .ok()
+                    });
             sender.send(Message::PinChecked(generation, reply));
         });
     }

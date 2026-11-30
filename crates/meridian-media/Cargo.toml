@@ -10,7 +10,6 @@ publish = false
 
 [dependencies]
 base64ct.workspace = true
-blocking.workspace = true
 futures-util = { workspace = true, features = ["std"] }
 meridian-desktop.workspace = true
 meridian-dirs.workspace = true

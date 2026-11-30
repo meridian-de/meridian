@@ -13,7 +13,6 @@ autotests = false
 async-channel.workspace = true
 async-io.workspace = true
 async-process.workspace = true
-blocking.workspace = true
 futures-util = { workspace = true, features = ["io", "std"] }
 jiff.workspace = true
 meridian-accent.workspace = true

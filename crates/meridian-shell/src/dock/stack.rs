@@ -213,7 +213,9 @@ impl Row {
         folder.reread = None;
         let (sender, path, key) = (self.sender.clone(), folder.path.clone(), key.to_owned());
         folder.reading = Some(meridian_loop::Task::start(async move {
-            let newest = blocking::unblock(move || newest_in(&path, SHOWN_FILES)).await;
+            let newest = meridian_loop::off_thread(move || newest_in(&path, SHOWN_FILES))
+                .await
+                .unwrap_or_default();
             let newest = newest
                 .into_iter()
                 .map(|(path, folder, thumbnail)| Entry {

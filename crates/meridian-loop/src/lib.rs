@@ -198,8 +198,16 @@ pub async fn within<T>(limit: Duration, future: impl Future<Output = T>) -> Opti
     }
 }
 
+fn panic_message(payload: &(dyn std::any::Any + Send)) -> &str {
+    payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("unknown panic")
+}
+
 /// Runs `work` on a thread of a pool kept for work that blocks, a panic in
-/// it coming back as an error rather than taking the loop down.
+/// it logged and returned as an error without terminating the loop.
 ///
 /// # Errors
 ///
@@ -207,7 +215,30 @@ pub async fn within<T>(limit: Duration, future: impl Future<Output = T>) -> Opti
 pub async fn off_thread<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> std::thread::Result<T> {
-    blocking::unblock(move || std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))).await
+    let result =
+        blocking::unblock(move || std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)))
+            .await;
+    if let Err(ref payload) = result {
+        tracing::error!(
+            "off-thread work panicked: {}",
+            panic_message(payload.as_ref())
+        );
+    }
+    result
+}
+
+/// Runs `work` on the blocking pool without waiting for it to finish, logging
+/// any panic instead of taking the process down.
+pub fn spawn_off_thread(work: impl FnOnce() + Send + 'static) {
+    blocking::unblock(move || {
+        if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)) {
+            tracing::error!(
+                "off-thread task panicked: {}",
+                panic_message(payload.as_ref())
+            );
+        }
+    })
+    .detach();
 }
 
 /// A future run on the loop, stopped where it waits when this is dropped
@@ -779,5 +810,18 @@ mod tests {
         assert!(!writer.is_pending(Dock::NAME));
         assert!(writer.pending::<Dock>().is_none());
         assert_eq!(store.get::<Dock>().icon_size, 60);
+    }
+
+    #[test]
+    fn off_thread_catches_worker_panics() {
+        let mut running = Loop::new().expect("a loop");
+        let outcome = Rc::new(RefCell::new(None));
+        let recorded = Rc::clone(&outcome);
+        spawn(async move {
+            let result = off_thread(|| -> () { panic!("worker boom") }).await;
+            recorded.replace(Some(result.is_err()));
+        });
+        running.turn_until(|| outcome.borrow().is_some());
+        assert_eq!(*outcome.borrow(), Some(true));
     }
 }

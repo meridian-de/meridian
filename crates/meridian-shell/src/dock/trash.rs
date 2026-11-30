@@ -81,7 +81,7 @@ impl Watching {
         let weak = Rc::downgrade(self);
         meridian_loop::spawn(async move {
             let looked = tops.clone();
-            let (trashes, full) = blocking::unblock(move || {
+            let looked_up = meridian_loop::off_thread(move || {
                 let trashes = trash::folders(&tops);
                 let full = trash::full(&trashes);
                 (trashes, full)
@@ -91,6 +91,9 @@ impl Watching {
                 return;
             };
             watching.looking.set(false);
+            let Ok((trashes, full)) = looked_up else {
+                return;
+            };
             let home = trash::home().join("files");
             let mut folders: Vec<PathBuf> = std::iter::once(home)
                 .chain(trashes.iter().map(|trash| trash.join("files")))
@@ -177,14 +180,13 @@ pub(super) fn throw_away(uris: &[String]) {
         .iter()
         .filter_map(|uri| meridian_desktop::exec::path_of_uri(uri))
         .collect();
-    blocking::unblock(move || {
+    meridian_loop::spawn_off_thread(move || {
         for path in paths {
             if let Err(error) = trash::put(&path) {
                 tracing::warn!("{error}");
             }
         }
-    })
-    .detach();
+    });
 }
 
 pub(super) fn empty_trash(shell: &Rc<Shell>) {
@@ -199,6 +201,6 @@ pub(super) fn empty_trash(shell: &Rc<Shell>) {
     question.ask(&shell.questions, |_| {
         sounds::play("trash-empty");
         let tops = trash::drive_tops();
-        blocking::unblock(move || trash::empty(&trash::folders(&tops))).detach();
+        meridian_loop::spawn_off_thread(move || trash::empty(&trash::folders(&tops)));
     });
 }
