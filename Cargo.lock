@@ -3317,6 +3317,7 @@ dependencies = [
  "png",
  "rustix 1.1.6",
  "serde",
+ "thiserror",
  "tracing",
  "wayland-client",
  "wayland-protocols",
@@ -3421,6 +3422,7 @@ name = "meridian-paired"
 version = "0.1.0"
 dependencies = [
  "tempfile",
+ "thiserror",
 ]
 
 [[package]]
@@ -3863,6 +3865,7 @@ dependencies = [
  "icu_time",
  "jiff",
  "meridian-dirs",
+ "thiserror",
  "tracing",
 ]
 

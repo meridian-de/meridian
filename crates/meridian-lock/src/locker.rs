@@ -26,7 +26,7 @@ use meridian_toolkit::{Display, Running};
 
 use crate::{
     idle::{Idle, Notice, Watch},
-    instance::Answer,
+    instance::{Answer, InstanceError},
     logind::{self, Logind},
     screen::{self, Message, Screen},
     screensaver::{self, ScreenSaver},
@@ -104,7 +104,7 @@ impl Locker {
     /// Stays as the daemon, unless it is one already.
     pub fn become_daemon(self: &Rc<Self>) -> Answer {
         if self.daemon.borrow().is_some() {
-            return Err("meridian-lock is already running".to_owned());
+            return Err(InstanceError::AlreadyRunning);
         }
         self.start_daemon();
         Ok(())
@@ -514,7 +514,7 @@ impl Locker {
             self.exit_status.set(1);
         }
         let answer = if failed {
-            Err(REFUSED.to_owned())
+            Err(InstanceError::Failed(REFUSED.to_owned()))
         } else {
             Ok(())
         };

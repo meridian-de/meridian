@@ -84,60 +84,70 @@ pub fn run(command: &SettingsCommand) -> ExitCode {
     }
 }
 
-fn kind(name: &str) -> Result<Kind, String> {
+#[derive(Debug, thiserror::Error)]
+enum SettingsError {
+    #[error("no group {name}; the groups are {known}")]
+    UnknownGroup { name: String, known: String },
+    #[error("{group} has no key {key}")]
+    UnknownKey { group: String, key: String },
+    #[error(transparent)]
+    Config(#[from] meridian_config::Error),
+    #[error(transparent)]
+    Serialize(#[from] toml::ser::Error),
+    #[error("{0}")]
+    Faults(String),
+}
+
+fn kind(name: &str) -> Result<Kind, SettingsError> {
     meridian_config::group(name).ok_or_else(|| {
         let names: Vec<&str> = GROUPS.iter().map(|kind| kind.name).collect();
-        format!("no group {name}; the groups are {}", names.join(", "))
+        SettingsError::UnknownGroup {
+            name: name.to_owned(),
+            known: names.join(", "),
+        }
     })
 }
 
-fn run_on(store: &Store, verb: &Verb) -> Result<String, String> {
+fn run_on(store: &Store, verb: &Verb) -> Result<String, SettingsError> {
     match verb {
         Verb::List { group: None } => {
             Ok(GROUPS.iter().flat_map(|kind| [kind.name, "\n"]).collect())
         }
         Verb::List { group: Some(name) } => {
             let (table, _) = kind(name)?.read(store);
-            toml::to_string(&table).map_err(|error| error.to_string())
+            Ok(toml::to_string(&table)?)
         }
         Verb::Get { group, key } => {
             let (table, _) = kind(group)?.read(store);
-            let value = table
-                .get(key)
-                .ok_or_else(|| format!("{group} has no key {key}"))?;
+            let value = table.get(key).ok_or_else(|| SettingsError::UnknownKey {
+                group: group.clone(),
+                key: key.clone(),
+            })?;
             Ok(format!("{value}\n"))
         }
         Verb::Set { group, key, value } => {
             let value = parse(value);
-            kind(group)?
-                .set(store, key, value)
-                .map(|()| String::new())
-                .map_err(|error| error.to_string())
+            kind(group)?.set(store, key, value)?;
+            Ok(String::new())
         }
         Verb::Reset {
             group,
             key: Some(key),
-        } => kind(group)?
-            .unset(store, key)
-            .map(|()| String::new())
-            .map_err(|error| error.to_string()),
+        } => {
+            kind(group)?.unset(store, key)?;
+            Ok(String::new())
+        }
         Verb::Reset { group, key: None } => {
             kind(group)?;
-            store
-                .reset(group)
-                .map(|()| String::new())
-                .map_err(|error| error.to_string())
+            store.reset(group)?;
+            Ok(String::new())
         }
         Verb::Restore { group } => {
             kind(group)?;
-            store
-                .restore(group)
-                .map(|()| String::new())
-                .map_err(|error| error.to_string())
+            store.restore(group)?;
+            Ok(String::new())
         }
-        Verb::Diff { group: Some(name) } => {
-            toml::to_string(&kind(name)?.changed(store)).map_err(|error| error.to_string())
-        }
+        Verb::Diff { group: Some(name) } => Ok(toml::to_string(&kind(name)?.changed(store))?),
         Verb::Diff { group: None } => {
             let changed: Table = GROUPS
                 .iter()
@@ -145,7 +155,7 @@ fn run_on(store: &Store, verb: &Verb) -> Result<String, String> {
                 .filter(|(_, changed)| !changed.is_empty())
                 .map(|(name, changed)| (name, Value::Table(changed)))
                 .collect();
-            toml::to_string(&changed).map_err(|error| error.to_string())
+            Ok(toml::to_string(&changed)?)
         }
         Verb::Describe { group, key } => describe(store, &kind(group)?, key.as_deref()),
         Verb::Check => {
@@ -157,19 +167,22 @@ fn run_on(store: &Store, verb: &Verb) -> Result<String, String> {
             if faults.is_empty() {
                 Ok(String::new())
             } else {
-                Err(faults.join("\n"))
+                Err(SettingsError::Faults(faults.join("\n")))
             }
         }
     }
 }
 
-fn describe(store: &Store, kind: &Kind, key: Option<&str>) -> Result<String, String> {
+fn describe(store: &Store, kind: &Kind, key: Option<&str>) -> Result<String, SettingsError> {
     let defaults = kind.defaults(store);
     let keys: Vec<_> = (kind.keys().into_iter())
         .filter(|described| key.is_none_or(|key| described.name == key))
         .collect();
     if let (Some(key), true) = (key, keys.is_empty()) {
-        return Err(format!("{} has no key {key}", kind.name));
+        return Err(SettingsError::UnknownKey {
+            group: kind.name.to_owned(),
+            key: key.to_owned(),
+        });
     }
     let mut told = String::new();
     for described in &keys {
@@ -228,6 +241,7 @@ mod tests {
                     value: value.to_owned(),
                 },
             )
+            .map_err(|error| error.to_string())
         };
         assert_eq!(
             set("9"),

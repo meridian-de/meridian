@@ -14,9 +14,17 @@ pub enum Asked {
     Daemon,
 }
 
-/// How a request went: the message the start that asked prints, when it
-/// failed.
-pub type Answer = Result<(), String>;
+/// Why a request to the running `meridian-lock` instance failed.
+#[derive(Debug, Clone, thiserror::Error)]
+pub enum InstanceError {
+    #[error("meridian-lock is already running")]
+    AlreadyRunning,
+    #[error("{0}")]
+    Failed(String),
+}
+
+/// How a request went: the error the start that asked prints, when it failed.
+pub type Answer = Result<(), InstanceError>;
 
 /// A request of another start, answered once it is done.
 pub struct Request {
@@ -58,8 +66,8 @@ pub async fn ask(bus: &zbus::Connection, asked: Asked) -> Answer {
         .await
         .map(drop)
         .map_err(|error| match error {
-            zbus::Error::MethodError(_, Some(message), _) => message,
-            error => error.to_string(),
+            zbus::Error::MethodError(_, Some(message), _) => InstanceError::Failed(message),
+            error => InstanceError::Failed(error.to_string()),
         })
 }
 
@@ -93,6 +101,6 @@ impl Lock {
             .recv()
             .await
             .map_err(|_| ended())?
-            .map_err(fdo::Error::Failed)
+            .map_err(|error| fdo::Error::Failed(error.to_string()))
     }
 }

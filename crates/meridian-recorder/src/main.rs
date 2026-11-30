@@ -67,8 +67,16 @@ struct Cli {
     path: PathBuf,
 }
 
-fn parse_area(text: &str) -> Result<Area, String> {
-    let invalid = || format!("{text} is no X,Y,WIDTHxHEIGHT");
+#[derive(Debug, thiserror::Error)]
+enum AreaError {
+    #[error("{0} is no X,Y,WIDTHxHEIGHT")]
+    Format(String),
+    #[error("{0} is too small to record")]
+    TooSmall(String),
+}
+
+fn parse_area(text: &str) -> Result<Area, AreaError> {
+    let invalid = || AreaError::Format(text.to_owned());
     let (x, rest) = text.split_once(',').ok_or_else(invalid)?;
     let (y, size) = rest.split_once(',').ok_or_else(invalid)?;
     let (width, height) = size.split_once('x').ok_or_else(invalid)?;
@@ -80,7 +88,7 @@ fn parse_area(text: &str) -> Result<Area, String> {
         height: number(height)?,
     };
     if area.width < 2.0 || area.height < 2.0 {
-        return Err(format!("{text} is too small to record"));
+        return Err(AreaError::TooSmall(text.to_owned()));
     }
     Ok(area)
 }

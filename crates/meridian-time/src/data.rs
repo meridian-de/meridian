@@ -57,13 +57,24 @@ fn file() -> Option<PathBuf> {
     found
 }
 
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum FormatError {
+    #[error("no locale data")]
+    NoLocaleData,
+    #[error(transparent)]
+    Load(#[from] DateTimeFormatterLoadError),
+}
+
 pub(crate) fn formatter(
     preferences: DateTimeFormatterPreferences,
     field_set: CompositeDateTimeFieldSet,
-) -> Result<DateTimeFormatter<CompositeDateTimeFieldSet>, String> {
-    let provider = provider().ok_or_else(|| "no locale data".to_owned())?;
-    DateTimeFormatter::try_new_with_buffer_provider(provider, preferences, field_set)
-        .map_err(|error: DateTimeFormatterLoadError| error.to_string())
+) -> Result<DateTimeFormatter<CompositeDateTimeFieldSet>, FormatError> {
+    let provider = provider().ok_or(FormatError::NoLocaleData)?;
+    Ok(DateTimeFormatter::try_new_with_buffer_provider(
+        provider,
+        preferences,
+        field_set,
+    )?)
 }
 
 pub(crate) fn first_weekday(locale: &Locale) -> jiff::civil::Weekday {

@@ -560,7 +560,15 @@ fn lift_client_options(arguments: &mut Vec<String>) {
     }
 }
 
-fn window_match(word: &str) -> Result<String, String> {
+#[derive(Debug, thiserror::Error)]
+#[error("give an ID, app:REGEX, title:REGEX or pid:N")]
+struct WindowMatchError;
+
+#[derive(Debug, thiserror::Error)]
+#[error("there are {}", EVENT_KINDS.join(", "))]
+struct EventKindError;
+
+fn window_match(word: &str) -> Result<String, WindowMatchError> {
     let named = word.parse::<u32>().is_ok()
         || ["app:", "title:", "pid:"]
             .iter()
@@ -568,11 +576,11 @@ fn window_match(word: &str) -> Result<String, String> {
     if named {
         Ok(word.to_owned())
     } else {
-        Err("give an ID, app:REGEX, title:REGEX or pid:N".to_owned())
+        Err(WindowMatchError)
     }
 }
 
-fn event_kind(word: &str) -> Result<String, String> {
+fn event_kind(word: &str) -> Result<String, EventKindError> {
     let (kind, change) = word.split_once(':').unwrap_or((word, ""));
     let known = match kind {
         "window" => WindowChange::ALL.iter().any(|known| known.name() == change),
@@ -583,7 +591,7 @@ fn event_kind(word: &str) -> Result<String, String> {
     if EVENT_KINDS.contains(&kind) && (change.is_empty() || known) {
         Ok(word.to_owned())
     } else {
-        Err(format!("there are {}", EVENT_KINDS.join(", ")))
+        Err(EventKindError)
     }
 }
 

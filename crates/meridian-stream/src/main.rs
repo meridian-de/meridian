@@ -71,13 +71,17 @@ enum Command {
     PairEnter(PairEnterArgs),
 }
 
-pub(crate) fn turn_from(degrees: &str) -> Result<Transform, String> {
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+#[error("{0} is not 0, 90, 180 or 270")]
+pub(crate) struct TurnError(String);
+
+pub(crate) fn turn_from(degrees: &str) -> Result<Transform, TurnError> {
     match degrees {
         "0" => Ok(Transform::Normal),
         "90" => Ok(Transform::_90),
         "180" => Ok(Transform::_180),
         "270" => Ok(Transform::_270),
-        other => Err(format!("{other} is not 0, 90, 180 or 270")),
+        other => Err(TurnError(other.to_owned())),
     }
 }
 

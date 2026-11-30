@@ -642,7 +642,7 @@ impl Server<'_> {
         let source = match self.source_for(address, &wanted, turn, codecs) {
             Ok(source) => source,
             Err(why) => {
-                self.refuse(address, talking, why);
+                self.refuse(address, talking, why.to_string());
                 return Ok(());
             }
         };
@@ -728,7 +728,7 @@ impl Server<'_> {
         wanted: &WantedDisplay,
         turn: Transform,
         codecs: u32,
-    ) -> Result<FrameSource, String> {
+    ) -> Result<FrameSource, SourceError> {
         let source = if let Some(named) = &self.cli.output {
             FrameSource::open(named)
         } else {
@@ -740,13 +740,13 @@ impl Server<'_> {
             // Found out now: the monitors have gone dark once the session moves.
             if let Err(error) = can_encode(&wanted, turn, codecs) {
                 tracing::warn!("cannot encode for {address}: {error}");
-                return Err(format!("the PC cannot encode this: {error}"));
+                return Err(SourceError::Encode(error));
             }
             FrameSource::take_session(&wanted)
         };
         source.map_err(|error| {
             tracing::warn!("no display for {address}: {error}");
-            format!("the PC has no display for this: {error}")
+            SourceError::Display(error)
         })
     }
 
@@ -1310,6 +1310,14 @@ fn can_encode(wanted: &WantedDisplay, turn: Transform, codecs: u32) -> Result<()
             }
         })
         .map_err(EncodeFailure::from)
+}
+
+#[derive(Debug, thiserror::Error)]
+enum SourceError {
+    #[error("the PC cannot encode this: {0}")]
+    Encode(EncodeFailure),
+    #[error("the PC has no display for this: {0}")]
+    Display(FramesError),
 }
 
 #[derive(Debug, thiserror::Error)]

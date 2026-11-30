@@ -30,6 +30,7 @@ meridian-protocols = { workspace = true, features = ["client"] }
 meridian-toolkit.workspace = true
 meridian-watchdog.workspace = true
 serde.workspace = true
+thiserror.workspace = true
 tracing.workspace = true
 wayland-client.workspace = true
 wayland-protocols = { workspace = true, features = ["staging"] }

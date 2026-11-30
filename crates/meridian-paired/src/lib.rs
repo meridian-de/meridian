@@ -41,6 +41,15 @@ pub enum Size {
     Half,
 }
 
+/// Why a size or quality flag could not be parsed.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ParseError {
+    #[error("{0} is none of auto, native, 3/4 and half")]
+    Size(String),
+    #[error("{0} is none of auto, sharper and faster")]
+    Quality(String),
+}
+
 impl Size {
     pub const ALL: [Self; 4] = [
         Self::Automatic,
@@ -72,13 +81,13 @@ impl Size {
 
     /// # Errors
     /// When it is none of the sizes, saying so.
-    pub fn parse(said: &str) -> Result<Self, String> {
+    pub fn parse(said: &str) -> Result<Self, ParseError> {
         match said {
             "" | "auto" | "automatic" => Ok(Self::Automatic),
             "native" => Ok(Self::Native),
             "3/4" | "three-quarters" => Ok(Self::ThreeQuarters),
             "1/2" | "half" => Ok(Self::Half),
-            _ => Err(format!("{said} is none of auto, native, 3/4 and half")),
+            _ => Err(ParseError::Size(said.to_owned())),
         }
     }
 }
@@ -108,12 +117,12 @@ impl Quality {
 
     /// # Errors
     /// When it is none of the qualities, saying so.
-    pub fn parse(said: &str) -> Result<Self, String> {
+    pub fn parse(said: &str) -> Result<Self, ParseError> {
         match said {
             "" | "auto" | "automatic" => Ok(Self::Automatic),
             "sharper" => Ok(Self::Sharper),
             "faster" => Ok(Self::Faster),
-            _ => Err(format!("{said} is none of auto, sharper and faster")),
+            _ => Err(ParseError::Quality(said.to_owned())),
         }
     }
 }

@@ -108,26 +108,36 @@ fn main() -> ExitCode {
     }
 }
 
+#[derive(Debug, thiserror::Error)]
+enum ServeError {
+    #[error(transparent)]
+    Bus(#[from] zbus::Error),
+    #[error(transparent)]
+    Fdo(#[from] zbus::fdo::Error),
+    #[error("{0}")]
+    Export(String),
+    #[error("{0} is taken on the session bus")]
+    NameTaken(&'static str),
+}
+
 async fn serve(
     exported: &RefCell<Option<(Bus, Portal)>>,
     wayland: Option<&Rc<Wayland>>,
     display: Option<&meridian_toolkit::Display>,
-) -> Result<(), String> {
-    let (bus, answering) = Bus::connect().await.map_err(|error| error.to_string())?;
+) -> Result<(), ServeError> {
+    let (bus, answering) = Bus::connect().await?;
     meridian_loop::spawn(answering);
-    let portal = Portal::export(&bus, wayland, display).map_err(|(_, why)| why)?;
-    let names = DBusProxy::new(bus.connection())
-        .await
-        .map_err(|error| error.to_string())?;
+    let portal =
+        Portal::export(&bus, wayland, display).map_err(|(_, why)| ServeError::Export(why))?;
+    let names = DBusProxy::new(bus.connection()).await?;
     let reply = names
         .request_name(
             portal::BUS_NAME.try_into().expect("the portal's name"),
             RequestNameFlags::DoNotQueue.into(),
         )
-        .await
-        .map_err(|error| error.to_string())?;
+        .await?;
     if reply != RequestNameReply::PrimaryOwner {
-        return Err(format!("{} is taken on the session bus", portal::BUS_NAME));
+        return Err(ServeError::NameTaken(portal::BUS_NAME));
     }
     exported.replace(Some((bus, portal)));
     meridian_watchdog::ready();

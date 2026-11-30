@@ -17,6 +17,7 @@ icu_provider_blob.workspace = true
 icu_time = { workspace = true, features = ["serde"] }
 jiff.workspace = true
 meridian-dirs.workspace = true
+thiserror.workspace = true
 tracing.workspace = true
 
 [lints]
