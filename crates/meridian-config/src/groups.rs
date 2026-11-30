@@ -1253,31 +1253,6 @@ impl Group for Notifications {
     const NAME: &'static str = "notifications";
 }
 
-/// What the records service keeps on this device.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Keys)]
-#[serde(default, rename_all = "kebab-case")]
-pub struct Records {
-    /// The text and attachments of mail that came within this many days
-    /// are kept to read without a network, up to a year; older mail's are
-    /// fetched as it is opened. Every mail's headers are kept.
-    #[key(range = 0..=Self::MOST_MAIL_DAYS)]
-    pub mail_days: u32,
-}
-
-impl Records {
-    pub const MOST_MAIL_DAYS: u32 = 365;
-}
-
-impl Default for Records {
-    fn default() -> Self {
-        Self { mail_days: 30 }
-    }
-}
-
-impl Group for Records {
-    const NAME: &'static str = "records";
-}
-
 /// Volume keys, the desktop's sounds and vibration.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Keys)]
 #[serde(default, rename_all = "kebab-case")]

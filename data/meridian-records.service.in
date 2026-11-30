@@ -1,7 +1,0 @@
-[Unit]
-Description=Meridian contacts, calls, messages and calendars
-PartOf=graphical-session.target
-After=graphical-session.target
-
-[Service]
-ExecStart=@libexecdir@/meridian-records

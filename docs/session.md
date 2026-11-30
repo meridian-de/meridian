@@ -37,7 +37,6 @@ crash in one never takes the others down, and systemd brings it back.
 | `meridian-keyboard` | The on-screen keyboard, which the compositor slides up for a text field touched |
 | `meridian-keyring` | The secret store and ssh agent; started by its sockets |
 | `meridian-daemon` | Sound, the desktop's sounds and display brightness, over D-Bus; started when first asked |
-| `meridian-records` | The contacts, the calls made and taken, the messages sent and received and the calendars, over D-Bus, synced with CardDAV and CalDAV accounts whose passwords the keyring keeps; started when first asked |
 | `meridian-portal` | `xdg-desktop-portal-meridian`, the portal backend; started when first asked |
 
 `meridian-dmem` is a system service rather than a part of the session: it is

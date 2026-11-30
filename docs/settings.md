@@ -189,8 +189,7 @@ frame rate overlay, and the CPU and VRAM kept for the app in use), `power`
 on battery and plugged in, the low and critical battery levels, Power Saver
 on a low battery, what the power button does), `privacy` (the automatic
 screen lock and its delay, locking when switching away, screen time and the
-clipboard history), `records` (how many days
-of mail are kept whole), `screenshots` (where screenshots and
+clipboard history), `screenshots` (where screenshots and
 recordings are saved, how they are compressed and how good recordings
 look, and whether they take in the pointer, the computer's sound and the
 microphone), `search` (sums, open windows and Settings pages
