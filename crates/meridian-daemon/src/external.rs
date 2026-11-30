@@ -10,7 +10,99 @@ use std::{
     time::{Duration, Instant},
 };
 
+use std::path::PathBuf;
+
+use meridian_daemon::ddc_protocol;
+
 use crate::ddc::{self, Channel, Device, Found};
+
+/// High-level luminance operations over either a direct I²C channel or
+/// `meridian-ddc-helper`.
+pub trait BrightnessIo: Send + 'static {
+    fn brightness(&mut self) -> io::Result<(u16, u16)>;
+    fn set_brightness(&mut self, value: u16) -> io::Result<()>;
+}
+
+impl<C: Channel + Send + 'static> BrightnessIo for C {
+    fn brightness(&mut self) -> io::Result<(u16, u16)> {
+        ddc::brightness(self)
+    }
+
+    fn set_brightness(&mut self, value: u16) -> io::Result<()> {
+        ddc::set_brightness(self, value)
+    }
+}
+
+/// Talks to `meridian-ddc-helper` over its Unix socket for one connector.
+pub struct HelperClient {
+    connector: String,
+    socket: PathBuf,
+}
+
+impl HelperClient {
+    fn new(connector: String) -> Self {
+        Self {
+            connector,
+            socket: ddc_protocol::socket_path(),
+        }
+    }
+}
+
+impl BrightnessIo for HelperClient {
+    fn brightness(&mut self) -> io::Result<(u16, u16)> {
+        let response = ddc_protocol::exchange(
+            &self.socket,
+            &ddc_protocol::Request::Get {
+                connector: self.connector.clone(),
+            },
+        )?;
+        if response.ok
+            && let (Some(current), Some(max)) = (response.current, response.max)
+        {
+            Ok((current, max))
+        } else {
+            Err(response.into_io_error())
+        }
+    }
+
+    fn set_brightness(&mut self, value: u16) -> io::Result<()> {
+        let response = ddc_protocol::exchange(
+            &self.socket,
+            &ddc_protocol::Request::Set {
+                connector: self.connector.clone(),
+                value,
+            },
+        )?;
+        if response.ok {
+            Ok(())
+        } else {
+            Err(response.into_io_error())
+        }
+    }
+}
+
+/// Uses `meridian-ddc-helper` when its socket is present, falling back to
+/// direct I²C access otherwise.
+pub enum Transport {
+    Helper(HelperClient),
+    Direct(Device),
+}
+
+impl BrightnessIo for Transport {
+    fn brightness(&mut self) -> io::Result<(u16, u16)> {
+        match self {
+            Self::Helper(client) => client.brightness(),
+            Self::Direct(device) => ddc::brightness(device),
+        }
+    }
+
+    fn set_brightness(&mut self, value: u16) -> io::Result<()> {
+        match self {
+            Self::Helper(client) => client.set_brightness(value),
+            Self::Direct(device) => ddc::set_brightness(device, value),
+        }
+    }
+}
 
 /// Failures in a row after which a display rests.
 const FAILURES: u32 = 3;
@@ -22,7 +114,7 @@ const TAKEN_AS_SET: Duration = Duration::from_secs(1);
 
 type Waiting = Vec<Box<dyn FnOnce(bool)>>;
 
-pub struct External<C = Device> {
+pub struct External<C = Transport> {
     pub connector: String,
     most: Cell<u16>,
     value: Cell<u16>,
@@ -35,16 +127,22 @@ pub struct External<C = Device> {
 }
 
 impl External {
-    /// Asks the display its brightness on each of its buses until one
-    /// answers; why none did, when none does.
+    /// Asks the display its brightness via `meridian-ddc-helper`, falling back
+    /// to direct I²C access only when the helper socket is absent.
     pub async fn probe(found: Found) -> io::Result<Self> {
         let connector = found.connector.clone();
         let (device, value, most) = meridian_loop::off_thread(move || {
+            let mut helper = HelperClient::new(found.connector.clone());
+            match helper.brightness() {
+                Ok((value, most)) => return Ok((Transport::Helper(helper), value, most)),
+                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+                Err(_) => {}
+            }
             let mut last = io::Error::new(io::ErrorKind::NotFound, "no bus");
             for path in &found.devices {
                 let asked = Device::open(path).and_then(|mut device| {
                     let (value, most) = ddc::brightness(&mut device)?;
-                    Ok((device, value, most))
+                    Ok((Transport::Direct(device), value, most))
                 });
                 match asked {
                     Ok(answer) => return Ok(answer),
@@ -61,7 +159,7 @@ impl External {
     }
 }
 
-impl<C: Channel + Send + 'static> External<C> {
+impl<C: BrightnessIo> External<C> {
     fn new(connector: String, device: C, value: u16, most: u16) -> Self {
         Self {
             connector,
@@ -128,7 +226,7 @@ impl<C: Channel + Send + 'static> External<C> {
         let display = Rc::clone(self);
         meridian_loop::spawn(async move {
             let asked = meridian_loop::off_thread(move || {
-                let answer = ddc::brightness(&mut device);
+                let answer = device.brightness();
                 (device, answer)
             })
             .await;
@@ -177,7 +275,7 @@ impl<C: Channel + Send + 'static> External<C> {
             let (mut device, mut value) = (device, value);
             loop {
                 let written = meridian_loop::off_thread(move || {
-                    let result = ddc::set_brightness(&mut device, value);
+                    let result = device.set_brightness(value);
                     (device, result)
                 })
                 .await;

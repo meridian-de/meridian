@@ -48,6 +48,57 @@ fn sandboxed_at(process: &Path) -> bool {
     }
 }
 
+/// Whether `pid` (owned by `uid`) is an unsandboxed process belonging to root
+/// or to a user currently owning an active local seat session.
+#[must_use]
+pub fn allow_seat_peer(pid: u32, uid: u32) -> bool {
+    if sandboxed(pid) {
+        return false;
+    }
+    if uid == 0 {
+        return true;
+    }
+    uid_owns_active_seat(
+        uid,
+        Path::new("/run/systemd/seats"),
+        Path::new("/run/systemd/sessions"),
+    )
+}
+
+fn uid_owns_active_seat(uid: u32, seats_dir: &Path, sessions_dir: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(seats_dir) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let Ok(seat) = std::fs::read_to_string(entry.path()) else {
+            continue;
+        };
+        let Some(active) = seat
+            .lines()
+            .find_map(|line| line.strip_prefix("ACTIVE="))
+            .map(str::trim)
+            .filter(|id| !id.is_empty() && !id.contains('/'))
+        else {
+            continue;
+        };
+        let Ok(session) = std::fs::read_to_string(sessions_dir.join(active)) else {
+            continue;
+        };
+        let session_uid = session
+            .lines()
+            .find_map(|line| line.strip_prefix("UID="))
+            .and_then(|value| value.trim().parse::<u32>().ok());
+        let is_user = session
+            .lines()
+            .find_map(|line| line.strip_prefix("CLASS="))
+            .is_none_or(|class| class.trim() == "user");
+        if session_uid == Some(uid) && is_user {
+            return true;
+        }
+    }
+    false
+}
+
 /// The callers asked about, each with whether it left the bus meanwhile:
 /// the bus answers and tells of callers leaving over two connections, in
 /// either order. Unique names are never used again on a bus.
@@ -73,7 +124,7 @@ impl Lookups {
 
 #[cfg(test)]
 mod tests {
-    use super::{Lookups, app_id_at, sandboxed, sandboxed_at};
+    use super::{Lookups, app_id_at, sandboxed, sandboxed_at, uid_owns_active_seat};
 
     #[test]
     fn this_test_is_not_sandboxed_and_a_flatpak_root_is() {
@@ -129,5 +180,23 @@ mod tests {
         lookups.start(":1.8");
         lookups.left(":1.9");
         assert!(lookups.end(":1.8"));
+    }
+
+    #[test]
+    fn active_seat_uid_matches_only_active_user_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let seats = dir.path().join("seats");
+        let sessions = dir.path().join("sessions");
+        std::fs::create_dir_all(&seats).unwrap();
+        std::fs::create_dir_all(&sessions).unwrap();
+        std::fs::write(seats.join("seat0"), "IS_SEAT0=1\nACTIVE=2\n").unwrap();
+        std::fs::write(sessions.join("2"), "UID=1000\nCLASS=user\nSTATE=active\n").unwrap();
+        std::fs::write(sessions.join("3"), "UID=1001\nCLASS=user\nSTATE=online\n").unwrap();
+        assert!(uid_owns_active_seat(1000, &seats, &sessions));
+        assert!(!uid_owns_active_seat(1001, &seats, &sessions));
+        std::fs::write(seats.join("seat0"), "IS_SEAT0=1\nACTIVE=c1\n").unwrap();
+        std::fs::write(sessions.join("c1"), "UID=970\nCLASS=greeter\n").unwrap();
+        assert!(!uid_owns_active_seat(1000, &seats, &sessions));
+        assert!(!uid_owns_active_seat(970, &seats, &sessions));
     }
 }

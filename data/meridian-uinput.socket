@@ -1,0 +1,10 @@
+[Unit]
+Description=Meridian virtual gamepad helper socket
+
+[Socket]
+ListenStream=/run/meridian/uinput.sock
+DirectoryMode=0755
+SocketMode=0666
+
+[Install]
+WantedBy=sockets.target

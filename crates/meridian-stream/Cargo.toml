@@ -13,6 +13,10 @@ autotests = false
 name = "meridian-stream"
 path = "src/main.rs"
 
+[[bin]]
+name = "meridian-uinput-helper"
+path = "src/uinput_helper.rs"
+
 [dependencies]
 ash.workspace = true
 async-channel.workspace = true
@@ -23,9 +27,11 @@ getrandom.workspace = true
 hex = "0.4"
 libc.workspace = true
 meridian-config.workspace = true
+meridian-desktop.workspace = true
 meridian-dm.workspace = true
 meridian-eis.workspace = true
 meridian-i18n.workspace = true
+meridian-log.workspace = true
 meridian-loop.workspace = true
 meridian-paired.workspace = true
 meridian-protocols = { workspace = true, features = ["client"] }
@@ -37,8 +43,9 @@ opus.workspace = true
 pipewire = { workspace = true, features = ["v1_2_0"] }
 reed-solomon-simd = "3.1"
 reis.workspace = true
-rustix = { workspace = true, features = ["event", "fs", "process", "stdio", "system", "termios", "thread", "time"] }
+rustix = { workspace = true, features = ["event", "fs", "net", "process", "stdio", "system", "termios", "thread", "time"] }
 serde.workspace = true
+serde_json.workspace = true
 snow = { version = "0.10", features = ["ring-accelerated"] }
 spake2 = "0.4"
 thiserror.workspace = true

@@ -23,10 +23,11 @@ most there.
 The stream uses UDP port 47990, and pairing port 47991. A firewall on the PC has to
 let both in from the network the client is on.
 
-Gamepads are made on the PC through `/dev/uinput`, which the rule
-`60-meridian-uinput.rules` opens to the user at the seat. Anything that user runs
-could then make a keyboard too; to do without gamepads, remove
-`/etc/udev/rules.d/60-meridian-uinput.rules`.
+Gamepads are created on the PC through `meridian-uinput-helper` (socket-activated
+by `meridian-uinput.socket`), which accepts connections only from unsandboxed
+processes of the active local seat and exposes only gamepad buttons, axes and
+rumble without granting raw `/dev/uinput` access to user sessions. To disable
+virtual gamepads, disable `meridian-uinput.socket`.
 
 ## On the client
 

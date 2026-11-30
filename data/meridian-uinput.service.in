@@ -1,0 +1,16 @@
+[Unit]
+Description=Meridian virtual gamepad helper
+Requires=meridian-uinput.socket
+After=meridian-uinput.socket
+
+[Service]
+ExecStart=@libexecdir@/meridian-uinput-helper
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX
+DevicePolicy=closed
+DeviceAllow=/dev/uinput rw

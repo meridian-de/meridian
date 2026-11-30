@@ -1,0 +1,16 @@
+[Unit]
+Description=Meridian DDC/CI brightness helper
+Requires=meridian-ddc.socket
+After=meridian-ddc.socket
+
+[Service]
+ExecStart=@libexecdir@/meridian-ddc-helper
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX
+DevicePolicy=closed
+DeviceAllow=char-i2c rw

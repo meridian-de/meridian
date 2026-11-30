@@ -9,11 +9,20 @@ repository.workspace = true
 publish = false
 autotests = false
 
+[[bin]]
+name = "meridian-daemon"
+path = "src/main.rs"
+
+[[bin]]
+name = "meridian-ddc-helper"
+path = "src/ddc_helper.rs"
+
 [dependencies]
 futures-util = { workspace = true, features = ["std"] }
 hound.workspace = true
 lewton.workspace = true
 meridian-config.workspace = true
+meridian-desktop.workspace = true
 meridian-dirs.workspace = true
 meridian-displays.workspace = true
 meridian-log.workspace = true
@@ -22,7 +31,8 @@ meridian-malloc.workspace = true
 meridian-pipewire.workspace = true
 meridian-watchdog.workspace = true
 pipewire = { workspace = true, features = ["v0_3_49"] }
-rustix = { workspace = true, features = ["event"] }
+rustix = { workspace = true, features = ["event", "net"] }
+serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
 zbus.workspace = true

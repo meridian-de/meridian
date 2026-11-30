@@ -34,7 +34,7 @@ release := "target/release"
 check_dir := "target/check"
 programs := "mdm meridian meridian-greeter meridian-lock meridian-recorder meridian-settings meridian-shell meridian-stream"
 pam_module := "libpam_meridian_keyring.so"
-helpers := "meridian-daemon meridian-dmem meridian-keyboard meridian-keyring meridian-picture-loader meridian-polkit-agent xdg-desktop-portal-meridian"
+helpers := "meridian-daemon meridian-ddc-helper meridian-dmem meridian-keyboard meridian-keyring meridian-picture-loader meridian-polkit-agent meridian-uinput-helper xdg-desktop-portal-meridian"
 # Cursor themes beside Meridian's icon theme, which holds the graphite cursors.
 cursor_themes := "Meridian-Light Meridian-Classic Meridian-Colour"
 # Fills in where the programs are installed, for the files that start them.
@@ -145,11 +145,14 @@ install:
     {{paths}} data/meridian-dm.service.in > {{systemunitdir}}/meridian-dm.service
     # Root's part of prioritizing VRAM for the focused app.
     {{paths}} data/meridian-dmem.service.in > {{systemunitdir}}/meridian-dmem.service
-    # Brightness over DDC/CI: the displays' I²C buses, for the session's user.
-    install -Dm644 data/60-meridian-i2c.rules {{sysconfdir}}/udev/rules.d/60-meridian-i2c.rules
+    # Scoped root helpers for DDC/CI brightness and streamed virtual gamepads.
+    install -Dm644 data/meridian-ddc.socket {{systemunitdir}}/meridian-ddc.socket
+    {{paths}} data/meridian-ddc.service.in > {{systemunitdir}}/meridian-ddc.service
+    install -Dm644 data/meridian-uinput.socket {{systemunitdir}}/meridian-uinput.socket
+    {{paths}} data/meridian-uinput.service.in > {{systemunitdir}}/meridian-uinput.service
     install -Dm644 data/meridian-i2c.conf {{sysconfdir}}/modules-load.d/meridian-i2c.conf
-    # A gamepad on a device showing this PC, made here for games to find.
-    install -Dm644 data/60-meridian-uinput.rules {{sysconfdir}}/udev/rules.d/60-meridian-uinput.rules
+    # Remove legacy uaccess udev rules replaced by the scoped root helpers.
+    rm -f {{sysconfdir}}/udev/rules.d/60-meridian-i2c.rules {{sysconfdir}}/udev/rules.d/60-meridian-uinput.rules
     mkdir -p {{datadir}}/wayland-sessions {{datadir}}/applications {{datadir}}/dbus-1/services
     # Started with the session, binding graphical-session.target, and with it
     # the shell, the locker and the agent; the daemon and the portal when
@@ -211,12 +214,12 @@ install:
     # build just installed; on a kernel without the dmem controller it is
     # enabled but does not start.
     [ -n "{{destdir}}" ] || { systemctl enable meridian-dmem.service && systemctl restart meridian-dmem.service; } || true
-    [ -n "{{destdir}}" ] || { modprobe i2c-dev && udevadm control --reload && udevadm trigger --subsystem-match=i2c-dev; } || true
+    [ -n "{{destdir}}" ] || { systemctl enable --now meridian-ddc.socket meridian-uinput.socket && modprobe i2c-dev; } || true
     @echo "installed to {{prefix}}"
 
 # Remove what `install` put in place, with the same prefix.
 uninstall:
-    systemctl disable --now meridian-dmem.service || true
+    systemctl disable --now meridian-dmem.service meridian-ddc.socket meridian-ddc.service meridian-uinput.socket meridian-uinput.service || true
     for program in {{programs}}; do rm -f {{bindir}}/$program; done
     for program in {{helpers}}; do rm -f {{libexecdir}}/$program; done
     rm -f {{datadir}}/bash-completion/completions/meridian {{datadir}}/zsh/site-functions/_meridian {{datadir}}/fish/vendor_completions.d/meridian.fish
@@ -224,9 +227,8 @@ uninstall:
     rm -f {{datadir}}/xdg-desktop-portal/portals/meridian.portal {{datadir}}/xdg-desktop-portal/meridian-portals.conf
     rm -f {{sysconfdir}}/pam.d/meridian-lock {{sysconfdir}}/pam.d/meridian-stream {{sysconfdir}}/pam.d/meridian-login {{sysconfdir}}/pam.d/meridian-greeter {{sysconfdir}}/pam.d/meridian-pin
     rm -f {{pamdir}}/pam_meridian_keyring.so
-    rm -f {{sysusersdir}}/meridian-dm.conf {{tmpfilesdir}}/meridian-dm.conf {{systemunitdir}}/meridian-dm.service {{systemunitdir}}/meridian-dmem.service
-    rm -f {{sysconfdir}}/udev/rules.d/60-meridian-i2c.rules {{sysconfdir}}/modules-load.d/meridian-i2c.conf
-    rm -f {{sysconfdir}}/udev/rules.d/60-meridian-uinput.rules
+    rm -f {{sysusersdir}}/meridian-dm.conf {{tmpfilesdir}}/meridian-dm.conf {{systemunitdir}}/meridian-dm.service {{systemunitdir}}/meridian-dmem.service {{systemunitdir}}/meridian-ddc.socket {{systemunitdir}}/meridian-ddc.service {{systemunitdir}}/meridian-uinput.socket {{systemunitdir}}/meridian-uinput.service
+    rm -f {{sysconfdir}}/udev/rules.d/60-meridian-i2c.rules {{sysconfdir}}/udev/rules.d/60-meridian-uinput.rules {{sysconfdir}}/modules-load.d/meridian-i2c.conf
     rm -f {{datadir}}/wayland-sessions/meridian.desktop {{datadir}}/applications/org.meridian.Settings.desktop {{datadir}}/applications/org.meridian.Stream.desktop {{datadir}}/applications/meridian-mimeapps.list
     rm -f {{datadir}}/spiral/desktop-menu/meridian-background.desktop {{datadir}}/spiral/desktop-menu/meridian-displays.desktop
     rm -f {{datadir}}/spiral/item-menu/meridian-wallpaper.desktop
