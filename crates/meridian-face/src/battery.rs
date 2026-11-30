@@ -40,7 +40,7 @@ impl Battery {
 }
 
 async fn follow(changed: impl Fn(Option<Level>)) -> zbus::Result<()> {
-    enum Told {
+    enum Event {
         Device(Properties),
         Profiles(Properties),
     }
@@ -75,13 +75,13 @@ async fn follow(changed: impl Fn(Option<Level>)) -> zbus::Result<()> {
     };
     changed(level(&device_now, &profiles_now));
     let mut told = stream::select(
-        device.map(Told::Device),
-        stream::iter(profiles).flatten().map(Told::Profiles),
+        device.map(Event::Device),
+        stream::iter(profiles).flatten().map(Event::Profiles),
     );
     while let Some(told) = told.next().await {
         match told {
-            Told::Device(device) => device_now = device,
-            Told::Profiles(profiles) => profiles_now = profiles,
+            Event::Device(device) => device_now = device,
+            Event::Profiles(profiles) => profiles_now = profiles,
         }
         changed(level(&device_now, &profiles_now));
     }

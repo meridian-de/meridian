@@ -2,7 +2,7 @@
 //! holds the X connection and makes every request that waits for a reply,
 //! so the compositor's loop never waits on the X server, which may itself
 //! be waiting on the compositor. The loop hears what the server said as
-//! [`Heard`], decoded, and asks for changes as [`Asked`].
+//! [`WmEvent`], decoded, and asks for changes as [`Asked`].
 
 mod atoms;
 mod dnd;
@@ -92,7 +92,7 @@ pub enum Edge {
 
 /// What the X server said, as the loop takes it.
 #[derive(Debug)]
-pub enum Heard {
+pub enum WmEvent {
     Created {
         window: XWindow,
         override_redirect: bool,
@@ -292,11 +292,11 @@ fn wake(fd: &OwnedFd) {
 
 /// Starts managing the windows of the server at the other end of `stream`,
 /// doing what is asked `first` before it lets the server take clients, and
-/// telling `heard` what it says, [`Heard::Gone`] last.
+/// telling `heard` what it says, [`WmEvent::Gone`] last.
 pub fn start(
     stream: UnixStream,
     first: Vec<Asked>,
-    heard: channel::Sender<Heard>,
+    heard: channel::Sender<WmEvent>,
 ) -> std::io::Result<Link> {
     let wake = Arc::new(rustix::event::eventfd(
         0,
@@ -313,7 +313,7 @@ pub fn start(
                 Ok(wm) => wm.run(),
                 Err(error) => warn!("no X11 window manager: {error}"),
             }
-            let _ = heard.send(Heard::Gone);
+            let _ = heard.send(WmEvent::Gone);
         })?;
     Ok(Link { asked, wake })
 }
@@ -387,7 +387,7 @@ struct Wm {
     selections: Selections,
     dnd: Dnd,
     settings: XSettings,
-    heard: channel::Sender<Heard>,
+    heard: channel::Sender<WmEvent>,
     questions: mpsc::Receiver<Asked>,
     wake: Arc<OwnedFd>,
     caused: Vec<u64>,
@@ -396,7 +396,7 @@ struct Wm {
 impl Wm {
     fn new(
         stream: UnixStream,
-        heard: channel::Sender<Heard>,
+        heard: channel::Sender<WmEvent>,
         questions: mpsc::Receiver<Asked>,
         wake: Arc<OwnedFd>,
     ) -> Result<Self, WmError> {
@@ -552,11 +552,11 @@ impl Wm {
         Ok(())
     }
 
-    fn tell(&self, heard: Heard) {
+    fn tell(&self, heard: WmEvent) {
         let _ = self.heard.send(heard);
     }
 
-    fn tell_some(&self, heard: Option<Heard>) {
+    fn tell_some(&self, heard: Option<WmEvent>) {
         if let Some(heard) = heard {
             self.tell(heard);
         }
@@ -607,7 +607,7 @@ impl Wm {
                 let heard = self
                     .selections
                     .owner_changed(&self.conn, &self.atoms, &event)?;
-                if matches!(heard, Some(Heard::DragStarted | Heard::DragGone)) {
+                if matches!(heard, Some(WmEvent::DragStarted | WmEvent::DragGone)) {
                     self.dnd.started();
                 }
                 self.tell_some(heard);

@@ -26,7 +26,7 @@ use x11rb::{
     wrapper::ConnectionExt as _,
 };
 
-use super::{Failed, Handled, Heard, atoms::Atoms, properties::answer};
+use super::{Failed, Handled, WmEvent, atoms::Atoms, properties::answer};
 use crate::selection::MAX_TYPES;
 
 /// The most of a selection put in one property; larger ones go in chunks
@@ -322,7 +322,7 @@ impl Selections {
         conn: &RustConnection,
         atoms: &Atoms,
         event: &OwnerNotify,
-    ) -> Result<Option<Heard>, Failed> {
+    ) -> Result<Option<WmEvent>, Failed> {
         let Some(of) = self.by_atom(event.selection) else {
             return Ok(None);
         };
@@ -335,13 +335,13 @@ impl Selections {
         proxy.offered.clear();
         let Of::Selection(selection) = of else {
             return Ok(Some(if event.owner == x11rb::NONE {
-                Heard::DragGone
+                WmEvent::DragGone
             } else {
-                Heard::DragStarted
+                WmEvent::DragStarted
             }));
         };
         if event.owner == x11rb::NONE {
-            return Ok(Some(Heard::Cleared(selection)));
+            return Ok(Some(WmEvent::Cleared(selection)));
         }
         let window = proxy.window;
         conn.convert_selection(
@@ -361,7 +361,7 @@ impl Selections {
         conn: &RustConnection,
         atoms: &Atoms,
         event: &SelectionNotifyEvent,
-    ) -> Result<Option<Heard>, Failed> {
+    ) -> Result<Option<WmEvent>, Failed> {
         if let Some(Of::Selection(selection)) = self.by_atom(event.selection)
             && event.requestor == self.proxy(Of::Selection(selection)).window
         {
@@ -406,9 +406,9 @@ impl Selections {
         atoms: &Atoms,
         selection: Selection,
         property: Atom,
-    ) -> Result<Option<Heard>, Failed> {
+    ) -> Result<Option<WmEvent>, Failed> {
         if property == x11rb::NONE {
-            return Ok(Some(Heard::Cleared(selection)));
+            return Ok(Some(WmEvent::Cleared(selection)));
         }
         let window = self.proxy(Of::Selection(selection)).window;
         let targets = answer(conn.get_property(
@@ -439,7 +439,7 @@ impl Selections {
             })
             .unwrap_or_default();
         let mime_types = self.mime_types_of(conn, atoms, &targets)?;
-        Ok(Some(Heard::Offered(selection, mime_types)))
+        Ok(Some(WmEvent::Offered(selection, mime_types)))
     }
 
     /// An X11 client asks for what a Wayland app copied: only while an X11
@@ -451,7 +451,7 @@ impl Selections {
         atoms: &Atoms,
         event: &SelectionRequestEvent,
         x11_focused: bool,
-    ) -> Result<Option<Heard>, Failed> {
+    ) -> Result<Option<WmEvent>, Failed> {
         let mut request = *event;
         // Clients from before ICCCM 2 name no property (ICCCM 2.2).
         if request.property == x11rb::NONE {
@@ -537,12 +537,12 @@ impl Selections {
                     },
                 );
                 return Ok(Some(match of {
-                    Of::Selection(selection) => Heard::Wanted {
+                    Of::Selection(selection) => WmEvent::Wanted {
                         selection,
                         mime_type,
                         fd: write,
                     },
-                    Of::Drag => Heard::DragWanted {
+                    Of::Drag => WmEvent::DragWanted {
                         mime_type,
                         fd: write,
                     },

@@ -55,7 +55,7 @@ impl Banners {
 #[derive(Clone)]
 pub enum Message {
     Told(Banner),
-    Row(notice::Heard),
+    Row(notice::Event),
     /// The banner of a notification stayed its while.
     Stayed(u32),
     /// One slid out.
@@ -141,22 +141,22 @@ impl Showing {
         }
     }
 
-    fn row_heard(&mut self, heard: notice::Heard) {
+    fn row_heard(&mut self, heard: notice::Event) {
         let notifications = Rc::clone(self.notifications());
         match heard {
-            notice::Heard::Dismiss(id) => notifications.dismiss(id),
-            notice::Heard::Activate(id, action) => notice::activate(&self.shell, id, &action),
-            notice::Heard::OpenLink(id, link) => {
+            notice::Event::Dismiss(id) => notifications.dismiss(id),
+            notice::Event::Activate(id, action) => notice::activate(&self.shell, id, &action),
+            notice::Event::OpenLink(id, link) => {
                 apps::open_uri(&link);
                 self.slide_out(id, 1.0);
             }
-            notice::Heard::Copy(id, code) => {
+            notice::Event::Copy(id, code) => {
                 self.shell.wayland.copy(&code);
                 if let Some(shown) = self.find(id) {
                     shown.copied = true;
                 }
             }
-            notice::Heard::Dragged(id, drag) => match drag.phase {
+            notice::Event::Dragged(id, drag) => match drag.phase {
                 DragPhase::Began | DragPhase::Moved => self.dragged = Some((id, drag.dx)),
                 DragPhase::Ended | DragPhase::Refused => {
                     self.dragged = None;
@@ -165,18 +165,18 @@ impl Showing {
                     }
                 }
             },
-            notice::Heard::Reply(id) => {
+            notice::Event::Reply(id) => {
                 if let Some(shown) = self.find(id) {
                     shown.answer = Some(String::new());
                     shown.staying = None;
                 }
             }
-            notice::Heard::Answered(id, answer) => {
+            notice::Event::Answered(id, answer) => {
                 if let Some(shown) = self.find(id) {
                     shown.answer = Some(answer);
                 }
             }
-            notice::Heard::Send(id) => {
+            notice::Event::Send(id) => {
                 let answer = self
                     .find(id)
                     .and_then(|shown| shown.answer.clone())
@@ -227,7 +227,7 @@ impl Component for Showing {
         if self.hidden || self.shown.is_empty() {
             return Vec::new();
         }
-        let heard: Rc<dyn Fn(notice::Heard) -> Message> = Rc::new(Message::Row);
+        let heard: Rc<dyn Fn(notice::Event) -> Message> = Rc::new(Message::Row);
         let banners = self.shown.iter().map(|shown| {
             let id = shown.notice.id;
             let drawn = Shown {

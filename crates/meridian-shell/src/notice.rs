@@ -49,7 +49,7 @@ const MENU_HEAD: f32 = 300.0;
 
 /// What is done with a notification drawn.
 #[derive(Debug, Clone)]
-pub enum Heard {
+pub enum Event {
     Dismiss(u32),
     /// What it offers was pressed, by its key; "default" for a press on it.
     Activate(u32, String),
@@ -88,13 +88,13 @@ pub fn menu_head<M: 'static>(
     shell: &Shell,
     entry: &str,
     dragged: Option<f32>,
-    heard: impl Fn(Heard) -> M + 'static,
+    heard: impl Fn(Event) -> M + 'static,
 ) -> Option<View<M>> {
     if !shell.notifications.has_dot(entry) {
         return None;
     }
     let (newest, more) = shell.notifications.newest_of(entry)?;
-    let heard: Rc<dyn Fn(Heard) -> M> = Rc::new(heard);
+    let heard: Rc<dyn Fn(Event) -> M> = Rc::new(heard);
     let shown = Shown {
         dragged,
         sideways: true,
@@ -134,26 +134,26 @@ pub fn activate(shell: &Shell, id: u32, action: &str) {
 /// Does what was done with the notification at the head of an icon's
 /// menu, keeping how far it is `dragged` aside; whether the menu closes,
 /// the notification opened.
-pub fn menu_head_heard(shell: &Shell, heard: Heard, dragged: &mut Option<f32>) -> bool {
+pub fn menu_head_heard(shell: &Shell, heard: Event, dragged: &mut Option<f32>) -> bool {
     let notifications = &shell.notifications;
     match heard {
-        Heard::Activate(id, action) => {
+        Event::Activate(id, action) => {
             activate(shell, id, &action);
             true
         }
-        Heard::OpenLink(_, link) => {
+        Event::OpenLink(_, link) => {
             apps::open_uri(&link);
             true
         }
-        Heard::Dismiss(id) => {
+        Event::Dismiss(id) => {
             notifications.dismiss(id);
             false
         }
-        Heard::Copy(_, code) => {
+        Event::Copy(_, code) => {
             shell.wayland.copy(&code);
             false
         }
-        Heard::Dragged(id, drag) => {
+        Event::Dragged(id, drag) => {
             if matches!(drag.phase, DragPhase::Began | DragPhase::Moved) {
                 *dragged = Some(drag.dx);
             } else {
@@ -165,7 +165,7 @@ pub fn menu_head_heard(shell: &Shell, heard: Heard, dragged: &mut Option<f32>) -
             false
         }
         // Answered in place only on a banner.
-        Heard::Reply(_) | Heard::Answered(..) | Heard::Send(_) => false,
+        Event::Reply(_) | Event::Answered(..) | Event::Send(_) => false,
     }
 }
 
@@ -181,7 +181,7 @@ pub fn view<M: 'static>(
     notice: &Notice,
     shown: Shown<'_>,
     width: f32,
-    heard: &Rc<dyn Fn(Heard) -> M>,
+    heard: &Rc<dyn Fn(Event) -> M>,
 ) -> View<M> {
     let shown_icon = shown_icon(notice);
     let small = |text: String| label(text).font(SMALL_FONT).opacity(SMALL_OPACITY);
@@ -209,7 +209,7 @@ pub fn view<M: 'static>(
         lines.push(
             label(notice.body.as_str())
                 .links(ranges, move |link| {
-                    opening(Heard::OpenLink(id, targets[link].clone()))
+                    opening(Event::OpenLink(id, targets[link].clone()))
                 })
                 .font(BODY_FONT)
                 .wrap()
@@ -237,7 +237,7 @@ pub fn view<M: 'static>(
         lines.push(answer_field(notice.id, answer, placeholder, heard));
     }
     let dismiss =
-        close(tr!("dismiss"), heard(Heard::Dismiss(notice.id))).align(Align::End, Align::Start);
+        close(tr!("dismiss"), heard(Event::Dismiss(notice.id))).align(Align::End, Align::Start);
     let id = notice.id;
     let dragging = Rc::clone(heard);
     let mut card = overlay![
@@ -261,13 +261,13 @@ pub fn view<M: 'static>(
     } else {
         card.background(paint::GLASS_CONTROL).inset()
     };
-    let dragged = move |drag| dragging(Heard::Dragged(id, drag));
+    let dragged = move |drag| dragging(Event::Dragged(id, drag));
     card = if shown.sideways {
         card.on_drag_along(Axis::Across, dragged)
     } else {
         card.on_drag(dragged)
     };
-    card = card.on_press(heard(Heard::Activate(id, "default".to_owned())));
+    card = card.on_press(heard(Event::Activate(id, "default".to_owned())));
     moved(card.into(), shown, width)
 }
 
@@ -296,7 +296,7 @@ fn moved<M>(card: View<M>, shown: Shown<'_>, width: f32) -> View<M> {
 fn buttons<M: 'static>(
     notice: &Notice,
     shown: Shown<'_>,
-    heard: &Rc<dyn Fn(Heard) -> M>,
+    heard: &Rc<dyn Fn(Event) -> M>,
 ) -> Vec<View<M>> {
     let mut buttons = Vec::new();
     if let Some(code) = &notice.code {
@@ -308,7 +308,7 @@ fn buttons<M: 'static>(
         buttons.push(pill(
             &text,
             ACTION,
-            heard(Heard::Copy(notice.id, code.clone())),
+            heard(Event::Copy(notice.id, code.clone())),
         ));
     }
     for (link, place) in &notice.links {
@@ -321,7 +321,7 @@ fn buttons<M: 'static>(
             pill(
                 &text,
                 ACTION,
-                heard(Heard::OpenLink(notice.id, link.clone())),
+                heard(Event::OpenLink(notice.id, link.clone())),
             )
             .tooltip(link.clone()),
         );
@@ -330,10 +330,10 @@ fn buttons<M: 'static>(
         notice
             .actions
             .iter()
-            .map(|(key, text)| pill(text, ACTION, heard(Heard::Activate(notice.id, key.clone())))),
+            .map(|(key, text)| pill(text, ACTION, heard(Event::Activate(notice.id, key.clone())))),
     );
     if let (true, Some((text, _))) = (shown.banner, &notice.reply) {
-        buttons.push(pill(text, ACTION, heard(Heard::Reply(notice.id))));
+        buttons.push(pill(text, ACTION, heard(Event::Reply(notice.id))));
     }
     buttons
 }
@@ -342,18 +342,18 @@ fn answer_field<M: 'static>(
     id: u32,
     answer: &str,
     placeholder: &str,
-    heard: &Rc<dyn Fn(Heard) -> M>,
+    heard: &Rc<dyn Fn(Event) -> M>,
 ) -> View<M> {
     let editing = Rc::clone(heard);
     row![
         entry(answer)
             .placeholder(placeholder)
             .focus_on_show()
-            .on_input(move |text| editing(Heard::Answered(id, text)))
-            .on_submit(heard(Heard::Send(id)))
+            .on_input(move |text| editing(Event::Answered(id, text)))
+            .on_submit(heard(Event::Send(id)))
             .expand_width()
             .align(Align::Fill, Align::Center),
-        pill(&tr!("send"), ACTION, heard(Heard::Send(id))),
+        pill(&tr!("send"), ACTION, heard(Event::Send(id))),
     ]
     .spacing(BUTTON_SPACING)
     .margin(Insets {

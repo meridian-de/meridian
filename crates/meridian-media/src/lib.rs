@@ -517,7 +517,7 @@ async fn follow(players: Weak<Players>, bus: Connection, name: String) {
         bus::get_all(&bus, &name, PATH, PREFIX),
         &mut said,
         |signal| {
-            if let Some(Heard::Seeked) = heard(&signal) {
+            if let Some(Event::Seeked) = heard(&signal) {
                 jumps += 1;
             }
         },
@@ -529,12 +529,12 @@ async fn follow(players: Weak<Players>, bus: Connection, name: String) {
         bus::get_all(&bus, &name, PATH, PLAYER),
         &mut said,
         |signal| match heard(&signal) {
-            Some(Heard::Changed(of, changed, invalidated))
+            Some(Event::Changed(of, changed, invalidated))
                 if of == PREFIX && application_cut.passes(&signal) =>
             {
                 take_in(&mut application, changed, &invalidated);
             }
-            Some(Heard::Seeked) => jumps += 1,
+            Some(Event::Seeked) => jumps += 1,
             _ => {}
         },
     )
@@ -561,7 +561,7 @@ async fn follow(players: Weak<Players>, bus: Connection, name: String) {
             return;
         };
         match told {
-            Heard::Changed(of, changed, invalidated) => {
+            Event::Changed(of, changed, invalidated) => {
                 let cut = match of.as_str() {
                     PLAYER => &player_cut,
                     PREFIX => &application_cut,
@@ -581,7 +581,7 @@ async fn follow(players: Weak<Players>, bus: Connection, name: String) {
                 });
             }
             // A jump in the track, which the position asked for again tells.
-            Heard::Seeked => {
+            Event::Seeked => {
                 players.jumps.set(players.jumps.get() + 1);
                 players.changed();
             }
@@ -589,12 +589,12 @@ async fn follow(players: Weak<Players>, bus: Connection, name: String) {
     }
 }
 
-enum Heard {
+enum Event {
     Changed(String, Properties, Vec<String>),
     Seeked,
 }
 
-fn heard(signal: &zbus::Message) -> Option<Heard> {
+fn heard(signal: &zbus::Message) -> Option<Event> {
     let header = signal.header();
     if header.path()?.as_str() != PATH {
         return None;
@@ -602,9 +602,9 @@ fn heard(signal: &zbus::Message) -> Option<Heard> {
     match (header.interface()?.as_str(), header.member()?.as_str()) {
         (bus::PROPERTIES, "PropertiesChanged") => {
             let (of, changed, invalidated) = bus::body(signal)?;
-            Some(Heard::Changed(of, changed, invalidated))
+            Some(Event::Changed(of, changed, invalidated))
         }
-        (PLAYER, "Seeked") => Some(Heard::Seeked),
+        (PLAYER, "Seeked") => Some(Event::Seeked),
         _ => None,
     }
 }

@@ -26,7 +26,7 @@ use crate::{
 use meridian_services::bluez::{ADAPTER, BATTERY, DEVICE, SERVICE};
 
 #[derive(Clone)]
-pub(in crate::bar) enum Heard {
+pub(in crate::bar) enum BluetoothEvent {
     Connected(Connection, Rc<Objects>),
     Changed(Rc<Objects>),
     Switch,
@@ -62,7 +62,7 @@ pub(super) struct Bluetooth {
     _following: meridian_loop::Task,
 }
 
-fn heard(heard: Heard) -> Message {
+fn heard(heard: BluetoothEvent) -> Message {
     Message::Center(Event::Bluetooth(heard))
 }
 
@@ -86,9 +86,9 @@ impl Bluetooth {
             let Some(now) = objects.next().await else {
                 return;
             };
-            sender.send(heard(Heard::Connected(connection, Rc::new(now))));
+            sender.send(heard(BluetoothEvent::Connected(connection, Rc::new(now))));
             while let Some(now) = objects.next().await {
-                sender.send(heard(Heard::Changed(Rc::new(now))));
+                sender.send(heard(BluetoothEvent::Changed(Rc::new(now))));
             }
         });
         Self {
@@ -172,10 +172,10 @@ impl Bluetooth {
 }
 
 impl Bars {
-    pub(super) fn bluetooth_heard(&mut self, event: Heard) {
+    pub(super) fn bluetooth_heard(&mut self, event: BluetoothEvent) {
         let bluetooth = &mut self.center.bluetooth;
         match event {
-            Heard::Connected(connection, objects) => {
+            BluetoothEvent::Connected(connection, objects) => {
                 bluetooth.connection = Some(connection);
                 bluetooth.objects = objects;
                 bluetooth.shown = bluetooth.read();
@@ -184,15 +184,15 @@ impl Bars {
                     bluetooth.set_powered(false);
                 }
             }
-            Heard::Changed(objects) => {
+            BluetoothEvent::Changed(objects) => {
                 bluetooth.objects = objects;
                 bluetooth.switched = None;
                 bluetooth.shown = bluetooth.read();
             }
-            Heard::Switch => bluetooth.set_powered(!bluetooth.powered()),
+            BluetoothEvent::Switch => bluetooth.set_powered(!bluetooth.powered()),
             // Connecting can take a while; the list follows once `BlueZ`
             // says.
-            Heard::Device(path) => {
+            BluetoothEvent::Device(path) => {
                 let device = bluetooth.interface(&path, DEVICE);
                 if let (Some(device), Some(connection)) = (device, &bluetooth.connection) {
                     let connected = get::<bool>(device, "Connected").unwrap_or(false);
@@ -204,7 +204,7 @@ impl Bars {
                     );
                 }
             }
-            Heard::Open => self.turn_to(Page::Bluetooth),
+            BluetoothEvent::Open => self.turn_to(Page::Bluetooth),
         }
     }
 
@@ -234,8 +234,8 @@ impl Bars {
                 waiting: false,
             },
             size,
-            heard(Heard::Switch),
-            heard(Heard::Open),
+            heard(BluetoothEvent::Switch),
+            heard(BluetoothEvent::Open),
         )
     }
 
@@ -260,7 +260,7 @@ impl Bars {
                     Some(&device.icon),
                     &text,
                     device.connected,
-                    heard(Heard::Device(device.path.clone())),
+                    heard(BluetoothEvent::Device(device.path.clone())),
                 )
             })
             .collect();
@@ -268,7 +268,7 @@ impl Bars {
             &tr!("bluetooth"),
             Some(
                 switch(powered)
-                    .on_press(heard(Heard::Switch))
+                    .on_press(heard(BluetoothEvent::Switch))
                     .align(Align::End, Align::Center),
             ),
             Message::Center(Event::Back),

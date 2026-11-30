@@ -22,7 +22,7 @@ const DEFAULT_ICON: &str = "utilities-terminal-symbolic";
 const CHECK_TIME: Duration = Duration::from_secs(2);
 
 #[derive(Clone)]
-pub(in crate::bar) enum Heard {
+pub(in crate::bar) enum CustomEvent {
     Kept,
     Checked(String, Option<(bool, String)>),
     Ran(String),
@@ -48,7 +48,7 @@ pub(super) struct Custom {
     checking: HashMap<String, meridian_loop::Task>,
 }
 
-fn heard(heard: Heard) -> Message {
+fn heard(heard: CustomEvent) -> Message {
     Message::Center(Event::Custom(heard))
 }
 
@@ -56,7 +56,7 @@ impl Custom {
     pub(super) fn new(sender: &Sender<Message>) -> Self {
         let sender = sender.clone();
         let following = config::follow::<groups::ControlCenter>(move |_| {
-            sender.send(heard(Heard::Kept));
+            sender.send(heard(CustomEvent::Kept));
         });
         let mut custom = Self {
             _following: following,
@@ -99,9 +99,9 @@ impl Custom {
 }
 
 impl Bars {
-    pub(super) fn custom_heard(&mut self, event: Heard) {
+    pub(super) fn custom_heard(&mut self, event: CustomEvent) {
         match event {
-            Heard::Kept => {
+            CustomEvent::Kept => {
                 let custom = &mut self.center.custom;
                 custom.controls = Custom::kept();
                 let ids: Vec<String> = custom
@@ -117,14 +117,14 @@ impl Bars {
                     }
                 }
             }
-            Heard::Checked(id, told) => {
+            CustomEvent::Checked(id, told) => {
                 let custom = &mut self.center.custom;
                 custom.checking.remove(&id);
                 if let Some((on, line)) = told {
                     custom.told.insert(id, Told { on, line });
                 }
             }
-            Heard::Ran(id) => self.check(&id),
+            CustomEvent::Ran(id) => self.check(&id),
         }
     }
 
@@ -150,7 +150,7 @@ impl Bars {
         let checked = id.clone();
         let checking = meridian_loop::Task::start(async move {
             let told = check(&command).await;
-            sender.send(heard(Heard::Checked(checked, told)));
+            sender.send(heard(CustomEvent::Checked(checked, told)));
         });
         custom.checking.insert(id, checking);
     }
@@ -176,7 +176,7 @@ impl Bars {
             &made.off_command
         };
         let (sender, id) = (self.sender.clone(), id.to_owned());
-        run(command, move || sender.send(heard(Heard::Ran(id))));
+        run(command, move || sender.send(heard(CustomEvent::Ran(id))));
     }
 }
 

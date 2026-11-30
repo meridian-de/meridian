@@ -35,8 +35,8 @@ const GLIDE: Spring = Spring::SWIFT;
 const CLEARING_MSEC: u32 = 40;
 
 #[derive(Clone)]
-pub(in crate::bar) enum Heard {
-    Row(notice::Heard),
+pub(in crate::bar) enum NoticesEvent {
+    Row(notice::Event),
     Gone(u32),
     Clear,
     Aside(u32),
@@ -53,30 +53,30 @@ pub(super) struct Notices {
     clearing: Vec<Timer>,
 }
 
-fn heard(heard: Heard) -> Message {
+fn heard(heard: NoticesEvent) -> Message {
     Message::Center(Event::Notices(heard))
 }
 
 impl Bars {
-    pub(super) fn notices_heard(&mut self, event: Heard) {
+    pub(super) fn notices_heard(&mut self, event: NoticesEvent) {
         let notifications = Rc::clone(&self.shell.notifications);
         match event {
-            Heard::Row(row) => self.row_heard(row),
-            Heard::Gone(id) => {
+            NoticesEvent::Row(row) => self.row_heard(row),
+            NoticesEvent::Gone(id) => {
                 self.center.notices.going.remove(&id);
                 notifications.dismiss(id);
             }
-            Heard::Clear => self.clear_all(),
-            Heard::Aside(id) => {
+            NoticesEvent::Clear => self.clear_all(),
+            NoticesEvent::Aside(id) => {
                 self.center.notices.going.insert(id, (1.0, None));
             }
-            Heard::Cleared => {
+            NoticesEvent::Cleared => {
                 let notices = &mut self.center.notices;
                 notices.going.clear();
                 notices.clearing.clear();
                 notifications.clear();
             }
-            Heard::More(app) => {
+            NoticesEvent::More(app) => {
                 let expanded = &mut self.center.notices.expanded;
                 if !expanded.remove(&app) {
                     expanded.insert(app);
@@ -85,24 +85,24 @@ impl Bars {
         }
     }
 
-    fn row_heard(&mut self, heard: notice::Heard) {
+    fn row_heard(&mut self, heard: notice::Event) {
         match heard {
-            notice::Heard::Dismiss(id) => self.slide_aside(id, 1.0),
-            notice::Heard::Activate(id, action) => {
+            notice::Event::Dismiss(id) => self.slide_aside(id, 1.0),
+            notice::Event::Activate(id, action) => {
                 notice::activate(&self.shell, id, &action);
                 self.menu_closed();
             }
-            notice::Heard::OpenLink(_, link) => {
+            notice::Event::OpenLink(_, link) => {
                 apps::open_uri(&link);
                 self.menu_closed();
             }
-            notice::Heard::Copy(id, code) => {
+            notice::Event::Copy(id, code) => {
                 self.shell.wayland.copy(&code);
                 self.center.notices.copied = Some(id);
             }
             // Answered in place only on a banner.
-            notice::Heard::Reply(_) | notice::Heard::Answered(..) | notice::Heard::Send(_) => {}
-            notice::Heard::Dragged(id, drag) => {
+            notice::Event::Reply(_) | notice::Event::Answered(..) | notice::Event::Send(_) => {}
+            notice::Event::Dragged(id, drag) => {
                 let moved = drag.dx;
                 match drag.phase {
                     DragPhase::Began | DragPhase::Moved => {
@@ -124,7 +124,7 @@ impl Bars {
     fn slide_aside(&mut self, id: u32, toward: f32) {
         let gone = self
             .sender
-            .after(motion::lingers(GLIDE), heard(Heard::Gone(id)));
+            .after(motion::lingers(GLIDE), heard(NoticesEvent::Gone(id)));
         self.center.notices.going.insert(id, (toward, Some(gone)));
     }
 
@@ -148,12 +148,15 @@ impl Bars {
         let apart = Duration::from_millis(motion::at_speed(CLEARING_MSEC).into());
         let mut clearing: Vec<Timer> = (0u32..)
             .zip(&shown)
-            .map(|(at, &id)| self.sender.after(apart * at, heard(Heard::Aside(id))))
+            .map(|(at, &id)| {
+                self.sender
+                    .after(apart * at, heard(NoticesEvent::Aside(id)))
+            })
             .collect();
         let last = apart * u32::try_from(shown.len().saturating_sub(1)).unwrap_or(u32::MAX);
         clearing.push(
             self.sender
-                .after(last + motion::lingers(GLIDE), heard(Heard::Cleared)),
+                .after(last + motion::lingers(GLIDE), heard(NoticesEvent::Cleared)),
         );
         self.center.notices.clearing = clearing;
     }
@@ -166,7 +169,8 @@ impl Bars {
         let notices = &self.center.notices;
         let clearing = !notices.clearing.is_empty();
         let width = self.card_inside();
-        let row_heard: Rc<dyn Fn(notice::Heard) -> Message> = Rc::new(|row| heard(Heard::Row(row)));
+        let row_heard: Rc<dyn Fn(notice::Event) -> Message> =
+            Rc::new(|row| heard(NoticesEvent::Row(row)));
         let mut rows = Vec::new();
         // Room above every one but the first that stays.
         let mut above = 0.0;
@@ -198,7 +202,7 @@ impl Bars {
                     let more = group.len() - 1;
                     tr!("count-more-from-app", count = more, app = app)
                 };
-                let more = pill(&text, PILL, heard(Heard::More(app.clone())))
+                let more = pill(&text, PILL, heard(NoticesEvent::More(app.clone())))
                     .align(Align::Center, Align::Start)
                     .animate(GLIDE);
                 rows.push(element(more, format!("more {app}"), above, false));
@@ -210,7 +214,7 @@ impl Bars {
                 .font(Font::HEADING)
                 .expand_width()
                 .align(Align::Start, Align::Center),
-            pill(&tr!("clear-all"), PILL, heard(Heard::Clear)),
+            pill(&tr!("clear-all"), PILL, heard(NoticesEvent::Clear)),
         ]
         .spacing(ROW_SPACING);
         // The list's own clip and scroll glide with the rows, for those

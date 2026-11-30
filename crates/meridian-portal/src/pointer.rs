@@ -16,7 +16,7 @@ use wayland_protocols::ext::image_copy_capture::v1::client::{
 
 use crate::wayland::{Sink, Wayland};
 
-pub enum Heard {
+pub enum PointerEvent {
     Cursor(ext_image_copy_capture_cursor_session_v1::Event),
     Images(ext_image_copy_capture_session_v1::Event),
     Frame(ext_image_copy_capture_frame_v1::Event),
@@ -52,7 +52,7 @@ pub struct Pointer {
     wayland: Rc<Wayland>,
     session: ExtImageCopyCaptureCursorSessionV1,
     images: ExtImageCopyCaptureSessionV1,
-    hand_on: Arc<dyn Fn(Heard) + Send + Sync>,
+    hand_on: Arc<dyn Fn(PointerEvent) + Send + Sync>,
     entered: bool,
     /// Where the hotspot is, in the source's buffer.
     pub position: (i32, i32),
@@ -76,12 +76,12 @@ impl Pointer {
     pub fn new(
         wayland: Rc<Wayland>,
         session: ExtImageCopyCaptureCursorSessionV1,
-        hand_on: Arc<dyn Fn(Heard) + Send + Sync>,
+        hand_on: Arc<dyn Fn(PointerEvent) + Send + Sync>,
     ) -> Self {
         let images_hand_on = Arc::clone(&hand_on);
         let images = session.get_capture_session(
             &wayland.handle(),
-            Sink::new(move |event| images_hand_on(Heard::Images(event))),
+            Sink::new(move |event| images_hand_on(PointerEvent::Images(event))),
         );
         Self {
             wayland,
@@ -112,39 +112,39 @@ impl Pointer {
         self.entered && self.image.serial > 0
     }
 
-    pub fn heard(&mut self, heard: &Heard) -> News {
+    pub fn heard(&mut self, heard: &PointerEvent) -> News {
         use ext_image_copy_capture_cursor_session_v1::Event as Cursor;
         use ext_image_copy_capture_frame_v1::Event as Frame;
         use ext_image_copy_capture_session_v1::Event as Images;
         match heard {
-            Heard::Cursor(Cursor::Enter) => self.entered = true,
-            Heard::Cursor(Cursor::Leave) => self.entered = false,
-            Heard::Cursor(Cursor::Position { x, y }) => self.position = (*x, *y),
-            Heard::Cursor(Cursor::Hotspot { x, y }) => self.hotspot = (*x, *y),
-            Heard::Images(Images::BufferSize { width, height }) => {
+            PointerEvent::Cursor(Cursor::Enter) => self.entered = true,
+            PointerEvent::Cursor(Cursor::Leave) => self.entered = false,
+            PointerEvent::Cursor(Cursor::Position { x, y }) => self.position = (*x, *y),
+            PointerEvent::Cursor(Cursor::Hotspot { x, y }) => self.hotspot = (*x, *y),
+            PointerEvent::Images(Images::BufferSize { width, height }) => {
                 self.offered_size = (*width, *height);
                 return News::Nothing;
             }
-            Heard::Images(Images::ShmFormat {
+            PointerEvent::Images(Images::ShmFormat {
                 format: WEnum::Value(format),
             }) => {
                 self.offered_formats.push(*format);
                 return News::Nothing;
             }
-            Heard::Images(Images::Done) => {
+            PointerEvent::Images(Images::Done) => {
                 self.apply_constraints();
                 return News::Nothing;
             }
-            Heard::Images(Images::Stopped) => {
+            PointerEvent::Images(Images::Stopped) => {
                 self.stopped = true;
                 self.entered = false;
             }
-            Heard::Frame(Frame::Ready) => {
+            PointerEvent::Frame(Frame::Ready) => {
                 self.drop_frame();
                 self.read_image();
                 self.capture();
             }
-            Heard::Frame(Frame::Failed { .. }) => {
+            PointerEvent::Frame(Frame::Failed { .. }) => {
                 self.drop_frame();
                 // A frame can fail while the pointer is away; the session
                 // says so itself if it is over for good.
@@ -238,7 +238,7 @@ impl Pointer {
         let hand_on = Arc::clone(&self.hand_on);
         let frame = self.images.create_frame(
             &self.wayland.handle(),
-            Sink::new(move |event| hand_on(Heard::Frame(event))),
+            Sink::new(move |event| hand_on(PointerEvent::Frame(event))),
         );
         frame.attach_buffer(&memory.proxy);
         frame.damage_buffer(

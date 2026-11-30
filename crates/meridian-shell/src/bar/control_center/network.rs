@@ -180,13 +180,13 @@ pub(in crate::bar) struct Snapshot {
 }
 
 #[derive(Clone)]
-pub(in crate::bar) enum Heard {
+pub(in crate::bar) enum NetworkEvent {
     Connected(Connection),
     Running(bool),
     Changed,
     Modems(Vec<Modem>),
-    Mobile(mobile::Heard),
-    SimLock(sim_lock::Heard),
+    Mobile(mobile::MobileEvent),
+    SimLock(sim_lock::SimLockEvent),
     Strength(String, u8),
     Settled,
     Read(Box<Snapshot>),
@@ -220,7 +220,7 @@ pub(super) struct Network {
     following: Vec<Task>,
 }
 
-fn heard(heard: Heard) -> Message {
+fn heard(heard: NetworkEvent) -> Message {
     Message::Center(Event::Network(heard))
 }
 
@@ -229,7 +229,7 @@ impl Network {
         let reached = sender.clone();
         let starting = meridian_loop::Task::start(async move {
             match meridian_loop::bus::system().await {
-                Ok(connection) => reached.send(heard(Heard::Connected(connection))),
+                Ok(connection) => reached.send(heard(NetworkEvent::Connected(connection))),
                 Err(error) => tracing::warn!("the network is not followed: {error}"),
             }
         });
@@ -250,9 +250,9 @@ impl Network {
             _tailscale: sender.spawn(async move {
                 let mut tailscale = meridian_tailscale::follow();
                 while tailscale.next().await.is_some() {
-                    changed.send(heard(Heard::Changed));
+                    changed.send(heard(NetworkEvent::Changed));
                 }
-                heard(Heard::Changed)
+                heard(NetworkEvent::Changed)
             }),
             following: Vec::new(),
         }
@@ -357,15 +357,15 @@ impl Network {
 }
 
 impl Bars {
-    pub(super) fn network_heard(&mut self, event: Heard) {
+    pub(super) fn network_heard(&mut self, event: NetworkEvent) {
         match event {
-            Heard::Connected(connection) => self.network_connected(connection),
-            Heard::Running(running) => {
+            NetworkEvent::Connected(connection) => self.network_connected(connection),
+            NetworkEvent::Running(running) => {
                 self.center.network.running = running;
                 self.network_changed();
             }
-            Heard::Changed => self.network_changed(),
-            Heard::Modems(modems) => {
+            NetworkEvent::Changed => self.network_changed(),
+            NetworkEvent::Modems(modems) => {
                 self.shell.modem.set(!modems.is_empty());
                 self.center.network.modems_told(modems);
                 self.center.network.sort_modem_links();
@@ -374,9 +374,9 @@ impl Bars {
                 self.set_up_mobile_data();
                 self.check_sim_lock();
             }
-            Heard::Mobile(heard) => self.mobile_heard(heard),
-            Heard::SimLock(heard) => self.sim_lock_heard(heard),
-            Heard::Strength(path, strength) => {
+            NetworkEvent::Mobile(heard) => self.mobile_heard(heard),
+            NetworkEvent::SimLock(heard) => self.sim_lock_heard(heard),
+            NetworkEvent::Strength(path, strength) => {
                 let snapshot = &mut self.center.network.snapshot;
                 if let Some(point) = snapshot
                     .in_reach
@@ -388,12 +388,12 @@ impl Bars {
                     snapshot.points = strongest(&snapshot.in_reach, &snapshot.active_point);
                 }
             }
-            Heard::Settled => {
+            NetworkEvent::Settled => {
                 self.center.network.settling = None;
                 self.read_network();
             }
-            Heard::Read(snapshot) => self.network_read(*snapshot),
-            Heard::Switch => {
+            NetworkEvent::Read(snapshot) => self.network_read(*snapshot),
+            NetworkEvent::Switch => {
                 let network = &mut self.center.network;
                 let on = !network.on();
                 network.switched = Some(on);
@@ -402,19 +402,19 @@ impl Bars {
                     None => network.set_wifi_on(on),
                 }
             }
-            Heard::WifiSwitch => {
+            NetworkEvent::WifiSwitch => {
                 let network = &self.center.network;
                 network.set_wifi_on(!network.snapshot.wifi_on);
             }
-            Heard::Link(path) => {
+            NetworkEvent::Link(path) => {
                 let network = &self.center.network;
                 if let Some(link) = (network.snapshot.links.iter()).find(|link| link.path == path) {
                     network.set_link_on(link, !link.on());
                 }
             }
-            Heard::Vpn(path) => self.switch_vpn(&path),
-            Heard::VpnAsked(path, active) => self.vpn_answered(&path, active),
-            Heard::Tailscale => {
+            NetworkEvent::Vpn(path) => self.switch_vpn(&path),
+            NetworkEvent::VpnAsked(path, active) => self.vpn_answered(&path, active),
+            NetworkEvent::Tailscale => {
                 if let Some(tailnet) = &self.center.network.snapshot.tailnet {
                     let running = tailnet.running();
                     self.switch_tailnet(tailnet.operator, async move {
@@ -422,20 +422,20 @@ impl Bars {
                     });
                 }
             }
-            Heard::ExitNode(id) => {
+            NetworkEvent::ExitNode(id) => {
                 if let Some(tailnet) = &self.center.network.snapshot.tailnet {
                     self.switch_tailnet(tailnet.operator, async move {
                         meridian_tailscale::use_exit_node(id.as_deref()).await
                     });
                 }
             }
-            Heard::Refused => {
+            NetworkEvent::Refused => {
                 self.menu_closed();
                 apps::open_settings_page("network");
             }
-            Heard::Join(path) => self.join(&path),
-            Heard::Saved(point, saved) => self.join_saved(point, saved),
-            Heard::Open => {
+            NetworkEvent::Join(path) => self.join(&path),
+            NetworkEvent::Saved(point, saved) => self.join_saved(point, saved),
+            NetworkEvent::Open => {
                 if let Some(device) = &self.center.network.snapshot.wifi_device {
                     self.center.network.call(
                         device,
@@ -479,7 +479,7 @@ impl Bars {
                 }
                 Err(error) => tracing::warn!("NetworkManager is not listened to: {error}"),
             }
-            heard(Heard::Changed)
+            heard(NetworkEvent::Changed)
         });
         let (told, bus) = (self.sender.clone(), connection.clone());
         let came_or_went = self.sender.spawn(async move {
@@ -487,24 +487,24 @@ impl Bars {
                 Ok(presence) => {
                     let mut presence = std::pin::pin!(presence);
                     while let Some(running) = presence.next().await {
-                        told.send(heard(Heard::Running(running)));
+                        told.send(heard(NetworkEvent::Running(running)));
                     }
                 }
                 Err(error) => tracing::warn!("NetworkManager is not followed: {error}"),
             }
-            heard(Heard::Running(false))
+            heard(NetworkEvent::Running(false))
         });
         let (told, bus) = (self.sender.clone(), connection.clone());
         let modems = self.sender.spawn(async move {
             match meridian_modem::follow(&bus).await {
                 Ok(mut modems) => {
                     while let Some(modems) = modems.next().await {
-                        told.send(heard(Heard::Modems(modems)));
+                        told.send(heard(NetworkEvent::Modems(modems)));
                     }
                 }
                 Err(error) => tracing::warn!("ModemManager is not followed: {error}"),
             }
-            heard(Heard::Modems(Vec::new()))
+            heard(NetworkEvent::Modems(Vec::new()))
         });
         let network = &mut self.center.network;
         network.following = vec![said, came_or_went, modems];
@@ -519,10 +519,10 @@ impl Bars {
     fn network_changed(&mut self) {
         let network = &mut self.center.network;
         if network.settling.is_none() {
-            network.settling = Some(
-                self.sender
-                    .after(Duration::from_millis(SETTLE_MSEC), heard(Heard::Settled)),
-            );
+            network.settling = Some(self.sender.after(
+                Duration::from_millis(SETTLE_MSEC),
+                heard(NetworkEvent::Settled),
+            ));
         }
     }
 
@@ -541,7 +541,7 @@ impl Bars {
                 Snapshot::default()
             };
             let tailnet = meridian_tailscale::read().await;
-            sender.send(heard(Heard::Read(Box::new(Snapshot {
+            sender.send(heard(NetworkEvent::Read(Box::new(Snapshot {
                 tailnet,
                 ..snapshot
             }))));
@@ -556,7 +556,7 @@ impl Bars {
         switched: impl Future<Output = Result<(), meridian_tailscale::Error>> + 'static,
     ) {
         if !operator {
-            self.sender.send(heard(Heard::Refused));
+            self.sender.send(heard(NetworkEvent::Refused));
             return;
         }
         let sender = self.sender.clone();
@@ -567,7 +567,7 @@ impl Bars {
                     error,
                     meridian_tailscale::Error::Refused { status: 403, .. }
                 ) {
-                    sender.send(heard(Heard::Refused));
+                    sender.send(heard(NetworkEvent::Refused));
                 }
             }
         });
@@ -615,7 +615,7 @@ impl Bars {
                     None
                 }
             };
-            sender.send(heard(Heard::VpnAsked(path, active)));
+            sender.send(heard(NetworkEvent::VpnAsked(path, active)));
         });
     }
 
@@ -648,7 +648,7 @@ impl Bars {
         let sender = self.sender.clone();
         meridian_loop::spawn(async move {
             let saved = saved_connection(&connection, &point.ssid).await;
-            sender.send(heard(Heard::Saved(point, saved)));
+            sender.send(heard(NetworkEvent::Saved(point, saved)));
         });
     }
 
@@ -731,8 +731,8 @@ impl Bars {
                 waiting: link_shown.map_or(snapshot.wifi_coming_up, Link::coming_up),
             },
             size,
-            heard(Heard::Switch),
-            heard(Heard::Open),
+            heard(NetworkEvent::Switch),
+            heard(NetworkEvent::Open),
         )
     }
 
@@ -758,7 +758,7 @@ impl Bars {
                     Some(link.icon()),
                     &text,
                     link.on(),
-                    heard(Heard::Link(link.path.clone())),
+                    heard(NetworkEvent::Link(link.path.clone())),
                 )
             }));
         }
@@ -767,7 +767,7 @@ impl Bars {
             let switch = link_shown(snapshot).is_some().then(|| {
                 switch(snapshot.wifi_on)
                     .tooltip(tr!("wi-fi"))
-                    .on_press(heard(Heard::WifiSwitch))
+                    .on_press(heard(NetworkEvent::WifiSwitch))
                     .align(Align::End, Align::Center)
             });
             list.push(heading(&tr!("wi-fi"), switch));
@@ -778,7 +778,7 @@ impl Bars {
                         Some(SIGNAL_ICONS[point.bars]),
                         &point.ssid,
                         point.path == snapshot.active_point,
-                        heard(Heard::Join(point.path.clone())),
+                        heard(NetworkEvent::Join(point.path.clone())),
                     )
                 }));
             }
@@ -787,7 +787,7 @@ impl Bars {
             &tr!("network"),
             Some(
                 switch(network.on())
-                    .on_press(heard(Heard::Switch))
+                    .on_press(heard(NetworkEvent::Switch))
                     .align(Align::End, Align::Center),
             ),
             Message::Center(Event::Back),
@@ -806,7 +806,7 @@ impl Bars {
                 Some("network-vpn-symbolic"),
                 &vpn.name,
                 vpn.active.is_some(),
-                heard(Heard::Vpn(vpn.path.clone())),
+                heard(NetworkEvent::Vpn(vpn.path.clone())),
             )
         }));
         let Some(tailnet) = &snapshot.tailnet else {
@@ -818,7 +818,7 @@ impl Bars {
             Some("network-mesh-symbolic"),
             "Tailscale",
             running,
-            heard(Heard::Tailscale),
+            heard(NetworkEvent::Tailscale),
         ));
         if !running {
             return;
@@ -839,7 +839,13 @@ impl Bars {
         );
         list.extend(choices.map(|(id, name)| {
             let chosen = tailnet.exit_node == id;
-            choice(style, None, &name, chosen, heard(Heard::ExitNode(id)))
+            choice(
+                style,
+                None,
+                &name,
+                chosen,
+                heard(NetworkEvent::ExitNode(id)),
+            )
         }));
     }
 
@@ -1039,7 +1045,7 @@ fn strongest(in_reach: &[AccessPoint], active: &str) -> Vec<AccessPoint> {
 
 async fn said(
     connection: &Connection,
-) -> zbus::Result<impl futures_util::Stream<Item = Heard> + use<>> {
+) -> zbus::Result<impl futures_util::Stream<Item = NetworkEvent> + use<>> {
     let said = meridian_loop::bus::signals_of(connection, SERVICE).await?;
     Ok(said.filter_map(|signal| {
         let told = (|| {
@@ -1058,7 +1064,7 @@ async fn said(
                 }
                 "DeviceAdded" | "DeviceRemoved" | "AccessPointAdded" | "AccessPointRemoved"
                 | "StateChanged" | "NewConnection" | "ConnectionRemoved" | "Updated" => {
-                    Some(Heard::Changed)
+                    Some(NetworkEvent::Changed)
                 }
                 _ => None,
             }
@@ -1067,11 +1073,11 @@ async fn said(
     }))
 }
 
-fn properties_changed(path: &str, interface: &str, signal: &BusMessage) -> Option<Heard> {
+fn properties_changed(path: &str, interface: &str, signal: &BusMessage) -> Option<NetworkEvent> {
     let body = signal.body();
     let (interface, changed) = match body.deserialize::<(String, Properties, Vec<String>)>() {
         Ok((interface, changed, invalidated)) if invalidated.is_empty() => (interface, changed),
-        Ok(_) => return Some(Heard::Changed),
+        Ok(_) => return Some(NetworkEvent::Changed),
         Err(_) => (
             interface.to_owned(),
             body.deserialize::<(Properties,)>().ok()?.0,
@@ -1089,10 +1095,10 @@ fn properties_changed(path: &str, interface: &str, signal: &BusMessage) -> Optio
             .keys()
             .any(|key| key != "Strength" && key != "LastSeen")
     {
-        return Some(Heard::Changed);
+        return Some(NetworkEvent::Changed);
     }
     let strength = get::<u8>(&changed, "Strength")?;
-    Some(Heard::Strength(path.to_owned(), strength))
+    Some(NetworkEvent::Strength(path.to_owned(), strength))
 }
 
 async fn snapshot(connection: &Connection) -> Snapshot {

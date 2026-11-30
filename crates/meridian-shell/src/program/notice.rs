@@ -97,16 +97,16 @@ impl Posted {
                     return;
                 };
                 match heard {
-                    notify::Heard::Invoked(id, action) if action == "default" => {
+                    notify::Event::Invoked(id, action) if action == "default" => {
                         let program = posted.told.borrow().get(&id).map(|(of, _)| of.clone());
                         if let Some(program) = program.and_then(|program| program.upgrade()) {
                             program.ask_open();
                         }
                     }
-                    notify::Heard::Closed(id) => {
+                    notify::Event::Closed(id) => {
                         posted.told.borrow_mut().remove(&id);
                     }
-                    notify::Heard::Invoked(..) => {}
+                    notify::Event::Invoked(..) => {}
                 }
             }
         });

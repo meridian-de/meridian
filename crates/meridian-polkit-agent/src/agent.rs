@@ -180,25 +180,25 @@ async fn answer(
     calls: MessageStream,
     owners: impl Stream<Item = Option<String>>,
 ) {
-    enum Told {
+    enum Event {
         Call(zbus::Result<Message>),
         Owner(Option<String>),
     }
     let mut told = std::pin::pin!(stream::select(
-        calls.map(Told::Call),
-        owners.map(Told::Owner),
+        calls.map(Event::Call),
+        owners.map(Event::Owner),
     ));
     while let Some(told) = told.next().await {
         let Some(shared) = shared.upgrade() else {
             return;
         };
         let call = match told {
-            Told::Owner(owner) => {
+            Event::Owner(owner) => {
                 shared.polkitd.replace(owner);
                 continue;
             }
-            Told::Call(Ok(call)) => call,
-            Told::Call(Err(_)) => continue,
+            Event::Call(Ok(call)) => call,
+            Event::Call(Err(_)) => continue,
         };
         if call.message_type() != zbus::message::Type::MethodCall {
             continue;

@@ -33,21 +33,21 @@ pub fn follow(service: &'static str, read: impl Fn(&Connection, bool) + 'static)
 }
 
 async fn follow_on(service: &str, read: &dyn Fn(&Connection, bool)) -> zbus::Result<()> {
-    enum Told {
+    enum Event {
         There(bool),
         Said,
     }
     let connection = meridian_loop::bus::system().await?;
     let there = meridian_loop::bus::presence(&connection, service)
         .await?
-        .map(Told::There);
+        .map(Event::There);
     let said = meridian_loop::bus::signals_of(&connection, service)
         .await?
-        .map(|_| Told::Said);
+        .map(|_| Event::Said);
     let mut told = pin!(futures_util::stream::select(there, said));
     let mut running = false;
     while let Some(first) = told.next().await {
-        if let Told::There(there) = first {
+        if let Event::There(there) = first {
             running = there;
         }
         // What else is told meanwhile is read with it.
@@ -55,8 +55,8 @@ async fn follow_on(service: &str, read: &dyn Fn(&Connection, bool)) -> zbus::Res
         loop {
             let waited = pin!(async_io::Timer::at(settled));
             match futures_util::future::select(told.next(), waited).await {
-                Either::Left((Some(Told::There(there)), _)) => running = there,
-                Either::Left((Some(Told::Said), _)) => {}
+                Either::Left((Some(Event::There(there)), _)) => running = there,
+                Either::Left((Some(Event::Said), _)) => {}
                 Either::Left((None, _)) => return Ok(()),
                 Either::Right(_) => break,
             }

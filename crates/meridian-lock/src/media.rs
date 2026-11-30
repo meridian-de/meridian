@@ -19,7 +19,7 @@ const BUTTON: f32 = 34.0;
 
 /// What the players and the card tell the lock.
 #[derive(Debug, Clone)]
-pub enum Told {
+pub enum MediaEvent {
     Changed,
     /// A button pressed, for this method of the player's.
     Call(&'static str),
@@ -31,7 +31,7 @@ pub enum Told {
 
 pub struct Media {
     display: Display,
-    tell: Rc<dyn Fn(Told)>,
+    tell: Rc<dyn Fn(MediaEvent)>,
     players: Rc<Players>,
     playing: Option<Playing>,
     cover: Cover,
@@ -48,22 +48,26 @@ struct Cover {
 impl Media {
     /// Follows the players, telling the lock through `sender` as `wrap`
     /// makes messages of it.
-    pub fn follow<M: 'static>(display: &Display, sender: &Sender<M>, wrap: fn(Told) -> M) -> Self {
+    pub fn follow<M: 'static>(
+        display: &Display,
+        sender: &Sender<M>,
+        wrap: fn(MediaEvent) -> M,
+    ) -> Self {
         let sender = sender.clone();
-        let tell: Rc<dyn Fn(Told)> = Rc::new(move |told| sender.send(wrap(told)));
+        let tell: Rc<dyn Fn(MediaEvent)> = Rc::new(move |told| sender.send(wrap(told)));
         let changed = Rc::clone(&tell);
         Self {
             display: display.clone(),
-            players: Players::watch(move || changed(Told::Changed)),
+            players: Players::watch(move || changed(MediaEvent::Changed)),
             tell,
             playing: None,
             cover: Cover::default(),
         }
     }
 
-    pub fn update(&mut self, told: Told) {
+    pub fn update(&mut self, told: MediaEvent) {
         match told {
-            Told::Changed => {
+            MediaEvent::Changed => {
                 self.playing = self.players.shown();
                 let (url, player) = self
                     .playing
@@ -74,13 +78,13 @@ impl Media {
                     self.show_cover(url, player);
                 }
             }
-            Told::Call(method) => self.players.call(method),
-            Told::Found(url, path) => {
+            MediaEvent::Call(method) => self.players.call(method),
+            MediaEvent::Found(url, path) => {
                 if url == self.cover.url {
                     self.read_cover(url, path);
                 }
             }
-            Told::Read(url, read) => {
+            MediaEvent::Read(url, read) => {
                 if url == self.cover.url {
                     self.cover.read = read;
                 }
@@ -101,7 +105,7 @@ impl Media {
         let tell = Rc::clone(&self.tell);
         self.cover.finding = Some(meridian_loop::Task::start(async move {
             if let Some(path) = meridian_media::cover::file(&url, &player, &covers).await {
-                tell(Told::Found(url, path));
+                tell(MediaEvent::Found(url, path));
             }
         }));
     }
@@ -110,13 +114,13 @@ impl Media {
         let tell = Rc::clone(&self.tell);
         let kept = self
             .display
-            .read_picture(&path, move |read| tell(Told::Read(url, read)));
+            .read_picture(&path, move |read| tell(MediaEvent::Read(url, read)));
         self.cover.file = Some((path, kept));
     }
 
     /// The card, while something plays; its buttons tell the lock as
     /// `wrap` makes messages of what they say.
-    pub fn card<M: Clone + 'static>(&self, wrap: fn(Told) -> M) -> Option<View<M>> {
+    pub fn card<M: Clone + 'static>(&self, wrap: fn(MediaEvent) -> M) -> Option<View<M>> {
         let playing = self.playing.as_ref()?;
         let cover = match &self.cover.file {
             Some((path, _)) if self.cover.read => picture(path)
@@ -147,7 +151,7 @@ impl Media {
                 .accessible_name(said)
                 .radius(BUTTON / 2.0)
                 .flat_control()
-                .on_press(wrap(Told::Call(method)))
+                .on_press(wrap(MediaEvent::Call(method)))
                 // The typing stays with the password.
                 .focusable(false)
                 .enabled(can)

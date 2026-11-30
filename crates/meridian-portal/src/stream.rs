@@ -170,10 +170,10 @@ impl Damage {
     }
 }
 
-enum Heard {
+enum StreamEvent {
     Session(ext_image_copy_capture_session_v1::Event),
     Frame(u64, ext_image_copy_capture_frame_v1::Event),
-    Pointer(pointer::Heard),
+    Pointer(pointer::PointerEvent),
 }
 
 enum Call {
@@ -278,7 +278,7 @@ struct Inner {
     wayland: Rc<Wayland>,
     pipewire: Rc<PipeWire>,
     session: ExtImageCopyCaptureSessionV1,
-    hand_on: Arc<dyn Fn(Heard) + Send + Sync>,
+    hand_on: Arc<dyn Fn(StreamEvent) + Send + Sync>,
     weak: Weak<RefCell<Inner>>,
 
     offered: Constraints,
@@ -350,7 +350,7 @@ impl Stream {
         cursor: CursorMode,
     ) -> Self {
         let (events, mut heard) = mpsc::unbounded();
-        let hand_on: Arc<dyn Fn(Heard) + Send + Sync> = Arc::new(move |heard| {
+        let hand_on: Arc<dyn Fn(StreamEvent) + Send + Sync> = Arc::new(move |heard| {
             let _ = events.unbounded_send(heard);
         });
         let handle = wayland.handle();
@@ -364,7 +364,7 @@ impl Stream {
             source,
             options,
             &handle,
-            Sink::new(move |event| session_hand_on(Heard::Session(event))),
+            Sink::new(move |event| session_hand_on(StreamEvent::Session(event))),
         );
         let pointer = (cursor == CursorMode::Metadata)
             .then(|| wayland.pointer())
@@ -376,14 +376,14 @@ impl Stream {
                     &pointer,
                     &handle,
                     Sink::new(move |event| {
-                        pointer_hand_on(Heard::Pointer(pointer::Heard::Cursor(event)));
+                        pointer_hand_on(StreamEvent::Pointer(pointer::PointerEvent::Cursor(event)));
                     }),
                 );
                 let images_hand_on = Arc::clone(&hand_on);
                 Pointer::new(
                     Rc::clone(wayland),
                     cursor,
-                    Arc::new(move |heard| images_hand_on(Heard::Pointer(heard))),
+                    Arc::new(move |heard| images_hand_on(StreamEvent::Pointer(heard))),
                 )
             });
         wayland.flush();
@@ -527,33 +527,33 @@ fn with_inner(weak: &Weak<RefCell<Inner>>, then: impl FnOnce(&mut Inner)) {
 }
 
 impl Inner {
-    fn heard(&mut self, heard: Heard) {
+    fn heard(&mut self, heard: StreamEvent) {
         use ext_image_copy_capture_session_v1::Event as Session;
         match heard {
-            Heard::Session(Session::BufferSize { width, height }) => {
+            StreamEvent::Session(Session::BufferSize { width, height }) => {
                 self.offered.size = (width.cast_signed(), height.cast_signed());
             }
-            Heard::Session(Session::ShmFormat {
+            StreamEvent::Session(Session::ShmFormat {
                 format: WEnum::Value(format),
             }) => self.offered.shm.push(format),
-            Heard::Session(Session::DmabufDevice { device }) => {
+            StreamEvent::Session(Session::DmabufDevice { device }) => {
                 self.offered.device = device.try_into().ok().map(u64::from_ne_bytes);
             }
-            Heard::Session(Session::DmabufFormat { format, modifiers }) => {
+            StreamEvent::Session(Session::DmabufFormat { format, modifiers }) => {
                 let modifiers = modifiers
                     .chunks_exact(8)
                     .filter_map(|bytes| bytes.try_into().ok().map(u64::from_ne_bytes))
                     .collect();
                 self.offered.dmabuf.push((format, modifiers));
             }
-            Heard::Session(Session::Done) => self.apply_constraints(),
-            Heard::Session(Session::Stopped) => self.end(),
-            Heard::Frame(serial, event)
+            StreamEvent::Session(Session::Done) => self.apply_constraints(),
+            StreamEvent::Session(Session::Stopped) => self.end(),
+            StreamEvent::Frame(serial, event)
                 if self.frame.as_ref().is_some_and(|(id, _)| *id == serial) =>
             {
                 self.frame_heard(&event);
             }
-            Heard::Pointer(heard) => {
+            StreamEvent::Pointer(heard) => {
                 let news = self
                     .pointer
                     .as_mut()
@@ -1207,7 +1207,7 @@ impl Inner {
         let hand_on = Arc::clone(&self.hand_on);
         let frame = self.session.create_frame(
             &self.wayland.handle(),
-            Sink::new(move |event| hand_on(Heard::Frame(serial, event))),
+            Sink::new(move |event| hand_on(StreamEvent::Frame(serial, event))),
         );
         self.frame_damage.clear();
         frame.attach_buffer(&proxy);

@@ -74,7 +74,7 @@ pub async fn close(id: u32) -> zbus::Result<()> {
 }
 
 /// What was done with a notification.
-pub enum Heard {
+pub enum Event {
     /// Its action of this key was chosen.
     Invoked(u32, String),
     Closed(u32),
@@ -82,7 +82,7 @@ pub enum Heard {
 
 /// What is done with notifications from now on, posted by anyone: each
 /// is told apart by its id.
-pub async fn follow() -> zbus::Result<impl Stream<Item = Heard> + use<>> {
+pub async fn follow() -> zbus::Result<impl Stream<Item = Event> + use<>> {
     let bus = meridian_loop::bus::session().await?;
     let names = (Some(NOTIFICATIONS), NOTIFICATIONS_PATH, NOTIFICATIONS);
     let signals = meridian_loop::bus::signals(&bus, names, None).await?;
@@ -90,9 +90,9 @@ pub async fn follow() -> zbus::Result<impl Stream<Item = Heard> + use<>> {
         let header = signal.header();
         let heard = match header.member().map(zbus::names::MemberName::as_str) {
             Some("ActionInvoked") => meridian_loop::bus::body::<(u32, String)>(&signal)
-                .map(|(id, action)| Heard::Invoked(id, action)),
+                .map(|(id, action)| Event::Invoked(id, action)),
             Some("NotificationClosed") => {
-                meridian_loop::bus::body::<(u32, u32)>(&signal).map(|(id, _)| Heard::Closed(id))
+                meridian_loop::bus::body::<(u32, u32)>(&signal).map(|(id, _)| Event::Closed(id))
             }
             _ => None,
         };

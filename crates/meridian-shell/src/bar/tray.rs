@@ -794,7 +794,7 @@ async fn follow_item(
     sender: &Sender<Message>,
     key: &str,
 ) {
-    enum Told {
+    enum ItemEvent {
         Owner(Option<String>),
         Said(zbus::Message),
     }
@@ -802,11 +802,15 @@ async fn follow_item(
     // the icon is read again if it said anything then.
     let mut missed = false;
     let followed = async {
-        let mut said = Box::pin(bus::signals_of(connection, &service).await?.map(Told::Said));
+        let mut said = Box::pin(
+            bus::signals_of(connection, &service)
+                .await?
+                .map(ItemEvent::Said),
+        );
         let owners = bus::draining(bus::owners(connection, &service), &mut said, |_| {
             missed = true;
         });
-        let owners = owners.await?.map(Told::Owner);
+        let owners = owners.await?.map(ItemEvent::Owner);
         zbus::Result::Ok(futures_util::stream::select(owners, said))
     };
     let Ok(told) = followed.await else {
@@ -818,9 +822,9 @@ async fn follow_item(
     let mut told = std::pin::pin!(told);
     while let Some(told) = told.next().await {
         match told {
-            Told::Owner(None) => return,
-            Told::Owner(Some(_)) => {}
-            Told::Said(signal) => {
+            ItemEvent::Owner(None) => return,
+            ItemEvent::Owner(Some(_)) => {}
+            ItemEvent::Said(signal) => {
                 let header = signal.header();
                 let news = header.path().is_some_and(|said| said.as_str() == path)
                     && header

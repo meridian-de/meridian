@@ -72,7 +72,7 @@ impl Row {
         self.hide_soon();
     }
 
-    pub(super) fn notice_heard(&mut self, heard: notice::Heard) {
+    pub(super) fn notice_heard(&mut self, heard: notice::Event) {
         if notice::menu_head_heard(&self.shell, heard, &mut self.head_dragged) {
             self.menu_closed();
         }

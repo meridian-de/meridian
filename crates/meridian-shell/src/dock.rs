@@ -228,7 +228,7 @@ enum Message {
     Wheel(f32, f32),
     MenuClosed,
     Chose(String, Choice),
-    Notice(crate::notice::Heard),
+    Notice(crate::notice::Event),
     Overview(bool),
     RevealAWhile,
     Risen(f32),

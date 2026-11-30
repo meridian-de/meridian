@@ -595,12 +595,12 @@ async fn followed_drained(
     let said = draining(
         MessageStream::for_match_rule(rule.sender(name.clone())?.build(), bus, None),
         &mut changes,
-        |change| kept.extend(change.ok().map(Heard::Owner)),
+        |change| kept.extend(change.ok().map(BusEvent::Owner)),
     )
     .await?;
     let mut heard = Box::pin(ordered_stream::join(
-        ordered_stream::OrderedStreamExt::map(said, |said| said.map(Heard::Said)),
-        ordered_stream::OrderedStreamExt::map(changes, |change| change.map(Heard::Owner)),
+        ordered_stream::OrderedStreamExt::map(said, |said| said.map(BusEvent::Said)),
+        ordered_stream::OrderedStreamExt::map(changes, |change| change.map(BusEvent::Owner)),
     ));
     let asked = (name.as_str(),);
     let call = bus.call_method(
@@ -641,7 +641,7 @@ async fn followed_drained(
         }
     }
     kept.sort_by_key(|heard| heard.message().recv_position());
-    let (before, after): (Vec<Heard>, Vec<Heard>) = kept
+    let (before, after): (Vec<BusEvent>, Vec<BusEvent>) = kept
         .into_iter()
         .partition(|heard| heard.message().recv_position() < answered);
     let earlier = said_before(before, owner.clone());
@@ -652,11 +652,11 @@ async fn followed_drained(
         )
         .scan(owner, |owner, heard| {
             let said = match heard {
-                Heard::Owner(change) => {
+                BusEvent::Owner(change) => {
                     *owner = new_owner(&change);
                     None
                 }
-                Heard::Said(said) => from(&said, owner.as_deref()).then_some(said),
+                BusEvent::Said(said) => from(&said, owner.as_deref()).then_some(said),
             };
             std::future::ready(Some(said))
         })
@@ -664,26 +664,26 @@ async fn followed_drained(
     Ok(drain_messages(bus, "bus-signals", earlier, later))
 }
 
-enum Heard {
+enum BusEvent {
     Said(Message),
     Owner(Message),
 }
 
-impl Heard {
+impl BusEvent {
     fn message(&self) -> &Message {
         let (Self::Said(message) | Self::Owner(message)) = self;
         message
     }
 }
 
-fn said_before(before: Vec<Heard>, owner: Option<String>) -> Vec<Message> {
+fn said_before(before: Vec<BusEvent>, owner: Option<String>) -> Vec<Message> {
     let mut then = owner;
     let mut earlier = Vec::new();
     for heard in before.into_iter().rev() {
         match heard {
-            Heard::Owner(change) => then = old_owner(&change),
-            Heard::Said(said) if from(&said, then.as_deref()) => earlier.push(said),
-            Heard::Said(_) => {}
+            BusEvent::Owner(change) => then = old_owner(&change),
+            BusEvent::Said(said) if from(&said, then.as_deref()) => earlier.push(said),
+            BusEvent::Said(_) => {}
         }
     }
     earlier.reverse();

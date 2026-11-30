@@ -101,7 +101,7 @@ pub fn watch(
     }
 }
 
-enum Heard {
+enum Event {
     Wanted(bool),
     Sensors(bool),
     Sensed(Properties),
@@ -146,15 +146,15 @@ async fn follow(
     .filter_map(|signal| {
         let changed = dbus::body::<(String, Properties, Vec<String>)>(&signal)
             .filter(|(interface, _, _)| interface == SENSORS)
-            .map(|(_, changed, _)| Heard::Sensed(changed));
+            .map(|(_, changed, _)| Event::Sensed(changed));
         std::future::ready(changed)
     })
-    .chain(stream::once(std::future::ready(Heard::Gone)));
+    .chain(stream::once(std::future::ready(Event::Gone)));
     let sensors = dbus::owners(&bus, SENSORS)
         .await?
-        .map(|owner| Heard::Sensors(owner.is_some()));
-    let heard: Vec<Pin<Box<dyn Stream<Item = Heard>>>> = vec![
-        Box::pin(wanted.map(Heard::Wanted)),
+        .map(|owner| Event::Sensors(owner.is_some()));
+    let heard: Vec<Pin<Box<dyn Stream<Item = Event>>>> = vec![
+        Box::pin(wanted.map(Event::Wanted)),
         Box::pin(sensed),
         Box::pin(sensors),
     ];
@@ -168,15 +168,15 @@ async fn follow(
     };
     while let Some(heard) = heard.next().await {
         match heard {
-            Heard::Wanted(wanted) => follower.wanted = wanted,
-            Heard::Sensors(owned) => {
+            Event::Wanted(wanted) => follower.wanted = wanted,
+            Event::Sensors(owned) => {
                 follower.owned = owned;
                 if !owned {
                     follower.claimed = false;
                     let _ = follower.sender.send(None);
                 }
             }
-            Heard::Sensed(changed) => {
+            Event::Sensed(changed) => {
                 if follower.claimed
                     && let Some(orientation) = changed.get("AccelerometerOrientation")
                 {
@@ -184,7 +184,7 @@ async fn follow(
                 }
                 continue;
             }
-            Heard::Gone => return Ok(()),
+            Event::Gone => return Ok(()),
         }
         follower.reconsider().await;
     }

@@ -71,7 +71,7 @@ pub enum Message {
     /// it could not be asked.
     PinChecked(u32, Option<pin::Reply>),
     Fingers(Fingers),
-    Media(media::Told),
+    Media(media::MediaEvent),
     Waiting(Vec<App>),
 }
 

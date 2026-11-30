@@ -454,10 +454,10 @@ impl Screenshots {
                     return;
                 };
                 match heard {
-                    notify::Heard::Invoked(id, action) => {
+                    notify::Event::Invoked(id, action) => {
                         screenshots.act(id, action == SHOW_IN_FILES);
                     }
-                    notify::Heard::Closed(id) => screenshots.forget(id),
+                    notify::Event::Closed(id) => screenshots.forget(id),
                 }
             }
         });

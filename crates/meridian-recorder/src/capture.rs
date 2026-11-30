@@ -81,7 +81,7 @@ pub struct Constraints {
 
 /// What happened while waiting.
 #[derive(Debug)]
-pub enum Heard {
+pub enum CaptureEvent {
     /// The frame is in its buffer, turned this way, as shown at this time
     /// of the monotonic clock.
     Ready(Transform, Option<Duration>),
@@ -113,7 +113,7 @@ struct State {
     toplevels: Vec<(ExtForeignToplevelHandleV1, String)>,
     listed: bool,
     pending: Constraints,
-    heard: VecDeque<Heard>,
+    heard: VecDeque<CaptureEvent>,
     transform: Option<Transform>,
     shown: Option<Duration>,
 }
@@ -204,8 +204,8 @@ impl Capture {
         };
         loop {
             match capture.wait(None)? {
-                Heard::Constraints(constraints) => return Ok((capture, constraints)),
-                Heard::Stopped => return Err(CaptureError::NoBuffer),
+                CaptureEvent::Constraints(constraints) => return Ok((capture, constraints)),
+                CaptureEvent::Stopped => return Err(CaptureError::NoBuffer),
                 _ => {}
             }
         }
@@ -277,15 +277,15 @@ impl Capture {
     ///
     /// # Errors
     /// When the compositor is gone.
-    pub fn wait(&mut self, timeout: Option<Duration>) -> Result<Heard, CaptureError> {
+    pub fn wait(&mut self, timeout: Option<Duration>) -> Result<CaptureEvent, CaptureError> {
         loop {
             // Before frames already heard, which keep coming while the
             // source changes faster than they are encoded.
             if input_waiting() {
-                return Ok(Heard::Input);
+                return Ok(CaptureEvent::Input);
             }
             if let Some(heard) = self.state.heard.pop_front() {
-                if matches!(heard, Heard::Ready(..) | Heard::Failed)
+                if matches!(heard, CaptureEvent::Ready(..) | CaptureEvent::Failed)
                     && let Some(frame) = self.frame.take()
                 {
                     frame.destroy();
@@ -332,10 +332,10 @@ impl Capture {
                 continue;
             }
             if input {
-                return Ok(Heard::Input);
+                return Ok(CaptureEvent::Input);
             }
             if !wayland {
-                return Ok(Heard::Nothing);
+                return Ok(CaptureEvent::Nothing);
             }
         }
     }
@@ -460,9 +460,11 @@ impl Dispatch<ExtImageCopyCaptureSessionV1, ()> for State {
             }
             Event::Done => {
                 let constraints = std::mem::take(pending);
-                state.heard.push_back(Heard::Constraints(constraints));
+                state
+                    .heard
+                    .push_back(CaptureEvent::Constraints(constraints));
             }
-            Event::Stopped => state.heard.push_back(Heard::Stopped),
+            Event::Stopped => state.heard.push_back(CaptureEvent::Stopped),
             _ => {}
         }
     }
@@ -494,7 +496,7 @@ impl Dispatch<ExtImageCopyCaptureFrameV1, ()> for State {
                 let transform = state.transform.take().unwrap_or(Transform::Normal);
                 state
                     .heard
-                    .push_back(Heard::Ready(transform, state.shown.take()));
+                    .push_back(CaptureEvent::Ready(transform, state.shown.take()));
             }
             Event::Failed { reason } => {
                 state.transform = None;
@@ -502,8 +504,8 @@ impl Dispatch<ExtImageCopyCaptureFrameV1, ()> for State {
                 // New constraints come on their own and the frame is asked
                 // again with them.
                 let heard = match reason {
-                    WEnum::Value(FailureReason::Stopped) => Heard::Stopped,
-                    _ => Heard::Failed,
+                    WEnum::Value(FailureReason::Stopped) => CaptureEvent::Stopped,
+                    _ => CaptureEvent::Failed,
                 };
                 state.heard.push_back(heard);
             }

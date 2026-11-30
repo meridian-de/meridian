@@ -26,7 +26,7 @@ use meridian_video::{
 };
 
 use crate::{
-    capture::{Capture, CaptureError, Constraints, Heard, Source},
+    capture::{Capture, CaptureError, CaptureEvent, Constraints, Source},
     mp4::{Audio, Mp4, Video},
     sound::{self, Sound, SoundError},
 };
@@ -217,7 +217,7 @@ impl Recording {
             let heard = self.capture.wait(timeout)?;
             self.write_sound(None)?;
             match heard {
-                Heard::Ready(transform, shown) => {
+                CaptureEvent::Ready(transform, shown) => {
                     let at = shown.map_or_else(
                         || self.started.elapsed(),
                         |shown| shown.saturating_sub(self.started_at),
@@ -239,23 +239,23 @@ impl Recording {
                     });
                     self.frame(index, transform, at)?;
                 }
-                Heard::Failed => {
+                CaptureEvent::Failed => {
                     copying = None;
                     not_before = Instant::now() + RETRY;
                 }
-                Heard::Constraints(constraints) => {
+                CaptureEvent::Constraints(constraints) => {
                     copying = None;
                     self.buffers.clear();
                     self.buffers = self.buffers_for(&constraints)?;
                     next = 0;
                 }
-                Heard::Stopped => break,
-                Heard::Input => {
+                CaptureEvent::Stopped => break,
+                CaptureEvent::Input => {
                     if told_to_stop() {
                         break;
                     }
                 }
-                Heard::Nothing => {}
+                CaptureEvent::Nothing => {}
             }
         }
         if let Some(Encoding::Gpu { encoder, .. }) = &mut self.encoding {

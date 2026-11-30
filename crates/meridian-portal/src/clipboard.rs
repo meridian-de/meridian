@@ -146,7 +146,7 @@ fn no_clipboard(path: &str) -> Refusal {
     portal::denied(format!("the session at {path} has no clipboard"))
 }
 
-enum Heard {
+enum Event {
     Device(ext_data_control_device_v1::Event),
     Source(u64, ext_data_control_source_v1::Event),
     Settled,
@@ -156,7 +156,7 @@ struct Inner {
     wayland: Rc<Wayland>,
     bus: Bus,
     session: String,
-    hand_on: futures_channel::mpsc::UnboundedSender<Heard>,
+    hand_on: futures_channel::mpsc::UnboundedSender<Event>,
     device: Option<ExtDataControlDeviceV1>,
     selection: Option<(ExtDataControlOfferV1, Vec<String>)>,
     source: Option<(u64, ExtDataControlSourceV1)>,
@@ -184,7 +184,7 @@ impl SharedClipboard {
             seat,
             &wayland.handle(),
             Sink::new(move |event| {
-                let _ = device_events.unbounded_send(Heard::Device(event));
+                let _ = device_events.unbounded_send(Event::Device(event));
             }),
         );
         wayland.flush();
@@ -270,13 +270,13 @@ impl Drop for SharedClipboard {
 }
 
 impl Inner {
-    fn heard(&mut self, heard: Heard) {
+    fn heard(&mut self, heard: Event) {
         use ext_data_control_device_v1::Event as Device;
         use ext_data_control_source_v1::Event as Source;
         match heard {
-            Heard::Device(Device::Selection { id }) => self.selection_changed(id),
+            Event::Device(Device::Selection { id }) => self.selection_changed(id),
             // Only the clipboard is shared.
-            Heard::Device(Device::PrimarySelection { id: Some(offer) }) => {
+            Event::Device(Device::PrimarySelection { id: Some(offer) }) => {
                 if self
                     .selection
                     .as_ref()
@@ -286,12 +286,12 @@ impl Inner {
                     offer.destroy();
                 }
             }
-            Heard::Device(Device::Finished) => {
+            Event::Device(Device::Finished) => {
                 if let Some(device) = self.device.take() {
                     device.destroy();
                 }
             }
-            Heard::Source(generation, Source::Send { mime_type, fd }) => {
+            Event::Source(generation, Source::Send { mime_type, fd }) => {
                 if self
                     .source
                     .as_ref()
@@ -308,7 +308,7 @@ impl Inner {
                     );
                 }
             }
-            Heard::Source(generation, Source::Cancelled) => {
+            Event::Source(generation, Source::Cancelled) => {
                 if self
                     .source
                     .as_ref()
@@ -319,7 +319,7 @@ impl Inner {
                     self.wayland.flush();
                 }
             }
-            Heard::Settled => {
+            Event::Settled => {
                 self.settling -= 1;
                 if self.settling == 0 {
                     self.announce();
@@ -385,7 +385,7 @@ impl Inner {
         let source = manager.create_data_source(
             &self.wayland.handle(),
             Sink::new(move |event| {
-                let _ = events.unbounded_send(Heard::Source(generation, event));
+                let _ = events.unbounded_send(Event::Source(generation, event));
             }),
         );
         for mime_type in mime_types {
@@ -396,7 +396,7 @@ impl Inner {
         self.settling += 1;
         let settled = self.hand_on.clone();
         self.wayland.sync(Sink::new(move |_| {
-            let _ = settled.unbounded_send(Heard::Settled);
+            let _ = settled.unbounded_send(Event::Settled);
         }));
     }
 

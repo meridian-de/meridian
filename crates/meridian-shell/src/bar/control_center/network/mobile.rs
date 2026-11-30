@@ -36,15 +36,15 @@ const OFF_ICON: &str = "network-cellular-disabled-symbolic";
 const SETTINGS_PAGE: &str = "mobile-network";
 
 #[derive(Clone, Copy)]
-pub(in crate::bar) enum Heard {
+pub(in crate::bar) enum MobileEvent {
     Switch,
     Roaming,
     Unlock,
     Open,
 }
 
-fn heard(heard: Heard) -> Message {
-    super::heard(super::Heard::Mobile(heard))
+fn heard(heard: MobileEvent) -> Message {
+    super::heard(super::NetworkEvent::Mobile(heard))
 }
 
 async fn tell_no_access_point(operator: String) {
@@ -54,7 +54,7 @@ async fn tell_no_access_point(operator: String) {
 }
 
 async fn tell_no_access_point_on(operator: String) -> zbus::Result<()> {
-    // Heard from before it is shown, until it is pressed or gone. What is
+    // MobileEvent from before it is shown, until it is pressed or gone. What is
     // done with others while it is posted cannot be done with it.
     let mut heard = Box::pin(notify::follow().await?);
     let body = if operator.is_empty() {
@@ -78,11 +78,11 @@ async fn tell_no_access_point_on(operator: String) -> zbus::Result<()> {
     let shown = meridian_loop::bus::draining(posted, &mut heard, drop).await?;
     while let Some(heard) = heard.next().await {
         match heard {
-            notify::Heard::Invoked(id, _) if id == shown => {
+            notify::Event::Invoked(id, _) if id == shown => {
                 apps::open_settings_page(SETTINGS_PAGE);
                 break;
             }
-            notify::Heard::Closed(id) if id == shown => break,
+            notify::Event::Closed(id) if id == shown => break,
             _ => {}
         }
     }
@@ -244,19 +244,19 @@ impl Bars {
         });
     }
 
-    pub(super) fn mobile_heard(&mut self, event: Heard) {
+    pub(super) fn mobile_heard(&mut self, event: MobileEvent) {
         let network = &mut self.center.network;
         match event {
-            Heard::Switch => network.set_data_on(!network.data_on()),
-            Heard::Roaming => network.switch_roaming(),
+            MobileEvent::Switch => network.set_data_on(!network.data_on()),
+            MobileEvent::Roaming => network.switch_roaming(),
             // Asked once the card is gone, which would otherwise take the
             // focus back.
-            Heard::Unlock => {
+            MobileEvent::Unlock => {
                 network.sim_lock.ask_again();
                 self.menu_closed();
                 self.check_sim_lock();
             }
-            Heard::Open => self.turn_to(Page::Mobile),
+            MobileEvent::Open => self.turn_to(Page::Mobile),
         }
     }
 
@@ -277,8 +277,8 @@ impl Bars {
                 waiting: on && network.data_link().is_some_and(Link::coming_up),
             },
             size,
-            heard(Heard::Switch),
-            heard(Heard::Open),
+            heard(MobileEvent::Switch),
+            heard(MobileEvent::Open),
         )
     }
 
@@ -297,7 +297,7 @@ impl Bars {
                 Some("system-lock-screen-symbolic"),
                 &tr!("unlock-sim-2"),
                 false,
-                heard(Heard::Unlock),
+                heard(MobileEvent::Unlock),
             ));
         }
         list.extend(network.data_connection().map(|gsm| {
@@ -306,14 +306,14 @@ impl Bars {
                 None,
                 &tr!("data-while-roaming"),
                 gsm.roams(),
-                heard(Heard::Roaming),
+                heard(MobileEvent::Roaming),
             )
         }));
         page(
             &tr!("mobile-data"),
             Some(
                 switch(network.data_on())
-                    .on_press(heard(Heard::Switch))
+                    .on_press(heard(MobileEvent::Switch))
                     .align(Align::End, Align::Center),
             ),
             Message::Center(Event::Back),

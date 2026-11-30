@@ -916,7 +916,7 @@ fn find_app_icon(icon: &str, app_id: &str, name: &str, entries: &[DesktopEntry])
 }
 
 async fn follow(sender: &Sender<Shown>) -> zbus::Result<()> {
-    enum Told {
+    enum Event {
         Audio(Properties),
         Owner(Option<String>),
         Said(zbus::Message),
@@ -924,20 +924,20 @@ async fn follow(sender: &Sender<Shown>) -> zbus::Result<()> {
     let bus = meridian_loop::bus::session().await?;
     let audio = meridian_loop::bus::watch_properties(&bus, (DAEMON, AUDIO_PATH, AUDIO), true)
         .await?
-        .map(Told::Audio);
+        .map(Event::Audio);
     let owners = meridian_loop::bus::owners(&bus, DAEMON)
         .await?
-        .map(Told::Owner);
+        .map(Event::Owner);
     let said = meridian_loop::bus::signals_of(&bus, DAEMON)
         .await?
-        .map(Told::Said);
+        .map(Event::Said);
     let told = futures_util::stream::select(futures_util::stream::select(audio, owners), said);
     let mut told = std::pin::pin!(told);
     while let Some(told) = told.next().await {
         let message = match told {
-            Told::Audio(audio) => Message::Audio(audio),
-            Told::Owner(owner) => Message::Owner(owner),
-            Told::Said(signal) => {
+            Event::Audio(audio) => Message::Audio(audio),
+            Event::Owner(owner) => Message::Owner(owner),
+            Event::Said(signal) => {
                 let header = signal.header();
                 let levels = header
                     .path()

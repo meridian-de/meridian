@@ -17,14 +17,14 @@ use crate::{
 };
 
 #[derive(Clone)]
-pub(in crate::bar) enum Heard {
+pub(in crate::bar) enum StreamEvent {
     Switch,
     Open,
     Pc(String),
     Disconnect(String),
 }
 
-fn heard(heard: Heard) -> Message {
+fn heard(heard: StreamEvent) -> Message {
     Message::Center(Event::Stream(heard))
 }
 
@@ -35,10 +35,10 @@ impl Bars {
         !self.shell.streams.pcs().is_empty()
     }
 
-    pub(super) fn stream_heard(&mut self, event: Heard) {
+    pub(super) fn stream_heard(&mut self, event: StreamEvent) {
         let streams = std::rc::Rc::clone(&self.shell.streams);
         match event {
-            Heard::Switch => {
+            StreamEvent::Switch => {
                 let pcs = streams.pcs();
                 let started = pcs.iter().find(|(_, state)| state.is_some());
                 let last = streams.last();
@@ -51,12 +51,12 @@ impl Bars {
                     streams.connect(&key);
                 }
             }
-            Heard::Open => self.turn_to(Page::Stream),
-            Heard::Pc(key) => {
+            StreamEvent::Open => self.turn_to(Page::Stream),
+            StreamEvent::Pc(key) => {
                 self.menu_closed();
                 streams.connect(&key);
             }
-            Heard::Disconnect(key) => streams.disconnect(&key),
+            StreamEvent::Disconnect(key) => streams.disconnect(&key),
         }
     }
 
@@ -81,8 +81,8 @@ impl Bars {
                     .any(|(_, state)| *state == Some(State::Connecting)),
             },
             size,
-            heard(Heard::Switch),
-            heard(Heard::Open),
+            heard(StreamEvent::Switch),
+            heard(StreamEvent::Open),
         )
     }
 
@@ -106,7 +106,7 @@ impl Bars {
                     Some("video-display-symbolic"),
                     &text,
                     state.is_some(),
-                    heard(Heard::Pc(key.clone())),
+                    heard(StreamEvent::Pc(key.clone())),
                 );
                 if state.is_none() {
                     return pc;
@@ -116,7 +116,7 @@ impl Bars {
                     circle(
                         "window-close-symbolic",
                         tr!("disconnect"),
-                        heard(Heard::Disconnect(key)),
+                        heard(StreamEvent::Disconnect(key)),
                     )
                     .align(Align::End, Align::Center),
                 ]

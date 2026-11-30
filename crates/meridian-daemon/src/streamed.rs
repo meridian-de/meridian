@@ -28,7 +28,7 @@ pub struct Streamed {
     changed: Box<dyn Fn()>,
 }
 
-enum Heard {
+enum Event {
     Told(HashMap<String, OwnedValue>),
     There(bool),
 }
@@ -135,7 +135,7 @@ async fn hear(connection: &Connection, streamed: &Weak<Streamed>) -> zbus::Resul
             .body()
             .deserialize::<(String, HashMap<String, OwnedValue>, Vec<String>)>()
             .ok()?;
-        (interface == INTERFACE).then_some(Heard::Told(changed))
+        (interface == INTERFACE).then_some(Event::Told(changed))
     });
     let bus = DBusProxy::builder(connection)
         .cache_properties(CacheProperties::No)
@@ -146,7 +146,7 @@ async fn hear(connection: &Connection, streamed: &Weak<Streamed>) -> zbus::Resul
         .await?
         .filter_map(|change| async move {
             let args = change.args().ok()?;
-            Some(Heard::There(args.new_owner().is_some()))
+            Some(Event::There(args.new_owner().is_some()))
         });
     let mut heard = pin!(stream::select(told, owners));
     if bus.name_has_owner(BusName::try_from(NAME)?).await? {
@@ -157,9 +157,9 @@ async fn hear(connection: &Connection, streamed: &Weak<Streamed>) -> zbus::Resul
             break;
         };
         match heard {
-            Heard::Told(changed) => streamed.told(&changed),
-            Heard::There(true) => read(connection, &Rc::downgrade(&streamed)).await,
-            Heard::There(false) => streamed.gone(),
+            Event::Told(changed) => streamed.told(&changed),
+            Event::There(true) => read(connection, &Rc::downgrade(&streamed)).await,
+            Event::There(false) => streamed.gone(),
         }
     }
     Ok(())

@@ -19,7 +19,7 @@ use crate::{
 const DIGITS: usize = 8;
 
 #[derive(Clone)]
-pub(in crate::bar) enum Heard {
+pub(in crate::bar) enum SimLockEvent {
     Pin(u64, Secret),
     Puk(u64, Secret),
     NewPin(u64, Secret, Secret),
@@ -27,8 +27,8 @@ pub(in crate::bar) enum Heard {
     Answered(String, Option<Secret>),
 }
 
-fn heard(heard: Heard) -> Message {
-    super::heard(super::Heard::SimLock(heard))
+fn heard(heard: SimLockEvent) -> Message {
+    super::heard(super::NetworkEvent::SimLock(heard))
 }
 
 struct Card {
@@ -147,12 +147,12 @@ impl Bars {
             &self.shell.questions,
             move |typed| {
                 answered.send(heard(if lock == Lock::Puk {
-                    Heard::Puk(id, typed)
+                    SimLockEvent::Puk(id, typed)
                 } else {
-                    Heard::Pin(id, typed)
+                    SimLockEvent::Pin(id, typed)
                 }));
             },
-            move || left.send(heard(Heard::Left(id))),
+            move || left.send(heard(SimLockEvent::Left(id))),
         );
         self.center.network.sim_lock.card = Some(Card {
             id,
@@ -175,18 +175,21 @@ impl Bars {
             if let Err(error) = &opened {
                 tracing::warn!("the SIM was not unlocked: {error}");
             }
-            sender.send(heard(Heard::Answered(sim.iccid, opened.ok().map(|()| pin))));
+            sender.send(heard(SimLockEvent::Answered(
+                sim.iccid,
+                opened.ok().map(|()| pin),
+            )));
         });
     }
 
-    pub(super) fn sim_lock_heard(&mut self, event: Heard) {
+    pub(super) fn sim_lock_heard(&mut self, event: SimLockEvent) {
         let network = &mut self.center.network;
         let locked = network.locked_sim().map(|(sim, _, _)| sim);
         let kept = &mut network.sim_lock;
         // Of the card up: one taken away is still heard of as left.
         let up = |kept: &SimLock, id: u64| kept.card.as_ref().is_some_and(|card| card.id == id);
         match event {
-            Heard::Pin(id, pin) => {
+            SimLockEvent::Pin(id, pin) => {
                 if !up(kept, id) {
                     return;
                 }
@@ -197,7 +200,7 @@ impl Bars {
                     self.send_pin(&sim, pin);
                 }
             }
-            Heard::Puk(id, puk) => {
+            SimLockEvent::Puk(id, puk) => {
                 if !up(kept, id) {
                     return;
                 }
@@ -212,14 +215,14 @@ impl Bars {
                 };
                 let asked = question.ask_or_leave(
                     &self.shell.questions,
-                    move |pin| answered.send(heard(Heard::NewPin(id, puk, pin))),
-                    move || left.send(heard(Heard::Left(id))),
+                    move |pin| answered.send(heard(SimLockEvent::NewPin(id, puk, pin))),
+                    move || left.send(heard(SimLockEvent::Left(id))),
                 );
                 if let Some(card) = &mut self.center.network.sim_lock.card {
                     card.asked = asked;
                 }
             }
-            Heard::NewPin(id, puk, pin) => {
+            SimLockEvent::NewPin(id, puk, pin) => {
                 if !up(kept, id) {
                     return;
                 }
@@ -243,17 +246,20 @@ impl Bars {
                     if let Err(error) = &opened {
                         tracing::warn!("the SIM was not unblocked: {error}");
                     }
-                    sender.send(heard(Heard::Answered(sim.iccid, opened.ok().map(|()| pin))));
+                    sender.send(heard(SimLockEvent::Answered(
+                        sim.iccid,
+                        opened.ok().map(|()| pin),
+                    )));
                 });
             }
-            Heard::Left(id) => {
+            SimLockEvent::Left(id) => {
                 if up(kept, id)
                     && let Some(card) = kept.card.take()
                 {
                     kept.left.insert(card.sim);
                 }
             }
-            Heard::Answered(iccid, pin) => {
+            SimLockEvent::Answered(iccid, pin) => {
                 kept.sending = false;
                 match pin {
                     Some(pin) => {

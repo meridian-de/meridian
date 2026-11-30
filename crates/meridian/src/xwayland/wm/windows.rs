@@ -21,7 +21,7 @@ use x11rb::{
 };
 
 use super::{
-    Change, Edge, Failed, Geometry, Handled, Heard, States, Wm,
+    Change, Edge, Failed, Geometry, Handled, States, Wm, WmEvent,
     properties::{self, Field, Focusing, Properties, answer},
 };
 
@@ -117,17 +117,17 @@ impl Wm {
             Ok(cookie) => answer(cookie)?.as_ref().and_then(properties::pid_of),
             Err(_) => None,
         };
-        self.tell(Heard::Created {
+        self.tell(WmEvent::Created {
             window,
             override_redirect: client.override_redirect,
             geometry: client.geometry,
             properties: Box::new(client.properties.clone()),
         });
         if icon.is_some() {
-            self.tell(Heard::Icon(window, icon));
+            self.tell(WmEvent::Icon(window, icon));
         }
         if let Some(pid) = pid {
-            self.tell(Heard::Pid(window, pid));
+            self.tell(WmEvent::Pid(window, pid));
         }
         self.windows.clients.insert(window, client);
         Ok(())
@@ -208,7 +208,7 @@ impl Wm {
             height: geometry.height.into(),
         };
         self.windows.frames.insert(frame, window);
-        self.tell(Heard::MapRequest { window, states });
+        self.tell(WmEvent::MapRequest { window, states });
         Ok(())
     }
 
@@ -228,7 +228,7 @@ impl Wm {
             && let Some(client) = self.windows.clients.get_mut(&event.window)
         {
             client.override_redirect = true;
-            self.tell(Heard::OverrideMapped(event.window));
+            self.tell(WmEvent::OverrideMapped(event.window));
         }
         Ok(())
     }
@@ -254,7 +254,7 @@ impl Wm {
         // do for a request it does not grant; where it goes is the loop's
         // to say, and told it as a real configure.
         self.tell_place(event.window, geometry)?;
-        self.tell(Heard::ConfigureRequest {
+        self.tell(WmEvent::ConfigureRequest {
             window: event.window,
             x: has(ConfigWindow::X).then_some(event.x.into()),
             y: has(ConfigWindow::Y).then_some(event.y.into()),
@@ -281,7 +281,7 @@ impl Wm {
             height: event.height.into(),
         };
         let geometry = client.geometry;
-        self.tell(Heard::Placed {
+        self.tell(WmEvent::Placed {
             window: event.window,
             geometry,
         });
@@ -294,7 +294,7 @@ impl Wm {
         };
         let Some(frame) = client.frame else {
             if client.override_redirect && event == root {
-                self.tell(Heard::Unmapped(window));
+                self.tell(WmEvent::Unmapped(window));
             }
             return Ok(());
         };
@@ -333,7 +333,7 @@ impl Wm {
             Ok(())
         });
         unframed?;
-        self.tell(Heard::Unmapped(window));
+        self.tell(WmEvent::Unmapped(window));
         Ok(())
     }
 
@@ -352,7 +352,7 @@ impl Wm {
         if self.windows.focused == Some(window) {
             self.windows.focused = None;
         }
-        self.tell(Heard::Destroyed(window));
+        self.tell(WmEvent::Destroyed(window));
         Ok(())
     }
 
@@ -365,7 +365,7 @@ impl Wm {
         }
         if event.atom == self.atoms._NET_WM_ICON {
             let icon = properties::read_icon(&self.conn, &self.atoms, window)?;
-            self.tell(Heard::Icon(window, icon));
+            self.tell(WmEvent::Icon(window, icon));
             return Ok(());
         }
         let Some(field) = Field::of(event.atom, &self.atoms) else {
@@ -387,7 +387,7 @@ impl Wm {
         )?;
         if client.properties != had {
             let properties = Box::new(client.properties.clone());
-            self.tell(Heard::Properties { window, properties });
+            self.tell(WmEvent::Properties { window, properties });
         }
         Ok(())
     }
@@ -401,12 +401,12 @@ impl Wm {
         match event.type_ {
             kind if kind == atoms.WL_SURFACE_SERIAL => {
                 let serial = u64::from(data[0]) | (u64::from(data[1]) << 32);
-                self.tell(Heard::SurfaceSerial { window, serial });
+                self.tell(WmEvent::SurfaceSerial { window, serial });
             }
             kind if kind == atoms.WM_CHANGE_STATE => {
                 const ICONIC: u32 = 3;
                 if data[0] == ICONIC {
-                    self.tell(Heard::Minimize(window));
+                    self.tell(WmEvent::Minimize(window));
                 }
             }
             kind if kind == atoms._NET_WM_STATE => {
@@ -431,7 +431,7 @@ impl Wm {
                     Change::Add => named,
                     Change::Toggle => current.symmetric_difference(named) & named,
                 };
-                self.tell(Heard::StateRequest {
+                self.tell(WmEvent::StateRequest {
                     window,
                     states,
                     mask: named,
@@ -451,11 +451,11 @@ impl Wm {
                     // Moves and resizes by keyboard, and canceling one.
                     _ => return,
                 };
-                self.tell(Heard::MoveResize { window, edge });
+                self.tell(WmEvent::MoveResize { window, edge });
             }
             kind if kind == atoms._NET_ACTIVE_WINDOW => {
                 let active = self.windows.client_of(data[2]);
-                self.tell(Heard::Activate { window, active });
+                self.tell(WmEvent::Activate { window, active });
             }
             _ => {}
         }

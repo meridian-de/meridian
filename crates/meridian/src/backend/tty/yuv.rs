@@ -7,18 +7,18 @@ use meridian_vulkan::{self as vulkan, Encoding, Matrix};
 
 use crate::scene::ClientBuffer;
 
-enum Told {
+enum Event {
     Nothing,
     Not,
     Values(u64, u64),
 }
 
-fn told(plane: &Plane, encoding: Encoding) -> Told {
+fn told(plane: &Plane, encoding: Encoding) -> Event {
     let (Some(matrix), Some(range)) = (
         plane.props.get("COLOR_ENCODING"),
         plane.props.get("COLOR_RANGE"),
     ) else {
-        return Told::Nothing;
+        return Event::Nothing;
     };
     let matrix_name = match encoding.matrix {
         Matrix::Bt601 => "ITU-R BT.601 YCbCr",
@@ -31,8 +31,8 @@ fn told(plane: &Plane, encoding: Encoding) -> Told {
         "YCbCr limited range"
     };
     match (matrix.enum_value(matrix_name), range.enum_value(range_name)) {
-        (Some(matrix), Some(range)) => Told::Values(matrix, range),
-        _ => Told::Not,
+        (Some(matrix), Some(range)) => Event::Values(matrix, range),
+        _ => Event::Not,
     }
 }
 
@@ -49,9 +49,9 @@ pub(super) fn reads_rightly(plane: &Plane, fixed_bt601: bool, held: &ClientBuffe
         return true;
     }
     match told(plane, held.encoding) {
-        Told::Values(..) => true,
-        Told::Not => false,
-        Told::Nothing => {
+        Event::Values(..) => true,
+        Event::Not => false,
+        Event::Nothing => {
             fixed_bt601
                 && held.encoding
                     == (Encoding {
@@ -68,7 +68,7 @@ pub(super) fn set_encoding(
     held: &ClientBuffer,
 ) -> Result<(), KmsError> {
     if is_yuv(held)
-        && let Told::Values(matrix, range) = told(plane, held.encoding)
+        && let Event::Values(matrix, range) = told(plane, held.encoding)
     {
         request.set(plane.handle, &plane.props, "COLOR_ENCODING", matrix)?;
         request.set(plane.handle, &plane.props, "COLOR_RANGE", range)?;

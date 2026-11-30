@@ -41,7 +41,7 @@ use crate::{
     xwayland::{
         Opaque, Shared, X11Window,
         server::{self, Authority, Display, Readiness, Server},
-        wm::{self, Asked, Edge, Geometry, Heard, Selection, Setting, States, WindowType},
+        wm::{self, Asked, Edge, Geometry, Selection, Setting, States, WindowType, WmEvent},
     },
 };
 
@@ -496,9 +496,9 @@ impl State {
         self.x11.as_ref()?.windows.get(&window).cloned()
     }
 
-    fn heard_from_x11(&mut self, heard: Heard) {
+    fn heard_from_x11(&mut self, heard: WmEvent) {
         match heard {
-            Heard::Created {
+            WmEvent::Created {
                 window,
                 override_redirect,
                 geometry,
@@ -515,14 +515,14 @@ impl State {
                     x11.windows.insert(window, created);
                 }
             }
-            Heard::MapRequest { window, states } => {
+            WmEvent::MapRequest { window, states } => {
                 if let Some(x11) = self.known_x11(window) {
                     x11.set_override_redirect(false);
                     x11.set_client_states(states);
                     x11.map();
                 }
             }
-            Heard::OverrideMapped(window) => {
+            WmEvent::OverrideMapped(window) => {
                 if let Some(x11) = self.known_x11(window) {
                     x11.set_override_redirect(true);
                     if self.x11_window(&x11).is_none() && !self.shell.x11_menus.contains(&x11) {
@@ -530,42 +530,42 @@ impl State {
                     }
                 }
             }
-            Heard::Unmapped(window) => self.x11_unmapped(window),
-            Heard::Destroyed(window) => {
+            WmEvent::Unmapped(window) => self.x11_unmapped(window),
+            WmEvent::Destroyed(window) => {
                 self.x11_unmapped(window);
                 if let Some(x11) = &mut self.x11 {
                     x11.windows.remove(&window);
                     x11.icons.remove(&window);
                 }
             }
-            Heard::ConfigureRequest {
+            WmEvent::ConfigureRequest {
                 window,
                 x,
                 y,
                 width,
                 height,
             } => self.x11_configure_request(window, x, y, width, height),
-            Heard::Placed { window, geometry } => self.x11_placed(window, geometry),
-            Heard::Properties { window, properties } => {
+            WmEvent::Placed { window, geometry } => self.x11_placed(window, geometry),
+            WmEvent::Properties { window, properties } => {
                 if let Some(x11) = self.known_x11(window) {
                     let had = x11.set_properties(properties);
                     self.x11_properties_changed(&x11, &had);
                 }
             }
-            Heard::StateRequest {
+            WmEvent::StateRequest {
                 window,
                 states,
                 mask,
             } => self.x11_state_request(window, states, mask),
-            Heard::Minimize(window) => {
+            WmEvent::Minimize(window) => {
                 if let Some(id) = self.known_x11(window).and_then(|x11| self.x11_window(&x11)) {
                     self.set_minimized(id, true);
                 }
             }
-            Heard::MoveResize { window, edge } => self.x11_move_resize(window, edge),
-            Heard::Activate { window, active } => self.x11_activate(window, active),
-            Heard::SurfaceSerial { window, serial } => self.x11_serial_heard(window, serial),
-            Heard::Icon(window, image) => {
+            WmEvent::MoveResize { window, edge } => self.x11_move_resize(window, edge),
+            WmEvent::Activate { window, active } => self.x11_activate(window, active),
+            WmEvent::SurfaceSerial { window, serial } => self.x11_serial_heard(window, serial),
+            WmEvent::Icon(window, image) => {
                 if let Some(x11) = &mut self.x11 {
                     match image {
                         Some(image) => x11.icons.insert(window, Arc::new(image)),
@@ -573,26 +573,28 @@ impl State {
                     };
                 }
             }
-            Heard::Pid(window, pid) => self.x11_pid_found(window, pid),
-            Heard::Offered(selection, mime_types) => self.x11_set_selection(selection, mime_types),
-            Heard::Cleared(selection) => self.x11_clear_selection(selection),
-            Heard::Wanted {
+            WmEvent::Pid(window, pid) => self.x11_pid_found(window, pid),
+            WmEvent::Offered(selection, mime_types) => {
+                self.x11_set_selection(selection, mime_types);
+            }
+            WmEvent::Cleared(selection) => self.x11_clear_selection(selection),
+            WmEvent::Wanted {
                 selection,
                 mime_type,
                 fd,
             } => self.send_selection_to_x11(selection, mime_type, fd.as_fd()),
-            Heard::DragStarted => self.x11_drag_started(),
-            Heard::DragGone => self.x11_drag_gone(),
-            Heard::DragOffered {
+            WmEvent::DragStarted => self.x11_drag_started(),
+            WmEvent::DragGone => self.x11_drag_gone(),
+            WmEvent::DragOffered {
                 mime_types,
                 actions,
             } => self.x11_drag_offered(mime_types, &actions),
-            Heard::DragActions(actions) => self.x11_drag_actions(&actions),
-            Heard::DragStatus { accepted, action } => self.x11_drag_status(accepted, action),
-            Heard::DragFinished { accepted, action } => self.x11_drag_finished(accepted, action),
-            Heard::DragWanted { mime_type, fd } => self.x11_drag_wanted(mime_type, fd),
+            WmEvent::DragActions(actions) => self.x11_drag_actions(&actions),
+            WmEvent::DragStatus { accepted, action } => self.x11_drag_status(accepted, action),
+            WmEvent::DragFinished { accepted, action } => self.x11_drag_finished(accepted, action),
+            WmEvent::DragWanted { mime_type, fd } => self.x11_drag_wanted(mime_type, fd),
             // Not from within its own window manager's events.
-            Heard::Gone => {
+            WmEvent::Gone => {
                 self.loop_handle.insert_idle(State::xwayland_ended);
             }
         }

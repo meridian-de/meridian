@@ -62,7 +62,7 @@ const KEEP_AFTER: Duration = Duration::from_secs(1);
 const FIRST_DARK_WAIT: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Told {
+enum LightEvent {
     Light(Option<f64>),
     SetByHand { times: u32, level: f64 },
     TimesSetByHand(u32),
@@ -338,7 +338,7 @@ pub enum Asked {
     Brightness(f64, u32),
 }
 
-enum Heard {
+enum SensorEvent {
     Asked(Asked),
     Sensors(bool),
     Sensed(Properties),
@@ -350,7 +350,7 @@ enum Heard {
 struct Follower {
     system: Connection,
     session: Option<Connection>,
-    sender: channel::Sender<Told>,
+    sender: channel::Sender<LightEvent>,
     owned: bool,
     wanted: bool,
     claimed: Option<(Option<bool>, Option<f64>)>,
@@ -365,7 +365,7 @@ impl Follower {
                 if self.owned {
                     release(&self.system, "ReleaseLight", "light sensor").await;
                 }
-                let _ = self.sender.send(Told::Light(None));
+                let _ = self.sender.send(LightEvent::Light(None));
             }
             _ => {}
         }
@@ -414,16 +414,16 @@ impl Follower {
         if level_now.is_some() {
             *level = level_now;
         }
-        let _ = self.sender.send(Told::Light(light(*has, *level)));
+        let _ = self.sender.send(LightEvent::Light(light(*has, *level)));
     }
 }
 
-type Hearing = Pin<Box<dyn Stream<Item = Heard>>>;
+type Hearing = Pin<Box<dyn Stream<Item = SensorEvent>>>;
 
 async fn follow(
     system: Connection,
     session: Option<Connection>,
-    sender: channel::Sender<Told>,
+    sender: channel::Sender<LightEvent>,
     asked: async_channel::Receiver<Asked>,
 ) -> zbus::Result<()> {
     // Subscribed before claiming, as the first reading can come before the
@@ -437,15 +437,15 @@ async fn follow(
     .filter_map(|signal| {
         let changed = dbus::body::<(String, Properties, Vec<String>)>(&signal)
             .filter(|(interface, _, _)| interface == SENSORS)
-            .map(|(_, changed, _)| Heard::Sensed(changed));
+            .map(|(_, changed, _)| SensorEvent::Sensed(changed));
         std::future::ready(changed)
     })
-    .chain(stream::once(std::future::ready(Heard::SystemGone)));
+    .chain(stream::once(std::future::ready(SensorEvent::SystemGone)));
     let sensors = dbus::owners(&system, SENSORS)
         .await?
-        .map(|owner| Heard::Sensors(owner.is_some()));
+        .map(|owner| SensorEvent::Sensors(owner.is_some()));
     let mut heard: Vec<Hearing> = vec![
-        Box::pin(asked.map(Heard::Asked)),
+        Box::pin(asked.map(SensorEvent::Asked)),
         Box::pin(sensed),
         Box::pin(sensors),
     ];
@@ -459,14 +459,14 @@ async fn follow(
         .filter_map(|signal| {
             let changed = dbus::body::<(String, Properties, Vec<String>)>(&signal)
                 .filter(|(interface, _, _)| interface == BRIGHTNESS)
-                .map(|(_, changed, _)| Heard::Brightness(changed));
+                .map(|(_, changed, _)| SensorEvent::Brightness(changed));
             std::future::ready(changed)
         });
         // A daemon started again counts from nothing, and one already
         // there has counted what was never told here.
         let daemons = dbus::owners(session, DAEMON)
             .await?
-            .filter_map(|owner| std::future::ready(owner.map(|_| Heard::Daemon)));
+            .filter_map(|owner| std::future::ready(owner.map(|_| SensorEvent::Daemon)));
         heard.push(Box::pin(brightness));
         heard.push(Box::pin(daemons));
     }
@@ -481,26 +481,26 @@ async fn follow(
     };
     while let Some(heard) = heard.next().await {
         match heard {
-            Heard::Asked(Asked::Wanted(wanted)) => follower.wanted = wanted,
-            Heard::Asked(Asked::Brightness(level, times)) => {
+            SensorEvent::Asked(Asked::Wanted(wanted)) => follower.wanted = wanted,
+            SensorEvent::Asked(Asked::Brightness(level, times)) => {
                 follower.set_brightness(level, times);
             }
-            Heard::Sensors(owned) => {
+            SensorEvent::Sensors(owned) => {
                 follower.owned = owned;
                 if !owned {
                     follower.claimed = None;
-                    let _ = follower.sender.send(Told::Light(None));
+                    let _ = follower.sender.send(LightEvent::Light(None));
                 }
             }
-            Heard::Sensed(changed) => follower.sensed(&changed),
-            Heard::SystemGone => return Ok(()),
-            Heard::Brightness(changed) => {
+            SensorEvent::Sensed(changed) => follower.sensed(&changed),
+            SensorEvent::SystemGone => return Ok(()),
+            SensorEvent::Brightness(changed) => {
                 if let Some((times, level)) = dbus::get::<(u32, f64)>(&changed, "SetByHand") {
-                    let _ = follower.sender.send(Told::SetByHand { times, level });
+                    let _ = follower.sender.send(LightEvent::SetByHand { times, level });
                 }
                 continue;
             }
-            Heard::Daemon => {
+            SensorEvent::Daemon => {
                 if let Some(session) = &follower.session {
                     tell_times_set_by_hand(session, &follower.sender).await;
                 }
@@ -512,12 +512,12 @@ async fn follow(
     Ok(())
 }
 
-async fn tell_times_set_by_hand(session: &Connection, sender: &channel::Sender<Told>) {
+async fn tell_times_set_by_hand(session: &Connection, sender: &channel::Sender<LightEvent>) {
     let told = property(session, DAEMON, BRIGHTNESS_PATH, BRIGHTNESS, "SetByHand")
         .await
         .and_then(|set| <(u32, f64)>::try_from(set).ok());
     if let Some((times, _)) = told {
-        let _ = sender.send(Told::TimesSetByHand(times));
+        let _ = sender.send(LightEvent::TimesSetByHand(times));
     }
 }
 
@@ -625,13 +625,13 @@ impl State {
         }
     }
 
-    fn light_told(&mut self, told: Told) {
+    fn light_told(&mut self, told: LightEvent) {
         debug!("{told:?}");
         let now = Instant::now();
         match told {
-            Told::Light(Some(lux)) if self.light.claimed => self.light.easing.read(lux, now),
-            Told::Light(_) => self.light.easing.lost(),
-            Told::SetByHand { times, level } => {
+            LightEvent::Light(Some(lux)) if self.light.claimed => self.light.easing.read(lux, now),
+            LightEvent::Light(_) => self.light.easing.lost(),
+            LightEvent::SetByHand { times, level } => {
                 // Another session's backlight is no word on this one's.
                 if times != std::mem::replace(&mut self.light.times_set_by_hand, times)
                     && self.in_front()
@@ -641,7 +641,7 @@ impl State {
                 }
                 return;
             }
-            Told::TimesSetByHand(times) => {
+            LightEvent::TimesSetByHand(times) => {
                 self.light.times_set_by_hand = times;
                 return;
             }

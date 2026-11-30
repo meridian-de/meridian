@@ -65,13 +65,13 @@ const INACTIVE_SINCE: &str = "user.xdg.inactive-since";
 const PROFILES: &str = "org.freedesktop.UPower.PowerProfiles";
 const PROFILES_PATH: &str = "/org/freedesktop/UPower/PowerProfiles";
 
-enum Told {
+enum Event {
     Weigh(Option<String>),
     Saving(bool),
 }
 
 pub struct Cpu {
-    teller: mpsc::Sender<Told>,
+    teller: mpsc::Sender<Event>,
     weighted: Option<String>,
     reachable: Arc<AtomicBool>,
 }
@@ -125,8 +125,8 @@ impl Cpu {
                 };
                 for told in told {
                     match told {
-                        Told::Weigh(unit) => teller.weigh_for(unit),
-                        Told::Saving(saving) => teller.profile_told(saving),
+                        Event::Weigh(unit) => teller.weigh_for(unit),
+                        Event::Saving(saving) => teller.profile_told(saving),
                     }
                 }
             })
@@ -144,7 +144,7 @@ impl Cpu {
             return;
         }
         self.weighted.clone_from(&unit);
-        let _ = self.teller.send(Told::Weigh(unit));
+        let _ = self.teller.send(Event::Weigh(unit));
     }
 
     /// Whether the weights set reach systemd: not without the session bus.
@@ -210,7 +210,7 @@ impl Teller {
     }
 }
 
-fn follow_profile(bus: &Connection, teller: mpsc::Sender<Told>) {
+fn follow_profile(bus: &Connection, teller: mpsc::Sender<Event>) {
     let changes = PropertiesProxy::builder(bus)
         .destination(PROFILES)
         .and_then(|builder| builder.path(PROFILES_PATH))
@@ -238,7 +238,7 @@ fn follow_profile(bus: &Connection, teller: mpsc::Sender<Told>) {
                             .map(|profile| profile == "power-saver")
                     });
                 if let Some(saving) = saving
-                    && teller.send(Told::Saving(saving)).is_err()
+                    && teller.send(Event::Saving(saving)).is_err()
                 {
                     return;
                 }

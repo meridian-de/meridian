@@ -18,7 +18,7 @@ use x11rb::{
     wrapper::ConnectionExt as _,
 };
 
-use super::{Failed, Handled, Heard, atoms::Atoms, properties::answer, selection::Selections};
+use super::{Failed, Handled, WmEvent, atoms::Atoms, properties::answer, selection::Selections};
 
 const VERSION: u32 = 5;
 const OLDEST: u32 = 2;
@@ -322,7 +322,7 @@ impl Dnd {
         atoms: &Atoms,
         selections: &Selections,
         data: [u32; 5],
-    ) -> Result<Option<Heard>, Failed> {
+    ) -> Result<Option<WmEvent>, Failed> {
         let Some(offering) = &mut self.offering else {
             return Ok(None);
         };
@@ -341,13 +341,13 @@ impl Dnd {
         } else if offering.drop_waiting {
             send_drop(conn, atoms, selections, offering)?;
         }
-        Ok(Some(Heard::DragStatus {
+        Ok(Some(WmEvent::DragStatus {
             accepted: accepted && action.is_some(),
             action,
         }))
     }
 
-    fn finished(&mut self, atoms: &Atoms, data: [u32; 5]) -> Option<Heard> {
+    fn finished(&mut self, atoms: &Atoms, data: [u32; 5]) -> Option<WmEvent> {
         let offering = self.offering.as_ref()?;
         if data[0] != offering.target && data[0] != offering.send_to {
             return None;
@@ -360,7 +360,7 @@ impl Dnd {
         } else {
             (true, None)
         };
-        Some(Heard::DragFinished { accepted, action })
+        Some(WmEvent::DragFinished { accepted, action })
     }
 
     /// What the Wayland side takes of the X11 drag over it.
@@ -437,7 +437,7 @@ impl Dnd {
         screen: &Screen,
         selections: &mut Selections,
         event: &ClientMessageEvent,
-        tell: &mut dyn FnMut(Heard),
+        tell: &mut dyn FnMut(WmEvent),
     ) -> Handled {
         let data = event.data.as_data32();
         let kind = event.type_;
@@ -481,7 +481,7 @@ impl Dnd {
         atoms: &Atoms,
         selections: &mut Selections,
         data: [u32; 5],
-    ) -> Result<Option<Heard>, Failed> {
+    ) -> Result<Option<WmEvent>, Failed> {
         let version = data[1] >> 24;
         if !(OLDEST..=VERSION).contains(&version) {
             return Ok(None);
@@ -515,7 +515,7 @@ impl Dnd {
             wayland: Ending::Going,
             reads: Vec::new(),
         });
-        Ok(Some(Heard::DragOffered {
+        Ok(Some(WmEvent::DragOffered {
             mime_types,
             actions: vec![DragAction::Copy],
         }))
@@ -528,7 +528,7 @@ impl Dnd {
         screen: &Screen,
         selections: &mut Selections,
         data: [u32; 5],
-    ) -> Result<Option<Heard>, Failed> {
+    ) -> Result<Option<WmEvent>, Failed> {
         let Some(taking) = self.taking.as_mut().filter(|t| t.source == data[0]) else {
             return Ok(None);
         };
@@ -540,7 +540,7 @@ impl Dnd {
             taking.rather = rather;
             let mut actions = vec![DragAction::Copy];
             actions.extend(rather);
-            Heard::DragActions(actions)
+            WmEvent::DragActions(actions)
         });
         send(
             conn,
