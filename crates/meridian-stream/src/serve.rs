@@ -114,6 +114,22 @@ enum Pending {
     Talking(Box<Talking>),
 }
 
+impl Pending {
+    fn evictable(&self) -> bool {
+        match self {
+            Self::Greeting(..) => true,
+            Self::Talking(talking) => talking.tries_left == 0,
+        }
+    }
+}
+
+fn evictable_pending(pending: &HashMap<SocketAddr, Pending>) -> Option<SocketAddr> {
+    pending
+        .iter()
+        .find(|(_, entry)| entry.evictable())
+        .map(|(address, _)| *address)
+}
+
 struct Talking {
     channel: Channel,
     control: Control,
@@ -315,16 +331,11 @@ impl Server<'_> {
         if !self.greetings.one_more(Instant::now()) {
             return Ok(());
         }
-        // Anyone can greet, and nobody can push out a device already talking.
+        // Anyone can greet, and nobody can push out a paired device still authenticating.
         if self.pending.len() >= MOST_PENDING {
-            let greeting = self
-                .pending
-                .iter()
-                .find(|(_, pending)| matches!(pending, Pending::Greeting(..)))
-                .map(|(address, _)| *address);
-            match greeting {
-                Some(greeting) => {
-                    self.pending.remove(&greeting);
+            match evictable_pending(&self.pending) {
+                Some(evicted) => {
+                    self.pending.remove(&evicted);
                 }
                 None => return Ok(()),
             }
@@ -1394,5 +1405,48 @@ mod tests {
         assert_eq!(fitted.millihertz, 60_000);
         let fitted = encodable(display(8192, 2160), Some((4096, 2176)));
         assert_eq!((fitted.width, fitted.height), (4096, 1080));
+    }
+
+    fn talking_with_tries(tries_left: u8) -> Pending {
+        let client_key = secure::new_key().unwrap();
+        let server_key = secure::new_key().unwrap();
+        let mut client = secure::handshake(SESSION, &client_key, None, true).unwrap();
+        let mut server = secure::handshake(SESSION, &server_key, None, false).unwrap();
+        let mut buf = vec![0; secure::NOISE_MESSAGE];
+        let mut out = vec![0; secure::NOISE_MESSAGE];
+        let n = client.write_message(&[], &mut buf).unwrap();
+        server.read_message(&buf[..n], &mut out).unwrap();
+        let n = server.write_message(&[], &mut buf).unwrap();
+        client.read_message(&buf[..n], &mut out).unwrap();
+        let n = client.write_message(&[], &mut buf).unwrap();
+        server.read_message(&buf[..n], &mut out).unwrap();
+        Pending::Talking(Box::new(Talking {
+            channel: Channel::new(server).unwrap(),
+            control: Control::default(),
+            tries_left,
+            checking: None,
+            key: Vec::new(),
+            asking: None,
+            device: String::new(),
+            codecs: wire::CODEC_H265,
+            turn: None,
+            wanted: None,
+            quality: Quality::Automatic,
+            heard: Instant::now(),
+        }))
+    }
+
+    #[test]
+    fn refused_talking_entries_can_be_evicted_when_pending_is_full() {
+        let mut pending = HashMap::new();
+        for port in 1..=3 {
+            let addr: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
+            pending.insert(addr, talking_with_tries(PASSWORD_TRIES));
+        }
+        assert_eq!(evictable_pending(&pending), None);
+
+        let refused: SocketAddr = "127.0.0.1:4".parse().unwrap();
+        pending.insert(refused, talking_with_tries(0));
+        assert_eq!(evictable_pending(&pending), Some(refused));
     }
 }
