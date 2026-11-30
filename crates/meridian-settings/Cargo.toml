@@ -41,7 +41,6 @@ meridian-text.workspace = true
 meridian-themes.workspace = true
 meridian-time.workspace = true
 meridian-toolkit.workspace = true
-nix = { workspace = true, features = ["net"] }
 png.workspace = true
 qrcode = { version = "0.14", default-features = false }
 quick-xml.workspace = true

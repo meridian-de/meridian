@@ -87,22 +87,9 @@ struct Here {
 
 impl Here {
     fn now() -> Self {
-        let connected = nix::ifaddrs::getifaddrs()
+        let connected = meridian_desktop::system::local_ipv4_addresses()
             .inspect_err(|error| tracing::warn!("this computer's addresses are not known: {error}"))
-            .into_iter()
-            .flatten()
-            .filter(|found| {
-                use nix::net::if_::InterfaceFlags as Flags;
-                found.flags.contains(Flags::IFF_UP | Flags::IFF_RUNNING)
-                    && !found
-                        .flags
-                        .intersects(Flags::IFF_LOOPBACK | Flags::IFF_POINTOPOINT)
-            })
-            .filter_map(|found| {
-                let address = found.address?.as_sockaddr_in()?.ip();
-                (!address.is_link_local()).then_some((found.interface_name, address))
-            })
-            .collect();
+            .unwrap_or_default();
         let routes = std::fs::read_to_string("/proc/net/route")
             .inspect_err(|error| tracing::warn!("the routes are not known: {error}"))
             .unwrap_or_default();

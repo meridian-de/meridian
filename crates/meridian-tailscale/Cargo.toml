@@ -11,7 +11,7 @@ publish = false
 [dependencies]
 async-io.workspace = true
 futures-util = { workspace = true, features = ["io"] }
-nix = { workspace = true, features = ["user"] }
+meridian-desktop.workspace = true
 rustix = { workspace = true, features = ["fs", "process"] }
 serde.workspace = true
 serde_json.workspace = true

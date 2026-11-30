@@ -119,7 +119,7 @@ impl Setup {
     }
 
     fn begin_saying(&self, cookie: &str, message: &str) -> mpsc::Receiver<Result<(), glib::Error>> {
-        let uid = nix::unistd::getuid().as_raw();
+        let uid = rustix::process::getuid().as_raw();
         self.ask(
             "BeginAuthentication",
             (
@@ -225,7 +225,7 @@ fn it_registers_for_its_login_session() {
 fn only_polkitd_is_answered() {
     let setup = Setup::start();
     let pretender = setup.session.system_bus().connect();
-    let uid = nix::unistd::getuid().as_raw();
+    let uid = rustix::process::getuid().as_raw();
     let asked = setup.ask_from(
         pretender.clone(),
         "BeginAuthentication",

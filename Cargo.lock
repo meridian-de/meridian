@@ -3470,6 +3470,7 @@ dependencies = [
  "futures-util",
  "gio",
  "glib",
+ "meridian-desktop",
  "meridian-i18n",
  "meridian-keyring",
  "meridian-log",
@@ -3478,7 +3479,7 @@ dependencies = [
  "meridian-testing",
  "meridian-toolkit",
  "meridian-watchdog",
- "nix 0.31.3",
+ "rustix 1.1.6",
  "serde",
  "tempfile",
  "thiserror",
@@ -3646,7 +3647,6 @@ dependencies = [
  "meridian-themes",
  "meridian-time",
  "meridian-toolkit",
- "nix 0.31.3",
  "png",
  "qrcode",
  "quick-xml 0.42.0",
@@ -3804,7 +3804,7 @@ version = "0.1.0"
 dependencies = [
  "async-io",
  "futures-util",
- "nix 0.31.3",
+ "meridian-desktop",
  "rustix 1.1.6",
  "serde",
  "serde_json",
@@ -4045,7 +4045,6 @@ dependencies = [
  "cfg-if",
  "cfg_aliases",
  "libc",
- "memoffset",
 ]
 
 [[package]]

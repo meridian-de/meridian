@@ -241,8 +241,8 @@ async fn connect() -> io::Result<Async<UnixStream>> {
 }
 
 fn user_name() -> Option<String> {
-    let user = nix::unistd::User::from_uid(nix::unistd::getuid());
-    user.ok().flatten().map(|user| user.name)
+    meridian_desktop::system::account_of(rustix::process::getuid().as_raw())
+        .map(|account| account.login)
 }
 
 /// The head of a request to `path`. HTTP/1.0, so that the body comes

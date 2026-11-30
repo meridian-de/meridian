@@ -18,7 +18,7 @@ use std::{
 };
 
 use futures_util::{AsyncBufReadExt, StreamExt, io::BufReader};
-use nix::{sys::signal::Signal, unistd::Pid};
+use rustix::process::{Pid, Signal};
 
 const SOCKET: &str = "/run/polkit/agent-helper.socket";
 const HELPER_PATHS: &[&str] = &[
@@ -215,8 +215,9 @@ impl Drop for Helper {
             }
             Some(FarEnd::Process(mut process)) => {
                 // Not waited for yet, its id is still its own.
-                let pid = Pid::from_raw(process.id().cast_signed());
-                let _ = nix::sys::signal::kill(pid, Signal::SIGTERM);
+                if let Some(pid) = Pid::from_raw(process.id().cast_signed()) {
+                    let _ = rustix::process::kill_process(pid, Signal::TERM);
+                }
                 meridian_loop::spawn_off_thread(move || {
                     let _ = process.wait();
                 });

@@ -14,7 +14,6 @@ use meridian_toolkit::{
     Insets, Secret, View, Widget, WidgetLayout, avatar, card_list, column, combo_row, expander_row,
     list_row, paint,
 };
-use nix::unistd::{Uid, User};
 
 use crate::{
     helper::{Helper, Said},
@@ -114,7 +113,7 @@ impl Authentication {
     ) -> Rc<Self> {
         let details = detail_rows(&request.action, &request.details);
         let names = request.users.iter().copied().map(display_name).collect();
-        let current = nix::unistd::getuid().as_raw();
+        let current = rustix::process::getuid().as_raw();
         let chosen = request
             .users
             .iter()
@@ -193,10 +192,8 @@ impl Authentication {
             .get(self.form.borrow().chosen)
             .copied()
             .unwrap_or(self.users[0]);
-        let name = User::from_uid(Uid::from_raw(user))
-            .ok()
-            .flatten()
-            .map_or_else(|| user.to_string(), |user| user.name);
+        let name = meridian_desktop::system::account_of(user)
+            .map_or_else(|| user.to_string(), |account| account.login);
         let weak = Rc::downgrade(self);
         match Helper::start(&name, &self.cookie, move |said| {
             if let Some(this) = weak.upgrade() {
@@ -404,17 +401,12 @@ impl Card for Authentication {
 }
 
 fn display_name(uid: u32) -> String {
-    let Ok(Some(user)) = User::from_uid(Uid::from_raw(uid)) else {
+    let Some(account) = meridian_desktop::system::account_of(uid) else {
         // Translators: an account that has no name, by its number.
         return tr!("uid-uid", uid = &uid.to_string());
     };
-    let gecos = user.gecos.to_string_lossy();
-    let full = gecos.split(',').next().unwrap_or_default();
-    if full.is_empty() {
-        user.name
-    } else {
-        full.to_owned()
-    }
+    let full = account.full_name();
+    if full.is_empty() { account.login } else { full }
 }
 
 fn row_title(prompt: &str) -> String {

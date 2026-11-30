@@ -12,6 +12,7 @@ autotests = false
 [dependencies]
 async-io.workspace = true
 futures-util = { workspace = true, features = ["io", "std"] }
+meridian-desktop.workspace = true
 meridian-i18n.workspace = true
 meridian-keyring.workspace = true
 meridian-log.workspace = true
@@ -19,7 +20,7 @@ meridian-loop.workspace = true
 meridian-malloc.workspace = true
 meridian-toolkit.workspace = true
 meridian-watchdog.workspace = true
-nix = { workspace = true, features = ["signal", "user"] }
+rustix = { workspace = true, features = ["process"] }
 serde.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

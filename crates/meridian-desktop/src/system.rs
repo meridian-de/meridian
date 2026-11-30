@@ -1,11 +1,26 @@
-//! Current account names, host name and `os-release` fields.
+//! Current account names, host name, local network addresses and `os-release` fields.
 
-use std::{ffi::CStr, fs};
+use std::{ffi::CStr, fs, io, net::Ipv4Addr};
+
+/// A user account entry from the system password database.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Account {
+    pub login: String,
+    pub gecos: String,
+}
+
+impl Account {
+    /// The full-name portion of the GECOS field, or empty when unset.
+    #[must_use]
+    pub fn full_name(&self) -> String {
+        gecos_name(&self.gecos, &self.login)
+    }
+}
 
 /// The current user's login name, from the password database, else `USER`,
 /// else `"somebody"`.
 pub fn user_name() -> String {
-    passwd()
+    account_of(rustix::process::getuid().as_raw())
         .map(|entry| entry.login)
         .filter(|name| !name.is_empty())
         .or_else(|| std::env::var("USER").ok().filter(|name| !name.is_empty()))
@@ -15,9 +30,9 @@ pub fn user_name() -> String {
 /// The current user's display name from the password database's GECOS field,
 /// else their login name, else `"Unknown"`.
 pub fn real_name() -> String {
-    match passwd() {
+    match account_of(rustix::process::getuid().as_raw()) {
         Some(entry) => {
-            let full = gecos_name(&entry.gecos, &entry.login);
+            let full = entry.full_name();
             if !full.is_empty() {
                 full
             } else if !entry.login.is_empty() {
@@ -51,17 +66,13 @@ pub fn os_info(key: &str) -> Option<String> {
     parse_os_release(&text, key)
 }
 
-struct Passwd {
-    login: String,
-    gecos: String,
-}
-
+/// Looks up `uid` in the system password database (including NSS sources).
+#[must_use]
 #[expect(
     unsafe_code,
-    reason = "reads the current user's passwd entry via getpwuid_r"
+    reason = "reads a user's passwd entry via libc::getpwuid_r"
 )]
-fn passwd() -> Option<Passwd> {
-    let uid = rustix::process::getuid().as_raw();
+pub fn account_of(uid: u32) -> Option<Account> {
     let mut size = 16_384;
     loop {
         let mut buffer = vec![0u8; size];
@@ -104,8 +115,70 @@ fn passwd() -> Option<Passwd> {
                 .to_string_lossy()
                 .into_owned()
         };
-        return Some(Passwd { login, gecos });
+        return Some(Account { login, gecos });
     }
+}
+
+/// Active, non-loopback, non-point-to-point, non-link-local IPv4 addresses on
+/// this host, each paired with its interface name.
+///
+/// # Errors
+/// When `getifaddrs` fails.
+#[expect(
+    unsafe_code,
+    reason = "enumerates interface IPv4 addresses via libc::getifaddrs"
+)]
+pub fn local_ipv4_addresses() -> io::Result<Vec<(String, Ipv4Addr)>> {
+    struct IfAddrs(*mut libc::ifaddrs);
+    impl Drop for IfAddrs {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: `self.0` was returned by `libc::getifaddrs` and has not been freed.
+                unsafe { libc::freeifaddrs(self.0) };
+            }
+        }
+    }
+
+    let mut head = std::ptr::null_mut();
+    // SAFETY: `head` is a valid out-pointer for `getifaddrs`.
+    if unsafe { libc::getifaddrs(&raw mut head) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let _guard = IfAddrs(head);
+
+    let want = (libc::IFF_UP | libc::IFF_RUNNING) as u32;
+    let skip = (libc::IFF_LOOPBACK | libc::IFF_POINTOPOINT) as u32;
+    let mut addresses = Vec::new();
+    let mut cursor = head;
+    while !cursor.is_null() {
+        // SAFETY: `cursor` walks the valid linked list owned by `_guard`.
+        let entry = unsafe { &*cursor };
+        cursor = entry.ifa_next;
+        if (entry.ifa_flags & want) != want || (entry.ifa_flags & skip) != 0 {
+            continue;
+        }
+        if entry.ifa_name.is_null() || entry.ifa_addr.is_null() {
+            continue;
+        }
+        // SAFETY: `ifa_addr` is non-null and points to a valid `sockaddr` header.
+        let family = unsafe { (*entry.ifa_addr).sa_family };
+        if i32::from(family) != libc::AF_INET {
+            continue;
+        }
+        // SAFETY: `sa_family == AF_INET`, so `ifa_addr` points to a `sockaddr_in`.
+        let addr_in =
+            unsafe { std::ptr::read_unaligned(entry.ifa_addr.cast::<libc::sockaddr_in>()) };
+        let ip = Ipv4Addr::from(u32::from_be(addr_in.sin_addr.s_addr));
+        if ip.is_link_local() {
+            continue;
+        }
+        // SAFETY: `ifa_name` is non-null and NUL-terminated.
+        let name = unsafe { CStr::from_ptr(entry.ifa_name) }
+            .to_string_lossy()
+            .into_owned();
+        addresses.push((name, ip));
+    }
+    Ok(addresses)
 }
 
 fn gecos_name(gecos: &str, login: &str) -> String {
@@ -211,5 +284,18 @@ NAME=\"Overridden\"
         assert!(!host_name().is_empty());
         assert!(!user_name().is_empty());
         assert!(!real_name().is_empty());
+        let uid = rustix::process::getuid().as_raw();
+        let account = account_of(uid).expect("current uid exists in passwd");
+        assert!(!account.login.is_empty());
+    }
+
+    #[test]
+    fn local_ipv4_addresses_filters_loopback_and_link_local() {
+        let addresses = local_ipv4_addresses().expect("getifaddrs succeeds");
+        for (name, ip) in addresses {
+            assert!(!name.is_empty());
+            assert!(!ip.is_loopback());
+            assert!(!ip.is_link_local());
+        }
     }
 }
