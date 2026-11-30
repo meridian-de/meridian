@@ -76,6 +76,9 @@ const MOST_MENU_DEPTH: usize = 8;
 /// few kilobytes, whereas deeply nested variants expand far past wire size.
 const MOST_MENU_BYTES: usize = 1024 * 1024;
 const MOST_ITEMS: usize = 64;
+/// Caps tray icons per D-Bus sender so one app cannot occupy every slot in the
+/// tray.
+const MAX_ITEMS_PER_SENDER: usize = 8;
 /// The most of a tooltip or a label shown, past which it is cut: a label
 /// is shaped whole before it is laid out.
 const MOST_TEXT_BYTES: usize = 1024;
@@ -126,6 +129,7 @@ enum Owner {
 }
 
 struct Item {
+    sender: String,
     service: String,
     path: String,
     app: Owner,
@@ -160,7 +164,7 @@ struct OpenMenu {
 pub(super) struct Tray {
     served: Rc<RefCell<Option<(Connection, Outbox)>>>,
     _serving: meridian_loop::Task,
-    registered: Rc<RefCell<Vec<String>>>,
+    registered: Rc<RefCell<Vec<(String, String)>>>,
     items: Vec<Item>,
     behind_shown: bool,
     menu: Option<OpenMenu>,
@@ -171,7 +175,7 @@ impl Tray {
     /// served before the name is asked for: apps already running register
     /// the moment the name is had again, as when the shell starts again.
     pub fn new(sender: &Sender<Message>) -> Self {
-        let registered: Rc<RefCell<Vec<String>>> = Rc::default();
+        let registered: Rc<RefCell<Vec<(String, String)>>> = Rc::default();
         let served: Rc<RefCell<Option<_>>> = Rc::default();
         let (told, read, kept) = (sender.clone(), Rc::clone(&registered), Rc::clone(&served));
         let serving = meridian_loop::Task::start(async move {
@@ -320,6 +324,19 @@ impl Bars {
             tracing::debug!("{key} is not shown: the tray holds {MOST_ITEMS} icons");
             return;
         }
+        if self
+            .tray
+            .items
+            .iter()
+            .filter(|item| item.sender == sender)
+            .count()
+            >= MAX_ITEMS_PER_SENDER
+        {
+            tracing::debug!(
+                "{key} is not shown: {sender} holds {MAX_ITEMS_PER_SENDER} icons already"
+            );
+            return;
+        }
         let told = self.sender.clone();
         let (followed, gone) = ((service.clone(), path.clone()), key.clone());
         let following = self.sender.spawn(async move {
@@ -327,6 +344,7 @@ impl Bars {
             Message::Tray(Event::Gone(gone))
         });
         self.tray.items.push(Item {
+            sender: sender.to_owned(),
             service,
             path,
             app: Owner::Unasked,
@@ -334,7 +352,10 @@ impl Bars {
             face: None,
             _following: following,
         });
-        self.tray.registered.borrow_mut().push(key.clone());
+        self.tray
+            .registered
+            .borrow_mut()
+            .push((key.clone(), sender.to_owned()));
         self.tray.emit("StatusNotifierItemRegistered", &key);
         self.read_icon(&key);
     }
@@ -402,7 +423,10 @@ impl Bars {
             return;
         };
         self.tray.items.remove(at);
-        self.tray.registered.borrow_mut().retain(|kept| kept != key);
+        self.tray
+            .registered
+            .borrow_mut()
+            .retain(|(kept, _)| kept != key);
         self.tray.emit("StatusNotifierItemUnregistered", key);
         if self.tray.menu.as_ref().is_some_and(|menu| menu.key == key) {
             self.tray.menu = None;
@@ -629,7 +653,7 @@ impl Bars {
 
 async fn serve(
     sender: &Sender<Message>,
-    registered: &Rc<RefCell<Vec<String>>>,
+    registered: &Rc<RefCell<Vec<(String, String)>>>,
     served: &Rc<RefCell<Option<(Connection, Outbox)>>>,
 ) -> zbus::Result<()> {
     let connection = zbus::connection::Builder::session()?
@@ -675,7 +699,7 @@ async fn serve(
 fn watcher_answer(
     call: &zbus::Message,
     sender: &Sender<Message>,
-    registered: &[String],
+    registered: &[(String, String)],
 ) -> Result<Return, bus::Refusal> {
     let header = call.header();
     let member = header.member().map_or("", |member| member.as_str());
@@ -685,7 +709,10 @@ fn watcher_answer(
         .is_some_and(|path| path.as_str() == WATCHER_PATH);
     if at_watcher && interface == bus::PROPERTIES {
         let property = |name: &str| match name {
-            "RegisteredStatusNotifierItems" => Some(zvariant::Value::from(registered.to_vec())),
+            "RegisteredStatusNotifierItems" => {
+                let keys: Vec<String> = registered.iter().map(|(key, _)| key.clone()).collect();
+                Some(zvariant::Value::from(keys))
+            }
             "IsStatusNotifierHostRegistered" => Some(zvariant::Value::from(true)),
             "ProtocolVersion" => Some(zvariant::Value::from(0i32)),
             _ => None,
@@ -717,14 +744,12 @@ fn watcher_answer(
     match member {
         "RegisterStatusNotifierItem" => {
             let (item,) = bus::args::<(String,)>(call)?;
-            if let Some(refused) = refusal(registered) {
+            let caller = header.sender().map_or("", |caller| caller.as_str());
+            if let Some(refused) = refusal(registered, caller, &item) {
                 return Err(refused);
             }
-            if let Some(caller) = header.sender() {
-                sender.send(Message::Tray(Event::Registered(
-                    caller.as_str().to_owned(),
-                    item,
-                )));
+            if !caller.is_empty() {
+                sender.send(Message::Tray(Event::Registered(caller.to_owned(), item)));
             }
             Ok(Return::empty())
         }
@@ -733,13 +758,34 @@ fn watcher_answer(
     }
 }
 
-fn refusal(registered: &[String]) -> Option<bus::Refusal> {
-    (registered.len() >= MOST_ITEMS).then(|| {
-        (
+fn refusal(registered: &[(String, String)], caller: &str, item: &str) -> Option<bus::Refusal> {
+    let key = if item.starts_with('/') {
+        key(caller, item)
+    } else {
+        key(item, ITEM_PATH)
+    };
+    if registered.iter().any(|(existing, _)| existing == &key) {
+        return None;
+    }
+    if registered.len() >= MOST_ITEMS {
+        return Some((
             bus::error::FAILED,
             format!("the tray holds {MOST_ITEMS} icons already"),
-        )
-    })
+        ));
+    }
+    if !caller.is_empty()
+        && registered
+            .iter()
+            .filter(|(_, owner)| owner == caller)
+            .count()
+            >= MAX_ITEMS_PER_SENDER
+    {
+        return Some((
+            bus::error::LIMITS_EXCEEDED,
+            format!("one sender may register at most {MAX_ITEMS_PER_SENDER} tray icons"),
+        ));
+    }
+    None
 }
 
 async fn follow_item(
@@ -1011,8 +1057,8 @@ mod tests {
     use zbus::zvariant::{OwnedValue, Value};
 
     use super::{
-        Icon, LARGEST_PIXMAP, MOST_ITEMS, MOST_MENU_DEPTH, MOST_MENU_ITEMS, MOST_TEXT_BYTES,
-        described_items, pixels_of, refusal, tooltip_of, without_mnemonics,
+        Icon, LARGEST_PIXMAP, MAX_ITEMS_PER_SENDER, MOST_ITEMS, MOST_MENU_DEPTH, MOST_MENU_ITEMS,
+        MOST_TEXT_BYTES, described_items, pixels_of, refusal, tooltip_of, without_mnemonics,
     };
 
     #[test]
@@ -1145,8 +1191,22 @@ mod tests {
 
     #[test]
     fn no_more_icons_are_taken_than_the_tray_holds() {
-        let registered: Vec<String> = (0..MOST_ITEMS).map(|at| format!(":1.{at}/item")).collect();
-        assert!(refusal(&registered[..MOST_ITEMS - 1]).is_none());
-        assert!(refusal(&registered).is_some());
+        let registered: Vec<(String, String)> = (0..MOST_ITEMS)
+            .map(|at| (format!(":1.{at}/item"), format!(":1.{at}")))
+            .collect();
+        assert!(refusal(&registered[..MOST_ITEMS - 1], ":1.999", "/item").is_none());
+        assert!(refusal(&registered, ":1.999", "/item").is_some());
+    }
+
+    #[test]
+    fn one_sender_cannot_register_more_than_its_tray_icon_cap() {
+        let sender = ":1.42";
+        let registered: Vec<(String, String)> = (0..MAX_ITEMS_PER_SENDER)
+            .map(|at| (format!("{sender}/item/{at}"), sender.to_owned()))
+            .collect();
+        assert!(refusal(&registered[..MAX_ITEMS_PER_SENDER - 1], sender, "/item/new").is_none());
+        assert!(refusal(&registered, sender, "/item/extra").is_some());
+        assert!(refusal(&registered, sender, "/item/0").is_none());
+        assert!(refusal(&registered, ":1.43", "/item/0").is_none());
     }
 }

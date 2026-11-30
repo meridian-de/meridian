@@ -17,6 +17,10 @@ use crate::{
     window::{Window, WindowId},
 };
 
+/// Caps remembered app entries so clients changing `app_id` cannot grow memory
+/// or the persisted `window-sizes` file without bound.
+const MAX_APPS: usize = 512;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Kept {
     /// Of what the client draws, the titlebar aside; none for a window
@@ -25,16 +29,56 @@ struct Kept {
     maximized: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Entry {
+    kept: Kept,
+    last_used: u64,
+}
+
 #[derive(Debug, Default)]
 pub struct WindowSizes {
     file: Option<PathBuf>,
-    by_app: HashMap<String, Kept>,
+    by_app: HashMap<String, Entry>,
+    clock: u64,
 }
 
 impl WindowSizes {
     pub fn load(file: Option<PathBuf>) -> Self {
         let by_app = file.as_deref().map(read).unwrap_or_default();
-        Self { file, by_app }
+        let clock = by_app
+            .values()
+            .map(|entry| entry.last_used)
+            .max()
+            .unwrap_or(0);
+        Self {
+            file,
+            by_app,
+            clock,
+        }
+    }
+
+    fn get(&self, app: &str) -> Option<&Kept> {
+        self.by_app.get(app).map(|entry| &entry.kept)
+    }
+
+    fn insert(&mut self, app: String, kept: Kept) {
+        self.clock = self.clock.saturating_add(1);
+        let last_used = self.clock;
+        if let Some(entry) = self.by_app.get_mut(&app) {
+            entry.kept = kept;
+            entry.last_used = last_used;
+            return;
+        }
+        if self.by_app.len() >= MAX_APPS
+            && let Some(oldest) = self
+                .by_app
+                .iter()
+                .min_by_key(|(name, entry)| (entry.last_used, name.as_str()))
+                .map(|(name, _)| name.clone())
+        {
+            self.by_app.remove(&oldest);
+        }
+        self.by_app.insert(app, Entry { kept, last_used });
     }
 
     fn save(&self, disk: &mut Disk) {
@@ -44,18 +88,18 @@ impl WindowSizes {
         let mut keyfile = KeyFile::new();
         let mut apps: Vec<_> = self.by_app.iter().collect();
         apps.sort_by_key(|(app, _)| *app);
-        for (app, kept) in apps {
-            if let Some(size) = kept.size {
+        for (app, entry) in apps {
+            if let Some(size) = entry.kept.size {
                 keyfile.set_integer(app, "width", size.w);
                 keyfile.set_integer(app, "height", size.h);
             }
-            keyfile.set_boolean(app, "maximized", kept.maximized);
+            keyfile.set_boolean(app, "maximized", entry.kept.maximized);
         }
         disk.save(file, keyfile.to_string().as_bytes(), "window sizes");
     }
 }
 
-fn read(file: &Path) -> HashMap<String, Kept> {
+fn read(file: &Path) -> HashMap<String, Entry> {
     let keyfile = match KeyFile::load(file) {
         Ok(keyfile) => keyfile,
         Err(error) => {
@@ -78,6 +122,17 @@ fn read(file: &Path) -> HashMap<String, Kept> {
                 maximized: keyfile.boolean(app, "maximized").unwrap_or(false),
             };
             (kept.size.is_some() || kept.maximized).then(|| (app.to_owned(), kept))
+        })
+        .take(MAX_APPS)
+        .enumerate()
+        .map(|(index, (app, kept))| {
+            (
+                app,
+                Entry {
+                    kept,
+                    last_used: index as u64 + 1,
+                },
+            )
         })
         .collect()
 }
@@ -132,29 +187,19 @@ impl State {
                 floating.size.h - window.framed_titlebar_height(),
             ))),
             (None, false) => Some(window.geometry().size),
-            (None, true) => self
-                .shell
-                .window_sizes
-                .by_app
-                .get(&app)
-                .and_then(|kept| kept.size),
+            (None, true) => self.shell.window_sizes.get(&app).and_then(|kept| kept.size),
         };
         if size.is_none() && !maximized {
             return self.shell.window_sizes.by_app.remove(&app).is_some();
         }
         let kept = Kept { size, maximized };
-        self.shell.window_sizes.by_app.insert(app, kept);
+        self.shell.window_sizes.insert(app, kept);
         true
     }
 
     pub(crate) fn last_size(&self, id: WindowId) -> Option<Size<i32, Logical>> {
         let window = self.shell.window(id)?;
-        let size = self
-            .shell
-            .window_sizes
-            .by_app
-            .get(&kept_app(window)?)?
-            .size?;
+        let size = self.shell.window_sizes.get(&kept_app(window)?)?.size?;
         let area = zones_leave(&self.output_at(self.shell.pointer)?);
         Some(Size::from((
             size.w.min(area.size.w),
@@ -180,7 +225,6 @@ impl State {
                 && self
                     .shell
                     .window_sizes
-                    .by_app
                     .get(&app)
                     .is_some_and(|kept| kept.maximized)
         });
@@ -232,18 +276,37 @@ mod tests {
 
         let loaded = WindowSizes::load(Some(path));
         assert_eq!(
-            loaded.by_app.get("org.example.App"),
+            loaded.get("org.example.App"),
             Some(&Kept {
                 size: Some(Size::from((1200, 800))),
                 maximized: false,
             })
         );
         assert_eq!(
-            loaded.by_app.get("org.example.Wide"),
+            loaded.get("org.example.Wide"),
             Some(&Kept {
                 size: None,
                 maximized: true,
             })
         );
+    }
+
+    #[test]
+    fn window_sizes_evict_least_recently_used_beyond_cap() {
+        let mut sizes = WindowSizes::default();
+        let kept = Kept {
+            size: Some(Size::from((800, 600))),
+            maximized: false,
+        };
+        for i in 0..MAX_APPS {
+            sizes.insert(format!("org.example.App{i}"), kept);
+        }
+        // Refresh App0 so App1 becomes the least recently used entry.
+        sizes.insert("org.example.App0".to_owned(), kept);
+        sizes.insert("org.example.Newest".to_owned(), kept);
+        assert_eq!(sizes.by_app.len(), MAX_APPS);
+        assert!(sizes.get("org.example.App0").is_some());
+        assert!(sizes.get("org.example.App1").is_none());
+        assert!(sizes.get("org.example.Newest").is_some());
     }
 }

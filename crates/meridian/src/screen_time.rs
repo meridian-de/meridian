@@ -22,6 +22,9 @@ pub const SAVE_EVERY: Duration = Duration::from_mins(10);
 /// it stops counting.
 const SAVE_AGAIN: Duration = Duration::from_secs(1);
 const KEPT_DAYS: i32 = 28;
+/// Caps distinct app entries per day so clients changing `app_id` cannot grow
+/// memory or the persisted `screen-time` file without bound.
+const MAX_APPS_PER_DAY: usize = 512;
 
 #[derive(Debug, Default)]
 pub struct ScreenTime {
@@ -50,7 +53,10 @@ impl ScreenTime {
             let times = self.days.entry(day.to_owned()).or_default();
             *times.entry(TOTAL.to_owned()).or_default() += seconds;
             if let Some(app) = app.filter(|app| keyable(app)) {
-                *times.entry(app).or_default() += seconds;
+                let tracked_apps = times.len() - usize::from(times.contains_key(TOTAL));
+                if times.contains_key(&app) || tracked_apps < MAX_APPS_PER_DAY {
+                    *times.entry(app).or_default() += seconds;
+                }
             }
         }
         self.counting = counting.then_some((now, front));
@@ -116,14 +122,19 @@ fn read(file: &Path) -> BTreeMap<String, BTreeMap<String, f64>> {
     keyfile
         .groups()
         .map(|day| {
-            let times = keyfile
-                .keys(day)
-                .into_iter()
-                .filter_map(|app| {
-                    let seconds = keyfile.uint64(day, app)?;
-                    Some((app.to_owned(), seconds as f64))
-                })
-                .collect();
+            let mut times = BTreeMap::new();
+            let mut apps = 0usize;
+            for app in keyfile.keys(day) {
+                let Some(seconds) = keyfile.uint64(day, app) else {
+                    continue;
+                };
+                if app == TOTAL {
+                    times.insert(app.to_owned(), seconds as f64);
+                } else if apps < MAX_APPS_PER_DAY {
+                    times.insert(app.to_owned(), seconds as f64);
+                    apps += 1;
+                }
+            }
             (day.to_owned(), times)
         })
         .collect()
@@ -231,5 +242,28 @@ mod tests {
         assert_eq!(loaded.seconds(DAY, TOTAL), 420);
         assert_eq!(loaded.seconds(DAY, "org.example.Mail"), 120);
         assert_eq!(loaded.seconds(DAY, "org.example.Web"), 300);
+    }
+
+    #[test]
+    fn screen_time_caps_distinct_apps_per_day_while_keeping_total() {
+        let mut kept = ScreenTime::default();
+        let mut now = Instant::now();
+        for i in 0..(MAX_APPS_PER_DAY + 20) {
+            kept.count(now, DAY, true, Some(format!("org.example.App{i}")));
+            now += Duration::from_secs(1);
+        }
+        kept.count(now, DAY, true, Some("org.example.App0".into()));
+        now += Duration::from_secs(5);
+        kept.count(now, DAY, false, None);
+
+        let times = kept.days.get(DAY).unwrap();
+        let tracked_apps = times.len() - usize::from(times.contains_key(TOTAL));
+        assert_eq!(tracked_apps, MAX_APPS_PER_DAY);
+        assert_eq!(kept.seconds(DAY, "org.example.App0"), 6);
+        assert_eq!(
+            kept.seconds(DAY, &format!("org.example.App{MAX_APPS_PER_DAY}")),
+            0
+        );
+        assert_eq!(kept.seconds(DAY, TOTAL), (MAX_APPS_PER_DAY + 25) as u64);
     }
 }
