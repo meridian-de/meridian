@@ -136,6 +136,32 @@ impl Poster {
             }
         }
     }
+
+    fn icon(&self, value: String) -> String {
+        let Self::App(app_id) = self else {
+            return value;
+        };
+        let path = if value.starts_with('/') {
+            Some(PathBuf::from(&value))
+        } else if value
+            .get(..5)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("file:"))
+        {
+            meridian_desktop::exec::path_of_uri(&value)
+        } else {
+            return value;
+        };
+        let allowed = match (app_id.as_deref(), path.as_deref()) {
+            (Some(app), Some(path)) => meridian_media::cover::is_shared_file(app, path),
+            _ => false,
+        };
+        if allowed {
+            value
+        } else {
+            tracing::debug!("dropped notification icon path from sandboxed sender: {value}");
+            String::new()
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -666,7 +692,7 @@ impl Notifications {
             app,
             summary: cut(summary, MOST_SUMMARY_BYTES),
             body: cut(body, MOST_BODY_BYTES),
-            icon: text("image-path", "image_path"),
+            icon: poster.icon(text("image-path", "image_path")),
             png: None,
             actions: actions_of(actions),
             critical: get::<u8>(&hints, "urgency") == Some(2),
@@ -682,7 +708,7 @@ impl Notifications {
             picture: None,
         };
         if notification.icon.is_empty() {
-            notification.icon = icon;
+            notification.icon = poster.icon(icon);
         }
         let allowed = if notification.settings.is_empty() {
             alerts::Allowed::default()
@@ -1949,5 +1975,39 @@ mod tests {
         let encoded = encode_kept(&kept);
         assert_eq!(decode_kept(&encoded), Some(kept));
         assert_eq!(decode_kept(b""), None);
+    }
+
+    #[test]
+    fn sandboxed_notification_icons_are_restricted_to_shared_folders() {
+        let host = Poster::Session;
+        assert_eq!(host.icon("/etc/hostname".to_owned()), "/etc/hostname");
+
+        let app_id = format!("org.example.NotifyTest{}", std::process::id());
+        let boxed = Poster::App(Some(app_id.clone()));
+        assert_eq!(
+            boxed.icon("mail-unread-symbolic".to_owned()),
+            "mail-unread-symbolic"
+        );
+        assert_eq!(boxed.icon("/etc/hostname".to_owned()), "");
+        assert_eq!(boxed.icon("file:///etc/hostname".to_owned()), "");
+        assert_eq!(Poster::App(None).icon("/etc/hostname".to_owned()), "");
+
+        if let Some(runtime) = meridian_dirs::runtime_dir() {
+            let shared = runtime.join("app").join(&app_id);
+            std::fs::create_dir_all(&shared).expect("shared app dir");
+            let ok_file = shared.join("avatar.png");
+            std::fs::write(&ok_file, b"png").expect("shared file");
+            let escape_link = shared.join("escape.png");
+            let _ = std::fs::remove_file(&escape_link);
+            std::os::unix::fs::symlink("/etc/hostname", &escape_link).expect("symlink");
+
+            let ok_str = ok_file.to_string_lossy().into_owned();
+            assert_eq!(boxed.icon(ok_str.clone()), ok_str);
+            let ok_uri = format!("file://{ok_str}");
+            assert_eq!(boxed.icon(ok_uri.clone()), ok_uri);
+            assert_eq!(boxed.icon(escape_link.to_string_lossy().into_owned()), "");
+
+            let _ = std::fs::remove_dir_all(&shared);
+        }
     }
 }

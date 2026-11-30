@@ -120,7 +120,9 @@ async fn fetched(url: &str) -> Option<Vec<u8>> {
         .ok()
 }
 
-fn exported(app: &str, path: &Path) -> io::Result<Vec<u8>> {
+/// The host folders a Flatpak app's sandbox shares with the host.
+#[must_use]
+pub fn shared_folders(app: &str) -> Vec<PathBuf> {
     let mut shared = Vec::new();
     if let Some(home) = std::env::home_dir() {
         shared.push(home.join(".var/app").join(app));
@@ -129,6 +131,25 @@ fn exported(app: &str, path: &Path) -> io::Result<Vec<u8>> {
         shared.push(runtime.join("app").join(app));
         shared.push(runtime.join("doc"));
     }
+    shared
+}
+
+/// Whether `path` names a regular file inside one of the folders shared with
+/// Flatpak `app`, verified without following links or `..` outside the folder.
+#[must_use]
+pub fn is_shared_file(app: &str, path: &Path) -> bool {
+    shared_folders(app).iter().any(|folder| {
+        let Ok(inside) = path.strip_prefix(folder) else {
+            return false;
+        };
+        open_beneath(folder, inside)
+            .and_then(|file| Ok(file.metadata()?.is_file()))
+            .unwrap_or(false)
+    })
+}
+
+fn exported(app: &str, path: &Path) -> io::Result<Vec<u8>> {
+    let shared = shared_folders(app);
     let (folder, inside) = shared
         .iter()
         .find_map(|folder| Some((folder, path.strip_prefix(folder).ok()?)))
@@ -136,7 +157,7 @@ fn exported(app: &str, path: &Path) -> io::Result<Vec<u8>> {
     read_beneath(folder, inside)
 }
 
-fn read_beneath(folder: &Path, inside: &Path) -> io::Result<Vec<u8>> {
+fn open_beneath(folder: &Path, inside: &Path) -> io::Result<std::fs::File> {
     use rustix::fs::{Mode, OFlags, ResolveFlags};
     let folder = rustix::fs::open(
         folder,
@@ -144,13 +165,17 @@ fn read_beneath(folder: &Path, inside: &Path) -> io::Result<Vec<u8>> {
         Mode::empty(),
     )?;
     // Not waiting on a pipe to be written to.
-    let file = std::fs::File::from(rustix::fs::openat2(
+    Ok(std::fs::File::from(rustix::fs::openat2(
         &folder,
         inside,
         OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK,
         Mode::empty(),
         ResolveFlags::BENEATH | ResolveFlags::NO_MAGICLINKS,
-    )?);
+    )?))
+}
+
+fn read_beneath(folder: &Path, inside: &Path) -> io::Result<Vec<u8>> {
+    let file = open_beneath(folder, inside)?;
     if !file.metadata()?.is_file() {
         return Err(io::Error::other("not a file"));
     }
