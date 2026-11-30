@@ -257,7 +257,7 @@ impl Shared {
             String,
             Identities,
         );
-        let (_action, message, _icon, _details, cookie, identities) =
+        let (action, message, _icon, details, cookie, identities) =
             match bus::args::<Arguments>(&call) {
                 Ok(arguments) => arguments,
                 Err(refused) => {
@@ -284,9 +284,13 @@ impl Shared {
         }
         let weak = Rc::downgrade(self);
         let authentication = Authentication::new(
-            message,
-            cookie,
-            users,
+            crate::authentication::Request {
+                action,
+                message,
+                details,
+                cookie,
+                users,
+            },
             Pending {
                 call,
                 outbox: self.outbox.clone(),

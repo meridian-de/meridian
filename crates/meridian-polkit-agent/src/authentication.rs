@@ -5,12 +5,14 @@
 use meridian_i18n::tr;
 use std::{
     cell::{Cell, RefCell},
+    collections::HashMap,
     rc::Rc,
 };
 
 use meridian_loop::bus::{Outbox, Return};
 use meridian_toolkit::{
-    Insets, Secret, View, Widget, WidgetLayout, avatar, card_list, column, combo_row, paint,
+    Insets, Secret, View, Widget, WidgetLayout, avatar, card_list, column, combo_row, expander_row,
+    list_row, paint,
 };
 use nix::unistd::{Uid, User};
 
@@ -63,8 +65,20 @@ pub struct Pending {
     pub outbox: Outbox,
 }
 
+/// What polkitd asked the user to authorize.
+pub struct Request {
+    pub action: String,
+    pub message: String,
+    pub details: HashMap<String, String>,
+    pub cookie: String,
+    pub users: Vec<u32>,
+}
+
+const MAX_DETAIL_ROWS: usize = 16;
+
 pub struct Authentication {
     message: String,
+    details: Vec<(String, String)>,
     cookie: String,
     users: Vec<u32>,
     names: Vec<String>,
@@ -93,20 +107,24 @@ impl Authentication {
     /// `invocation` is the call to answer, `on_done` is called once it is;
     /// it is asked on `asking`'s overlay.
     pub fn new(
-        message: String,
-        cookie: String,
-        users: Vec<u32>,
+        request: Request,
         invocation: Pending,
         asking: Asking,
         on_done: impl Fn() + 'static,
     ) -> Rc<Self> {
-        let names = users.iter().copied().map(display_name).collect();
+        let details = detail_rows(&request.action, &request.details);
+        let names = request.users.iter().copied().map(display_name).collect();
         let current = nix::unistd::getuid().as_raw();
-        let chosen = users.iter().position(|&user| user == current).unwrap_or(0);
+        let chosen = request
+            .users
+            .iter()
+            .position(|&user| user == current)
+            .unwrap_or(0);
         Rc::new(Self {
-            message,
-            cookie,
-            users,
+            message: request.message,
+            details,
+            cookie: request.cookie,
+            users: request.users,
             names,
             invocation: RefCell::new(Some(invocation)),
             on_done: Box::new(on_done),
@@ -318,6 +336,26 @@ impl Card for Authentication {
                 .key("rows")
                 .into(),
         );
+        if !self.details.is_empty() {
+            let detail_views: Vec<View<Message>> = self
+                .details
+                .iter()
+                .enumerate()
+                .map(|(index, (key, value))| {
+                    list_row(key.clone())
+                        .subtitle(value.clone())
+                        .key(("detail", index))
+                        .into()
+                })
+                .collect();
+            card.push(
+                card_list([expander_row(tr!("details"), detail_views).key("details")])
+                    .on_glass()
+                    .radius(LIST_RADIUS)
+                    .key("details-card")
+                    .into(),
+            );
+        }
         if let Some((status, error)) = &form.status {
             let status = text(status.clone()).key("status");
             card.push(if *error {
@@ -388,14 +426,71 @@ fn row_title(prompt: &str) -> String {
     }
 }
 
+fn detail_rows(action: &str, details: &HashMap<String, String>) -> Vec<(String, String)> {
+    let mut rows = Vec::new();
+    if !action.is_empty() {
+        rows.push((tr!("action"), action.to_owned()));
+    }
+    if let Some(command) = details
+        .get("command_line")
+        .or_else(|| details.get("program"))
+        .filter(|value| !value.is_empty())
+    {
+        rows.push((tr!("command"), command.clone()));
+    }
+    let has_command_line = details
+        .get("command_line")
+        .is_some_and(|value| !value.is_empty());
+    let mut extra: Vec<(&String, &String)> = details
+        .iter()
+        .filter(|(key, value)| {
+            !value.is_empty()
+                && key.as_str() != "command_line"
+                && !key.starts_with("polkit.")
+                && (has_command_line || key.as_str() != "program")
+        })
+        .collect();
+    extra.sort_by_key(|(left, _)| *left);
+    for (key, value) in extra {
+        if rows.len() >= MAX_DETAIL_ROWS {
+            break;
+        }
+        rows.push((key.clone(), value.clone()));
+    }
+    rows
+}
+
 #[cfg(test)]
 mod tests {
-    use super::row_title;
+    use std::collections::HashMap;
+
+    use super::{detail_rows, row_title};
 
     #[test]
     fn prompts_lose_their_terminal_punctuation() {
         assert_eq!(row_title("Password: "), "Password");
         assert_eq!(row_title("PIN for token:"), "PIN for token");
         assert_eq!(row_title(": "), "Password");
+    }
+
+    #[test]
+    fn detail_rows_include_action_command_and_sorted_extras() {
+        let details = HashMap::from([
+            ("command_line".to_owned(), "/usr/bin/id -u".to_owned()),
+            ("user".to_owned(), "root".to_owned()),
+            ("polkit.message".to_owned(), "ignored".to_owned()),
+        ]);
+        let rows = detail_rows("org.freedesktop.policykit.exec", &details);
+        assert_eq!(
+            rows,
+            vec![
+                (
+                    "Action".to_owned(),
+                    "org.freedesktop.policykit.exec".to_owned()
+                ),
+                ("Command".to_owned(), "/usr/bin/id -u".to_owned()),
+                ("user".to_owned(), "root".to_owned()),
+            ]
+        );
     }
 }

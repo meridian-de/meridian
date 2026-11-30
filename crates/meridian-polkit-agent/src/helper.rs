@@ -12,7 +12,7 @@ use std::{
     cell::{Cell, RefCell},
     io::{self, Write},
     os::{fd::OwnedFd, unix::net::UnixStream},
-    path::Path,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     rc::Rc,
 };
@@ -21,7 +21,11 @@ use futures_util::{AsyncBufReadExt, StreamExt, io::BufReader};
 use nix::{sys::signal::Signal, unistd::Pid};
 
 const SOCKET: &str = "/run/polkit/agent-helper.socket";
-const PROGRAM: &str = "/usr/lib/polkit-1/polkit-agent-helper-1";
+const HELPER_PATHS: &[&str] = &[
+    "/run/wrappers/bin/polkit-agent-helper-1",
+    "/usr/libexec/polkit-agent-helper-1",
+    "/usr/lib/polkit-1/polkit-agent-helper-1",
+];
 
 /// What the helper tells.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -110,20 +114,20 @@ impl Helper {
     /// Starts authenticating `user` for the request with `cookie`, calling
     /// `heard` with what the helper says until it is done.
     pub fn start(user: &str, cookie: &str, heard: impl Fn(Said) + 'static) -> io::Result<Self> {
-        match connect() {
-            Some(connection) => {
-                let mut output = connection.try_clone()?;
-                output.write_all(format!("{user}\n").as_bytes())?;
-                let input = connection.try_clone()?;
-                Self::converse(
-                    Box::new(output),
-                    input.into(),
-                    FarEnd::Socket(connection),
-                    cookie,
-                    heard,
-                )
-            }
-            None => Self::run(Path::new(PROGRAM), user, cookie, heard),
+        if let Some(connection) = connect() {
+            let mut output = connection.try_clone()?;
+            output.write_all(format!("{user}\n").as_bytes())?;
+            let input = connection.try_clone()?;
+            Self::converse(
+                Box::new(output),
+                input.into(),
+                FarEnd::Socket(connection),
+                cookie,
+                heard,
+            )
+        } else {
+            let program = helper_program();
+            Self::run(&program, user, cookie, heard)
         }
     }
 
@@ -229,6 +233,23 @@ fn connect() -> Option<UnixStream> {
             tracing::warn!("cannot reach polkit's helper at {SOCKET}, running it instead: {error}");
         })
         .ok()
+}
+
+fn helper_program() -> PathBuf {
+    resolve_helper(option_env!("MERIDIAN_POLKIT_AGENT_HELPER"), HELPER_PATHS)
+}
+
+fn resolve_helper(configured: Option<&str>, fallbacks: &[&str]) -> PathBuf {
+    if let Some(path) = configured.filter(|path| !path.is_empty()) {
+        return PathBuf::from(path);
+    }
+    fallbacks
+        .iter()
+        .map(Path::new)
+        .find(|path| path.is_file())
+        .or_else(|| fallbacks.last().map(Path::new))
+        .unwrap_or_else(|| Path::new("/usr/lib/polkit-1/polkit-agent-helper-1"))
+        .to_path_buf()
 }
 
 #[cfg(test)]
@@ -346,5 +367,22 @@ mod tests {
             "a\tb\\c\ncafé\"d\""
         );
         assert_eq!(unescape(r"trailing\"), "trailing");
+    }
+
+    #[test]
+    fn helper_path_prefers_override_then_existing_fallback() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let missing = dir.path().join("missing");
+        let existing = dir.path().join("polkit-agent-helper-1");
+        std::fs::write(&existing, b"").expect("file");
+        let missing_s = missing.to_str().expect("utf8");
+        let existing_s = existing.to_str().expect("utf8");
+
+        assert_eq!(
+            resolve_helper(Some("/custom/helper"), &[missing_s, existing_s]),
+            PathBuf::from("/custom/helper")
+        );
+        assert_eq!(resolve_helper(None, &[missing_s, existing_s]), existing);
+        assert_eq!(resolve_helper(Some(""), &[missing_s]), missing);
     }
 }
