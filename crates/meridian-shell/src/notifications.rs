@@ -23,8 +23,8 @@ use std::{
 };
 
 use futures_util::StreamExt;
+use meridian_desktop::access::Lookups;
 use meridian_loop::bus::{self, Outbox, Properties, Return, get};
-use meridian_records::access::Lookups;
 use serde::Serialize;
 use zbus::{
     Message, MessageStream,
@@ -101,8 +101,8 @@ impl Poster {
     fn of(pid: &zbus::fdo::Result<u32>) -> Option<Self> {
         match *pid {
             Err(zbus::fdo::Error::NameHasNoOwner(_)) => None,
-            Ok(pid) if !meridian_records::access::sandboxed(pid) => Some(Self::Session),
-            Ok(pid) => Some(Self::App(meridian_records::access::app_id(pid))),
+            Ok(pid) if !meridian_desktop::access::sandboxed(pid) => Some(Self::Session),
+            Ok(pid) => Some(Self::App(meridian_desktop::access::app_id(pid))),
             Err(_) => Some(Self::App(None)),
         }
     }

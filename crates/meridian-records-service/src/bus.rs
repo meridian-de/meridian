@@ -90,7 +90,7 @@ pub struct Records {
     store: Store,
     keyring: Keyring,
     callers: RefCell<HashMap<String, Caller>>,
-    looking_up: RefCell<meridian_records::access::Lookups>,
+    looking_up: RefCell<meridian_desktop::access::Lookups>,
     granted: RefCell<HashMap<(String, Granted), bool>>,
     waiting: RefCell<HashMap<String, VecDeque<Held>>>,
     asking: RefCell<HashMap<(String, Granted), Vec<String>>>,
@@ -1575,9 +1575,9 @@ async fn read_attached(
 fn caller_of(pid: &zbus::fdo::Result<u32>) -> Option<Caller> {
     match *pid {
         Err(zbus::fdo::Error::NameHasNoOwner(_)) => None,
-        Ok(pid) if !meridian_records::access::sandboxed(pid) => Some(Caller::Session),
+        Ok(pid) if !meridian_desktop::access::sandboxed(pid) => Some(Caller::Session),
         Ok(pid) => Some(Caller::App(
-            meridian_records::access::app_id(pid),
+            meridian_desktop::access::app_id(pid),
             HashSet::new(),
         )),
         Err(_) => Some(Caller::App(None, HashSet::new())),

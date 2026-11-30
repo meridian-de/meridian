@@ -12,7 +12,6 @@ publish = false
 async-io.workspace = true
 futures-util.workspace = true
 jiff.workspace = true
-meridian-desktop.workspace = true
 meridian-loop.workspace = true
 serde.workspace = true
 thiserror.workspace = true

@@ -1,6 +1,7 @@
 //! Desktop entries, file types, default apps and launching, as the
 //! freedesktop specifications have them.
 
+pub mod access;
 pub mod apps;
 pub mod defaults;
 pub mod entry;

@@ -16,7 +16,6 @@ jiff.workspace = true
 libpam-sys.workspace = true
 meridian-dirs.workspace = true
 meridian-log.workspace = true
-meridian-records.workspace = true
 meridian-config.workspace = true
 meridian-control.workspace = true
 meridian-desktop.workspace = true

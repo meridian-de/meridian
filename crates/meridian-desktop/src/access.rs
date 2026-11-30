@@ -5,17 +5,19 @@ use std::{collections::HashMap, path::Path};
 
 /// Whether the process `pid` runs in a sandbox: Flatpak's leaves its
 /// description at the root of the app's own filesystem.
+#[must_use]
 pub fn sandboxed(pid: u32) -> bool {
     sandboxed_at(&Path::new("/proc").join(pid.to_string()))
 }
 
 /// The app id of the sandboxed process `pid`, as its sandbox names it.
+#[must_use]
 pub fn app_id(pid: u32) -> Option<String> {
     app_id_at(&Path::new("/proc").join(pid.to_string()))
 }
 
 fn app_id_at(process: &Path) -> Option<String> {
-    if let Ok(info) = meridian_desktop::KeyFile::load(&process.join("root/.flatpak-info")) {
+    if let Ok(info) = crate::KeyFile::load(&process.join("root/.flatpak-info")) {
         return info
             .string("Application", "name")
             .filter(|id| !id.is_empty());

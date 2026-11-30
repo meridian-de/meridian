@@ -50,10 +50,10 @@ async fn runs(player: &str) -> Runs {
     let Ok(pid) = owner.await else {
         return Runs::Unknown;
     };
-    if !meridian_records::access::sandboxed(pid) {
+    if !meridian_desktop::access::sandboxed(pid) {
         return Runs::Host;
     }
-    meridian_records::access::app_id(pid).map_or(Runs::Unknown, Runs::Flatpak)
+    meridian_desktop::access::app_id(pid).map_or(Runs::Unknown, Runs::Flatpak)
 }
 
 async fn local(url: &str, runs: &Runs, folder: &Path) -> Option<PathBuf> {

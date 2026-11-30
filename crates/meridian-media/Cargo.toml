@@ -17,7 +17,6 @@ meridian-dirs.workspace = true
 meridian-files.workspace = true
 meridian-loop.workspace = true
 meridian-network = { workspace = true, features = ["http"] }
-meridian-records.workspace = true
 percent-encoding.workspace = true
 rustix = { workspace = true, features = ["fs"] }
 serde.workspace = true

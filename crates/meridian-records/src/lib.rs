@@ -3,7 +3,6 @@
 //! that feed contacts and calendars, which the records service keeps and
 //! every app and part reads over the session bus.
 
-pub mod access;
 pub mod ics;
 mod mail;
 pub mod number;
