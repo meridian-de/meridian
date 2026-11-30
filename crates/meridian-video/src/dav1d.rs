@@ -10,7 +10,7 @@
 #![expect(unsafe_code, reason = "dav1d is loaded from a library of the system's")]
 
 use std::{
-    ffi::{c_int, c_void},
+    ffi::{c_int, c_uint, c_void},
     ptr::NonNull,
     sync::OnceLock,
 };
@@ -42,7 +42,8 @@ type Context = c_void;
 struct Settings {
     n_threads: c_int,
     max_frame_delay: c_int,
-    _numbers: [c_int; 4],
+    _numbers: [c_int; 3],
+    frame_size_limit: c_uint,
     _pointers: [*mut c_void; 4],
     logger_callback: *mut c_void,
     _rest: [u8; 256],
@@ -232,6 +233,15 @@ impl Dav1d {
     /// # Errors
     /// When dav1d cannot be loaded or makes no decoder.
     pub fn new(threads: usize) -> Result<Self, Dav1dError> {
+        Self::with_limit(threads, 0)
+    }
+
+    /// Creates a decoder rejecting frames with more than `max_pixels` total
+    /// pixels (`0` means unlimited).
+    ///
+    /// # Errors
+    /// When dav1d cannot be loaded or makes no decoder.
+    pub fn with_limit(threads: usize, max_pixels: u32) -> Result<Self, Dav1dError> {
         let api = api()?;
         // SAFETY: zeroed, the room is filled in by dav1d itself.
         let mut settings: Settings = unsafe { std::mem::zeroed() };
@@ -239,6 +249,7 @@ impl Dav1d {
         unsafe { (api.default_settings)(&raw mut settings) };
         settings.n_threads = c_int::try_from(threads.max(1)).unwrap_or(c_int::MAX);
         settings.max_frame_delay = 1;
+        settings.frame_size_limit = max_pixels;
         // What goes wrong is told by the error returned, not printed.
         settings.logger_callback = std::ptr::null_mut();
         let mut context = std::ptr::null_mut();

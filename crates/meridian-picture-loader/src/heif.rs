@@ -661,18 +661,26 @@ impl<'a> File<'a> {
             size.0.saturating_sub(tile.at.0),
             size.1.saturating_sub(tile.at.1),
         );
+        let max_pixels = self.item_pixel_limit(id);
         match (self.kinds.get(&id), coding) {
             (Some(b"hvc1"), Some(Property::Hevc(coding))) => {
                 let (length_size, sets) = parameter_sets(coding)?;
-                let mut decoder = De265::new()?;
-                for set in sets {
-                    decoder.push(set)?;
-                }
+                let mut units = Vec::new();
                 let mut reader = Reader::new(&bytes);
                 while reader.at < bytes.len() {
                     let length = usize::try_from(reader.number(length_size)?)
                         .map_err(|_| HeifError::UnitLength)?;
-                    decoder.push(reader.take(length)?)?;
+                    units.push(reader.take(length)?);
+                }
+                for unit in sets.iter().chain(units.iter()) {
+                    check_hevc_sps(unit, id, max_pixels)?;
+                }
+                let mut decoder = De265::new()?;
+                for set in sets {
+                    decoder.push(set)?;
+                }
+                for unit in units {
+                    decoder.push(unit)?;
                 }
                 decoder.flush()?;
                 let frame = decoder.picture()?.ok_or(HeifError::NoDecodedPicture(id))?;
@@ -683,13 +691,42 @@ impl<'a> File<'a> {
                 // where there is one, go before the picture's own.
                 let mut coded = coding.get(4..).unwrap_or_default().to_vec();
                 coded.extend_from_slice(&bytes);
-                let mut decoder = Dav1d::new(threads)?;
+                let mut decoder = Dav1d::with_limit(threads, max_pixels)?;
                 let frame = decoder.decode(&coded)?;
                 cut(&frame.planes(), signalled, room)
             }
             _ => Err(HeifError::Coding(id)),
         }
     }
+
+    fn item_pixel_limit(&self, id: u32) -> u32 {
+        let cap = MOST_DECODED / 4;
+        let pixels = self
+            .size(id)
+            .ok()
+            .and_then(|(w, h)| {
+                u64::from(w.saturating_add(64)).checked_mul(u64::from(h.saturating_add(64)))
+            })
+            .map_or(cap, |budget| budget.min(cap));
+        u32::try_from(pixels).unwrap_or(u32::MAX)
+    }
+}
+
+fn check_hevc_sps(unit: &[u8], item: u32, max_pixels: u32) -> Result<(), HeifError> {
+    if unit.len() < 2 {
+        return Ok(());
+    }
+    let nal_type = (unit[0] >> 1) & 0x3F;
+    if nal_type != meridian_video::h265::SPS {
+        return Ok(());
+    }
+    let (width, height) =
+        meridian_video::h265::sps_size(unit).map_err(|_| HeifError::Coding(item))?;
+    let pixels = u64::from(width) * u64::from(height);
+    if width == 0 || height == 0 || pixels > u64::from(max_pixels) {
+        return Err(HeifError::Size { width, height });
+    }
+    Ok(())
 }
 
 fn cut(
@@ -926,6 +963,56 @@ mod tests {
         assert!(matches!(
             Reader::new(&[0; 9]).number(9),
             Err(HeifError::FieldSize(9))
+        ));
+    }
+
+    fn write_ue(bits: &mut Vec<u8>, value: u32) {
+        let code = u64::from(value) + 1;
+        let len = 64 - code.leading_zeros();
+        for _ in 0..(len - 1) {
+            bits.push(0);
+        }
+        for shift in (0..len).rev() {
+            bits.push(((code >> shift) & 1) as u8);
+        }
+    }
+
+    fn synthetic_sps(chroma_format: u32, width: u32, height: u32) -> Vec<u8> {
+        let mut bits = Vec::new();
+        // vps_id (4) + max_sub_layers_minus1 (3) + temporal_nesting (1)
+        bits.extend([0, 0, 0, 0, 0, 0, 0, 1]);
+        // general_profile_tier_level: 11 bytes + general_level_idc (1 byte) = 96 bits
+        bits.extend(std::iter::repeat_n(0u8, 96));
+        write_ue(&mut bits, 0);
+        write_ue(&mut bits, chroma_format);
+        if chroma_format == 3 {
+            bits.push(0);
+        }
+        write_ue(&mut bits, width);
+        write_ue(&mut bits, height);
+        let mut nal = vec![meridian_video::h265::SPS << 1, 1];
+        for chunk in bits.chunks(8) {
+            let mut byte = 0u8;
+            for (i, &bit) in chunk.iter().enumerate() {
+                byte |= bit << (7 - i);
+            }
+            nal.push(byte);
+        }
+        nal
+    }
+
+    #[test]
+    fn hevc_sps_precheck_refuses_oversized_and_allows_monochrome_within_budget() {
+        let small_alpha = synthetic_sps(0, 512, 512);
+        assert!(check_hevc_sps(&small_alpha, 1, 1_000_000).is_ok());
+
+        let bomb = synthetic_sps(1, 32_768, 32_768);
+        assert!(matches!(
+            check_hevc_sps(&bomb, 1, 1_000_000),
+            Err(HeifError::Size {
+                width: 32_768,
+                height: 32_768
+            })
         ));
     }
 }

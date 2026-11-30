@@ -428,6 +428,38 @@ pub fn parse_sps(unit: &[u8]) -> Result<Sps, H265Error> {
     read_sps(&mut Bits::new(&rbsp))?.ok_or(short)
 }
 
+/// Returns `(pic_width_in_luma_samples, pic_height_in_luma_samples)` from an
+/// H.265 SPS NAL unit for any chroma format (including monochrome alpha).
+///
+/// # Errors
+/// When the SPS is truncated or carries out-of-range header fields.
+pub fn sps_size(unit: &[u8]) -> Result<(u32, u32), H265Error> {
+    let short = H265Error::Short("sequence parameter set");
+    let rbsp = unescape(unit.get(2..).ok_or_else(|| short.clone())?);
+    let mut bits = Bits::new(&rbsp);
+    let _vps_id = bits.read(4).ok_or_else(|| short.clone())?;
+    let sub_layers_minus1 =
+        sub_layers(&mut bits, "sps_max_sub_layers_minus1")?.ok_or_else(|| short.clone())?;
+    let _temporal_nesting = bits.bit().ok_or_else(|| short.clone())?;
+    let _profile = profile_tier_level(&mut bits, sub_layers_minus1).ok_or_else(|| short.clone())?;
+    let _id = within(
+        bits.golomb().ok_or_else(|| short.clone())?,
+        15,
+        "sps_seq_parameter_set_id",
+    )?;
+    let chroma_format = within(
+        bits.golomb().ok_or_else(|| short.clone())?,
+        3,
+        "chroma_format_idc",
+    )?;
+    if chroma_format == 3 {
+        let _separate_colour_plane = bits.bit().ok_or_else(|| short.clone())?;
+    }
+    let width = bits.golomb().ok_or_else(|| short.clone())?;
+    let height = bits.golomb().ok_or_else(|| short.clone())?;
+    Ok((width, height))
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "the fields of a parameter set, read one after another as they are coded"

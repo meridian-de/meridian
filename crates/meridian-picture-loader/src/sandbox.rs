@@ -25,7 +25,8 @@ pub enum SandboxError {
 /// loader may map: a picture made to spin a decoder or to grow without end
 /// has the loader stopped.
 const MOST_SECONDS: u64 = 20;
-const MOST_MAPPED: u64 = 8 << 30;
+const MOST_MAPPED_CAP: u64 = 8 << 30;
+const LEAST_MAPPED: u64 = 512 << 20;
 /// The most the loader writes back, and a page for the words before the
 /// pixels: one picture of at most `MOST_DECODED`, or frames whose pixels
 /// take at most `MOST_FRAMES`, each with a delay no longer than its
@@ -33,10 +34,30 @@ const MOST_MAPPED: u64 = 8 << 30;
 /// taken over by a picture would fill it with all memory and swap hold.
 const MOST_WRITTEN: u64 = crate::MOST_DECODED + 4096;
 
+fn parse_mem_total(meminfo: &str) -> Option<u64> {
+    let line = meminfo.lines().find(|line| line.starts_with("MemTotal:"))?;
+    let kib: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
+    kib.checked_mul(1024)
+}
+
+fn mapped_limit_for(mem_total_bytes: Option<u64>) -> u64 {
+    mem_total_bytes.map_or(MOST_MAPPED_CAP, |ram| {
+        (ram / 2).clamp(LEAST_MAPPED, MOST_MAPPED_CAP)
+    })
+}
+
+fn mapped_limit() -> u64 {
+    let mem_total = std::fs::read_to_string("/proc/meminfo")
+        .ok()
+        .and_then(|text| parse_mem_total(&text));
+    mapped_limit_for(mem_total)
+}
+
 pub fn limit() -> Result<(), SandboxError> {
+    let max_mapped = mapped_limit();
     for (resource, most) in [
         (Resource::Cpu, MOST_SECONDS),
-        (Resource::As, MOST_MAPPED),
+        (Resource::As, max_mapped),
         (Resource::Fsize, MOST_WRITTEN),
     ] {
         setrlimit(
@@ -279,5 +300,24 @@ mod tests {
         };
         assert_eq!(written(MOST_WRITTEN - 1).0, 1);
         assert_eq!(written(MOST_WRITTEN), (-1, Some(libc::EFBIG)));
+    }
+
+    #[test]
+    fn mapped_limit_scales_with_ram_and_caps_at_8_gib() {
+        assert_eq!(
+            super::parse_mem_total("MemTotal:       8388608 kB\nMemFree: 100 kB\n"),
+            Some(8 << 30)
+        );
+        assert_eq!(
+            super::mapped_limit_for(Some(256 << 20)),
+            super::LEAST_MAPPED
+        );
+        assert_eq!(super::mapped_limit_for(Some(4 << 30)), 2 << 30);
+        assert_eq!(super::mapped_limit_for(Some(8 << 30)), 4 << 30);
+        assert_eq!(
+            super::mapped_limit_for(Some(32 << 30)),
+            super::MOST_MAPPED_CAP
+        );
+        assert_eq!(super::mapped_limit_for(None), super::MOST_MAPPED_CAP);
     }
 }
