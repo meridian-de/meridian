@@ -8,11 +8,10 @@
     reason = "the structures are chained by implementing the bindings' unsafe marker traits"
 )]
 
-use std::ffi::{CStr, c_void};
+use std::ffi::c_void;
 
 use ash::vk;
 
-pub const NAME: &CStr = c"VK_KHR_video_encode_quantization_map";
 pub const DELTA_MAP_USAGE: vk::ImageUsageFlags = vk::ImageUsageFlags::from_raw(0x0200_0000);
 pub const MAP_LAYOUT: vk::ImageLayout = vk::ImageLayout::from_raw(1_000_553_000);
 pub const ALLOW_DELTA_MAP: vk::VideoSessionCreateFlagsKHR =
@@ -22,30 +21,6 @@ pub const MAP_COMPATIBLE: vk::VideoSessionParametersCreateFlagsKHR =
 pub const WITH_DELTA_MAP: vk::VideoEncodeFlagsKHR = vk::VideoEncodeFlagsKHR::from_raw(0x1);
 pub const DELTA_MAP_CAPABILITY: vk::VideoEncodeCapabilityFlagsKHR =
     vk::VideoEncodeCapabilityFlagsKHR::from_raw(0x4);
-
-/// `VkPhysicalDeviceVideoEncodeQuantizationMapFeaturesKHR`.
-#[repr(C)]
-pub struct Features {
-    s_type: vk::StructureType,
-    p_next: *mut c_void,
-    pub maps: vk::Bool32,
-}
-
-impl Default for Features {
-    fn default() -> Self {
-        Self {
-            s_type: vk::StructureType::from_raw(1_000_553_009),
-            p_next: std::ptr::null_mut(),
-            maps: vk::FALSE,
-        }
-    }
-}
-
-// SAFETY: laid out as the headers declare it, starting as every chained
-// structure does.
-unsafe impl vk::ExtendsPhysicalDeviceFeatures2 for Features {}
-// SAFETY: as above.
-unsafe impl vk::ExtendsDeviceCreateInfo for Features {}
 
 /// `VkVideoEncodeQuantizationMapCapabilitiesKHR`: the most texels a map
 /// may have each way.

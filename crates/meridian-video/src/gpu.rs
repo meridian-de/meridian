@@ -5,15 +5,13 @@
 
 use std::{
     cell::Cell,
-    ffi::{CStr, c_char},
     os::fd::{AsRawFd, IntoRawFd, OwnedFd},
     rc::Rc,
+    sync::Arc,
 };
 
-use ash::{ext, khr, vk};
-use rustix::event::{PollFd, PollFlags, poll};
-
-use crate::quantization;
+use ash::{khr, vk};
+use meridian_vulkan::{Device, Priority, VulkanError};
 
 #[derive(Debug, thiserror::Error)]
 pub enum GpuError {
@@ -72,7 +70,7 @@ pub struct Decoding {
 }
 
 pub struct Gpu {
-    _entry: ash::Entry,
+    pub shared: Arc<Device>,
     pub instance: ash::Instance,
     pub physical: vk::PhysicalDevice,
     pub device: ash::Device,
@@ -81,19 +79,12 @@ pub struct Gpu {
     pub queue: vk::Queue,
     pub encoding: Option<Encoding>,
     pub decoding: Option<Decoding>,
-    memory: vk::PhysicalDeviceMemoryProperties,
     pub(crate) memory_fd: khr::external_memory_fd::Device,
-    semaphore_fd: Option<khr::external_semaphore_fd::Device>,
+    semaphore_fd: khr::external_semaphore_fd::Device,
 }
 
 const XRGB8888: u32 = u32::from_le_bytes(*b"XR24");
 const ARGB8888: u32 = u32::from_le_bytes(*b"AR24");
-
-fn has(extensions: &[vk::ExtensionProperties], name: &CStr) -> bool {
-    extensions
-        .iter()
-        .any(|extension| extension.extension_name_as_c_str() == Ok(name))
-}
 
 impl Gpu {
     /// The GPU numbered `device` as the kernel numbers its nodes.
@@ -101,253 +92,64 @@ impl Gpu {
     /// # Errors
     /// When there is no Vulkan, or it does not take dmabufs on that GPU.
     pub fn open(device: u64) -> Result<Rc<Self>, GpuError> {
-        // SAFETY: the loader is only unloaded when the entry drops, after
-        // everything made with it.
-        let entry =
-            unsafe { ash::Entry::load() }.map_err(|error| GpuError::NoVulkan(error.to_string()))?;
-        let application = vk::ApplicationInfo::default()
-            .application_name(c"meridian-video")
-            .api_version(vk::API_VERSION_1_3);
-        // SAFETY: the create info lives through the call.
-        let instance = unsafe {
-            entry.create_instance(
-                &vk::InstanceCreateInfo::default().application_info(&application),
-                None,
-            )
+        let shared =
+            Device::open(Some(device), Priority::Normal, false).map_err(|error| match error {
+                VulkanError::NoVulkan(message) => GpuError::NoVulkan(message),
+                VulkanError::NoDevice(node) => GpuError::NoDevice(node),
+                VulkanError::Call(what, result) => GpuError::Call(what, result),
+                VulkanError::NoMemory(what) => GpuError::NoMemory(what),
+                _ => GpuError::NoDevice(device),
+            })?;
+        if !shared.dmabufs {
+            return Err(GpuError::NoDevice(device));
         }
-        .map_err(|error| GpuError::NoVulkan(error.to_string()))?;
-        // A clone, so that the loader stays loaded for destroy_instance
-        // when `on` fails and drops its entry.
-        match Self::on(entry.clone(), &instance, device) {
-            Ok(gpu) => Ok(Rc::new(gpu)),
-            Err(error) => {
-                // SAFETY: nothing was made with it.
-                unsafe { instance.destroy_instance(None) };
-                Err(error)
-            }
-        }
+        Self::from_device(shared)
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the device found, its queues chosen and opened, one after another"
-    )]
-    fn on(entry: ash::Entry, instance: &ash::Instance, device: u64) -> Result<Self, GpuError> {
-        let (major, minor) = (
-            i64::from(rustix::fs::major(device)),
-            i64::from(rustix::fs::minor(device)),
-        );
-        // SAFETY: the instance is alive.
-        let physicals =
-            unsafe { instance.enumerate_physical_devices() }.called("listing the GPUs")?;
-        let (physical, extensions) = physicals
-            .into_iter()
-            .find_map(|physical| {
-                // SAFETY: the device comes from this instance.
-                let extensions =
-                    unsafe { instance.enumerate_device_extension_properties(physical) }.ok()?;
-                if !has(&extensions, ext::physical_device_drm::NAME) {
-                    return None;
-                }
-                let mut drm = vk::PhysicalDeviceDrmPropertiesEXT::default();
-                let mut properties = vk::PhysicalDeviceProperties2::default().push_next(&mut drm);
-                // SAFETY: the chain is valid for the call.
-                unsafe { instance.get_physical_device_properties2(physical, &mut properties) };
-                let render = drm.has_render == vk::TRUE
-                    && (drm.render_major, drm.render_minor) == (major, minor);
-                let primary = drm.has_primary == vk::TRUE
-                    && (drm.primary_major, drm.primary_minor) == (major, minor);
-                (render || primary).then_some((physical, extensions))
-            })
-            .ok_or(GpuError::NoDevice(device))?;
-        for needed in [
-            khr::external_memory_fd::NAME,
-            ext::external_memory_dma_buf::NAME,
-            ext::image_drm_format_modifier::NAME,
-            ext::queue_family_foreign::NAME,
-        ] {
-            if !has(&extensions, needed) {
-                return Err(GpuError::NoDevice(device));
-            }
+    /// Video queues and memory helpers backed by an existing `meridian_vulkan::Device`.
+    ///
+    /// # Errors
+    /// When `shared` is a software device without dmabuf support.
+    pub fn from_device(shared: Arc<Device>) -> Result<Rc<Self>, GpuError> {
+        if !shared.dmabufs {
+            return Err(GpuError::NoDevice(0));
         }
-
-        // SAFETY: the device comes from this instance.
-        let families = unsafe {
-            let count = instance.get_physical_device_queue_family_properties2_len(physical);
-            let mut videos = vec![vk::QueueFamilyVideoPropertiesKHR::default(); count];
-            let mut families: Vec<_> = videos
-                .iter_mut()
-                .map(|video| vk::QueueFamilyProperties2::default().push_next(video))
-                .collect();
-            instance.get_physical_device_queue_family_properties2(physical, &mut families);
-            let flags: Vec<_> = families
-                .iter()
-                .map(|family| family.queue_family_properties.queue_flags)
-                .collect();
-            drop(families);
-            flags
-                .into_iter()
-                .zip(videos.iter().map(|video| video.video_codec_operations))
-                .collect::<Vec<_>>()
-        };
-        let family = families
-            .iter()
-            .position(|(flags, _)| flags.contains(vk::QueueFlags::COMPUTE))
-            .and_then(|index| u32::try_from(index).ok())
-            .ok_or(GpuError::NoDevice(device))?;
-
-        let video = has(&extensions, khr::video_queue::NAME)
-            && has(&extensions, khr::video_encode_queue::NAME);
-        let h265 = video && has(&extensions, khr::video_encode_h265::NAME);
-        let h264 = video && has(&extensions, khr::video_encode_h264::NAME);
-        let encode_family = families
-            .iter()
-            .position(|(flags, codecs)| {
-                flags.contains(vk::QueueFlags::VIDEO_ENCODE_KHR)
-                    && ((h265 && codecs.contains(vk::VideoCodecOperationFlagsKHR::ENCODE_H265))
-                        || (h264 && codecs.contains(vk::VideoCodecOperationFlagsKHR::ENCODE_H264)))
-            })
-            .and_then(|index| u32::try_from(index).ok());
-        let h265 = h265
-            && encode_family.is_some_and(|index| {
-                families[index as usize]
-                    .1
-                    .contains(vk::VideoCodecOperationFlagsKHR::ENCODE_H265)
-            });
-        let h264 = h264
-            && encode_family.is_some_and(|index| {
-                families[index as usize]
-                    .1
-                    .contains(vk::VideoCodecOperationFlagsKHR::ENCODE_H264)
-            });
-
-        let decode_family = (has(&extensions, khr::video_queue::NAME)
-            && has(&extensions, khr::video_decode_queue::NAME)
-            && has(&extensions, khr::video_decode_h265::NAME))
-        .then(|| {
-            families.iter().position(|(flags, codecs)| {
-                flags.contains(vk::QueueFlags::VIDEO_DECODE_KHR)
-                    && codecs.contains(vk::VideoCodecOperationFlagsKHR::DECODE_H265)
-            })
-        })
-        .flatten()
-        .and_then(|index| u32::try_from(index).ok());
-
-        let mut names: Vec<*const c_char> = vec![
-            khr::external_memory_fd::NAME.as_ptr(),
-            ext::external_memory_dma_buf::NAME.as_ptr(),
-            ext::image_drm_format_modifier::NAME.as_ptr(),
-            ext::queue_family_foreign::NAME.as_ptr(),
-        ];
-        let sync_files = has(&extensions, khr::external_semaphore_fd::NAME);
-        if sync_files {
-            names.push(khr::external_semaphore_fd::NAME.as_ptr());
-        }
-        if encode_family.is_some() || decode_family.is_some() {
-            names.push(khr::video_queue::NAME.as_ptr());
-        }
-        if decode_family.is_some() {
-            names.push(khr::video_decode_queue::NAME.as_ptr());
-            names.push(khr::video_decode_h265::NAME.as_ptr());
-        }
-        let mut map_features = quantization::Features::default();
-        let delta_maps = encode_family.is_some() && has(&extensions, quantization::NAME) && {
-            let mut asked = vk::PhysicalDeviceFeatures2::default().push_next(&mut map_features);
-            // SAFETY: the chain is valid for the call.
-            unsafe { instance.get_physical_device_features2(physical, &mut asked) };
-            map_features.maps == vk::TRUE
-        };
-        if delta_maps {
-            names.push(quantization::NAME.as_ptr());
-        }
-        if encode_family.is_some() {
-            names.push(khr::video_encode_queue::NAME.as_ptr());
-            if h265 {
-                names.push(khr::video_encode_h265::NAME.as_ptr());
-            }
-            if h264 {
-                names.push(khr::video_encode_h264::NAME.as_ptr());
-            }
-        }
-        let priorities = [1.0];
-        let mut queues = vec![
-            vk::DeviceQueueCreateInfo::default()
-                .queue_family_index(family)
-                .queue_priorities(&priorities),
-        ];
-        if let Some(encode_family) = encode_family.filter(|&index| index != family) {
-            queues.push(
-                vk::DeviceQueueCreateInfo::default()
-                    .queue_family_index(encode_family)
-                    .queue_priorities(&priorities),
-            );
-        }
-        if let Some(decode_family) =
-            decode_family.filter(|&index| index != family && Some(index) != encode_family)
-        {
-            queues.push(
-                vk::DeviceQueueCreateInfo::default()
-                    .queue_family_index(decode_family)
-                    .queue_priorities(&priorities),
-            );
-        }
-        let mut vulkan12 = vk::PhysicalDeviceVulkan12Features::default().timeline_semaphore(true);
-        let mut vulkan13 = vk::PhysicalDeviceVulkan13Features::default().synchronization2(true);
-        let mut features = vk::PhysicalDeviceFeatures2::default()
-            .features(
-                vk::PhysicalDeviceFeatures::default().shader_storage_image_extended_formats(true),
-            )
-            .push_next(&mut vulkan12)
-            .push_next(&mut vulkan13);
-        if delta_maps {
-            features = features.push_next(&mut map_features);
-        }
-        let create = vk::DeviceCreateInfo::default()
-            .queue_create_infos(&queues)
-            .enabled_extension_names(&names)
-            .push_next(&mut features);
-        // SAFETY: every name and chained struct lives through the call.
-        let logical =
-            unsafe { instance.create_device(physical, &create, None) }.called("opening the GPU")?;
-        // SAFETY: the queues were asked for above.
-        let queue = unsafe { logical.get_device_queue(family, 0) };
-        let encoding = encode_family.map(|encode_family| Encoding {
-            family: encode_family,
-            // SAFETY: as above.
-            queue: unsafe { logical.get_device_queue(encode_family, 0) },
-            h265,
-            h264,
-            video_instance: khr::video_queue::Instance::new(&entry, instance),
-            video: khr::video_queue::Device::new(instance, &logical),
-            encode: khr::video_encode_queue::Device::new(instance, &logical),
-            delta_maps,
+        let encoding = shared.video_encode.map(|enc| Encoding {
+            family: enc.queue.family,
+            queue: enc.queue.queue,
+            h265: enc.h265,
+            h264: enc.h264,
+            video_instance: khr::video_queue::Instance::new(&shared.entry, &shared.instance),
+            video: khr::video_queue::Device::new(&shared.instance, &shared.device),
+            encode: khr::video_encode_queue::Device::new(&shared.instance, &shared.device),
+            delta_maps: enc.delta_maps,
         });
-        let decoding = decode_family.map(|decode_family| Decoding {
-            family: decode_family,
-            // SAFETY: as above.
-            queue: unsafe { logical.get_device_queue(decode_family, 0) },
-            video_instance: khr::video_queue::Instance::new(&entry, instance),
-            video: khr::video_queue::Device::new(instance, &logical),
-            decode: khr::video_decode_queue::Device::new(instance, &logical),
+        let decoding = shared.video_decode.map(|dec| Decoding {
+            family: dec.queue.family,
+            queue: dec.queue.queue,
+            video_instance: khr::video_queue::Instance::new(&shared.entry, &shared.instance),
+            video: khr::video_queue::Device::new(&shared.instance, &shared.device),
+            decode: khr::video_decode_queue::Device::new(&shared.instance, &shared.device),
         });
-        // SAFETY: the device comes from this instance.
-        let memory = unsafe { instance.get_physical_device_memory_properties(physical) };
-        let memory_fd = khr::external_memory_fd::Device::new(instance, &logical);
-        let semaphore_fd =
-            sync_files.then(|| khr::external_semaphore_fd::Device::new(instance, &logical));
-        Ok(Self {
-            _entry: entry,
-            instance: instance.clone(),
+        let instance = shared.instance.clone();
+        let physical = shared.physical;
+        let device = shared.device.clone();
+        let family = shared.graphics.family;
+        let queue = shared.graphics.queue;
+        let memory_fd = shared.memory_fd.clone();
+        let semaphore_fd = shared.semaphore_fd.clone();
+        Ok(Rc::new(Self {
+            shared,
+            instance,
             physical,
-            device: logical,
+            device,
             family,
             queue,
             encoding,
             decoding,
-            memory,
             memory_fd,
             semaphore_fd,
-        })
+        }))
     }
 
     /// The modifiers of `fourcc` this can sample from a dmabuf of.
@@ -425,12 +227,7 @@ impl Gpu {
     }
 
     pub fn memory_type(&self, bits: u32, flags: vk::MemoryPropertyFlags) -> Option<u32> {
-        (0..self.memory.memory_type_count).find(|&index| {
-            bits & (1 << index) != 0
-                && self.memory.memory_types[index as usize]
-                    .property_flags
-                    .contains(flags)
-        })
+        self.shared.memory_type(bits, flags)
     }
 
     /// Memory for `requirements`, with these properties.
@@ -443,26 +240,13 @@ impl Gpu {
         flags: vk::MemoryPropertyFlags,
         what: &'static str,
     ) -> Result<vk::DeviceMemory, GpuError> {
-        let index = self
-            .memory_type(requirements.memory_type_bits, flags)
-            .ok_or(GpuError::NoMemory(what))?;
-        let info = vk::MemoryAllocateInfo::default()
-            .allocation_size(requirements.size)
-            .memory_type_index(index);
-        // SAFETY: the info is valid for the call.
-        unsafe { self.device.allocate_memory(&info, None) }.called(what)
-    }
-}
-
-impl Drop for Gpu {
-    fn drop(&mut self) {
-        // SAFETY: everything made on the device holds the GPU alive, so it
-        // is all gone by now.
-        unsafe {
-            let _ = self.device.device_wait_idle();
-            self.device.destroy_device(None);
-            self.instance.destroy_instance(None);
-        }
+        self.shared
+            .allocate(requirements, flags, what)
+            .map_err(|error| match error {
+                VulkanError::Call(name, result) => GpuError::Call(name, result),
+                VulkanError::NoMemory(name) => GpuError::NoMemory(name),
+                _ => GpuError::NoMemory(what),
+            })
     }
 }
 
@@ -892,6 +676,7 @@ impl Commands {
             device
                 .end_command_buffer(self.buffer)
                 .called("recording commands")?;
+            let _guard = (queue == self.gpu.queue).then(|| self.gpu.shared.lock_queue());
             device
                 .queue_submit2(queue, std::slice::from_ref(&submit), self.fence)
                 .called("running commands")?;
@@ -971,11 +756,6 @@ impl SyncFile {
         &self,
         file: OwnedFd,
     ) -> Result<Option<vk::SemaphoreSubmitInfo<'static>>, GpuError> {
-        let Some(semaphore_fd) = &self.gpu.semaphore_fd else {
-            let mut fds = [PollFd::new(&file, PollFlags::IN)];
-            let _ = poll(&mut fds, None);
-            return Ok(None);
-        };
         let info = vk::ImportSemaphoreFdInfoKHR::default()
             .semaphore(self.semaphore)
             .flags(vk::SemaphoreImportFlags::TEMPORARY)
@@ -983,7 +763,8 @@ impl SyncFile {
             .fd(file.as_raw_fd());
         // SAFETY: the semaphore waits on nothing, and the descriptor is a
         // sync file, which Vulkan owns once the import succeeds.
-        unsafe { semaphore_fd.import_semaphore_fd(&info) }.called("taking in a sync file")?;
+        unsafe { self.gpu.semaphore_fd.import_semaphore_fd(&info) }
+            .called("taking in a sync file")?;
         let _ = file.into_raw_fd();
         Ok(Some(
             vk::SemaphoreSubmitInfo::default()

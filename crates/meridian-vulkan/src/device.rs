@@ -49,15 +49,59 @@ pub struct Queue {
     pub queue: vk::Queue,
 }
 
+/// Vulkan Video encode queue and supported codecs on this device.
+#[derive(Debug, Clone, Copy)]
+pub struct VideoEncode {
+    pub queue: Queue,
+    pub h265: bool,
+    pub h264: bool,
+    /// Whether the device supports `VK_KHR_video_encode_quantization_map`.
+    pub delta_maps: bool,
+}
+
+/// Vulkan Video decode queue on this device.
+#[derive(Debug, Clone, Copy)]
+pub struct VideoDecode {
+    pub queue: Queue,
+}
+
+const QUANTIZATION_MAP_EXT: &CStr = c"VK_KHR_video_encode_quantization_map";
+
+#[repr(C)]
+struct QuantizationMapFeatures {
+    s_type: vk::StructureType,
+    p_next: *mut c_void,
+    maps: vk::Bool32,
+}
+
+impl Default for QuantizationMapFeatures {
+    fn default() -> Self {
+        Self {
+            s_type: vk::StructureType::from_raw(1_000_553_009),
+            p_next: std::ptr::null_mut(),
+            maps: vk::FALSE,
+        }
+    }
+}
+
+// SAFETY: laid out as the Vulkan headers declare it, starting with `sType` and `pNext`.
+unsafe impl vk::ExtendsPhysicalDeviceFeatures2 for QuantizationMapFeatures {}
+// SAFETY: as above.
+unsafe impl vk::ExtendsDeviceCreateInfo for QuantizationMapFeatures {}
+
 pub struct Device {
     // Holds the loader loaded for as long as anything made through it: the
     // instance and device are destroyed through its function pointers.
-    _entry: ash::Entry,
+    pub entry: ash::Entry,
     pub instance: ash::Instance,
     pub physical: vk::PhysicalDevice,
     pub device: ash::Device,
     /// Draws, computes and copies.
     pub graphics: Queue,
+    /// Encodes video through Vulkan Video when the GPU offers it.
+    pub video_encode: Option<VideoEncode>,
+    /// Decodes video through Vulkan Video when the GPU offers it.
+    pub video_decode: Option<VideoDecode>,
     /// Whether the queues were made at high priority, ahead of apps.
     pub prioritized: bool,
     /// Whether it takes in and draws into dmabufs: a GPU does, the
@@ -77,6 +121,17 @@ pub struct Device {
     pub(crate) spare_semaphores: Mutex<Vec<vk::Semaphore>>,
     queue_lock: Mutex<()>,
     validation: Option<Validation>,
+}
+
+struct Opened {
+    physical: vk::PhysicalDevice,
+    device: ash::Device,
+    graphics: Queue,
+    video_encode: Option<VideoEncode>,
+    video_decode: Option<VideoDecode>,
+    prioritized: bool,
+    dmabufs: bool,
+    ycbcr: bool,
 }
 
 const VALIDATION_LAYER: &CStr = c"VK_LAYER_KHRONOS_validation";
@@ -243,45 +298,7 @@ impl Device {
             })
             .flatten();
         match Self::on(&instance, node, priority) {
-            Ok((physical, device, graphics, prioritized, dmabufs, ycbcr)) => {
-                // SAFETY: the device comes from this instance.
-                let memory = unsafe { instance.get_physical_device_memory_properties(physical) };
-                let memory_fd = khr::external_memory_fd::Device::new(&instance, &device);
-                let semaphore_fd = khr::external_semaphore_fd::Device::new(&instance, &device);
-                // SAFETY: the device comes from this instance.
-                let period = unsafe { instance.get_physical_device_properties(physical) }
-                    .limits
-                    .timestamp_period;
-                // SAFETY: the device comes from this instance.
-                let families =
-                    unsafe { instance.get_physical_device_queue_family_properties(physical) };
-                let timed = families
-                    .get(graphics.family as usize)
-                    .is_some_and(|family| family.timestamp_valid_bits > 0);
-                let render_node = if dmabufs {
-                    render_node(&instance, physical)
-                } else {
-                    None
-                };
-                Ok(Arc::new(Self {
-                    _entry: entry,
-                    instance,
-                    physical,
-                    device,
-                    graphics,
-                    prioritized,
-                    dmabufs,
-                    ycbcr,
-                    render_node,
-                    timestamp_period: (timed && period > 0.0).then_some(period),
-                    memory,
-                    memory_fd,
-                    semaphore_fd,
-                    spare_semaphores: Mutex::default(),
-                    queue_lock: Mutex::default(),
-                    validation,
-                }))
-            }
+            Ok(opened) => Ok(Self::finish_open(entry, instance, validation, opened)),
             Err(error) => {
                 // SAFETY: nothing else was made with it; the entry is still
                 // here, so the loader is too.
@@ -296,6 +313,62 @@ impl Device {
                 Err(error)
             }
         }
+    }
+
+    fn finish_open(
+        entry: ash::Entry,
+        instance: ash::Instance,
+        validation: Option<Validation>,
+        opened: Opened,
+    ) -> Arc<Self> {
+        let Opened {
+            physical,
+            device,
+            graphics,
+            video_encode,
+            video_decode,
+            prioritized,
+            dmabufs,
+            ycbcr,
+        } = opened;
+        // SAFETY: the device comes from this instance.
+        let memory = unsafe { instance.get_physical_device_memory_properties(physical) };
+        let memory_fd = khr::external_memory_fd::Device::new(&instance, &device);
+        let semaphore_fd = khr::external_semaphore_fd::Device::new(&instance, &device);
+        // SAFETY: the device comes from this instance.
+        let period = unsafe { instance.get_physical_device_properties(physical) }
+            .limits
+            .timestamp_period;
+        // SAFETY: the device comes from this instance.
+        let families = unsafe { instance.get_physical_device_queue_family_properties(physical) };
+        let timed = families
+            .get(graphics.family as usize)
+            .is_some_and(|family| family.timestamp_valid_bits > 0);
+        let render_node = if dmabufs {
+            render_node(&instance, physical)
+        } else {
+            None
+        };
+        Arc::new(Self {
+            entry,
+            instance,
+            physical,
+            device,
+            graphics,
+            video_encode,
+            video_decode,
+            prioritized,
+            dmabufs,
+            ycbcr,
+            render_node,
+            timestamp_period: (timed && period > 0.0).then_some(period),
+            memory,
+            memory_fd,
+            semaphore_fd,
+            spare_semaphores: Mutex::default(),
+            queue_lock: Mutex::default(),
+            validation,
+        })
     }
 
     /// How many errors the validation layer found so far, none when it is
@@ -323,11 +396,15 @@ impl Device {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "physical device, queue families, video extensions, and features are queried together"
+    )]
     fn on(
         instance: &ash::Instance,
         node: Option<u64>,
         priority: Priority,
-    ) -> Result<(vk::PhysicalDevice, ash::Device, Queue, bool, bool, bool), VulkanError> {
+    ) -> Result<Opened, VulkanError> {
         // SAFETY: the instance is alive.
         let physicals =
             unsafe { instance.enumerate_physical_devices() }.called("listing the GPUs")?;
@@ -348,16 +425,69 @@ impl Device {
             }
         };
         // SAFETY: the device comes from this instance.
-        let families = unsafe { instance.get_physical_device_queue_family_properties(physical) };
+        let families = unsafe {
+            let count = instance.get_physical_device_queue_family_properties2_len(physical);
+            let mut videos = vec![vk::QueueFamilyVideoPropertiesKHR::default(); count];
+            let mut props: Vec<_> = videos
+                .iter_mut()
+                .map(|video| vk::QueueFamilyProperties2::default().push_next(video))
+                .collect();
+            instance.get_physical_device_queue_family_properties2(physical, &mut props);
+            let flags: Vec<_> = props
+                .iter()
+                .map(|family| family.queue_family_properties.queue_flags)
+                .collect();
+            drop(props);
+            flags
+                .into_iter()
+                .zip(videos.iter().map(|video| video.video_codec_operations))
+                .collect::<Vec<_>>()
+        };
         let family = families
             .iter()
-            .position(|family| {
-                family
-                    .queue_flags
-                    .contains(vk::QueueFlags::GRAPHICS | vk::QueueFlags::COMPUTE)
+            .position(|(flags, _)| {
+                flags.contains(vk::QueueFlags::GRAPHICS | vk::QueueFlags::COMPUTE)
             })
             .and_then(|index| u32::try_from(index).ok())
             .ok_or(VulkanError::Missing("a graphics queue"))?;
+
+        let video_encode_ext = has(&extensions, khr::video_queue::NAME)
+            && has(&extensions, khr::video_encode_queue::NAME);
+        let h265_ext = video_encode_ext && has(&extensions, khr::video_encode_h265::NAME);
+        let h264_ext = video_encode_ext && has(&extensions, khr::video_encode_h264::NAME);
+        let encode_family = families
+            .iter()
+            .position(|(flags, codecs)| {
+                flags.contains(vk::QueueFlags::VIDEO_ENCODE_KHR)
+                    && ((h265_ext && codecs.contains(vk::VideoCodecOperationFlagsKHR::ENCODE_H265))
+                        || (h264_ext
+                            && codecs.contains(vk::VideoCodecOperationFlagsKHR::ENCODE_H264)))
+            })
+            .and_then(|index| u32::try_from(index).ok());
+        let h265 = h265_ext
+            && encode_family.is_some_and(|index| {
+                families[index as usize]
+                    .1
+                    .contains(vk::VideoCodecOperationFlagsKHR::ENCODE_H265)
+            });
+        let h264 = h264_ext
+            && encode_family.is_some_and(|index| {
+                families[index as usize]
+                    .1
+                    .contains(vk::VideoCodecOperationFlagsKHR::ENCODE_H264)
+            });
+
+        let decode_family = (has(&extensions, khr::video_queue::NAME)
+            && has(&extensions, khr::video_decode_queue::NAME)
+            && has(&extensions, khr::video_decode_h265::NAME))
+        .then(|| {
+            families.iter().position(|(flags, codecs)| {
+                flags.contains(vk::QueueFlags::VIDEO_DECODE_KHR)
+                    && codecs.contains(vk::VideoCodecOperationFlagsKHR::DECODE_H265)
+            })
+        })
+        .flatten()
+        .and_then(|index| u32::try_from(index).ok());
 
         let mut names: Vec<*const c_char> = REQUIRED.iter().map(|name| name.as_ptr()).collect();
         if dmabufs {
@@ -367,14 +497,44 @@ impl Device {
         if ahead {
             names.push(khr::global_priority::NAME.as_ptr());
         }
-        let ycbcr = {
+        if encode_family.is_some() || decode_family.is_some() {
+            names.push(khr::video_queue::NAME.as_ptr());
+        }
+        if decode_family.is_some() {
+            names.push(khr::video_decode_queue::NAME.as_ptr());
+            names.push(khr::video_decode_h265::NAME.as_ptr());
+        }
+        let (ycbcr, extended_storage, delta_maps) = {
             let mut vulkan11 = vk::PhysicalDeviceVulkan11Features::default();
+            let mut map_features = QuantizationMapFeatures::default();
+            let check_maps = encode_family.is_some() && has(&extensions, QUANTIZATION_MAP_EXT);
             let mut features = vk::PhysicalDeviceFeatures2::default().push_next(&mut vulkan11);
+            if check_maps {
+                features = features.push_next(&mut map_features);
+            }
             // SAFETY: the physical device comes from this instance, and the
             // chain lives through the call.
             unsafe { instance.get_physical_device_features2(physical, &mut features) };
-            vulkan11.sampler_ycbcr_conversion == vk::TRUE
+            let extended_storage =
+                features.features.shader_storage_image_extended_formats == vk::TRUE;
+            (
+                vulkan11.sampler_ycbcr_conversion == vk::TRUE,
+                extended_storage,
+                check_maps && map_features.maps == vk::TRUE,
+            )
         };
+        if delta_maps {
+            names.push(QUANTIZATION_MAP_EXT.as_ptr());
+        }
+        if encode_family.is_some() {
+            names.push(khr::video_encode_queue::NAME.as_ptr());
+            if h265 {
+                names.push(khr::video_encode_h265::NAME.as_ptr());
+            }
+            if h264 {
+                names.push(khr::video_encode_h264::NAME.as_ptr());
+            }
+        }
         let create = |high: bool| {
             let priorities = [1.0];
             let mut global = vk::DeviceQueueGlobalPriorityCreateInfoKHR::default()
@@ -385,7 +545,23 @@ impl Device {
             if high {
                 queue = queue.push_next(&mut global);
             }
-            let queues = [queue];
+            let mut queues = vec![queue];
+            if let Some(encode_family) = encode_family.filter(|&index| index != family) {
+                queues.push(
+                    vk::DeviceQueueCreateInfo::default()
+                        .queue_family_index(encode_family)
+                        .queue_priorities(&priorities),
+                );
+            }
+            if let Some(decode_family) =
+                decode_family.filter(|&index| index != family && Some(index) != encode_family)
+            {
+                queues.push(
+                    vk::DeviceQueueCreateInfo::default()
+                        .queue_family_index(decode_family)
+                        .queue_priorities(&priorities),
+                );
+            }
             let mut vulkan11 =
                 vk::PhysicalDeviceVulkan11Features::default().sampler_ycbcr_conversion(ycbcr);
             let mut vulkan12 =
@@ -393,10 +569,21 @@ impl Device {
             let mut vulkan13 = vk::PhysicalDeviceVulkan13Features::default()
                 .synchronization2(true)
                 .dynamic_rendering(true);
+            let mut map_features = QuantizationMapFeatures {
+                maps: vk::TRUE,
+                ..QuantizationMapFeatures::default()
+            };
             let mut features = vk::PhysicalDeviceFeatures2::default()
+                .features(
+                    vk::PhysicalDeviceFeatures::default()
+                        .shader_storage_image_extended_formats(extended_storage),
+                )
                 .push_next(&mut vulkan11)
                 .push_next(&mut vulkan12)
                 .push_next(&mut vulkan13);
+            if delta_maps {
+                features = features.push_next(&mut map_features);
+            }
             let info = vk::DeviceCreateInfo::default()
                 .queue_create_infos(&queues)
                 .enabled_extension_names(&names)
@@ -416,10 +603,38 @@ impl Device {
         if priority == Priority::High && !prioritized {
             tracing::info!("drawing at the GPU's normal priority");
         }
-        // SAFETY: the queue was asked for above.
-        let queue = unsafe { device.get_device_queue(family, 0) };
-        let queue = Queue { family, queue };
-        Ok((physical, device, queue, prioritized, dmabufs, ycbcr))
+        let graphics = Queue {
+            family,
+            // SAFETY: the graphics queue was requested at device creation.
+            queue: unsafe { device.get_device_queue(family, 0) },
+        };
+        let video_encode = encode_family.map(|encode_family| VideoEncode {
+            queue: Queue {
+                family: encode_family,
+                // SAFETY: as above.
+                queue: unsafe { device.get_device_queue(encode_family, 0) },
+            },
+            h265,
+            h264,
+            delta_maps,
+        });
+        let video_decode = decode_family.map(|decode_family| VideoDecode {
+            queue: Queue {
+                family: decode_family,
+                // SAFETY: as above.
+                queue: unsafe { device.get_device_queue(decode_family, 0) },
+            },
+        });
+        Ok(Opened {
+            physical,
+            device,
+            graphics,
+            video_encode,
+            video_decode,
+            prioritized,
+            dmabufs,
+            ycbcr,
+        })
     }
 
     fn gpu(
