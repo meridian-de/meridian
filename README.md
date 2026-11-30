@@ -107,10 +107,11 @@ rather than left to chance.
 
 ## Apps made alongside it
 
-Meridian has a family of apps written for it in the same spirit: Rust, GTK 4
-and libadwaita, each in its own repository. None of them needs Meridian, so they
-run on other desktops too, but in a Meridian session they fit in without any
-setup.
+Meridian has a family of apps written for it in Rust, each in its own
+repository: Spiral, Caret and Leyen are built with `meridian-toolkit`, while
+Blink, Locus, Machines, Rill and Mimebind use GTK 4 and libadwaita. None of
+them needs Meridian, so they run on other desktops too, but in a Meridian
+session they fit in without any setup.
 
 | App | |
 | --- | --- |
