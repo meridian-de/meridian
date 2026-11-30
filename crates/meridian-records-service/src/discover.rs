@@ -15,6 +15,10 @@ const FETCH_WITHIN: Duration = Duration::from_secs(10);
 pub struct Candidates {
     pub imap: Vec<Server>,
     pub smtp: Vec<Server>,
+    /// SRV servers pointing outside the address's domain; never tried without
+    /// explicit user confirmation.
+    pub external_imap: Vec<Server>,
+    pub external_smtp: Vec<Server>,
     pub user: Option<String>,
 }
 
@@ -28,6 +32,16 @@ impl Candidates {
         for server in other.smtp {
             if !self.smtp.contains(&server) {
                 self.smtp.push(server);
+            }
+        }
+        for server in other.external_imap {
+            if !self.external_imap.contains(&server) {
+                self.external_imap.push(server);
+            }
+        }
+        for server in other.external_smtp {
+            if !self.external_smtp.contains(&server) {
+                self.external_smtp.push(server);
             }
         }
         if self.user.is_none() {
@@ -56,6 +70,8 @@ pub async fn candidates(address: &str) -> Candidates {
             server(&format!("mail.{domain}"), 465, Security::Tls),
             server(&format!("mail.{domain}"), 587, Security::StartTls),
         ],
+        external_imap: Vec::new(),
+        external_smtp: Vec::new(),
         user: None,
     });
     found
@@ -77,40 +93,46 @@ async fn by_srv(domain: &str) -> Candidates {
         ("submissions", Security::Tls, false),
         ("submission", Security::StartTls, false),
     ] {
-        let servers = inside(domain, net::services(service, domain).await, security);
+        let (inside, external) = split_srv(domain, net::services(service, domain).await, security);
         if imap {
-            found.imap.extend(servers);
+            found.imap.extend(inside);
+            found.external_imap.extend(external);
         } else {
-            found.smtp.extend(servers);
+            found.smtp.extend(inside);
+            found.external_smtp.extend(external);
         }
     }
     found
 }
 
-/// The servers of the SRV answers `answers` inside `domain`, the domain
-/// itself or a name under it; a target of "." says the service is not
-/// offered. The answers come without DNSSEC, so anyone answering DNS on
-/// the network could name a host of their own, holding a certificate for
-/// its own name, and be sent the password; a name inside the domain is
-/// the domain owner's to hold a certificate for.
-fn inside(domain: &str, answers: Vec<(String, u16)>, security: Security) -> Vec<Server> {
-    answers
-        .into_iter()
-        .filter_map(|(host, port)| {
-            let host = host.trim_end_matches('.').to_lowercase();
-            if host.is_empty() {
-                return None;
-            }
-            let kept = host == domain
-                || host
-                    .strip_suffix(domain)
-                    .is_some_and(|above| above.ends_with('.'));
-            if !kept {
-                tracing::debug!("a server outside {domain} left out: {host}");
-            }
-            kept.then(|| server(&host, port, security))
-        })
-        .collect()
+/// Splits SRV answers into servers inside `domain` and servers outside it;
+/// a target of "." says the service is not offered. Answers come without
+/// DNSSEC, so external hosts are held back until the user confirms them.
+fn split_srv(
+    domain: &str,
+    answers: Vec<(String, u16)>,
+    security: Security,
+) -> (Vec<Server>, Vec<Server>) {
+    let mut inside = Vec::new();
+    let mut external = Vec::new();
+    for (host, port) in answers {
+        let host = host.trim_end_matches('.').to_lowercase();
+        if host.is_empty() {
+            continue;
+        }
+        let in_domain = host == domain
+            || host
+                .strip_suffix(domain)
+                .is_some_and(|above| above.ends_with('.'));
+        let candidate = server(&host, port, security);
+        if in_domain {
+            inside.push(candidate);
+        } else {
+            tracing::debug!("SRV server outside {domain} requires confirmation: {host}");
+            external.push(candidate);
+        }
+    }
+    (inside, external)
 }
 
 async fn by_autoconfig(address: &str, domain: &str) -> Candidates {
@@ -212,11 +234,11 @@ fn autoconfig(text: &str, address: &str) -> Candidates {
 mod tests {
     use std::{io, net::TcpListener};
 
-    use super::{autoconfig, autoconfig_agent, inside};
+    use super::{autoconfig, autoconfig_agent, split_srv};
     use crate::net::Security;
 
     #[test]
-    fn an_srv_record_names_only_servers_inside_the_address_s_domain() {
+    fn srv_records_separate_in_domain_and_external_servers() {
         let answers = [
             ("imap.example.org.", 993),
             ("imap.other.example.", 993),
@@ -227,7 +249,12 @@ mod tests {
         ]
         .map(|(host, port)| (host.to_owned(), port))
         .to_vec();
-        let kept: Vec<_> = inside("example.org", answers, Security::Tls)
+        let (inside, external) = split_srv("example.org", answers, Security::Tls);
+        let kept: Vec<_> = inside
+            .into_iter()
+            .map(|server| (server.host, server.port, server.security))
+            .collect();
+        let outside: Vec<_> = external
             .into_iter()
             .map(|server| (server.host, server.port, server.security))
             .collect();
@@ -239,7 +266,16 @@ mod tests {
                 ("example.org".to_owned(), 995, Security::Tls),
             ]
         );
-        assert!(inside("example.org", vec![(".".to_owned(), 0)], Security::Tls).is_empty());
+        assert_eq!(
+            outside,
+            [
+                ("imap.other.example".to_owned(), 993, Security::Tls),
+                ("notexample.org".to_owned(), 993, Security::Tls),
+            ]
+        );
+        let (empty_in, empty_out) =
+            split_srv("example.org", vec![(".".to_owned(), 0)], Security::Tls);
+        assert!(empty_in.is_empty() && empty_out.is_empty());
     }
 
     #[test]

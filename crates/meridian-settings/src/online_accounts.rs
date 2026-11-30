@@ -54,6 +54,11 @@ pub enum Message {
     Confirm,
     /// Retries adding a DAV account over unencrypted HTTP after user confirmation.
     ConfirmInsecure,
+    /// Retries adding a mail account using external SRV servers confirmed by the user.
+    ConfirmExternal {
+        imap: String,
+        smtp: String,
+    },
     /// What came of adding the account.
     Added(Result<String, AddFailure>),
     Close,
@@ -72,6 +77,7 @@ pub enum Message {
 pub enum AddFailure {
     Message(String),
     Insecure,
+    ExternalServer { imap: String, smtp: String },
 }
 
 /// What an account added holds.
@@ -260,6 +266,8 @@ impl OnlineAccounts {
             let outcome = added.map_err(|error| {
                 if !allow_insecure && error.refusal() == Some(Refusal::Insecure) {
                     AddFailure::Insecure
+                } else if let Some((imap, smtp)) = error.external_servers() {
+                    AddFailure::ExternalServer { imap, smtp }
                 } else {
                     AddFailure::Message(refusal(&error, mail_kind))
                 }
@@ -378,6 +386,46 @@ impl OnlineAccounts {
                 ),
             ],
         ))));
+    }
+
+    fn ask_external_server(&mut self, imap: &str, smtp: &str) {
+        if let Some(form) = &mut self.adding {
+            form.waiting = false;
+        }
+        let mut hosts = Vec::new();
+        for url in [imap, smtp] {
+            if !url.is_empty() && !hosts.contains(&url) {
+                hosts.push(url);
+            }
+        }
+        let servers = hosts.join(", ");
+        self.sender.send(Shown::Ask(Rc::new(Asked::new(
+            tr!("external-mail-server"),
+            tr!("mail-servers-outside-domain", servers = &servers),
+            vec![
+                Reply::close(tr!("cancel")),
+                Reply::new(
+                    tr!("connect-anyway"),
+                    Answer::Destructive,
+                    told(Message::ConfirmExternal {
+                        imap: imap.to_owned(),
+                        smtp: smtp.to_owned(),
+                    }),
+                ),
+            ],
+        ))));
+    }
+
+    fn confirm_external(&mut self, imap: &str, smtp: &str) {
+        if let Some(form) = &mut self.adding {
+            if !imap.is_empty() {
+                imap.clone_into(&mut form.imap);
+            }
+            if !smtp.is_empty() {
+                smtp.clone_into(&mut form.smtp);
+            }
+        }
+        self.add(false);
     }
 
     fn ask_removal(&self, id: &str) {
@@ -589,11 +637,15 @@ impl Page for OnlineAccounts {
             }
             Message::Confirm => self.add(false),
             Message::ConfirmInsecure => self.add(true),
+            Message::ConfirmExternal { imap, smtp } => self.confirm_external(imap, smtp),
             Message::Added(Ok(_)) => {
                 self.adding = None;
                 self.sender.send(Shown::Toast(tr!("account-added")));
             }
             Message::Added(Err(AddFailure::Insecure)) => self.ask_insecure(),
+            Message::Added(Err(AddFailure::ExternalServer { imap, smtp })) => {
+                self.ask_external_server(imap, smtp);
+            }
             Message::Added(Err(AddFailure::Message(refused))) => {
                 if let Some(form) = &mut self.adding {
                     form.waiting = false;
@@ -712,6 +764,7 @@ fn refusal(error: &meridian_records::Error, mail: bool) -> String {
         }
         Some(Refusal::Keyring) => tr!("the-password-could-not-be-kept"),
         Some(Refusal::Insecure) => tr!("the-server-is-not-encrypted"),
+        Some(Refusal::ExternalServer) => tr!("external-mail-server-refused"),
         None => tr!("the-account-could-not-be-added"),
     }
 }

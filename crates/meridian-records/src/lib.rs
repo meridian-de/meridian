@@ -264,6 +264,9 @@ pub mod refused {
     pub const KEYRING: &str = "org.meridian.Records.Error.Keyring";
     /// The server uses unencrypted HTTP and requires explicit confirmation.
     pub const INSECURE: &str = "org.meridian.Records.Error.Insecure";
+    /// SRV discovery found mail servers outside the address's domain; the error
+    /// message holds the discovered IMAP and SMTP URLs separated by a newline.
+    pub const EXTERNAL_SERVER: &str = "org.meridian.Records.Error.ExternalServer";
 }
 
 /// Why an account was not added.
@@ -274,6 +277,7 @@ pub enum Refusal {
     NothingFound,
     Keyring,
     Insecure,
+    ExternalServer,
 }
 
 /// Why the records could not be asked.
@@ -301,8 +305,22 @@ impl Error {
             refused::NOTHING_FOUND => Some(Refusal::NothingFound),
             refused::KEYRING => Some(Refusal::Keyring),
             refused::INSECURE => Some(Refusal::Insecure),
+            refused::EXTERNAL_SERVER => Some(Refusal::ExternalServer),
             _ => None,
         }
+    }
+
+    /// Discovered external IMAP and SMTP server URLs when adding a mail account
+    /// failed with [`Refusal::ExternalServer`].
+    pub fn external_servers(&self) -> Option<(String, String)> {
+        let Self::Bus(zbus::Error::MethodError(name, Some(detail), _)) = self else {
+            return None;
+        };
+        if name.as_str() != refused::EXTERNAL_SERVER {
+            return None;
+        }
+        let (imap, smtp) = detail.split_once('\n').unwrap_or((detail.as_str(), ""));
+        Some((imap.to_owned(), smtp.to_owned()))
     }
 }
 

@@ -1033,8 +1033,39 @@ impl Records {
         } else {
             users.push(user.trim().to_owned());
         }
-        let (imap, user) = first_imap(&imap_servers, &users, password).await?;
-        let smtp = first_smtp(&smtp_servers, &user, password).await?;
+        let (imap_chosen, user) = match first_imap(&imap_servers, &users, password).await {
+            Ok(found_imap) => found_imap,
+            Err(error) if error.0 != refused::PASSWORD => {
+                if let Some(confirm) = external_srv_refusal(
+                    &found.external_imap,
+                    &found.external_smtp,
+                    imap,
+                    smtp,
+                    None,
+                ) {
+                    return Err(confirm);
+                }
+                return Err(error);
+            }
+            Err(error) => return Err(error),
+        };
+        let smtp = match first_smtp(&smtp_servers, &user, password).await {
+            Ok(found_smtp) => found_smtp,
+            Err(error) if error.0 != refused::PASSWORD => {
+                if let Some(confirm) = external_srv_refusal(
+                    &found.external_imap,
+                    &found.external_smtp,
+                    imap,
+                    smtp,
+                    Some(&imap_chosen),
+                ) {
+                    return Err(confirm);
+                }
+                return Err(error);
+            }
+            Err(error) => return Err(error),
+        };
+        let imap = imap_chosen;
         let id = uuid::Uuid::new_v4().to_string();
         let name = match name.trim() {
             "" => domain.to_owned(),
@@ -1380,6 +1411,33 @@ fn attachments() -> std::path::PathBuf {
     meridian_dirs::cache_home()
         .join("meridian-records")
         .join("attachments")
+}
+
+fn external_srv_refusal(
+    external_imap: &[Server],
+    external_smtp: &[Server],
+    given_imap: &str,
+    given_smtp: &str,
+    chosen_imap: Option<&Server>,
+) -> Option<Unanswered> {
+    let ext_imap = if given_imap.trim().is_empty() && chosen_imap.is_none() {
+        external_imap.first().map(|server| server.url("imap"))
+    } else {
+        None
+    };
+    let ext_smtp = if given_smtp.trim().is_empty() {
+        external_smtp.first().map(|server| server.url("smtp"))
+    } else {
+        None
+    };
+    if ext_imap.is_none() && ext_smtp.is_none() {
+        return None;
+    }
+    let imap_url = ext_imap
+        .or_else(|| chosen_imap.map(|server| server.url("imap")))
+        .unwrap_or_else(|| given_imap.trim().to_owned());
+    let smtp_url = ext_smtp.unwrap_or_else(|| given_smtp.trim().to_owned());
+    Some((refused::EXTERNAL_SERVER, format!("{imap_url}\n{smtp_url}")))
 }
 
 async fn first_imap(
