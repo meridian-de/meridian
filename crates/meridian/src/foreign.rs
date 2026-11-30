@@ -92,6 +92,10 @@ impl Binds<ZxdgExporterV2> for Exporter {
     ) {
         data_init.init(resource, Exporter);
     }
+
+    fn can_view(&self, _client: &Client) -> bool {
+        true
+    }
 }
 
 impl Requests<ZxdgExporterV2> for Exporter {

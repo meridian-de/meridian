@@ -114,6 +114,10 @@ impl Binds<WlOutput> for Global {
             surface.enter(&object);
         }
     }
+
+    fn can_view(&self, _client: &Client) -> bool {
+        true
+    }
 }
 
 #[derive(Debug)]

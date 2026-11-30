@@ -68,6 +68,10 @@ impl Binds<WpContentTypeManagerV1> for Manager {
     ) {
         data_init.init(resource, Manager);
     }
+
+    fn can_view(&self, _client: &Client) -> bool {
+        true
+    }
 }
 
 impl Requests<WpContentTypeManagerV1> for Manager {

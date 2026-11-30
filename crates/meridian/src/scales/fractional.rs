@@ -69,6 +69,10 @@ impl Binds<WpFractionalScaleManagerV1> for Manager {
     ) {
         data_init.init(resource, Manager);
     }
+
+    fn can_view(&self, _client: &Client) -> bool {
+        true
+    }
 }
 
 impl Requests<WpFractionalScaleManagerV1> for Manager {

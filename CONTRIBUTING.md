@@ -72,9 +72,10 @@ real-time scheduling) say so with `#[expect(unsafe_code, reason = …)]`, and ev
 unsafe block carries a `// SAFETY:` comment.
 
 Wayland globals that reach beyond a client's own windows (capture, session lock, input
-methods, output power, gamma, data control) are created with `security::unsandboxed`,
-so sandboxed clients never see them. A new global of that kind that skips the filter is
-a sandbox escape.
+methods, output power, gamma, data control) return `security::unsandboxed(client)` from
+`Binds::can_view`, so sandboxed clients never see them. `Binds::can_view` has no default:
+every global explicitly declares whether all clients (`true`) or only unsandboxed clients
+(`security::unsandboxed(client)`) can see it.
 
 The session keeps its settings in TOML files, a group to each, whose keys are the
 fields of the structs in `crates/meridian-config/src/groups.rs` (see

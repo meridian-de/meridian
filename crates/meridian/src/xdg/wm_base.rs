@@ -29,6 +29,10 @@ impl Binds<XdgWmBase> for Global {
     ) {
         data_init.init(resource, WmBase::default());
     }
+
+    fn can_view(&self, _client: &Client) -> bool {
+        true
+    }
 }
 
 impl Requests<XdgWmBase> for WmBase {

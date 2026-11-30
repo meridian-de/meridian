@@ -31,6 +31,10 @@ impl Binds<WpPointerWarpV1> for WarpGlobal {
     ) {
         data_init.init(resource, Warp);
     }
+
+    fn can_view(&self, _client: &Client) -> bool {
+        true
+    }
 }
 
 #[derive(Debug)]

@@ -190,6 +190,10 @@ impl Binds<WpLinuxDrmSyncobjManagerV1> for Manager {
     ) {
         data_init.init(resource, self.clone());
     }
+
+    fn can_view(&self, _client: &Client) -> bool {
+        true
+    }
 }
 
 impl Requests<WpLinuxDrmSyncobjManagerV1> for Manager {

@@ -69,6 +69,10 @@ impl Binds<XdgToplevelIconManagerV1> for Icons {
         // No size is asked for: the largest picture taken is the one shown.
         data_init.init(resource, Icons).done();
     }
+
+    fn can_view(&self, _client: &Client) -> bool {
+        true
+    }
 }
 
 impl Requests<XdgToplevelIconManagerV1> for Icons {

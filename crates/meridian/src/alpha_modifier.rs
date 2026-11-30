@@ -57,6 +57,10 @@ impl Binds<WpAlphaModifierV1> for Modifier {
     ) {
         data_init.init(resource, Modifier);
     }
+
+    fn can_view(&self, _client: &Client) -> bool {
+        true
+    }
 }
 
 impl Requests<WpAlphaModifierV1> for Modifier {

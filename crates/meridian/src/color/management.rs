@@ -248,6 +248,10 @@ impl Binds<WpColorManagerV1> for ManagerGlobal {
         }
         manager.done();
     }
+
+    fn can_view(&self, _client: &Client) -> bool {
+        true
+    }
 }
 
 #[derive(Debug)]

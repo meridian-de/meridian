@@ -310,6 +310,10 @@ impl Binds<ZwpLinuxDmabufV1> for Offered {
             }
         }
     }
+
+    fn can_view(&self, _client: &Client) -> bool {
+        true
+    }
 }
 
 impl Requests<ZwpLinuxDmabufV1> for Offered {

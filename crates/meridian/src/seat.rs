@@ -161,6 +161,10 @@ impl Binds<WlSeat> for SeatGlobal {
         }
         state.seat.resources.push(seat);
     }
+
+    fn can_view(&self, _client: &Client) -> bool {
+        true
+    }
 }
 
 #[derive(Debug)]

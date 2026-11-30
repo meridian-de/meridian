@@ -72,6 +72,10 @@ impl Binds<ZwpRelativePointerManagerV1> for ManagerGlobal {
     ) {
         data_init.init(resource, Manager);
     }
+
+    fn can_view(&self, _client: &Client) -> bool {
+        true
+    }
 }
 
 #[derive(Debug)]

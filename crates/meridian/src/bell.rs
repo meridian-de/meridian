@@ -29,6 +29,10 @@ impl Binds<XdgSystemBellV1> for Bell {
     ) {
         data_init.init(resource, Bell);
     }
+
+    fn can_view(&self, _client: &Client) -> bool {
+        true
+    }
 }
 
 impl Requests<XdgSystemBellV1> for Bell {

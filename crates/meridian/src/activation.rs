@@ -104,6 +104,10 @@ impl Binds<XdgActivationV1> for Activation {
     ) {
         data_init.init(resource, Activation);
     }
+
+    fn can_view(&self, _client: &Client) -> bool {
+        true
+    }
 }
 
 impl Requests<XdgActivationV1> for Activation {

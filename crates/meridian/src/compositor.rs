@@ -256,6 +256,10 @@ impl Binds<WlCompositor> for Global {
     ) {
         data_init.init(resource, Compositor);
     }
+
+    fn can_view(&self, _client: &Client) -> bool {
+        true
+    }
 }
 
 impl Binds<WlSubcompositor> for Global {
@@ -268,6 +272,10 @@ impl Binds<WlSubcompositor> for Global {
         data_init: &mut DataInit<'_, State>,
     ) {
         data_init.init(resource, Subcompositor);
+    }
+
+    fn can_view(&self, _client: &Client) -> bool {
+        true
     }
 }
 

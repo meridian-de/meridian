@@ -87,6 +87,10 @@ impl Binds<WpColorRepresentationManagerV1> for Manager {
         }
         manager.done();
     }
+
+    fn can_view(&self, _client: &Client) -> bool {
+        true
+    }
 }
 
 impl Requests<WpColorRepresentationManagerV1> for Manager {

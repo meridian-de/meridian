@@ -36,9 +36,7 @@ pub trait Binds<I: Resource> {
     );
 
     /// Whether `client` is told of the global.
-    fn can_view(&self, _client: &Client) -> bool {
-        true
-    }
+    fn can_view(&self, client: &Client) -> bool;
 }
 
 impl<I: Resource, Data: Requests<I>> Dispatch<I, Data> for State {

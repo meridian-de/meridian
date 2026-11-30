@@ -212,6 +212,10 @@ impl Binds<WpPresentation> for Presentation {
             .init(resource, Presentation)
             .clock_id(clock::ID as u32);
     }
+
+    fn can_view(&self, _client: &Client) -> bool {
+        true
+    }
 }
 
 impl Requests<WpPresentation> for Presentation {

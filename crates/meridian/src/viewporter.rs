@@ -98,6 +98,10 @@ impl Binds<WpViewporter> for Viewporter {
     ) {
         data_init.init(resource, Viewporter);
     }
+
+    fn can_view(&self, _client: &Client) -> bool {
+        true
+    }
 }
 
 impl Requests<WpViewporter> for Viewporter {

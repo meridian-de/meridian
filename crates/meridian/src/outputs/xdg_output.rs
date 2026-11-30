@@ -43,6 +43,10 @@ impl Binds<ZxdgOutputManagerV1> for Global {
     ) {
         data_init.init(resource, Manager);
     }
+
+    fn can_view(&self, _client: &Client) -> bool {
+        true
+    }
 }
 
 #[derive(Debug)]

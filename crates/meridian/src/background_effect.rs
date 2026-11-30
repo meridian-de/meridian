@@ -52,6 +52,10 @@ impl Binds<ExtBackgroundEffectManagerV1> for Manager {
             .init(resource, Manager)
             .capabilities(Capability::Blur);
     }
+
+    fn can_view(&self, _client: &Client) -> bool {
+        true
+    }
 }
 
 impl Requests<ExtBackgroundEffectManagerV1> for Manager {

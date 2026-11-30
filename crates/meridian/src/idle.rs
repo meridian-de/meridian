@@ -191,6 +191,10 @@ impl Binds<ZwpIdleInhibitManagerV1> for Inhibitors {
     ) {
         data_init.init(resource, Inhibitors);
     }
+
+    fn can_view(&self, _client: &Client) -> bool {
+        true
+    }
 }
 
 impl Requests<ZwpIdleInhibitManagerV1> for Inhibitors {

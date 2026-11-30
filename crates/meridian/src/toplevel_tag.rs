@@ -49,6 +49,10 @@ impl Binds<XdgToplevelTagManagerV1> for Tags {
     ) {
         data_init.init(resource, Tags);
     }
+
+    fn can_view(&self, _client: &Client) -> bool {
+        true
+    }
 }
 
 impl Requests<XdgToplevelTagManagerV1> for Tags {

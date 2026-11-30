@@ -253,6 +253,10 @@ impl Binds<WlShm> for Shm {
             shm.format(offered.format);
         }
     }
+
+    fn can_view(&self, _client: &Client) -> bool {
+        true
+    }
 }
 
 impl Requests<WlShm> for Shm {
