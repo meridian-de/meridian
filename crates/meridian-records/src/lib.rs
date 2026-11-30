@@ -262,6 +262,8 @@ pub mod refused {
     pub const NOTHING_FOUND: &str = "org.meridian.Records.Error.NothingFound";
     /// The password could not be kept in the keyring.
     pub const KEYRING: &str = "org.meridian.Records.Error.Keyring";
+    /// The server uses unencrypted HTTP and requires explicit confirmation.
+    pub const INSECURE: &str = "org.meridian.Records.Error.Insecure";
 }
 
 /// Why an account was not added.
@@ -271,6 +273,7 @@ pub enum Refusal {
     Unreachable,
     NothingFound,
     Keyring,
+    Insecure,
 }
 
 /// Why the records could not be asked.
@@ -297,6 +300,7 @@ impl Error {
             refused::UNREACHABLE => Some(Refusal::Unreachable),
             refused::NOTHING_FOUND => Some(Refusal::NothingFound),
             refused::KEYRING => Some(Refusal::Keyring),
+            refused::INSECURE => Some(Refusal::Insecure),
             _ => None,
         }
     }
@@ -905,6 +909,23 @@ impl Records {
     ) -> Result<String, Error> {
         let parameters = (name, url, user, password);
         let (id,): (String,) = self.ask(ACCOUNTS, "Add", &parameters).await?;
+        Ok(id)
+    }
+
+    /// As [`Self::add_account`], after the user explicitly confirmed plain
+    /// `http://` to a non-localhost server.
+    ///
+    /// # Errors
+    /// As [`Self::add_account`].
+    pub async fn add_insecure_account(
+        &self,
+        name: &str,
+        url: &str,
+        user: &str,
+        password: &str,
+    ) -> Result<String, Error> {
+        let parameters = (name, url, user, password);
+        let (id,): (String,) = self.ask(ACCOUNTS, "AddInsecure", &parameters).await?;
         Ok(id)
     }
 

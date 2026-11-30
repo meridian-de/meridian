@@ -180,6 +180,9 @@ const SCHEMA: &[&str] = &[
         change TEXT NOT NULL
     );
 ",
+    "
+    ALTER TABLE accounts ADD COLUMN allow_insecure INTEGER NOT NULL DEFAULT 0;
+",
 ];
 
 /// The folder the records are kept in.
@@ -717,7 +720,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let store = Store::open(folder.path()).unwrap();
         store
-            .add_account("a", "Home", "https://example.org/", "ada")
+            .add_account("a", "Home", "https://example.org/", "ada", false)
             .unwrap();
         let found = Found {
             kind: Kind::Book,

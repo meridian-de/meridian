@@ -52,8 +52,10 @@ pub enum Message {
     /// The servers of a mail account shown or hidden on the form.
     Servers,
     Confirm,
+    /// Retries adding a DAV account over unencrypted HTTP after user confirmation.
+    ConfirmInsecure,
     /// What came of adding the account.
-    Added(Result<String, String>),
+    Added(Result<String, AddFailure>),
     Close,
     Sync(String),
     /// Asks whether the account is to be removed.
@@ -63,6 +65,13 @@ pub enum Message {
     ShowBook(String, bool),
     ShowCalendar(String, bool),
     MailDays(f64),
+}
+
+/// Why adding an account failed, or needs user confirmation before retrying.
+#[derive(Clone)]
+pub enum AddFailure {
+    Message(String),
+    Insecure,
 }
 
 /// What an account added holds.
@@ -199,7 +208,7 @@ impl OnlineAccounts {
         });
     }
 
-    fn add(&mut self) {
+    fn add(&mut self, allow_insecure: bool) {
         let (Some(form), Some(records)) = (self.adding.as_mut(), self.records.clone()) else {
             return;
         };
@@ -237,14 +246,25 @@ impl OnlineAccounts {
                         )
                         .await
                 }
+                None if allow_insecure => {
+                    records
+                        .add_insecure_account("", &server, &user, password.as_str())
+                        .await
+                }
                 None => {
                     records
                         .add_account("", &server, &user, password.as_str())
                         .await
                 }
             };
-            let refused = |error| refusal(&error, mail_kind);
-            sender.send(told(Message::Added(added.map_err(refused))));
+            let outcome = added.map_err(|error| {
+                if !allow_insecure && error.refusal() == Some(Refusal::Insecure) {
+                    AddFailure::Insecure
+                } else {
+                    AddFailure::Message(refusal(&error, mail_kind))
+                }
+            });
+            sender.send(told(Message::Added(outcome)));
         });
     }
 
@@ -335,6 +355,29 @@ impl OnlineAccounts {
             .rows(rows)
             .key(account.id.clone())
             .into()
+    }
+
+    fn ask_insecure(&mut self) {
+        let server = self
+            .adding
+            .as_mut()
+            .map(|form| {
+                form.waiting = false;
+                form.server.trim().to_owned()
+            })
+            .unwrap_or_default();
+        self.sender.send(Shown::Ask(Rc::new(Asked::new(
+            tr!("unencrypted-connection"),
+            tr!("the-server-uses-unencrypted-http", server = &server),
+            vec![
+                Reply::close(tr!("cancel")),
+                Reply::new(
+                    tr!("connect-anyway"),
+                    Answer::Destructive,
+                    told(Message::ConfirmInsecure),
+                ),
+            ],
+        ))));
     }
 
     fn ask_removal(&self, id: &str) {
@@ -544,12 +587,14 @@ impl Page for OnlineAccounts {
                 let days = days.round() as u32;
                 config::change::<groups::Records>(move |records| records.mail_days = days);
             }
-            Message::Confirm => self.add(),
+            Message::Confirm => self.add(false),
+            Message::ConfirmInsecure => self.add(true),
             Message::Added(Ok(_)) => {
                 self.adding = None;
                 self.sender.send(Shown::Toast(tr!("account-added")));
             }
-            Message::Added(Err(refused)) => {
+            Message::Added(Err(AddFailure::Insecure)) => self.ask_insecure(),
+            Message::Added(Err(AddFailure::Message(refused))) => {
                 if let Some(form) = &mut self.adding {
                     form.waiting = false;
                     form.refused = Some(refused.clone());
@@ -666,6 +711,7 @@ fn refusal(error: &meridian_records::Error, mail: bool) -> String {
             tr!("the-server-has-no-address-books")
         }
         Some(Refusal::Keyring) => tr!("the-password-could-not-be-kept"),
+        Some(Refusal::Insecure) => tr!("the-server-is-not-encrypted"),
         None => tr!("the-account-could-not-be-added"),
     }
 }

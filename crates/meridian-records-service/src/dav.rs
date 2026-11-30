@@ -133,6 +133,7 @@ pub struct Dav {
     agent: ureq::Agent,
     user: String,
     password: String,
+    allow_insecure: bool,
     allowed_origins: RefCell<Vec<String>>,
     login: RefCell<Option<(String, Login)>>,
 }
@@ -151,7 +152,7 @@ struct Answered {
 }
 
 impl Dav {
-    pub fn new(url: &str, user: &str, password: &str) -> Self {
+    pub fn new(url: &str, user: &str, password: &str, allow_insecure: bool) -> Self {
         let tls = ureq::tls::TlsConfig::builder()
             .root_certs(ureq::tls::RootCerts::PlatformVerifier)
             .build();
@@ -172,6 +173,7 @@ impl Dav {
             agent,
             user: user.to_owned(),
             password: password.to_owned(),
+            allow_insecure,
             allowed_origins: RefCell::new(allowed_origins),
             login: RefCell::default(),
         }
@@ -214,6 +216,9 @@ impl Dav {
         let mut url = Url::parse(url).map_err(|_| Error::Url(url.to_owned()))?;
         let mut answered_challenge = false;
         for _ in 0..=MOST_REDIRECTS + 1 {
+            if !self.allow_insecure && is_insecure_url(url.as_str()) {
+                return Err(Error::Insecure(url.to_string()));
+            }
             let mut request = ureq::http::Request::builder()
                 .method(method)
                 .uri(url.as_str());
@@ -356,7 +361,9 @@ impl Dav {
             for home in homes {
                 match self.listed(&home).await {
                     Ok(listed) => found.extend(listed),
-                    Err(error @ (Error::Refused | Error::CrossOriginAuth(_))) => return Err(error),
+                    Err(
+                        error @ (Error::Refused | Error::Insecure(_) | Error::CrossOriginAuth(_)),
+                    ) => return Err(error),
                     Err(error) => tracing::debug!("{home} lists nothing: {error}"),
                 }
             }
@@ -388,7 +395,9 @@ impl Dav {
                 .await
             {
                 Ok((_, listed)) => listed,
-                Err(error @ (Error::Refused | Error::CrossOriginAuth(_))) => return Err(error),
+                Err(error @ (Error::Refused | Error::Insecure(_) | Error::CrossOriginAuth(_))) => {
+                    return Err(error);
+                }
                 Err(error) => {
                     tracing::debug!("{candidate} tells no principal: {error}");
                     continue;
@@ -418,7 +427,9 @@ impl Dav {
                         return Ok(homes);
                     }
                 }
-                Err(error @ (Error::Refused | Error::CrossOriginAuth(_))) => return Err(error),
+                Err(error @ (Error::Refused | Error::Insecure(_) | Error::CrossOriginAuth(_))) => {
+                    return Err(error);
+                }
                 Err(error) => tracing::debug!("principal {principal} tells no home: {error}"),
             }
         }
@@ -602,6 +613,25 @@ pub fn with_scheme(url: &str) -> String {
         url.to_owned()
     } else {
         format!("https://{url}")
+    }
+}
+
+/// Whether `url` uses plain `http://` to a host other than loopback.
+pub fn is_insecure_url(url: &str) -> bool {
+    let Ok(parsed) = Url::parse(&with_scheme(url)) else {
+        return false;
+    };
+    if parsed.scheme() != "http" {
+        return false;
+    }
+    !match parsed.host() {
+        Some(url::Host::Domain(host)) => {
+            host.eq_ignore_ascii_case("localhost")
+                || host.to_ascii_lowercase().ends_with(".localhost")
+        }
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
     }
 }
 
@@ -875,7 +905,7 @@ mod tests {
         assert!(matches!(login_asked(&asked[..1]), Some(Login::Basic)));
         assert!(login_asked(&[r#"Bearer realm="dav""#.to_owned()]).is_none());
 
-        let dav = Dav::new("https://dav.example.org/", "ada", "secret");
+        let dav = Dav::new("https://dav.example.org/", "ada", "secret", false);
         assert_eq!(
             dav.authorization("GET", &at("https://dav.example.org/"), None),
             None
@@ -1030,7 +1060,7 @@ mod tests {
             "207 Multi-Status",
             format!("Content-Length: {}\r\n\r\n{home_xml}", home_xml.len()),
         )]);
-        let dav = Dav::new(&home_url, "ada", "topsecret");
+        let dav = Dav::new(&home_url, "ada", "topsecret", false);
         let result = async_io::block_on(dav.discover(&home_url));
         let _ = home_thread.join();
         let _ = foreign_thread.join();
@@ -1071,7 +1101,7 @@ mod tests {
                 format!("Location: {target_url}/dav/\r\nContent-Length: 0\r\n\r\n"),
             ),
         ]);
-        let dav = Dav::new(&origin_url, "ada", "topsecret");
+        let dav = Dav::new(&origin_url, "ada", "topsecret", false);
         let found = async_io::block_on(dav.discover(&origin_url)).unwrap();
         let _ = origin_thread.join();
         let _ = target_thread.join();
@@ -1084,5 +1114,21 @@ mod tests {
                 .any(|req| req.to_ascii_lowercase().contains("authorization: basic")),
             "expected Basic auth on discovery redirect target"
         );
+    }
+
+    #[test]
+    fn non_localhost_http_is_refused_unless_confirmed() {
+        assert!(is_insecure_url("http://dav.example.org/cal/"));
+        assert!(is_insecure_url("http://192.168.1.5:5232/"));
+        assert!(!is_insecure_url("https://dav.example.org/cal/"));
+        assert!(!is_insecure_url("dav.example.org/cal/"));
+        assert!(!is_insecure_url("http://localhost:5232/"));
+        assert!(!is_insecure_url("http://sub.localhost/"));
+        assert!(!is_insecure_url("http://127.0.0.1:5232/"));
+        assert!(!is_insecure_url("http://[::1]:5232/"));
+
+        let dav = Dav::new("http://dav.example.org/cal/", "ada", "secret", false);
+        let result = async_io::block_on(dav.discover("http://dav.example.org/cal/"));
+        assert!(matches!(result, Err(Error::Insecure(_))));
     }
 }

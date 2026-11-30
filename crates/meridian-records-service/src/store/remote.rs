@@ -89,10 +89,17 @@ pub(super) fn tombstone(
 }
 
 impl Store {
-    pub fn add_account(&self, id: &str, name: &str, url: &str, user: &str) -> Done<()> {
+    pub fn add_account(
+        &self,
+        id: &str,
+        name: &str,
+        url: &str,
+        user: &str,
+        allow_insecure: bool,
+    ) -> Done<()> {
         self.database.execute(
-            "INSERT INTO accounts (id, name, url, user) VALUES (?1, ?2, ?3, ?4)",
-            params![id, name, url, user],
+            "INSERT INTO accounts (id, name, url, user, allow_insecure) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![id, name, url, user, i64::from(allow_insecure)],
         )?;
         Ok(())
     }
@@ -120,13 +127,13 @@ impl Store {
             .collect::<Result<_, _>>()?)
     }
 
-    /// The server and user of the account `id`.
-    pub fn account(&self, id: &str) -> Done<(String, String)> {
+    /// The server, user, and whether unencrypted HTTP was confirmed for account `id`.
+    pub fn account(&self, id: &str) -> Done<(String, String, bool)> {
         self.database
             .query_row(
-                "SELECT url, user FROM accounts WHERE id = ?1",
+                "SELECT url, user, allow_insecure FROM accounts WHERE id = ?1",
                 params![id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get::<_, i64>(2)? != 0)),
             )
             .optional()?
             .ok_or_else(|| Refused::Asked(format!("no account {id}")))

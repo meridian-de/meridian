@@ -860,11 +860,15 @@ impl Records {
                     .map(|accounts| Return::with((accounts,)));
                 self.respond(&call, accounts, ACCOUNTS, method);
             }
-            "Add" => match taken::<(String, String, String, String)>(method, &call) {
+            "Add" | "AddInsecure" => match taken::<(String, String, String, String)>(method, &call)
+            {
                 Ok((name, url, user, password)) => {
+                    let allow_insecure = method == "AddInsecure";
                     let records = Rc::clone(self);
                     meridian_loop::spawn(async move {
-                        let added = records.add_account(&name, &url, &user, &password).await;
+                        let added = records
+                            .add_account(&name, &url, &user, &password, allow_insecure)
+                            .await;
                         records.reply(&call, added.map(|id| Return::with((id,))));
                     });
                 }
@@ -941,15 +945,17 @@ impl Records {
         url: &str,
         user: &str,
         password: &str,
+        allow_insecure: bool,
     ) -> Result<String, (&'static str, String)> {
         let url = dav::with_scheme(url);
-        let found = dav::Dav::new(&url, user, password)
+        let found = dav::Dav::new(&url, user, password, allow_insecure)
             .discover(&url)
             .await
             .map_err(|error| {
                 let name = match error {
                     dav::Error::Refused => refused::PASSWORD,
                     dav::Error::NothingFound(_) => refused::NOTHING_FOUND,
+                    dav::Error::Insecure(_) => refused::INSECURE,
                     _ => refused::UNREACHABLE,
                 };
                 (name, error.to_string())
@@ -969,7 +975,7 @@ impl Records {
             .map_err(|error| (refused::KEYRING, error.to_string()))?;
         let kept = self
             .store
-            .add_account(&id, &name, &url, user)
+            .add_account(&id, &name, &url, user, allow_insecure)
             .and_then(|()| self.store.keep_collections(&id, &found));
         if let Err(error) = kept {
             let _ = self.keyring.forget(&id).await;
