@@ -1051,3 +1051,158 @@ fn timed_input_comes_with_its_time_to_the_nanosecond() {
     assert_eq!(timed.get("keyboard"), Some(&2), "{timed:?}");
     assert_eq!(timed.get("touch"), Some(&3), "{timed:?}");
 }
+
+#[test]
+fn sandboxed_shortcuts_inhibit_prompts_once_and_remembers_in_permission_store() {
+    use glib::variant::ToVariant;
+    use meridian_testing::{Bus, Service};
+
+    const STORE_XML: &str = r#"<node><interface name="org.freedesktop.impl.portal.PermissionStore">
+      <method name="Lookup">
+        <arg type="s" direction="in"/><arg type="s" direction="in"/>
+        <arg type="a{sas}" direction="out"/><arg type="v" direction="out"/>
+      </method>
+      <method name="SetPermission">
+        <arg type="s" direction="in"/><arg type="b" direction="in"/>
+        <arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="as" direction="in"/>
+      </method>
+    </interface></node>"#;
+    const ACCESS_XML: &str = r#"<node><interface name="org.freedesktop.impl.portal.Access">
+      <method name="AccessDialog">
+        <arg type="o" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/>
+        <arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/>
+        <arg type="a{sv}" direction="in"/>
+        <arg type="u" direction="out"/><arg type="a{sv}" direction="out"/>
+      </method>
+    </interface></node>"#;
+
+    let dir = tempfile::tempdir().unwrap();
+    let bus = Bus::start(dir.path());
+    let stored: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, Vec<String>>>> =
+        std::sync::Arc::default();
+    let stored_ref = std::sync::Arc::clone(&stored);
+    let _store = Service::builder("org.freedesktop.impl.portal.PermissionStore")
+        .object(
+            "/org/freedesktop/impl/portal/PermissionStore",
+            STORE_XML,
+            move |call| match call.method.as_str() {
+                "Lookup" => {
+                    let map = stored_ref.lock().unwrap().clone();
+                    let data = glib::Variant::from_variant(&"".to_variant());
+                    Ok(Some((map, data).to_variant()))
+                }
+                "SetPermission" => {
+                    let (_table, _create, _id, app, perms): (
+                        String,
+                        bool,
+                        String,
+                        String,
+                        Vec<String>,
+                    ) = call.parameters.get().unwrap();
+                    stored_ref.lock().unwrap().insert(app, perms);
+                    Ok(None)
+                }
+                _ => Ok(None),
+            },
+        )
+        .start(bus.address());
+    let portal = Service::builder("org.freedesktop.impl.portal.desktop.meridian")
+        .object("/org/freedesktop/portal/desktop", ACCESS_XML, |call| {
+            if call.method == "AccessDialog" {
+                let empty: std::collections::HashMap<String, glib::Variant> =
+                    std::collections::HashMap::new();
+                Ok(Some((0u32, empty).to_variant()))
+            } else {
+                Ok(None)
+            }
+        })
+        .start(bus.address());
+
+    let session = Session::configured(|config| {
+        config
+            .environment
+            .push(("DBUS_SESSION_BUS_ADDRESS".into(), bus.address().into()));
+    });
+    let sandbox = Sandbox::new(session.connect(), &dir.path().join("boxed.sock"));
+    let client = Solid::new("boxed-inhibit", 0x0000FF)
+        .inhibiting_shortcuts()
+        .run(sandbox.connect());
+    let window = session.wait_window("org.example.Boxed");
+    session.focus(window.id);
+    client
+        .heard()
+        .wait_for("shortcuts inhibit granted after prompt", |heard| {
+            *heard == Heard::ShortcutsInhibited(true)
+        });
+    assert_eq!(portal.calls_to("AccessDialog").len(), 1);
+    assert_eq!(
+        stored.lock().unwrap().get(APP_ID).map(Vec::as_slice),
+        Some(&["yes".to_owned()][..])
+    );
+}
+
+#[test]
+fn sandboxed_shortcuts_inhibit_denied_in_permission_store_stays_inactive() {
+    use glib::variant::ToVariant;
+    use meridian_testing::{Bus, Service};
+
+    const STORE_XML: &str = r#"<node><interface name="org.freedesktop.impl.portal.PermissionStore">
+      <method name="Lookup">
+        <arg type="s" direction="in"/><arg type="s" direction="in"/>
+        <arg type="a{sas}" direction="out"/><arg type="v" direction="out"/>
+      </method>
+    </interface></node>"#;
+    const ACCESS_XML: &str = r#"<node><interface name="org.freedesktop.impl.portal.Access">
+      <method name="AccessDialog">
+        <arg type="o" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/>
+        <arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/>
+        <arg type="a{sv}" direction="in"/>
+        <arg type="u" direction="out"/><arg type="a{sv}" direction="out"/>
+      </method>
+    </interface></node>"#;
+
+    let dir = tempfile::tempdir().unwrap();
+    let bus = Bus::start(dir.path());
+    let _store = Service::builder("org.freedesktop.impl.portal.PermissionStore")
+        .object(
+            "/org/freedesktop/impl/portal/PermissionStore",
+            STORE_XML,
+            |call| {
+                if call.method == "Lookup" {
+                    let mut map = std::collections::HashMap::new();
+                    map.insert(APP_ID.to_owned(), vec!["no".to_owned()]);
+                    let data = glib::Variant::from_variant(&"".to_variant());
+                    Ok(Some((map, data).to_variant()))
+                } else {
+                    Ok(None)
+                }
+            },
+        )
+        .start(bus.address());
+    let portal = Service::builder("org.freedesktop.impl.portal.desktop.meridian")
+        .object("/org/freedesktop/portal/desktop", ACCESS_XML, |_| Ok(None))
+        .start(bus.address());
+
+    let session = Session::configured(|config| {
+        config
+            .environment
+            .push(("DBUS_SESSION_BUS_ADDRESS".into(), bus.address().into()));
+    });
+    let sandbox = Sandbox::new(session.connect(), &dir.path().join("boxed.sock"));
+    let client = Solid::new("boxed-denied", 0x0000FF)
+        .inhibiting_shortcuts()
+        .run(sandbox.connect());
+    let window = session.wait_window("org.example.Boxed");
+    session.focus(window.id);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    session.settle();
+    assert!(
+        !client
+            .heard()
+            .heard()
+            .iter()
+            .any(|heard| *heard == Heard::ShortcutsInhibited(true)),
+        "denied sandboxed client must not activate shortcuts inhibit"
+    );
+    assert!(portal.calls_to("AccessDialog").is_empty());
+}

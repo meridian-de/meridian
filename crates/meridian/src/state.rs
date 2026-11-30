@@ -17,10 +17,7 @@ use calloop::{
     ping,
     timer::{TimeoutAction, Timer},
 };
-use wayland_protocols::{
-    wp::keyboard_shortcuts_inhibit::zv1::server::zwp_keyboard_shortcuts_inhibitor_v1::ZwpKeyboardShortcutsInhibitorV1,
-    xdg::toplevel_drag::v1::server::xdg_toplevel_drag_v1::XdgToplevelDragV1,
-};
+use wayland_protocols::xdg::toplevel_drag::v1::server::xdg_toplevel_drag_v1::XdgToplevelDragV1;
 use wayland_server::{
     Client, Display, DisplayHandle, ListeningSocket,
     backend::{ClientData, ClientId, DisconnectReason},
@@ -202,7 +199,7 @@ pub struct State {
     /// where they are read as frames are drawn.
     pub shm_reader: Option<crate::shm::Reader>,
 
-    pub shortcut_inhibitors: Vec<ZwpKeyboardShortcutsInhibitorV1>,
+    pub shortcut_inhibitors: crate::seat::shortcuts_inhibit::ShortcutInhibitors,
     pub frame_takers:
         Vec<crate::protocols::frames::meridian_output_frames_v1::MeridianOutputFramesV1>,
     pub stream_session: Option<crate::stream_session::StreamSession>,
@@ -762,7 +759,7 @@ impl State {
             hdr: Hdr::default(),
             color_followers: crate::color::management::Followers::default(),
             captures: Captures::new(&dh),
-            shortcut_inhibitors: Vec::new(),
+            shortcut_inhibitors: crate::seat::shortcuts_inhibit::ShortcutInhibitors::new(&handle),
             frame_takers: Vec::new(),
             stream_session: None,
             pointer_held_told: false,

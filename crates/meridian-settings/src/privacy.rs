@@ -31,6 +31,9 @@ const TABLES: [(&str, &str); 2] = [
     ),
 ];
 
+const SHORTCUTS_INHIBIT_TABLE: &str = "meridian-shortcuts-inhibit";
+const SHORTCUTS_INHIBIT_ID: &str = "inhibit";
+
 /// An entry of a table, for one app.
 #[derive(Debug, Clone)]
 pub struct Granted {
@@ -379,6 +382,22 @@ impl Store {
                     }
                 }
             }
+        }
+        for (app_id, allowed) in self
+            .answers(SHORTCUTS_INHIBIT_TABLE, SHORTCUTS_INHIBIT_ID)
+            .await
+        {
+            granted.push(Granted::new(
+                SHORTCUTS_INHIBIT_TABLE,
+                SHORTCUTS_INHIBIT_ID.to_owned(),
+                Some(app_id.clone()),
+                &app_id,
+                if allowed {
+                    tr_noop!("inhibits-desktop-shortcuts")
+                } else {
+                    tr_noop!("kept-from-inhibiting-shortcuts")
+                },
+            ));
         }
         granted
     }
