@@ -104,6 +104,7 @@ fn a_view_pressed_tells_its_component() {
     let session = Session::start();
     let compositor = session.compositor();
     compositor.fake(Fake::Touchscreen(true));
+    compositor.move_pointer(500, 500);
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
         let app = Running::new(&display, |_| Counter { presses: 0 });
@@ -1668,6 +1669,7 @@ impl Component for Combo {
 fn a_combo_row_opens_its_menu_and_closes_it_as_a_choice_is_picked() {
     let session = Session::start();
     let compositor = session.compositor();
+    compositor.move_pointer(500, 500);
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
         let app = Running::new(&display, |_| Combo::default());
