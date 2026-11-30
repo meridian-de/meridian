@@ -3,7 +3,13 @@
 //! input and sharing the clipboard. Its events are read on the main loop as
 //! they come.
 
-use std::{cell::RefCell, collections::HashMap, io, os::fd::AsFd, rc::Rc};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    io,
+    os::fd::AsFd,
+    rc::{Rc, Weak},
+};
 
 use futures_channel::mpsc;
 use wayland_client::{
@@ -58,6 +64,10 @@ use crate::protocols::{
     eis::{
         meridian_eis_session_v1::{self, MeridianEisSessionV1},
         meridian_eis_v1::MeridianEisV1,
+    },
+    idle_inhibit::{
+        meridian_idle_inhibit_v1::MeridianIdleInhibitV1,
+        meridian_idle_inhibitor_v1::MeridianIdleInhibitorV1,
     },
     input_capture::{
         meridian_input_capture_session_v1::{self, MeridianInputCaptureSessionV1},
@@ -122,6 +132,22 @@ pub struct Globals {
     pub data_control: Option<ExtDataControlManagerV1>,
     shortcuts: Option<MeridianShortcutsV1>,
     input_capture: Option<MeridianInputCaptureV1>,
+    idle_inhibit: Option<MeridianIdleInhibitV1>,
+}
+
+/// An active session-wide idle inhibitor; dropping it releases the hold.
+pub struct IdleHold {
+    inhibitor: MeridianIdleInhibitorV1,
+    wayland: Weak<Wayland>,
+}
+
+impl Drop for IdleHold {
+    fn drop(&mut self) {
+        self.inhibitor.destroy();
+        if let Some(wayland) = self.wayland.upgrade() {
+            wayland.flush();
+        }
+    }
 }
 
 pub struct Wayland {
@@ -311,6 +337,20 @@ impl Wayland {
         Some(session)
     }
 
+    /// Holds compositor idle timers off until the returned handle is dropped.
+    pub fn inhibit_idle(self: &Rc<Self>) -> Option<IdleHold> {
+        let inhibitor = self
+            .globals
+            .idle_inhibit
+            .as_ref()?
+            .inhibit(&self.handle(), ());
+        self.flush();
+        Some(IdleHold {
+            inhibitor,
+            wayland: Rc::downgrade(self),
+        })
+    }
+
     /// Hands `sink` the answer once the compositor has seen through what
     /// was asked before.
     pub fn sync(&self, sink: Sink<wl_callback::Event>) {
@@ -367,6 +407,7 @@ impl Globals {
             data_control: list.bind(handle, 1..=1, ()).ok(),
             shortcuts: list.bind(handle, 1..=1, ()).ok(),
             input_capture: list.bind(handle, 1..=1, ()).ok(),
+            idle_inhibit: list.bind(handle, 1..=1, ()).ok(),
         })
     }
 }
@@ -655,4 +696,6 @@ wayland_client::delegate_noop!(State: ZxdgOutputManagerV1);
 wayland_client::delegate_noop!(State: MeridianEisV1);
 wayland_client::delegate_noop!(State: MeridianShortcutsV1);
 wayland_client::delegate_noop!(State: MeridianInputCaptureV1);
+wayland_client::delegate_noop!(State: MeridianIdleInhibitV1);
+wayland_client::delegate_noop!(State: MeridianIdleInhibitorV1);
 wayland_client::delegate_noop!(State: ExtDataControlManagerV1);

@@ -8,6 +8,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+use meridian_protocols::idle_inhibit::server::{
+    meridian_idle_inhibit_v1::{self, MeridianIdleInhibitV1},
+    meridian_idle_inhibitor_v1::{self, MeridianIdleInhibitorV1},
+};
 use wayland_protocols::{
     ext::idle_notify::v1::server::{
         ext_idle_notification_v1::{self, ExtIdleNotificationV1},
@@ -33,11 +37,13 @@ use crate::{
 
 const VERSION: u32 = 2;
 const INHIBIT_VERSION: u32 = 1;
+const GLOBAL_INHIBIT_VERSION: u32 = 1;
 
 #[derive(Debug)]
 pub struct Idle {
     notifications: Vec<ExtIdleNotificationV1>,
     inhibitors: Vec<ZwpIdleInhibitorV1>,
+    global_inhibitors: Vec<MeridianIdleInhibitorV1>,
     used: Instant,
     pub(crate) pressed_in_the_dark: bool,
     held: Option<Instant>,
@@ -47,9 +53,14 @@ impl Idle {
     pub fn new(display: &DisplayHandle) -> Self {
         display.create_global::<State, ExtIdleNotifierV1, _>(VERSION, NotifierGlobal);
         display.create_global::<State, ZwpIdleInhibitManagerV1, _>(INHIBIT_VERSION, Inhibitors);
+        display.create_global::<State, MeridianIdleInhibitV1, _>(
+            GLOBAL_INHIBIT_VERSION,
+            GlobalInhibitors,
+        );
         Self {
             notifications: Vec::new(),
             inhibitors: Vec::new(),
+            global_inhibitors: Vec::new(),
             used: Instant::now(),
             pressed_in_the_dark: false,
             held: None,
@@ -84,12 +95,13 @@ impl State {
 
     pub(crate) fn tell_idle(&mut self) {
         let now = Instant::now();
-        if self
-            .idle
-            .inhibitors
-            .iter()
-            .filter_map(|inhibitor| inhibitor.data::<Inhibitor>())
-            .any(|inhibitor| inhibitor.0.is_alive() && self.on_screen(&inhibitor.0))
+        if !self.idle.global_inhibitors.is_empty()
+            || self
+                .idle
+                .inhibitors
+                .iter()
+                .filter_map(|inhibitor| inhibitor.data::<Inhibitor>())
+                .any(|inhibitor| inhibitor.0.is_alive() && self.on_screen(&inhibitor.0))
         {
             self.idle.held = Some(now);
         }
@@ -219,6 +231,69 @@ impl Requests<ZwpIdleInhibitorV1> for Inhibitor {
             .idle
             .inhibitors
             .retain(|inhibitor| inhibitor != resource);
+    }
+}
+
+#[derive(Debug)]
+struct GlobalInhibitors;
+
+impl Binds<MeridianIdleInhibitV1> for GlobalInhibitors {
+    fn bind(
+        &self,
+        _state: &mut State,
+        _display: &DisplayHandle,
+        _client: &Client,
+        resource: New<MeridianIdleInhibitV1>,
+        data_init: &mut DataInit<'_, State>,
+    ) {
+        data_init.init(resource, GlobalInhibitors);
+    }
+
+    fn can_view(&self, client: &Client) -> bool {
+        unsandboxed(client)
+    }
+}
+
+impl Requests<MeridianIdleInhibitV1> for GlobalInhibitors {
+    fn request(
+        &self,
+        state: &mut State,
+        _client: &Client,
+        _resource: &MeridianIdleInhibitV1,
+        request: meridian_idle_inhibit_v1::Request,
+        _display: &DisplayHandle,
+        data_init: &mut DataInit<'_, State>,
+    ) {
+        if let meridian_idle_inhibit_v1::Request::Inhibit { id } = request {
+            let inhibitor = data_init.init(id, GlobalInhibitor);
+            state.idle.global_inhibitors.push(inhibitor);
+            state.tell_idle();
+        }
+    }
+}
+
+#[derive(Debug)]
+struct GlobalInhibitor;
+
+impl Requests<MeridianIdleInhibitorV1> for GlobalInhibitor {
+    fn request(
+        &self,
+        _state: &mut State,
+        _client: &Client,
+        _resource: &MeridianIdleInhibitorV1,
+        _request: meridian_idle_inhibitor_v1::Request,
+        _display: &DisplayHandle,
+        _data_init: &mut DataInit<'_, State>,
+    ) {
+    }
+
+    fn destroyed(&self, state: &mut State, _client: ClientId, resource: &MeridianIdleInhibitorV1) {
+        state.idle.held = Some(Instant::now());
+        state
+            .idle
+            .global_inhibitors
+            .retain(|inhibitor| inhibitor != resource);
+        state.tell_idle();
     }
 }
 

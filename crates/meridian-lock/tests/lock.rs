@@ -1868,3 +1868,96 @@ fn the_lock_turns_with_the_display_and_still_unlocks() {
     locking.enter(PASSWORD);
     exits_with(&mut lock, 0);
 }
+
+#[test]
+fn screensaver_inhibit_holds_off_idle_until_uninhibit_or_caller_exit() {
+    let Some(daemon) = Daemon::start(1, 0) else {
+        return;
+    };
+    let bus = daemon.locking.session.session_bus();
+    let observer = bus.connect();
+    wait_until("org.freedesktop.ScreenSaver on the session bus", || {
+        bus.has_owner(&observer, "org.freedesktop.ScreenSaver")
+    });
+
+    let caller = bus.connect();
+    let (cookie,): (u32,) = caller
+        .call_sync(
+            Some("org.freedesktop.ScreenSaver"),
+            "/org/freedesktop/ScreenSaver",
+            "org.freedesktop.ScreenSaver",
+            "Inhibit",
+            Some(&("player", "playing").to_variant()),
+            None,
+            gio::DBusCallFlags::NONE,
+            5_000,
+            gio::Cancellable::NONE,
+        )
+        .unwrap()
+        .get()
+        .unwrap();
+    assert_ne!(cookie, 0);
+
+    thread::sleep(Duration::from_millis(1_500));
+    assert_eq!(daemon.locking.screen(), Screen::Desktop);
+
+    // Another bus connection cannot release someone else's cookie.
+    assert!(
+        observer
+            .call_sync(
+                Some("org.freedesktop.ScreenSaver"),
+                "/org/freedesktop/ScreenSaver",
+                "org.freedesktop.ScreenSaver",
+                "UnInhibit",
+                Some(&(cookie,).to_variant()),
+                None,
+                gio::DBusCallFlags::NONE,
+                5_000,
+                gio::Cancellable::NONE,
+            )
+            .is_err()
+    );
+
+    // Take a second inhibition via the short /ScreenSaver path on a connection
+    // that will leave the bus without calling UnInhibit.
+    let transient = bus.connect();
+    let (cookie2,): (u32,) = transient
+        .call_sync(
+            Some("org.freedesktop.ScreenSaver"),
+            "/ScreenSaver",
+            "org.freedesktop.ScreenSaver",
+            "Inhibit",
+            Some(&("video", "playback").to_variant()),
+            None,
+            gio::DBusCallFlags::NONE,
+            5_000,
+            gio::Cancellable::NONE,
+        )
+        .unwrap()
+        .get()
+        .unwrap();
+    assert_ne!(cookie2, 0);
+
+    caller
+        .call_sync(
+            Some("org.freedesktop.ScreenSaver"),
+            "/org/freedesktop/ScreenSaver",
+            "org.freedesktop.ScreenSaver",
+            "UnInhibit",
+            Some(&(cookie,).to_variant()),
+            None,
+            gio::DBusCallFlags::NONE,
+            5_000,
+            gio::Cancellable::NONE,
+        )
+        .unwrap();
+
+    // Still inhibited by `transient`.
+    thread::sleep(Duration::from_millis(1_500));
+    assert_eq!(daemon.locking.screen(), Screen::Desktop);
+
+    // Dropping the caller's connection releases its inhibition automatically.
+    transient.close_sync(gio::Cancellable::NONE).unwrap();
+    drop(transient);
+    daemon.locking.wait_screen(Screen::Off);
+}

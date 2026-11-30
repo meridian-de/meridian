@@ -10,6 +10,7 @@ mod media;
 mod notifications;
 mod pam;
 mod screen;
+mod screensaver;
 
 use std::{cell::Cell, process::ExitCode, rc::Rc};
 
@@ -44,7 +45,7 @@ fn main() -> ExitCode {
         }
     };
     let (requesting, requests) = async_channel::unbounded();
-    let _bus = match zbus::block_on(instance::serve(requesting)) {
+    let bus = match zbus::block_on(instance::serve(requesting)) {
         Ok(Served::Owner(bus)) => Some(bus),
         Ok(Served::Running(bus)) => {
             return match zbus::block_on(instance::ask(&bus, asked)) {
@@ -80,7 +81,7 @@ fn main() -> ExitCode {
         gone.set(true);
         meridian_loop::quit();
     });
-    let locker = Locker::new(&display);
+    let locker = Locker::new(&display, bus);
     meridian_watchdog::ready();
     match asked {
         Asked::Lock => locker.lock_for(None),

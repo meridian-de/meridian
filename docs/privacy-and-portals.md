@@ -11,6 +11,7 @@ these for the Meridian session:
 | RemoteDesktop | Letting an app control the keyboard and pointer, alongside screen sharing |
 | InputCapture | Handing the keyboard and pointer to an app once the pointer crosses the edge of the layout, as apps sharing them with another computer do |
 | GlobalShortcuts | Shortcuts an app gets whatever window is in front, after you choose the keys |
+| Inhibit | Holding off screen blanking, locking and suspend while an app plays media or runs a task |
 | Clipboard | The clipboard, for remote desktop sessions |
 | Secret | A secret of the app's own, kept in the [keyring](keyring.md) |
 | Settings | The colour scheme, the accent colour and other appearance settings |
@@ -18,7 +19,7 @@ these for the Meridian session:
 
 File choosers are Spiral's where it is installed, else GTK's. The portals
 Meridian does not answer itself (notifications, opening links and files with
-another app, printing, holding off the screen saver) are GTK's backend's, so
+another app, printing) are GTK's backend's, so
 sandboxed apps have them wherever `xdg-desktop-portal-gtk` is installed.
 
 A sandboxed app's windows go by its sandbox's app id in the dock, the

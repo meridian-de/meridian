@@ -3311,6 +3311,7 @@ dependencies = [
  "meridian-loop",
  "meridian-malloc",
  "meridian-media",
+ "meridian-protocols",
  "meridian-testing",
  "meridian-toolkit",
  "meridian-watchdog",

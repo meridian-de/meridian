@@ -20,6 +20,7 @@ use crate::{
     access::Access,
     clipboard::Clipboard,
     global_shortcuts::GlobalShortcuts,
+    inhibit::Inhibit,
     input_capture::InputCapture,
     remotedesktop::RemoteDesktop,
     screencast::{Recorder, ScreenCast},
@@ -124,6 +125,13 @@ impl Call {
 
     pub fn bus(&self) -> &Bus {
         &self.bus
+    }
+
+    pub fn sender(&self) -> Option<String> {
+        self.message
+            .header()
+            .sender()
+            .map(|name| name.as_str().to_owned())
     }
 }
 
@@ -398,6 +406,7 @@ pub struct Portal {
     _remote_desktop: RemoteDesktop,
     _clipboard: Clipboard,
     _global_shortcuts: GlobalShortcuts,
+    _inhibit: Inhibit,
     _input_capture: InputCapture,
     _secret: Secret,
     _sharing: Sharing,
@@ -422,6 +431,7 @@ impl Portal {
             _remote_desktop: RemoteDesktop::export(bus, &recorder)?,
             _clipboard: Clipboard::export(bus, &sessions)?,
             _global_shortcuts: GlobalShortcuts::export(bus, wayland)?,
+            _inhibit: Inhibit::export(bus, wayland)?,
             _input_capture: InputCapture::export(bus, wayland)?,
             _secret: Secret::export(bus)?,
             _sharing: Sharing::export(bus, &sessions)?,

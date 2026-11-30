@@ -29,6 +29,7 @@ use crate::{
     instance::Answer,
     logind::{self, Logind},
     screen::{self, Message, Screen},
+    screensaver::{self, ScreenSaver},
 };
 
 const REFUSED: &str = "the compositor refused to lock the session";
@@ -37,6 +38,7 @@ const REFUSED: &str = "the compositor refused to lock the session";
 const SLEEP_AFTER_DARK: std::time::Duration = std::time::Duration::from_secs(5);
 
 pub struct Locker {
+    bus: Option<zbus::Connection>,
     screen: RefCell<Option<Running<Screen>>>,
     daemon: RefCell<Option<Daemon>>,
     waiting: RefCell<Vec<Option<async_channel::Sender<Answer>>>>,
@@ -60,11 +62,13 @@ struct Daemon {
     unused: Cell<bool>,
     players: Rc<Players>,
     logind: RefCell<Option<Rc<Logind>>>,
+    screensaver: Option<ScreenSaver>,
 }
 
 impl Locker {
-    pub fn new(display: &Display) -> Rc<Self> {
+    pub fn new(display: &Display, bus: Option<zbus::Connection>) -> Rc<Self> {
         let locker = Rc::new(Self {
+            bus,
             screen: RefCell::default(),
             daemon: RefCell::default(),
             waiting: RefCell::default(),
@@ -138,6 +142,15 @@ impl Locker {
                 locker.sleep_when_dark();
             });
         });
+        let weak = Rc::downgrade(self);
+        let screensaver = self.bus.clone().map(|bus| {
+            ScreenSaver::start(bus, self.locked.get(), move |event| {
+                with(&weak, |locker| match event {
+                    screensaver::Event::Inhibited(on) => locker.set_inhibited(on),
+                    screensaver::Event::Lock => locker.lock(),
+                });
+            })
+        });
         self.daemon.replace(Some(Daemon {
             power: RefCell::new(Store::desktop().get()),
             device: Cell::new(meridian_device::current()),
@@ -151,6 +164,7 @@ impl Locker {
             unused: Cell::new(false),
             players,
             logind: RefCell::default(),
+            screensaver,
         }));
         self.take_up_logind();
         self.update_idle_timeout();
@@ -459,8 +473,21 @@ impl Locker {
         self.lock();
     }
 
+    fn set_inhibited(&self, inhibited: bool) {
+        self.with_daemon(|daemon| {
+            if let Some(idle) = &daemon.idle {
+                idle.set_inhibited(inhibited);
+            }
+        });
+    }
+
     fn on_locked(&self) {
         self.locked.set(true);
+        self.with_daemon(|daemon| {
+            if let Some(screensaver) = &daemon.screensaver {
+                screensaver.set_locked(true);
+            }
+        });
         if let Some(logind) = self.logind() {
             logind.set_locked_hint(true);
             if self.sleep_waiting.replace(false) {
@@ -471,6 +498,11 @@ impl Locker {
 
     fn on_ended(&self, failed: bool) {
         self.locked.set(false);
+        self.with_daemon(|daemon| {
+            if let Some(screensaver) = &daemon.screensaver {
+                screensaver.set_locked(false);
+            }
+        });
         if let Some(logind) = self.logind() {
             logind.set_locked_hint(false);
             if self.sleep_waiting.replace(false) {

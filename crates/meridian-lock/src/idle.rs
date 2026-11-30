@@ -8,6 +8,10 @@
 
 use std::{cell::RefCell, os::fd::AsFd, rc::Rc};
 
+use meridian_protocols::idle_inhibit::client::{
+    meridian_idle_inhibit_v1::MeridianIdleInhibitV1,
+    meridian_idle_inhibitor_v1::MeridianIdleInhibitorV1,
+};
 use wayland_client::{
     Connection, Dispatch, EventQueue, QueueHandle,
     globals::{GlobalListContents, registry_queue_init},
@@ -50,6 +54,8 @@ pub struct Idle {
     handle: QueueHandle<Heard>,
     notifier: Option<(ExtIdleNotifierV1, WlSeat)>,
     power: Option<ZwlrOutputPowerManagerV1>,
+    inhibit: Option<MeridianIdleInhibitV1>,
+    inhibitor: RefCell<Option<MeridianIdleInhibitorV1>>,
     notifications: RefCell<Vec<(Watch, u32, ExtIdleNotificationV1)>>,
     off: RefCell<Vec<ZwlrOutputPowerV1>>,
     source: RefCell<Option<meridian_loop::Source>>,
@@ -106,6 +112,7 @@ impl Idle {
             .ok()
             .zip(globals.bind::<WlSeat, _, _>(&handle, 1..=1, ()).ok());
         let power: Option<ZwlrOutputPowerManagerV1> = globals.bind(&handle, 1..=1, ()).ok();
+        let inhibit: Option<MeridianIdleInhibitV1> = globals.bind(&handle, 1..=1, ()).ok();
         let mut heard = Heard {
             power: power.clone(),
             ..Heard::default()
@@ -124,6 +131,8 @@ impl Idle {
             handle,
             notifier,
             power,
+            inhibit,
+            inhibitor: RefCell::default(),
             notifications: RefCell::default(),
             off: RefCell::default(),
             source: RefCell::default(),
@@ -231,11 +240,30 @@ impl Idle {
         }
         self.flush();
     }
+
+    pub fn set_inhibited(&self, inhibited: bool) {
+        if inhibited {
+            let mut slot = self.inhibitor.borrow_mut();
+            if slot.is_none()
+                && let Some(inhibit) = &self.inhibit
+            {
+                *slot = Some(inhibit.inhibit(&self.handle, ()));
+                drop(slot);
+                self.flush();
+            }
+        } else if let Some(inhibitor) = self.inhibitor.take() {
+            inhibitor.destroy();
+            self.flush();
+        }
+    }
 }
 
 impl Drop for Idle {
     fn drop(&mut self) {
         self.turn_on();
+        if let Some(inhibitor) = self.inhibitor.take() {
+            inhibitor.destroy();
+        }
         for (_, _, notification) in self.notifications.take() {
             notification.destroy();
         }
@@ -335,6 +363,8 @@ macro_rules! ignore_events {
 
 ignore_events!(
     ExtIdleNotifierV1,
+    MeridianIdleInhibitV1,
+    MeridianIdleInhibitorV1,
     WlSeat,
     WlOutput,
     ZwlrOutputPowerManagerV1,

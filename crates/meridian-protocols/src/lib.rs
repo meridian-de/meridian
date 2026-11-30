@@ -320,6 +320,35 @@ pub mod window_icons {
     }
 }
 
+/// `meridian_idle_inhibit_v1`: session-wide idle inhibition for privileged clients.
+pub mod idle_inhibit {
+    #[cfg(feature = "client")]
+    pub mod client {
+        use wayland_client;
+
+        pub mod __interfaces {
+            use wayland_client::backend as wayland_backend;
+            wayland_scanner::generate_interfaces!("protocols/meridian-idle-inhibit-v1.xml");
+        }
+        use self::__interfaces::*;
+
+        wayland_scanner::generate_client_code!("protocols/meridian-idle-inhibit-v1.xml");
+    }
+
+    #[cfg(feature = "server")]
+    pub mod server {
+        use wayland_server;
+
+        pub mod __interfaces {
+            use wayland_server::backend as wayland_backend;
+            wayland_scanner::generate_interfaces!("protocols/meridian-idle-inhibit-v1.xml");
+        }
+        use self::__interfaces::*;
+
+        wayland_scanner::generate_server_code!("protocols/meridian-idle-inhibit-v1.xml");
+    }
+}
+
 /// `wp_presentation`, newer than wayland-protocols has it.
 pub mod presentation_time {
     #[cfg(feature = "client")]

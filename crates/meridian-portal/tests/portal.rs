@@ -814,3 +814,161 @@ mod wallpaper {
         assert_eq!(shown(&portal), (String::new(), String::new()));
     }
 }
+
+mod inhibit {
+    use super::*;
+    use std::{
+        io::Read as _,
+        sync::{Arc, Mutex},
+        time::Duration,
+    };
+
+    use glib::variant::Handle;
+    use meridian_testing::{Reply, Service};
+    use wayland_client::{
+        Connection, Dispatch, QueueHandle,
+        globals::{GlobalListContents, registry_queue_init},
+        protocol::{wl_registry, wl_seat::WlSeat},
+    };
+    use wayland_protocols::ext::idle_notify::v1::client::{
+        ext_idle_notification_v1::{self, ExtIdleNotificationV1},
+        ext_idle_notifier_v1::ExtIdleNotifierV1,
+    };
+
+    const LOGIND_XML: &str = r#"<node><interface name="org.freedesktop.login1.Manager">
+      <method name="Inhibit">
+        <arg type="s" direction="in"/><arg type="s" direction="in"/>
+        <arg type="s" direction="in"/><arg type="s" direction="in"/>
+        <arg type="h" direction="out"/>
+      </method>
+    </interface></node>"#;
+
+    #[derive(Default)]
+    struct IdleWatch {
+        idle: bool,
+    }
+
+    impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for IdleWatch {
+        fn event(
+            _: &mut Self,
+            _: &wl_registry::WlRegistry,
+            _: wl_registry::Event,
+            _: &GlobalListContents,
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    impl Dispatch<ExtIdleNotificationV1, ()> for IdleWatch {
+        fn event(
+            state: &mut Self,
+            _: &ExtIdleNotificationV1,
+            event: ext_idle_notification_v1::Event,
+            (): &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+            match event {
+                ext_idle_notification_v1::Event::Idled => state.idle = true,
+                ext_idle_notification_v1::Event::Resumed => state.idle = false,
+                _ => {}
+            }
+        }
+    }
+
+    wayland_client::delegate_noop!(IdleWatch: ExtIdleNotifierV1);
+    wayland_client::delegate_noop!(IdleWatch: ignore WlSeat);
+
+    #[test]
+    fn idle_and_suspend_inhibitions_release_on_request_close() {
+        let session = Session::builder().system_bus().start();
+        let readers = Arc::new(Mutex::new(Vec::new()));
+        let handed = Arc::clone(&readers);
+        let logind = Service::builder("org.freedesktop.login1")
+            .object_passing_fds("/org/freedesktop/login1", LOGIND_XML, move |_call| {
+                let (reader, writer) = rustix::pipe::pipe().unwrap();
+                handed.lock().unwrap().push(reader);
+                Ok(Reply {
+                    value: Some((Handle(0),).to_variant()),
+                    fds: vec![writer],
+                })
+            })
+            .start(session.system_bus().address());
+        let portal = Portal::start_in(session);
+
+        // Connect an idle watcher directly to the test compositor (300 ms).
+        let stream = portal.session.compositor().connect();
+        let connection = Connection::from_socket(stream).unwrap();
+        let (globals, mut queue) = registry_queue_init::<IdleWatch>(&connection).unwrap();
+        let handle = queue.handle();
+        let notifier: ExtIdleNotifierV1 = globals.bind(&handle, 1..=1, ()).unwrap();
+        let seat: WlSeat = globals.bind(&handle, 1..=1, ()).unwrap();
+        let _watch = notifier.get_idle_notification(300, &seat, &handle, ());
+        let mut watch_state = IdleWatch::default();
+        queue.roundtrip(&mut watch_state).unwrap();
+
+        let req_path = format!("{OBJECT}/request/test/inhibit1");
+        let options = HashMap::from([("reason", "Playing movie".to_variant())]);
+        let reply = portal
+            .call(
+                "Inhibit",
+                "Inhibit",
+                Variant::tuple_from_iter([
+                    ObjectPath::try_from(req_path.as_str())
+                        .unwrap()
+                        .to_variant(),
+                    "org.example.Player".to_variant(),
+                    "".to_variant(),
+                    (4u32 | 8u32).to_variant(),
+                    options.to_variant(),
+                ]),
+            )
+            .recv_timeout(PATIENCE)
+            .unwrap();
+        assert!(reply.is_ok(), "Inhibit failed: {reply:?}");
+
+        wait_until("logind received sleep inhibit", || {
+            !logind.calls_to("Inhibit").is_empty()
+        });
+        let call = &logind.calls_to("Inhibit")[0];
+        assert_eq!(
+            call.parameters.get::<(String, String, String, String)>(),
+            Some((
+                "sleep".to_owned(),
+                "org.example.Player".to_owned(),
+                "Playing movie".to_owned(),
+                "block".to_owned(),
+            ))
+        );
+
+        // Compositor stays not-idle well past the 300 ms watch timeout.
+        std::thread::sleep(Duration::from_millis(600));
+        queue.roundtrip(&mut watch_state).unwrap();
+        assert!(
+            !watch_state.idle,
+            "idle fired while portal inhibition was held"
+        );
+
+        // Close the Request object -> both logind fd and compositor idle hold release.
+        let closed = portal
+            .call_at(&req_path, "Request", "Close", None)
+            .recv_timeout(PATIENCE)
+            .unwrap();
+        assert!(closed.is_ok(), "Request.Close failed: {closed:?}");
+
+        let reader = readers.lock().unwrap().pop().unwrap();
+        let mut file = std::fs::File::from(reader);
+        let mut buf = [0u8; 1];
+        assert_eq!(
+            file.read(&mut buf).unwrap(),
+            0,
+            "logind sleep fd must close"
+        );
+
+        wait_until("compositor goes idle after inhibition released", || {
+            queue.roundtrip(&mut watch_state).unwrap();
+            watch_state.idle
+        });
+    }
+}
