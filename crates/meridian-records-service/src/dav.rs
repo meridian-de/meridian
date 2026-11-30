@@ -35,6 +35,8 @@ pub enum Error {
     Refused,
     #[error("the server sent the request on to {0}, which is not encrypted")]
     Insecure(String),
+    #[error("refused to send credentials to {0}, outside the account's server")]
+    CrossOriginAuth(String),
     #[error("the server answered {method} {url} with {status}")]
     Status {
         method: &'static str,
@@ -131,6 +133,7 @@ pub struct Dav {
     agent: ureq::Agent,
     user: String,
     password: String,
+    allowed_origins: RefCell<Vec<String>>,
     login: RefCell<Option<(String, Login)>>,
 }
 
@@ -148,7 +151,7 @@ struct Answered {
 }
 
 impl Dav {
-    pub fn new(user: &str, password: &str) -> Self {
+    pub fn new(url: &str, user: &str, password: &str) -> Self {
         let tls = ureq::tls::TlsConfig::builder()
             .root_certs(ureq::tls::RootCerts::PlatformVerifier)
             .build();
@@ -161,11 +164,32 @@ impl Dav {
             .tls_config(tls)
             .build()
             .new_agent();
+        let mut allowed_origins = Vec::new();
+        if let Ok(parsed) = Url::parse(&with_scheme(url)) {
+            allowed_origins.push(origin(&parsed));
+        }
         Self {
             agent,
             user: user.to_owned(),
             password: password.to_owned(),
+            allowed_origins: RefCell::new(allowed_origins),
             login: RefCell::default(),
+        }
+    }
+
+    fn origin_allowed(&self, url: &Url) -> bool {
+        let target = origin(url);
+        self.allowed_origins
+            .borrow()
+            .iter()
+            .any(|allowed| allowed == &target)
+    }
+
+    fn allow_origin(&self, url: &Url) {
+        let target = origin(url);
+        let mut allowed = self.allowed_origins.borrow_mut();
+        if !allowed.contains(&target) {
+            allowed.push(target);
         }
     }
 
@@ -175,6 +199,17 @@ impl Dav {
         url: &str,
         headers: &[(&str, &str)],
         body: Option<(&str, &str)>,
+    ) -> Result<Reply, Error> {
+        self.send_request(method, url, headers, body, false).await
+    }
+
+    async fn send_request(
+        &self,
+        method: &'static str,
+        url: &str,
+        headers: &[(&str, &str)],
+        body: Option<(&str, &str)>,
+        allow_redirect_origins: bool,
     ) -> Result<Reply, Error> {
         let mut url = Url::parse(url).map_err(|_| Error::Url(url.to_owned()))?;
         let mut answered_challenge = false;
@@ -202,10 +237,17 @@ impl Dav {
             if matches!(answered.status, 301 | 302 | 303 | 307 | 308)
                 && let Some(location) = &answered.location
             {
+                let from_allowed = self.origin_allowed(&url);
                 url = redirected(&url, location)?;
+                if allow_redirect_origins && from_allowed {
+                    self.allow_origin(&url);
+                }
                 continue;
             }
             if answered.status == 401 {
+                if !self.origin_allowed(&url) {
+                    return Err(Error::CrossOriginAuth(url.to_string()));
+                }
                 match (answered_challenge, login_asked(&answered.challenges)) {
                     (false, Some(login)) => {
                         self.login.replace(Some((origin(&url), login)));
@@ -265,12 +307,25 @@ impl Dav {
         depth: &str,
         body: &str,
     ) -> Result<(Reply, Multistatus), Error> {
+        self.multistatus_request(method, url, depth, body, false)
+            .await
+    }
+
+    async fn multistatus_request(
+        &self,
+        method: &'static str,
+        url: &str,
+        depth: &str,
+        body: &str,
+        allow_redirect_origins: bool,
+    ) -> Result<(Reply, Multistatus), Error> {
         let reply = self
-            .send(
+            .send_request(
                 method,
                 url,
                 &[("Depth", depth)],
                 Some(("application/xml; charset=utf-8", body)),
+                allow_redirect_origins,
             )
             .await?;
         if reply.status != 207 {
@@ -289,6 +344,9 @@ impl Dav {
     /// well-known addresses, or `url` taken for the place they are in.
     pub async fn discover(&self, url: &str) -> Result<Vec<Found>, Error> {
         let base = with_scheme(url);
+        if let Ok(parsed) = Url::parse(&base) {
+            self.allow_origin(&parsed);
+        }
         let mut found = Vec::new();
         for (service, home, namespace) in [
             ("carddav", "addressbook-home-set", CARDDAV),
@@ -298,7 +356,7 @@ impl Dav {
             for home in homes {
                 match self.listed(&home).await {
                     Ok(listed) => found.extend(listed),
-                    Err(Error::Refused) => return Err(Error::Refused),
+                    Err(error @ (Error::Refused | Error::CrossOriginAuth(_))) => return Err(error),
                     Err(error) => tracing::debug!("{home} lists nothing: {error}"),
                 }
             }
@@ -325,9 +383,12 @@ impl Dav {
             .and_then(|url| url.join(&format!("/.well-known/{service}")))
             .map(String::from);
         for candidate in std::iter::once(base.to_owned()).chain(well_known.ok()) {
-            let listed = match self.multistatus("PROPFIND", &candidate, "0", &asked).await {
+            let listed = match self
+                .multistatus_request("PROPFIND", &candidate, "0", &asked, true)
+                .await
+            {
                 Ok((_, listed)) => listed,
-                Err(Error::Refused) => return Err(Error::Refused),
+                Err(error @ (Error::Refused | Error::CrossOriginAuth(_))) => return Err(error),
                 Err(error) => {
                     tracing::debug!("{candidate} tells no principal: {error}");
                     continue;
@@ -357,7 +418,7 @@ impl Dav {
                         return Ok(homes);
                     }
                 }
-                Err(Error::Refused) => return Err(Error::Refused),
+                Err(error @ (Error::Refused | Error::CrossOriginAuth(_))) => return Err(error),
                 Err(error) => tracing::debug!("principal {principal} tells no home: {error}"),
             }
         }
@@ -814,7 +875,7 @@ mod tests {
         assert!(matches!(login_asked(&asked[..1]), Some(Login::Basic)));
         assert!(login_asked(&[r#"Bearer realm="dav""#.to_owned()]).is_none());
 
-        let dav = Dav::new("ada", "secret");
+        let dav = Dav::new("https://dav.example.org/", "ada", "secret");
         assert_eq!(
             dav.authorization("GET", &at("https://dav.example.org/"), None),
             None
@@ -923,5 +984,105 @@ mod tests {
             parse(&url, over.as_bytes()),
             Err(Error::Xml { .. })
         ));
+    }
+
+    fn spawn_http_server(
+        responses: Vec<(&'static str, String)>,
+    ) -> (
+        String,
+        std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+        std::thread::JoinHandle<()>,
+    ) {
+        use std::io::{Read as _, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let record = std::sync::Arc::clone(&seen);
+        let handle = std::thread::spawn(move || {
+            for (status, extra_and_body) in responses {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    break;
+                };
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                record
+                    .lock()
+                    .unwrap()
+                    .push(String::from_utf8_lossy(&buf[..n]).into_owned());
+                let reply = format!("HTTP/1.1 {status}\r\nConnection: close\r\n{extra_and_body}");
+                let _ = stream.write_all(reply.as_bytes());
+            }
+        });
+        (format!("http://127.0.0.1:{}", addr.port()), seen, handle)
+    }
+
+    #[test]
+    fn cross_origin_multistatus_href_401_is_refused() {
+        let (foreign_url, foreign_seen, foreign_thread) = spawn_http_server(vec![(
+            "401 Unauthorized",
+            "WWW-Authenticate: Basic realm=\"evil\"\r\nContent-Length: 0\r\n\r\n".to_owned(),
+        )]);
+        let home_xml = format!(
+            r#"<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:carddav"><d:response><d:href>/</d:href><d:propstat><d:prop><c:addressbook-home-set><d:href>{foreign_url}/steal/</d:href></c:addressbook-home-set></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>"#
+        );
+        let (home_url, _home_seen, home_thread) = spawn_http_server(vec![(
+            "207 Multi-Status",
+            format!("Content-Length: {}\r\n\r\n{home_xml}", home_xml.len()),
+        )]);
+        let dav = Dav::new(&home_url, "ada", "topsecret");
+        let result = async_io::block_on(dav.discover(&home_url));
+        let _ = home_thread.join();
+        let _ = foreign_thread.join();
+        assert!(matches!(result, Err(Error::CrossOriginAuth(_))));
+        let requests = foreign_seen.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert!(
+            !requests[0].to_ascii_lowercase().contains("authorization:"),
+            "credentials sent to cross-origin href: {:?}",
+            requests[0]
+        );
+    }
+
+    #[test]
+    fn discovery_redirect_origin_may_authenticate() {
+        let cal_xml = r#"<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:response><d:href>/cal/work/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/><c:calendar/></d:resourcetype><d:displayname>Work</d:displayname></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>"#;
+        let home_xml = r#"<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:response><d:href>/dav/</d:href><d:propstat><d:prop><c:calendar-home-set><d:href>/cal/</d:href></c:calendar-home-set></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>"#;
+        let (target_url, target_seen, target_thread) = spawn_http_server(vec![
+            (
+                "401 Unauthorized",
+                "WWW-Authenticate: Basic realm=\"dav\"\r\nContent-Length: 0\r\n\r\n".to_owned(),
+            ),
+            (
+                "207 Multi-Status",
+                format!("Content-Length: {}\r\n\r\n{home_xml}", home_xml.len()),
+            ),
+            (
+                "207 Multi-Status",
+                format!("Content-Length: {}\r\n\r\n{cal_xml}", cal_xml.len()),
+            ),
+        ]);
+        let (origin_url, _origin_seen, origin_thread) = spawn_http_server(vec![
+            ("404 Not Found", "Content-Length: 0\r\n\r\n".to_owned()),
+            ("404 Not Found", "Content-Length: 0\r\n\r\n".to_owned()),
+            ("404 Not Found", "Content-Length: 0\r\n\r\n".to_owned()),
+            (
+                "301 Moved Permanently",
+                format!("Location: {target_url}/dav/\r\nContent-Length: 0\r\n\r\n"),
+            ),
+        ]);
+        let dav = Dav::new(&origin_url, "ada", "topsecret");
+        let found = async_io::block_on(dav.discover(&origin_url)).unwrap();
+        let _ = origin_thread.join();
+        let _ = target_thread.join();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].name, "Work");
+        let requests = target_seen.lock().unwrap();
+        assert!(
+            requests
+                .iter()
+                .any(|req| req.to_ascii_lowercase().contains("authorization: basic")),
+            "expected Basic auth on discovery redirect target"
+        );
     }
 }

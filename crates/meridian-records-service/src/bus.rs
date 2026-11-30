@@ -943,7 +943,7 @@ impl Records {
         password: &str,
     ) -> Result<String, (&'static str, String)> {
         let url = dav::with_scheme(url);
-        let found = dav::Dav::new(user, password)
+        let found = dav::Dav::new(&url, user, password)
             .discover(&url)
             .await
             .map_err(|error| {

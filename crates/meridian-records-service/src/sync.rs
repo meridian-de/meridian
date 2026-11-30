@@ -64,7 +64,7 @@ pub async fn account(
         .ok_or(Problem::NoPassword)?;
     let mut synced = Synced::default();
     if !url.is_empty() && !inbox_only {
-        let dav = Dav::new(&user, &password);
+        let dav = Dav::new(&url, &user, &password);
         let found = dav.discover(&url).await?;
         if store.keep_collections(account, &found)? {
             synced.contacts = true;
