@@ -58,10 +58,11 @@ a password manager. See [window rules](windows.md#window-rules).
 
 ## Microphone and camera
 
-The panel shows a microphone while any app records sound and a camera while one
-films. While an app records, the Control Center's sound slider gains a
-microphone row with mute and the input volume. Settings > Sound lists the apps
-recording.
+The panel shows a microphone while any app records sound through PipeWire and a
+camera while one films through PipeWire. Programs that open `/dev/video*`
+directly without PipeWire are not tracked here. While an app records, the
+Control Center's sound slider gains a microphone row with mute and the input
+volume. Settings > Sound lists the apps recording.
 
 ## The clipboard
 
@@ -82,3 +83,7 @@ The Wayland interfaces that reach beyond an app's own windows, screen capture,
 the session lock, input methods, display power, gamma and clipboard managers
 among them, are offered only to unsandboxed clients. A Flatpak app does not see
 them at all, and goes through the portals above instead.
+
+Sandboxed Wayland connections are identified through `wp_security_context_v1`,
+which requires Flatpak 1.16 or newer; older Flatpak releases do not attach a
+security context to Wayland connections.
