@@ -1,6 +1,6 @@
 //! xdg-toplevel-icon: the icon an app sets on a window of its, by a name
 //! in the icon theme or as pictures of its own. The largest picture up to
-//! [`MOST_ICON_SIDE`] is copied as the icon is set, so the window keeps it
+//! [`MAX_ICON_SIDE`] is copied as the icon is set, so the window keeps it
 //! however the client goes on with its buffers.
 
 use std::sync::{Arc, Mutex, OnceLock};
@@ -25,7 +25,7 @@ const VERSION: u32 = 1;
 /// The largest side of a picture taken, 4 MiB of pixels: one is read
 /// whole on the compositor's thread, and copied for each dock, at any
 /// size its client gives. The dock draws icons far smaller.
-const MOST_ICON_SIDE: i32 = 1024;
+const MAX_ICON_SIDE: i32 = 1024;
 
 pub fn create_global(display: &DisplayHandle) {
     display.create_global::<State, XdgToplevelIconManagerV1, _>(VERSION, Icons);
@@ -151,7 +151,7 @@ impl Icon {
         }
         let picture = pictures
             .iter()
-            .filter(|&&(_, _, side)| side <= MOST_ICON_SIDE)
+            .filter(|&&(_, _, side)| side <= MAX_ICON_SIDE)
             .max_by_key(|&&(_, _, side)| side)
             .and_then(|(buffer, ..)| state.backend.gpu_mut().buffer_image(buffer))
             .map(Arc::new);

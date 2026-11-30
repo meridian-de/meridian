@@ -41,7 +41,7 @@ const NEAR_UNDER: f64 = 0.9;
 const NEAR_OVER: f64 = 1.1;
 const CUT_REMEMBERED_FOR: Duration = Duration::from_secs(5);
 const SHORTEST_FOR: Duration = Duration::from_secs(10);
-const LEAST_BITS: u64 = 250_000;
+const MIN_BITS: u64 = 250_000;
 
 const TELL_UNDER: f64 = 0.92;
 const TELL_OVER: f64 = 1.15;
@@ -142,7 +142,7 @@ impl RateControl {
 
     fn cut_to(&mut self, bits: u64, took: u64, now: Instant) {
         if bits < self.bits {
-            self.bits = bits.max(LEAST_BITS);
+            self.bits = bits.max(MIN_BITS);
             self.cut = Some((now, took));
             self.last_rise = now;
         }
@@ -676,7 +676,7 @@ mod tests {
             now += CALM_AFTER_LOSS_CUT;
             rate.lost_a_picture(now);
         }
-        assert_eq!(rate.bits(), LEAST_BITS);
+        assert_eq!(rate.bits(), MIN_BITS);
     }
 
     #[test]

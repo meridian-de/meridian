@@ -17,7 +17,7 @@ use crate::{
 /// The frames a window stays fit for before it goes on a plane, at first.
 const STABLE_FRAMES: u32 = 10;
 /// The most frames it waits, after coming off again and again.
-const MOST_FRAMES: u32 = 240;
+const MAX_FRAMES: u32 = 240;
 /// How many frames a window that stopped being fit is remembered.
 const REMEMBERED_FRAMES: u32 = 600;
 
@@ -196,7 +196,7 @@ impl Promotions {
         for streak in &mut self.streaks {
             if !fit.iter().any(|(id, _)| *id == streak.id) {
                 if streak.frames > 0 && on.contains(&streak.id) {
-                    streak.needed = (streak.needed * 2).min(MOST_FRAMES);
+                    streak.needed = (streak.needed * 2).min(MAX_FRAMES);
                 }
                 streak.frames = 0;
                 streak.unfit += 1;
@@ -240,7 +240,7 @@ impl Promotions {
     pub fn refused(&mut self, id: Id) {
         if let Some(streak) = self.streaks.iter_mut().find(|streak| streak.id == id) {
             streak.frames = 0;
-            streak.needed = MOST_FRAMES;
+            streak.needed = MAX_FRAMES;
         }
     }
 }
@@ -305,7 +305,7 @@ mod tests {
         let fit = [(video, at(0))];
         frames(&mut promotions, &fit, &[], STABLE_FRAMES);
         promotions.refused(video);
-        assert!(frames(&mut promotions, &fit, &[], MOST_FRAMES - 1).is_empty());
+        assert!(frames(&mut promotions, &fit, &[], MAX_FRAMES - 1).is_empty());
         assert_eq!(promotions.frame(&fit, &[]), [video]);
     }
 

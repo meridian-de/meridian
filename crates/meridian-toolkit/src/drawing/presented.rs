@@ -20,7 +20,7 @@ use crate::display::Heard;
 /// The most refreshes after the first one it could make a frame is taken
 /// to be shown at: past that it was a stall, not how the compositor paces
 /// the surface.
-const MOST_BEHIND: u32 = 3;
+const MAX_BEHIND: u32 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Grid {
@@ -51,9 +51,7 @@ impl Shown {
         self.grid = Some(Grid { shown, refresh });
         let late = shown.saturating_duration_since(first).as_nanos();
         let behind = (late + refresh.as_nanos() / 2) / refresh.as_nanos();
-        self.behind = u32::try_from(behind)
-            .unwrap_or(MOST_BEHIND)
-            .min(MOST_BEHIND);
+        self.behind = u32::try_from(behind).unwrap_or(MAX_BEHIND).min(MAX_BEHIND);
     }
 }
 
@@ -223,7 +221,7 @@ mod tests {
         shown.presented(start, start + REFRESH * 20, REFRESH);
         let now = start + REFRESH * 20 + Duration::from_millis(1);
         let (first, aimed) = shown.aimed(now);
-        assert_eq!(aimed, first + REFRESH * MOST_BEHIND);
+        assert_eq!(aimed, first + REFRESH * MAX_BEHIND);
     }
 
     #[test]

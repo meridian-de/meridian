@@ -38,7 +38,7 @@ pub const RUN: usize = 32;
 pub const PAGE: i32 = 1024;
 /// The pages kept while the glyphs drawn fit in them; more are made only
 /// for glyphs drawn in the same frame, and go once they are not.
-const MOST_PAGES: usize = 4;
+const MAX_PAGES: usize = 4;
 const SUBPIXELS: f64 = 4.0;
 /// Clear pixels round each glyph in its page, so that none is sampled
 /// from beside another.
@@ -169,7 +169,7 @@ impl Glyphs {
         }
         atlas.generation += 1;
         let kept = atlas.generation - 1;
-        while atlas.pages.len() > MOST_PAGES {
+        while atlas.pages.len() > MAX_PAGES {
             let Some(oldest) = atlas
                 .pages
                 .iter()
@@ -539,7 +539,7 @@ impl Atlas {
             .filter(|(_, page)| page.used < self.generation)
             .min_by_key(|(_, page)| page.used)
             .map(|(at, _)| at);
-        if self.pages.len() >= MOST_PAGES
+        if self.pages.len() >= MAX_PAGES
             && let Some(stale) = stale
         {
             self.drop_page(stale);
@@ -749,7 +749,7 @@ mod tests {
         glyphs.prepare(Hinting::Slight);
         let whole = Size::from((PAGE, PAGE));
         let mut atlas = glyphs.0.borrow_mut();
-        let first = (0..=MOST_PAGES)
+        let first = (0..=MAX_PAGES)
             .map(|_| {
                 atlas
                     .allocate(&mut gpu.renderer, whole, false)
@@ -776,17 +776,17 @@ mod tests {
         );
         assert_eq!(
             atlas.pages.len(),
-            MOST_PAGES + 1,
+            MAX_PAGES + 1,
             "every page drawn from kept"
         );
         drop(atlas);
 
         // The next frame may still show what the last drew.
         glyphs.prepare(Hinting::Slight);
-        assert_eq!(glyphs.0.borrow().pages.len(), MOST_PAGES + 1);
+        assert_eq!(glyphs.0.borrow().pages.len(), MAX_PAGES + 1);
         glyphs.prepare(Hinting::Slight);
         let mut atlas = glyphs.0.borrow_mut();
-        assert_eq!(atlas.pages.len(), MOST_PAGES);
+        assert_eq!(atlas.pages.len(), MAX_PAGES);
         assert!(atlas.pages.iter().all(|page| page.id != first.0));
         assert!(atlas.entries.values().all(|entry| entry.slot.is_none()));
 
@@ -796,7 +796,7 @@ mod tests {
             .allocate(&mut gpu.renderer, whole, false)
             .expect("room")
             .expect("a page");
-        assert_eq!(atlas.pages.len(), MOST_PAGES);
+        assert_eq!(atlas.pages.len(), MAX_PAGES);
         assert!(!ids.contains(&made));
         assert!(!atlas.pages.iter().any(|page| page.id == ids[0]));
     }

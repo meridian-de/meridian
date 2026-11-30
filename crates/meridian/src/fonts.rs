@@ -21,7 +21,7 @@ use crate::state::State;
 
 /// The largest font file read: well past any font shipped, short of a file
 /// that only takes memory.
-const MOST_BYTES: u64 = 256 << 20;
+const MAX_BYTES: u64 = 256 << 20;
 
 /// What a face is asked for by: its file, its index in it, and its
 /// normalized coordinate on each axis from the first, as 2.14 fixed.
@@ -50,7 +50,7 @@ pub enum OpenError {
     Outside(PathBuf),
     #[error("{0} is not a file")]
     NotFile(PathBuf),
-    #[error("{0} is larger than {MOST_BYTES} bytes")]
+    #[error("{0} is larger than {MAX_BYTES} bytes")]
     TooLarge(PathBuf),
     #[error("{path}: no face {index}: {source}")]
     NoFace {
@@ -230,7 +230,7 @@ fn read(path: &Path, directories: &[PathBuf]) -> Result<(PathBuf, Arc<Vec<u8>>),
     if !metadata.is_file() {
         return Err(OpenError::NotFile(path.to_owned()));
     }
-    if metadata.len() > MOST_BYTES {
+    if metadata.len() > MAX_BYTES {
         return Err(OpenError::TooLarge(path.to_owned()));
     }
     let data = fs::read(&canonical).map_err(failed)?;

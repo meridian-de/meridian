@@ -26,7 +26,7 @@ use protocol::{
 
 const NAME: &str = "meridian-stream";
 const MAPPING: &str = "stream";
-const MOST_WAITING: usize = 256;
+const MAX_WAITING: usize = 256;
 
 #[derive(Debug, thiserror::Error)]
 pub enum EmulateError {
@@ -116,7 +116,7 @@ impl Emulation {
     /// need are there.
     pub fn apply(&mut self, inputs: &[Input]) {
         self.waiting.extend(inputs);
-        while self.waiting.len() > MOST_WAITING {
+        while self.waiting.len() > MAX_WAITING {
             self.waiting.pop_front();
         }
         self.flush_waiting();

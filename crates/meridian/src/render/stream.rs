@@ -14,7 +14,7 @@ use crate::{
     geometry::{Logical, Point, Rectangle},
     overview::{WHITE_INK, WorkspaceThumbnail},
     scene::Id,
-    stream_workspaces::{Asking, MOST_BARS, Question, Stream},
+    stream_workspaces::{Asking, MAX_BARS, Question, Stream},
     typeset::Text,
 };
 
@@ -34,7 +34,7 @@ const CHIP_ICON: f64 = 0.62;
 const CHIP_GAP: f64 = 5.0;
 const BAR_WIDTH: f64 = 2.5;
 const BAR_GAP: f64 = 1.5;
-const BAR_HEIGHTS: [f64; MOST_BARS as usize] = [0.45, 0.72, 1.0];
+const BAR_HEIGHTS: [f64; MAX_BARS as usize] = [0.45, 0.72, 1.0];
 const CHIP_COLOR: [f32; 4] = [0.0, 0.0, 0.0, 0.6];
 const BAR_OFF: [f32; 4] = [0.35, 0.35, 0.35, 0.35];
 /// The button ending it, on the top right corner of its picture in the strip,
@@ -122,7 +122,7 @@ impl Painter<'_> {
         let (sides, icon, gap) = (CHIP_SIDES * height, CHIP_ICON * height, CHIP_GAP * scale);
         let name = stream.named.size.upscale(scale);
         let (bar, bar_gap) = (BAR_WIDTH * scale, BAR_GAP * scale);
-        let bars = f64::from(MOST_BARS) * bar + f64::from(MOST_BARS - 1) * bar_gap;
+        let bars = f64::from(MAX_BARS) * bar + f64::from(MAX_BARS - 1) * bar_gap;
         let width = 2.0 * sides + icon + gap + name.w + gap + bars;
         let top = frame.loc.y + frame.size.h + below;
         let left = frame.loc.x + (frame.size.w - width) / 2.0;

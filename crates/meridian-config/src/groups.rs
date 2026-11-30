@@ -1088,7 +1088,7 @@ pub struct ControlCenter {
     pub layout: Vec<(String, String)>,
     /// How many rows of tiles a page has, from 2 to 6; tiles that do not
     /// fit go on to the next page.
-    #[key(range = Self::FEWEST_ROWS..=Self::MOST_ROWS)]
+    #[key(range = Self::FEWEST_ROWS..=Self::MAX_ROWS)]
     pub visible_rows: u32,
     /// A big tile is tinted while it is on; otherwise only its round icon
     /// lights up.
@@ -1106,7 +1106,7 @@ pub struct ControlCenter {
 
 impl ControlCenter {
     pub const FEWEST_ROWS: u32 = 2;
-    pub const MOST_ROWS: u32 = 6;
+    pub const MAX_ROWS: u32 = 6;
 
     fn laid_out(tiles: &[(&str, &str)]) -> Vec<(String, String)> {
         (tiles.iter())
@@ -1290,13 +1290,13 @@ pub struct Sound {
     pub vibrate_controls: bool,
     /// How strong the ticks and buzzes are, of the most the motor does,
     /// from 0.2 to 1.
-    #[key(range = Self::LEAST_VIBRATION..=1.0)]
+    #[key(range = Self::MIN_VIBRATION..=1.0)]
     pub vibration_strength: f64,
 }
 
 impl Sound {
     pub const VOLUME_STEPS: std::ops::RangeInclusive<u32> = 1..=25;
-    pub const LEAST_VIBRATION: f64 = 0.2;
+    pub const MIN_VIBRATION: f64 = 0.2;
 }
 
 impl Default for Sound {
@@ -1504,7 +1504,7 @@ pub struct Displays {
     /// set to the same level.
     pub same_brightness: bool,
     /// The lowest brightness, from 0 to 0.5, where sliders and keys stop.
-    #[key(range = 0.0..=Self::MOST_LOWEST_BRIGHTNESS)]
+    #[key(range = 0.0..=Self::MAX_LOWEST_BRIGHTNESS)]
     pub lowest_brightness: f64,
     /// On a computer with a light sensor, the built-in display grows
     /// brighter in bright light and dimmer in the dark. Setting the
@@ -1520,7 +1520,7 @@ impl Displays {
     pub const SDR_BRIGHTNESS: std::ops::RangeInclusive<f64> = 80.0..=480.0;
     pub const NIGHT_LIGHT_TEMPERATURES: std::ops::RangeInclusive<u32> = 1700..=6500;
     pub const LAST_HOUR: u32 = 23;
-    pub const MOST_LOWEST_BRIGHTNESS: f64 = 0.5;
+    pub const MAX_LOWEST_BRIGHTNESS: f64 = 0.5;
 }
 
 impl Default for Displays {

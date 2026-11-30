@@ -49,10 +49,10 @@ const CHUNK: usize = 4096;
 /// How much of a paste is read per loop wake before yielding back to the
 /// loop: one Linux default pipe buffer keeps normal pastes in a single turn
 /// while preventing a non-stop sender from starving input.
-const MOST_PER_WAKE: usize = 64 * 1024;
-const MOST_WRITING: usize = 64;
+const MAX_PER_WAKE: usize = 64 * 1024;
+const MAX_WRITING: usize = 64;
 /// How long a paste may take nothing before a new one takes its place
-/// among the [`MOST_WRITING`]: a pipe never read gives way, one read
+/// among the [`MAX_WRITING`]: a pipe never read gives way, one read
 /// slowly keeps its place.
 const STALLED: Duration = Duration::from_secs(10);
 
@@ -251,7 +251,7 @@ impl Display {
                     Ok(count) => {
                         append(&mut taken, &chunk[..count]);
                         read_this_wake += count;
-                        if read_this_wake >= MOST_PER_WAKE {
+                        if read_this_wake >= MAX_PER_WAKE {
                             return true;
                         }
                     }
@@ -612,7 +612,7 @@ fn append(pasted: &mut Zeroizing<Vec<u8>>, bytes: &[u8]) {
 }
 
 /// Writes `bytes` to `fd` on this thread's loop as it takes them, then
-/// closes it. Past [`MOST_WRITING`] writes waiting to be read, the one
+/// closes it. Past [`MAX_WRITING`] writes waiting to be read, the one
 /// that has taken nothing for longest is closed for it once that is over
 /// [`STALLED`]; else `fd` is closed at once and that paste gets nothing.
 pub fn write_out(fd: OwnedFd, bytes: Arc<[u8]>) {
@@ -621,7 +621,7 @@ pub fn write_out(fd: OwnedFd, bytes: Arc<[u8]>) {
 
 fn write_within(fd: OwnedFd, bytes: Arc<[u8]>, stalled: Duration) {
     let Some(writing) = Writing::start(fd, bytes, stalled) else {
-        tracing::debug!("a paste past {MOST_WRITING} being written gets nothing");
+        tracing::debug!("a paste past {MAX_WRITING} being written gets nothing");
         return;
     };
     if let Err(error) = rustix::fs::fcntl_setfl(&writing.fd, OFlags::NONBLOCK) {
@@ -663,7 +663,7 @@ impl Writing {
     fn start(fd: OwnedFd, bytes: Arc<[u8]>, stalled: Duration) -> Option<Self> {
         let now = Instant::now();
         let given_up = WRITING.with_borrow_mut(|places| {
-            if places.len() < MOST_WRITING {
+            if places.len() < MAX_WRITING {
                 return Some(None);
             }
             let longest = (0..places.len()).min_by_key(|&at| places[at].moved.get())?;
@@ -967,8 +967,8 @@ mod tests {
             .iter()
             .map(|read| matches!(rustix::io::read(read, &mut chunk), Ok(0)))
             .collect();
-        assert!(ended[..MOST_WRITING].iter().all(|ended| !ended));
-        assert!(ended[MOST_WRITING..].iter().all(|ended| *ended));
+        assert!(ended[..MAX_WRITING].iter().all(|ended| !ended));
+        assert!(ended[MAX_WRITING..].iter().all(|ended| *ended));
 
         let mut read = chunk.to_vec();
         let mut more = vec![0_u8; 1 << 16];
@@ -1027,7 +1027,7 @@ mod tests {
         let stalled = Duration::from_millis(200);
         let mut looping = meridian_loop::Loop::new().expect("loop");
         let bytes: Arc<[u8]> = vec![7; 1 << 20].into();
-        let never_read: Vec<OwnedFd> = (0..MOST_WRITING).map(|_| pasted(&bytes, stalled)).collect();
+        let never_read: Vec<OwnedFd> = (0..MAX_WRITING).map(|_| pasted(&bytes, stalled)).collect();
         turn_for(&mut looping, Duration::from_millis(10));
         let refused = pasted(&bytes, stalled);
         assert!(drained(&refused, &mut Vec::new()), "a place given up early");
@@ -1050,7 +1050,7 @@ mod tests {
         let mut looping = meridian_loop::Loop::new().expect("loop");
         let bytes: Arc<[u8]> = (0..1 << 20).map(|at: u32| at.to_le_bytes()[0]).collect();
         let slow = pasted(&bytes, stalled);
-        let mut others: Vec<OwnedFd> = (1..MOST_WRITING).map(|_| pasted(&bytes, stalled)).collect();
+        let mut others: Vec<OwnedFd> = (1..MAX_WRITING).map(|_| pasted(&bytes, stalled)).collect();
         let mut read = Vec::new();
         for _ in 0..100 {
             if drained(&slow, &mut read) {

@@ -25,7 +25,7 @@ use crate::{
 
 /// The largest scale a shadow is baked at, which the blur's reach in the
 /// shader is sized for: the widest look's three deviations at this scale.
-const MOST_BAKED_SCALE: i32 = 3;
+const MAX_BAKED_SCALE: i32 = 3;
 
 struct Layer {
     spread: f64,
@@ -116,7 +116,7 @@ fn reach(layer: &Layer) -> i32 {
 }
 
 fn baked_scale(scale: f64) -> i32 {
-    (scale.ceil() as i32).clamp(1, MOST_BAKED_SCALE)
+    (scale.ceil() as i32).clamp(1, MAX_BAKED_SCALE)
 }
 
 /// How a shadow image, square, is laid out, in logical pixels: it is baked
@@ -451,7 +451,7 @@ impl Shadows {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{backend::gpu::Gpu, renderer::programs::MOST_REACH};
+    use crate::{backend::gpu::Gpu, renderer::programs::MAX_REACH};
 
     const FOCUSED: Cast = Cast::Window {
         active: true,
@@ -486,7 +486,7 @@ mod tests {
 
     #[test]
     fn the_shadow_is_clear_under_the_frame_and_fades_outwards() {
-        for scale in 1..=MOST_BAKED_SCALE {
+        for scale in 1..=MAX_BAKED_SCALE {
             let shadow = baked(FOCUSED, scale);
             let (side, margin) = (shadow.1, shadow.0.margin * scale);
             let middle = side / 2;
@@ -528,7 +528,7 @@ mod tests {
 
     #[test]
     fn a_cards_shadow_below_it_is_its_shape_blurred_by_a_gaussian() {
-        for scale in 1..=MOST_BAKED_SCALE {
+        for scale in 1..=MAX_BAKED_SCALE {
             let shadow = baked(CARD, scale);
             let (side, margin) = (shadow.1, shadow.0.margin * scale);
             let look = CARD.look();
@@ -557,8 +557,8 @@ mod tests {
     fn the_blur_reaches_as_far_as_the_widest_look_at_the_largest_scale_needs() {
         for cast in [FOCUSED, UNFOCUSED, CARD] {
             for layer in &cast.look().layers {
-                let most = (3.0 * layer.deviation * f64::from(MOST_BAKED_SCALE)).ceil() as i32;
-                assert!(most <= MOST_REACH, "{most}");
+                let most = (3.0 * layer.deviation * f64::from(MAX_BAKED_SCALE)).ceil() as i32;
+                assert!(most <= MAX_REACH, "{most}");
             }
         }
     }
@@ -568,7 +568,7 @@ mod tests {
         assert_eq!(baked_scale(1.0), 1);
         assert_eq!(baked_scale(1.25), 2);
         assert_eq!(baked_scale(2.0), 2);
-        assert_eq!(baked_scale(5.0), MOST_BAKED_SCALE);
+        assert_eq!(baked_scale(5.0), MAX_BAKED_SCALE);
     }
 
     #[test]

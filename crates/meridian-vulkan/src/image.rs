@@ -272,7 +272,7 @@ impl Drop for Image {
 /// for the next one asked for, unless memory runs short first.
 pub(crate) const SPARE_FOR: Duration = Duration::from_secs(30);
 /// The most bytes kept in each set of spares, the oldest let go of first.
-const MOST_SPARE_BYTES: usize = 64 << 20;
+const MAX_SPARE_BYTES: usize = 64 << 20;
 
 pub(crate) trait Spare {
     fn bytes(&self) -> usize;
@@ -299,7 +299,7 @@ impl<T: Spare> Spares<T> {
     fn keep(&self, spare: T) {
         let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         kept.push((spare, Instant::now()));
-        while kept.iter().map(|(spare, _)| spare.bytes()).sum::<usize>() > MOST_SPARE_BYTES {
+        while kept.iter().map(|(spare, _)| spare.bytes()).sum::<usize>() > MAX_SPARE_BYTES {
             kept.remove(0);
         }
     }
@@ -1088,7 +1088,7 @@ impl Imported {
     }
 }
 
-const MOST_RELEASED: usize = 8;
+const MAX_RELEASED: usize = 8;
 
 /// Dmabufs let go of, freed once a frame's runs are all submitted, the
 /// oldest one a frame. Whoever lets go of a buffer last frees its pages,
@@ -1164,7 +1164,7 @@ impl Released {
 }
 
 fn freed_now(waiting: usize) -> usize {
-    waiting.saturating_sub(MOST_RELEASED).max(1).min(waiting)
+    waiting.saturating_sub(MAX_RELEASED).max(1).min(waiting)
 }
 
 impl Drop for Imported {
@@ -1446,7 +1446,7 @@ mod tests {
     fn a_frame_frees_one_dmabuf_let_go_of_and_the_rest_past_the_most_waiting() {
         assert_eq!(freed_now(0), 0);
         assert_eq!(freed_now(1), 1);
-        assert_eq!(freed_now(MOST_RELEASED), 1);
-        assert_eq!(freed_now(MOST_RELEASED + 3), 3);
+        assert_eq!(freed_now(MAX_RELEASED), 1);
+        assert_eq!(freed_now(MAX_RELEASED + 3), 3);
     }
 }

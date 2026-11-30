@@ -37,7 +37,7 @@ const SAMPLING_SINCE: u32 = 6;
 /// The version before feedback, whose clients are told the formats as
 /// they bind.
 const WITHOUT_FEEDBACK: u32 = 3;
-const MOST_PLANES: u32 = 4;
+const MAX_PLANES: u32 = 4;
 
 /// Offers buffers on the GPU in `formats`, and `feedback` on what to make
 /// them in where there is one.
@@ -412,7 +412,7 @@ impl Params {
         if collected.used {
             return Err((Error::AlreadyUsed, "a buffer was made already".to_owned()));
         }
-        if plane.index >= MOST_PLANES {
+        if plane.index >= MAX_PLANES {
             return Err((Error::PlaneIdx, format!("plane {}", plane.index)));
         }
         if collected

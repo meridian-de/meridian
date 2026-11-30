@@ -560,14 +560,14 @@ fn identity(output: &Output) -> Identity {
 
 fn starting_scale(pixels: Size<i32, Physical>, millimetres: Size<i32, Raw>) -> f64 {
     const DENSE: f64 = 192.0;
-    const LEAST_ROOM: i32 = 1200;
+    const MIN_ROOM: i32 = 1200;
     let (width, height) = (millimetres.w, millimetres.h);
     // Projectors and televisions give their shape here, not their size.
     let shape_only = matches!(
         (width.max(height), width.min(height)),
         (16, 9 | 10) | (160, 90 | 100) | (1600, 900 | 1000)
     );
-    if width <= 0 || height <= 0 || shape_only || pixels.w.min(pixels.h) < LEAST_ROOM {
+    if width <= 0 || height <= 0 || shape_only || pixels.w.min(pixels.h) < MIN_ROOM {
         return 1.0;
     }
     let per_inch =

@@ -29,9 +29,9 @@ use crate::{
 
 /// The most clips one fill or merge is cut to in one draw; more are taken
 /// in layers of their own.
-pub const MOST_CLIPS: usize = 4;
+pub const MAX_CLIPS: usize = 4;
 /// The most stops a brush's color line has, as the fill shader holds.
-pub const MOST_STOPS: usize = 32;
+pub const MAX_STOPS: usize = 32;
 /// The largest a color glyph is a side, in pixels.
 pub(super) const LARGEST: i32 = 8192;
 /// Clear pixels round each glyph, so that none is sampled from beside
@@ -326,12 +326,12 @@ impl Painter<'_> {
     }
 
     fn stops(&mut self, stops: &[ColorStop]) -> Vec<(f32, [f32; 4])> {
-        if stops.len() > MOST_STOPS {
+        if stops.len() > MAX_STOPS {
             self.failed = true;
         }
         stops
             .iter()
-            .take(MOST_STOPS)
+            .take(MAX_STOPS)
             .map(|stop| (stop.offset, self.color(stop.palette_index, stop.alpha)))
             .collect()
     }
@@ -495,11 +495,11 @@ impl ColorPainter for Painter<'_> {
 }
 
 fn cut(clips: &[usize], item: impl FnOnce(Vec<usize>) -> Item) -> Item {
-    let split = clips.len().saturating_sub(MOST_CLIPS);
+    let split = clips.len().saturating_sub(MAX_CLIPS);
     let mut made = item(clips[split..].to_vec());
     let mut outer = &clips[..split];
     while !outer.is_empty() {
-        let at = outer.len().saturating_sub(MOST_CLIPS);
+        let at = outer.len().saturating_sub(MAX_CLIPS);
         made = Item::Layer {
             mode: CompositeMode::SrcOver,
             clips: outer[at..].to_vec(),
@@ -933,7 +933,7 @@ impl<'a> Batch<'a> {
             }
         };
         params.stop_count = brush.stops.len() as f32;
-        for (at, (offset, color)) in brush.stops.iter().enumerate().take(MOST_STOPS) {
+        for (at, (offset, color)) in brush.stops.iter().enumerate().take(MAX_STOPS) {
             params.offsets[at / 4][at % 4] = *offset;
             params.colors[at] = *color;
         }

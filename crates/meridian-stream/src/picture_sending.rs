@@ -24,7 +24,7 @@ use crate::{
 const BURST: usize = 16;
 /// Pictures encoded and waiting, past which encoding waits for them: the newest
 /// frame is then the one encoded next, not one from a while ago.
-const MOST_WAITING: usize = 1;
+const MAX_WAITING: usize = 1;
 const KEPT_FOR: Duration = Duration::from_millis(100);
 
 /// A picture encoded and on its way.
@@ -112,7 +112,7 @@ impl PictureSending {
     /// Sends a picture, waiting while the one before it is still going out.
     pub fn send(&self, picture: Picture) {
         let mut jobs = self.queue.jobs();
-        while jobs.pictures.len() >= MOST_WAITING {
+        while jobs.pictures.len() >= MAX_WAITING {
             jobs = self
                 .queue
                 .changed

@@ -35,7 +35,7 @@ const NV12: u32 = u32::from_le_bytes(*b"NV12");
 const MOD_LINEAR: u64 = 0;
 const OUTPUT_BUFFERS: u32 = 4;
 const SPARE_CAPTURE_BUFFERS: u32 = 3;
-const LEAST_PICTURE_BYTES: u32 = 4 << 20;
+const MIN_PICTURE_BYTES: u32 = 4 << 20;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -451,7 +451,7 @@ impl V4l2 {
         };
         format.plane_format[0].size_image = u32::try_from(largest)
             .unwrap_or(u32::MAX)
-            .max(LEAST_PICTURE_BYTES);
+            .max(MIN_PICTURE_BYTES);
         set_format(&self.file, &mut format).map_err(self.failed("setting what is decoded"))?;
         let mut asked = RequestBuffers {
             count: OUTPUT_BUFFERS,

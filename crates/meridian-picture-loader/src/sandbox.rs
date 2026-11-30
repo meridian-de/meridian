@@ -24,15 +24,15 @@ pub enum SandboxError {
 /// Seconds of processor time a picture may take, and bytes of memory the
 /// loader may map: a picture made to spin a decoder or to grow without end
 /// has the loader stopped.
-const MOST_SECONDS: u64 = 20;
-const MOST_MAPPED_CAP: u64 = 8 << 30;
-const LEAST_MAPPED: u64 = 512 << 20;
+const MAX_SECONDS: u64 = 20;
+const MAX_MAPPED_CAP: u64 = 8 << 30;
+const MIN_MAPPED: u64 = 512 << 20;
 /// The most the loader writes back, and a page for the words before the
-/// pixels: one picture of at most `MOST_DECODED`, or frames whose pixels
-/// take at most `MOST_FRAMES`, each with a delay no longer than its
+/// pixels: one picture of at most `MAX_DECODED`, or frames whose pixels
+/// take at most `MAX_FRAMES`, each with a delay no longer than its
 /// pixels. Writing to the memfd it is handed maps nothing, so a loader
 /// taken over by a picture would fill it with all memory and swap hold.
-const MOST_WRITTEN: u64 = crate::MOST_DECODED + 4096;
+const MAX_WRITTEN: u64 = crate::MAX_DECODED + 4096;
 
 fn parse_mem_total(meminfo: &str) -> Option<u64> {
     let line = meminfo.lines().find(|line| line.starts_with("MemTotal:"))?;
@@ -41,8 +41,8 @@ fn parse_mem_total(meminfo: &str) -> Option<u64> {
 }
 
 fn mapped_limit_for(mem_total_bytes: Option<u64>) -> u64 {
-    mem_total_bytes.map_or(MOST_MAPPED_CAP, |ram| {
-        (ram / 2).clamp(LEAST_MAPPED, MOST_MAPPED_CAP)
+    mem_total_bytes.map_or(MAX_MAPPED_CAP, |ram| {
+        (ram / 2).clamp(MIN_MAPPED, MAX_MAPPED_CAP)
     })
 }
 
@@ -56,9 +56,9 @@ fn mapped_limit() -> u64 {
 pub fn limit() -> Result<(), SandboxError> {
     let max_mapped = mapped_limit();
     for (resource, most) in [
-        (Resource::Cpu, MOST_SECONDS),
+        (Resource::Cpu, MAX_SECONDS),
         (Resource::As, max_mapped),
-        (Resource::Fsize, MOST_WRITTEN),
+        (Resource::Fsize, MAX_WRITTEN),
     ] {
         setrlimit(
             resource,
@@ -214,7 +214,7 @@ fn cut_calls() -> Result<bool, SandboxError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{MOST_WRITTEN, enter, limit, shut_enough};
+    use super::{MAX_WRITTEN, enter, limit, shut_enough};
 
     const SHUT_OFF: &str = "MERIDIAN_PICTURE_LOADER_TEST_SHUT_OFF";
     const LIMITED: &str = "MERIDIAN_PICTURE_LOADER_TEST_LIMITED";
@@ -298,8 +298,8 @@ mod tests {
             let written = unsafe { libc::pwrite(fd, [1_u8].as_ptr().cast(), 1, at) };
             (written, std::io::Error::last_os_error().raw_os_error())
         };
-        assert_eq!(written(MOST_WRITTEN - 1).0, 1);
-        assert_eq!(written(MOST_WRITTEN), (-1, Some(libc::EFBIG)));
+        assert_eq!(written(MAX_WRITTEN - 1).0, 1);
+        assert_eq!(written(MAX_WRITTEN), (-1, Some(libc::EFBIG)));
     }
 
     #[test]
@@ -308,16 +308,13 @@ mod tests {
             super::parse_mem_total("MemTotal:       8388608 kB\nMemFree: 100 kB\n"),
             Some(8 << 30)
         );
-        assert_eq!(
-            super::mapped_limit_for(Some(256 << 20)),
-            super::LEAST_MAPPED
-        );
+        assert_eq!(super::mapped_limit_for(Some(256 << 20)), super::MIN_MAPPED);
         assert_eq!(super::mapped_limit_for(Some(4 << 30)), 2 << 30);
         assert_eq!(super::mapped_limit_for(Some(8 << 30)), 4 << 30);
         assert_eq!(
             super::mapped_limit_for(Some(32 << 30)),
-            super::MOST_MAPPED_CAP
+            super::MAX_MAPPED_CAP
         );
-        assert_eq!(super::mapped_limit_for(None), super::MOST_MAPPED_CAP);
+        assert_eq!(super::mapped_limit_for(None), super::MAX_MAPPED_CAP);
     }
 }

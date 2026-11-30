@@ -14,7 +14,7 @@ use crate::performance::Draws;
 /// XT at 144 Hz, a flip made it nearly always with 3 ms left after the CPU
 /// was done, and missed 2-3% of the time with 1-2 ms.
 const DRAW_MARGIN: Duration = Duration::from_millis(2);
-const LEAST_LEAD: Duration = Duration::from_millis(3);
+const MIN_LEAD: Duration = Duration::from_millis(3);
 /// How long after a refresh its flip is surely heard: on the tablet's msm
 /// within 0.3 ms.
 const FLIP_HEARD: Duration = Duration::from_millis(1);
@@ -204,7 +204,7 @@ pub(super) fn after_a_rest(wake: &Wake, now: Instant, period: Duration) -> bool 
 }
 
 fn alone(draw: Duration) -> Duration {
-    (draw * 3 / 2 + DRAW_MARGIN).max(LEAST_LEAD)
+    (draw * 3 / 2 + DRAW_MARGIN).max(MIN_LEAD)
 }
 
 fn waiting(alone: Duration, wait: Duration, period: Duration) -> Lead {
@@ -998,7 +998,7 @@ mod tests {
         let sixty = Duration::from_micros(16_667);
         assert_eq!(
             lead(Some(Duration::ZERO), Duration::ZERO, sixty).ahead,
-            LEAST_LEAD
+            MIN_LEAD
         );
         assert_eq!(lead(Some(2 * MS), Duration::ZERO, sixty).ahead, 5 * MS);
         assert_eq!(

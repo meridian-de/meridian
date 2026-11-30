@@ -36,7 +36,7 @@ const LONGEST_SECONDS: usize = 10;
 /// The most samples kept of a file, as many as ten seconds of 192 kHz
 /// stereo: its rate and channels are the header's own words, which may
 /// say anything.
-const MOST_SAMPLES: usize = 192_000 * 2 * LONGEST_SECONDS;
+const MAX_SAMPLES: usize = 192_000 * 2 * LONGEST_SECONDS;
 const BYTES_PER_SAMPLE: usize = size_of::<f32>();
 /// How quickly a sound cut short fades away, in parts of a second: soon
 /// enough not to be heard over the one taking its place, slow enough not
@@ -525,7 +525,7 @@ fn most_samples(rate: u32, channels: usize) -> usize {
     (rate as usize)
         .saturating_mul(channels)
         .saturating_mul(LONGEST_SECONDS)
-        .min(MOST_SAMPLES)
+        .min(MAX_SAMPLES)
 }
 
 fn two_channels(rate: u32, channels: usize, mut samples: Vec<f32>) -> Clip {
@@ -750,7 +750,7 @@ mod tests {
         }
         writer.finalize().expect("a file");
         let clip = decode(&file).expect("a clip");
-        assert_eq!(clip.samples.len(), MOST_SAMPLES);
+        assert_eq!(clip.samples.len(), MAX_SAMPLES);
     }
 
     #[test]

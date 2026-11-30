@@ -24,7 +24,7 @@ const MODIFIERS: [(&str, &str); 4] = [
 const FIRST_MODIFIER: u32 = 9;
 const FIRST_NAMED: u32 = FIRST_MODIFIER + MODIFIERS.len() as u32;
 const FIRST_CHARACTER: u32 = FIRST_NAMED + Named::ALL.len() as u32;
-const MOST_CHARACTERS: usize = 200;
+const MAX_CHARACTERS: usize = 200;
 const NAME: &str = "meridian-typing";
 
 /// Whether the keymap text is a dedicated typing map (false for the
@@ -62,7 +62,7 @@ impl TextKeys {
                 named.code()
             } else {
                 let at = self.characters.iter().position(|&had| had == character);
-                if at.is_none() && self.characters.len() == MOST_CHARACTERS {
+                if at.is_none() && self.characters.len() == MAX_CHARACTERS {
                     stretches.push(Stretch {
                         keymap: (!self.given).then(|| keymap(&self.characters)),
                         codes: std::mem::take(&mut codes),
@@ -303,7 +303,7 @@ impl Typist {
         if self.given && missing.is_empty() {
             return Ok(());
         }
-        if self.characters.len() + missing.len() > MOST_CHARACTERS {
+        if self.characters.len() + missing.len() > MAX_CHARACTERS {
             self.characters.clear();
         }
         for character in characters {
@@ -412,13 +412,13 @@ mod tests {
 
     #[test]
     fn text_past_a_keymap_s_keys_goes_on_in_another() {
-        let text: String = (0..MOST_CHARACTERS as u32 + 5)
+        let text: String = (0..MAX_CHARACTERS as u32 + 5)
             .filter_map(|at| char::from_u32(0x4e00 + at))
             .collect();
         let stretches = TextKeys::default().stretches(&format!("{text}\n"));
         assert_eq!(stretches.len(), 2);
         assert!(stretches.iter().all(|stretch| stretch.keymap.is_some()));
-        assert_eq!(stretches[0].codes.len(), MOST_CHARACTERS);
+        assert_eq!(stretches[0].codes.len(), MAX_CHARACTERS);
         assert_eq!(stretches[1].codes.len(), 6);
         assert_eq!(
             stretches[1].codes[5],

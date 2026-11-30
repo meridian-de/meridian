@@ -119,7 +119,7 @@ impl ControlCenter {
                     f64::from(center.visible_rows),
                     Steps::new(
                         f64::from(groups::ControlCenter::FEWEST_ROWS),
-                        f64::from(groups::ControlCenter::MOST_ROWS),
+                        f64::from(groups::ControlCenter::MAX_ROWS),
                         1.0,
                     ),
                     |rows| Shown::ControlCenter(Message::Rows(rows)),

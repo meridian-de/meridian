@@ -27,7 +27,7 @@ use wayland_client::{
 };
 use wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_buffer_params_v1::Flags as DmabufFlags;
 
-use super::{CanvasBuffer, DrawError, MOST_BUFFERS, Memory, OwnCanvas, presented};
+use super::{CanvasBuffer, DrawError, MAX_BUFFERS, Memory, OwnCanvas, presented};
 use crate::display::Heard;
 
 impl OwnCanvas {
@@ -155,7 +155,7 @@ impl OwnCanvas {
             Memory::Shm(_) => None,
         });
         // Past the most, the oldest let go of goes first.
-        while buffers.len() >= MOST_BUFFERS {
+        while buffers.len() >= MAX_BUFFERS {
             let Some(oldest) = buffers.iter().position(free) else {
                 break;
             };

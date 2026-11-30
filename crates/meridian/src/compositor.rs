@@ -57,7 +57,7 @@ use self::{
     region::Region,
     subsurface::Subcompositor,
     surface::Surface,
-    transaction::{Crowded, MOST_WAITING, MOST_WAITING_FOR_CLIENT, Queue, Transaction},
+    transaction::{Crowded, MAX_WAITING, MAX_WAITING_FOR_CLIENT, Queue, Transaction},
 };
 
 const VERSION: u32 = 6;
@@ -218,10 +218,10 @@ fn queue(state: &mut State, client: Option<&Client>, transaction: Transaction) {
     if let Some(crowded) = crowded {
         let message = match crowded {
             Crowded::Surface(surface) => format!(
-                "more than {MOST_WAITING} updates of wl_surface@{} wait",
+                "more than {MAX_WAITING} updates of wl_surface@{} wait",
                 surface.protocol_id()
             ),
-            Crowded::Client => format!("more than {MOST_WAITING_FOR_CLIENT} updates wait"),
+            Crowded::Client => format!("more than {MAX_WAITING_FOR_CLIENT} updates wait"),
         };
         client.kill(
             &state.display,

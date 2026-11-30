@@ -81,7 +81,7 @@ use crate::{
 
 const CLEAR: [f32; 4] = [0.0; 4];
 
-const MOST_BUFFERS: usize = 3;
+const MAX_BUFFERS: usize = 3;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Look {

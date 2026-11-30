@@ -19,7 +19,7 @@ use crate::{
 
 /// The largest side a shape is kept whole at; one larger keeps only what
 /// shows.
-const MOST_WHOLE: i32 = 2048;
+const MAX_WHOLE: i32 = 2048;
 
 /// What a shape is drawn from: a path's elements and how it is painted,
 /// its color aside, scaled across and down to output pixels and moved by
@@ -126,13 +126,11 @@ fn shown(
     bounds: Rectangle<i32, Physical>,
 ) -> Option<Rectangle<i32, Physical>> {
     let visible = whole.intersection(bounds)?;
-    Some(
-        if whole.size.w <= MOST_WHOLE && whole.size.h <= MOST_WHOLE {
-            whole
-        } else {
-            visible
-        },
-    )
+    Some(if whole.size.w <= MAX_WHOLE && whole.size.h <= MAX_WHOLE {
+        whole
+    } else {
+        visible
+    })
 }
 
 impl Shapes {

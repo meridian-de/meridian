@@ -19,7 +19,7 @@ pub use crate::render::glass::{Contrast, Shape};
 
 /// How many times what is behind is halved at most: the blur reaches about
 /// twice as many pixels as it ends up smaller.
-pub const MOST_FROST: u32 = 6;
+pub const MAX_FROST: u32 = 6;
 const DEFAULT_FROST: u32 = 4;
 
 /// The look of a card the shell draws, with glass and without, in
@@ -90,7 +90,7 @@ impl CardGlass {
     /// The glass across all of an output of `size`, blurred the most.
     pub fn across(&self, size: Size<i32, Logical>) -> Glass {
         Glass {
-            frost: MOST_FROST,
+            frost: MAX_FROST,
             ..self.under(size, 0)
         }
     }
@@ -118,7 +118,7 @@ pub(crate) fn premultiplied([red, green, blue, alpha]: meridian_style::Color) ->
 pub struct Glass {
     pub shapes: Vec<Shape>,
     pub contrast: Contrast,
-    /// From 1 to [`MOST_FROST`].
+    /// From 1 to [`MAX_FROST`].
     pub frost: u32,
     /// Whether its edges bend what is behind: not those of a region an app
     /// asked to have blurred, which is cut into rectangles that are not

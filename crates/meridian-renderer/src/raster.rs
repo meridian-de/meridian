@@ -17,10 +17,10 @@ use crate::{
 };
 
 const TOLERANCE: f32 = 0.05;
-const MOST_STEPS: f32 = 1024.0;
+const MAX_STEPS: f32 = 1024.0;
 const BAND: i32 = 16;
 /// The most lines one draw takes, as the largest raster shader holds.
-const MOST_LINES: usize = 256;
+const MAX_LINES: usize = 256;
 /// The largest a scratch is a side.
 const TILE: i32 = 1024;
 
@@ -68,7 +68,7 @@ impl Outline {
         let steps = (bend / (4.0 * TOLERANCE))
             .sqrt()
             .ceil()
-            .clamp(1.0, MOST_STEPS);
+            .clamp(1.0, MAX_STEPS);
         for step in 1..=steps as u32 {
             let t = step as f32 / steps;
             let u = 1.0 - t;
@@ -88,7 +88,7 @@ impl Outline {
         let steps = (0.75 * bend / TOLERANCE)
             .sqrt()
             .ceil()
-            .clamp(1.0, MOST_STEPS);
+            .clamp(1.0, MAX_STEPS);
         for step in 1..=steps as u32 {
             let t = step as f32 / steps;
             let u = 1.0 - t;
@@ -378,7 +378,7 @@ fn bands(shape: &Shape<'_>, at: Point<i32, Physical>) -> Vec<OutputElement> {
         );
         let origin = [left as f32, top as f32];
         let size = [quad.size.w as f32, quad.size.h as f32];
-        for chunk in crossing.chunks(MOST_LINES) {
+        for chunk in crossing.chunks(MAX_LINES) {
             let draw = summing(chunk, origin, size);
             drawn.push(Element::new(Id::new(), quad, draw));
         }

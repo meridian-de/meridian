@@ -69,9 +69,9 @@ const LOOK: Duration = Duration::from_secs(1);
 /// compilers are left out: they run long, and the loop seldom waits on them.
 const DRIVER_THREADS: [&str; 3] = ["gl", "gdrv", "cs"];
 
-const MOST_THREADS: usize = 16;
+const MAX_THREADS: usize = 16;
 
-static THREADS: [AtomicI32; MOST_THREADS] = [const { AtomicI32::new(0) }; MOST_THREADS];
+static THREADS: [AtomicI32; MAX_THREADS] = [const { AtomicI32::new(0) }; MAX_THREADS];
 static SOFT_LIMIT: AtomicU64 = AtomicU64::new(HARD / 2);
 static HARD_LIMIT: AtomicU64 = AtomicU64::new(HARD);
 static RAN_LONG: AtomicBool = AtomicBool::new(false);
@@ -110,7 +110,7 @@ pub fn start(bus: Option<&str>) {
     threads.extend(std::mem::take(
         &mut *JOINED.lock().unwrap_or_else(PoisonError::into_inner),
     ));
-    threads.truncate(MOST_THREADS);
+    threads.truncate(MAX_THREADS);
     put_back_on_signal(&threads);
     if let Err(error) = put_back_when_too_long() {
         warn!("the loop is not realtime: nothing puts it back once it runs too long: {error}");
@@ -143,8 +143,8 @@ pub fn join(tid: i32) {
             .push(tid);
         return;
     };
-    if keeper.threads.len() >= MOST_THREADS {
-        warn!("thread {tid} is not realtime: the loop has {MOST_THREADS} already");
+    if keeper.threads.len() >= MAX_THREADS {
+        warn!("thread {tid} is not realtime: the loop has {MAX_THREADS} already");
         return;
     }
     keeper.threads.push(tid);

@@ -138,14 +138,14 @@ fn state_of(blockers: &[Box<dyn Blocker + Send>], unfinished: Option<Duration>) 
 /// instead of applying an update early, which could have the GPU wait on
 /// a sync point that never comes. Counted by surface, as Xwayland's one
 /// client has an update or two of every X11 window waiting.
-pub(super) const MOST_WAITING: usize = 64;
+pub(super) const MAX_WAITING: usize = 64;
 /// The most updates of one client that wait at once, over all its
 /// surfaces: each commit looks at every one of them, so without it a
 /// client holding back a few on each of thousands of surfaces costs the
 /// compositor the square of their count. A swapchain's worth on each
 /// surface presenting, or an update or two of every X11 window, stays far
 /// below it.
-pub(super) const MOST_WAITING_FOR_CLIENT: usize = 1024;
+pub(super) const MAX_WAITING_FOR_CLIENT: usize = 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Crowded {
@@ -203,11 +203,11 @@ impl Queue {
                 waiting.push(transaction);
             }
         }
-        self.crowded = if waiting.len() > MOST_WAITING_FOR_CLIENT {
+        self.crowded = if waiting.len() > MAX_WAITING_FOR_CLIENT {
             Some(Crowded::Client)
         } else {
             held.into_iter()
-                .find(|&(_, count)| count > MOST_WAITING)
+                .find(|&(_, count)| count > MAX_WAITING)
                 .map(|(surface, _)| Crowded::Surface(surface))
         };
         self.waiting = waiting;

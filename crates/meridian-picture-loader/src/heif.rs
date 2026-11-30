@@ -19,7 +19,7 @@ use meridian_video::{
     planes::{Colour, Planes},
 };
 
-use crate::{MOST_DECODED, Picture};
+use crate::{MAX_DECODED, Picture};
 
 const BRANDS: &[&[u8; 4]] = &[
     b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevx", b"mif1", b"msf1", b"avif",
@@ -542,7 +542,7 @@ impl<'a> File<'a> {
             None => return Err(HeifError::NotPicture(id)),
         };
         let bytes = u64::from(width) * u64::from(height) * 4;
-        if width == 0 || height == 0 || bytes > MOST_DECODED {
+        if width == 0 || height == 0 || bytes > MAX_DECODED {
             return Err(HeifError::Size { width, height });
         }
         Ok((width, height, tiles))
@@ -700,7 +700,7 @@ impl<'a> File<'a> {
     }
 
     fn item_pixel_limit(&self, id: u32) -> u32 {
-        let cap = MOST_DECODED / 4;
+        let cap = MAX_DECODED / 4;
         let pixels = self
             .size(id)
             .ok()

@@ -519,7 +519,7 @@ fn written_path(path: &Path) -> Result<PathBuf, Error> {
 fn written_path_by(path: &Path, writer: u32) -> Result<PathBuf, Error> {
     use std::os::unix::fs::MetadataExt as _;
     let mut followed = path.to_owned();
-    for _ in 0..MOST_LINKS {
+    for _ in 0..MAX_LINKS {
         match fs::symlink_metadata(&followed) {
             Ok(link) if link.file_type().is_symlink() => {
                 if link.uid() != writer {
@@ -548,7 +548,7 @@ fn resolved_once(path: &Path) -> PathBuf {
 
 pub(crate) fn resolved(path: &Path) -> PathBuf {
     let mut path = path.to_owned();
-    for _ in 0..MOST_LINKS {
+    for _ in 0..MAX_LINKS {
         let next = resolved_once(&path);
         if next == path {
             break;
@@ -558,7 +558,7 @@ pub(crate) fn resolved(path: &Path) -> PathBuf {
     path
 }
 
-const MOST_LINKS: usize = 40;
+const MAX_LINKS: usize = 40;
 
 fn changed_keys<'a>(was: &'a Table, now: &'a Table) -> impl Iterator<Item = &'a String> {
     let keys: BTreeSet<&String> = was.keys().chain(now.keys()).collect();

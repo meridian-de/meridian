@@ -21,7 +21,7 @@ type Rect = Rectangle<i32, Physical>;
 /// it, and half a texel more where a size halved was rounded up.
 const READS: i32 = 2;
 
-const MOST_RECTS: usize = 4;
+const MAX_RECTS: usize = 4;
 
 /// The textures a picture of one size is blurred through. They hold light,
 /// in half floats: averaged as encoded, dark and light meeting make a
@@ -144,7 +144,7 @@ fn reached(rects: &[Rect], level: &Texture, reach: impl Fn(Rect) -> Rect) -> Vec
         .iter()
         .filter_map(|&rect| reach(rect).intersection(whole))
         .collect();
-    if rects.len() > MOST_RECTS {
+    if rects.len() > MAX_RECTS {
         rects.into_iter().reduce(Rect::merge).into_iter().collect()
     } else {
         rects

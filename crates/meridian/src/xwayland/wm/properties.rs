@@ -18,7 +18,7 @@ const LARGEST_ICON: u32 = 256;
 /// would have the window manager's thread read without end, and all the
 /// icons a window really sets, up to one of [`LARGEST_ICON`] and past it,
 /// fit many times over.
-const MOST_ICON_WORDS: u32 = 1 << 20;
+const MAX_ICON_WORDS: u32 = 1 << 20;
 const OPAQUE_RECTANGLES: u32 = 256;
 
 /// What a window says it is, as `_NET_WM_WINDOW_TYPE` names it.
@@ -377,7 +377,7 @@ pub fn read_icon(
         atoms._NET_WM_ICON,
         AtomEnum::CARDINAL,
         0,
-        MOST_ICON_WORDS,
+        MAX_ICON_WORDS,
     )?;
     Ok(answer(cookie)?.and_then(|reply| largest_icon(&reply.value32()?.collect::<Vec<u32>>())))
 }
@@ -413,7 +413,7 @@ pub fn largest_icon(numbers: &[u32]) -> Option<Image> {
     let mut icons = Vec::new();
     let mut rest = numbers;
     while let [width, height, after @ ..] = rest {
-        // A read cut at MOST_ICON_WORDS ends in an icon cut short.
+        // A read cut at MAX_ICON_WORDS ends in an icon cut short.
         let Some(pixels) = width
             .checked_mul(*height)
             .and_then(|count| usize::try_from(count).ok())

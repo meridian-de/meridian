@@ -24,11 +24,11 @@ const PLAYER: &str = "org.mpris.MediaPlayer2.Player";
 const DBUS: &str = "org.freedesktop.DBus";
 /// The most of a text a player tells that is shown, past which it is cut:
 /// laid out in a label, it is shaped whole each time it is told again.
-const MOST_TEXT_BYTES: usize = 1024;
+const MAX_TEXT_BYTES: usize = 1024;
 /// The longest address of a track's art taken; a longer one is none, as
 /// one cut short names another file.
-const MOST_ART_URL_BYTES: usize = 4096;
-const MOST_PLAYERS: usize = 64;
+const MAX_ART_URL_BYTES: usize = 4096;
+const MAX_PLAYERS: usize = 64;
 
 /// What the player shown plays, and what it can be asked to do.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -213,7 +213,7 @@ impl Players {
                 .map(|artists| artists.join(", "))
                 .unwrap_or_default()),
             art_url: text("mpris:artUrl")
-                .filter(|url| url.len() <= MOST_ART_URL_BYTES)
+                .filter(|url| url.len() <= MAX_ART_URL_BYTES)
                 .unwrap_or_default(),
             playing: is_playing,
             can_go_previous: player.flag("CanGoPrevious"),
@@ -425,8 +425,8 @@ impl Players {
         if self.players.borrow().iter().any(|kept| kept.name == name) {
             return;
         }
-        if self.players.borrow().len() >= MOST_PLAYERS {
-            tracing::debug!("{name} is not followed: {MOST_PLAYERS} players are");
+        if self.players.borrow().len() >= MAX_PLAYERS {
+            tracing::debug!("{name} is not followed: {MAX_PLAYERS} players are");
             return;
         }
         let following =
@@ -495,7 +495,7 @@ fn is_player(name: &str) -> bool {
 }
 
 fn cut(mut text: String) -> String {
-    text.truncate(text.floor_char_boundary(MOST_TEXT_BYTES));
+    text.truncate(text.floor_char_boundary(MAX_TEXT_BYTES));
     text
 }
 

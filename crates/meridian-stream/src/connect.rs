@@ -76,10 +76,10 @@ const NOTHING_MORE_FOR: Duration = Duration::from_millis(30);
 const TRAIN_ENDED_FOR: Duration = Duration::from_millis(3);
 /// The most a picture is waited for once shards of it were asked for again:
 /// less than the PC keeps them.
-const MOST_REPAIR_WAIT: Duration = Duration::from_millis(60);
+const MAX_REPAIR_WAIT: Duration = Duration::from_millis(60);
 /// How far ahead of the one awaited a picture can be: seconds of a display's
 /// fastest rate, more than a stream goes without being heard.
-const MOST_AHEAD: u32 = 4096;
+const MAX_AHEAD: u32 = 4096;
 const INPUT_AGAIN_EVERY: Duration = Duration::from_millis(20);
 const GOOD_REMEMBERED: usize = 512;
 
@@ -178,7 +178,7 @@ fn shake_hands(
     let mut noise = secure::handshake(SESSION, &identity.private, None, true)?;
     let mut first = vec![wire::HANDSHAKE, 0];
     first.resize(2 + secure::NOISE_MESSAGE, 0);
-    let padding = [0; secure::LEAST_GREETING];
+    let padding = [0; secure::MIN_GREETING];
     let written = noise.write_message(&padding, &mut first[2..])?;
     first.truncate(2 + written);
     socket.set_read_timeout(Some(AGAIN_AFTER))?;
@@ -590,7 +590,7 @@ impl Listening {
         let Some((header, bytes)) = ShardHeader::read(plain) else {
             return Ok(());
         };
-        if header.number > self.expected.saturating_add(MOST_AHEAD) {
+        if header.number > self.expected.saturating_add(MAX_AHEAD) {
             tracing::warn!(
                 expected = self.expected,
                 arrived = header.number,
@@ -750,7 +750,7 @@ impl Listening {
 
     fn repair_wait(&self) -> Duration {
         let trip = Duration::from_micros(self.signal.round_trip_us.unwrap_or(0));
-        (trip * 3 / 2 + Duration::from_millis(2)).min(MOST_REPAIR_WAIT)
+        (trip * 3 / 2 + Duration::from_millis(2)).min(MAX_REPAIR_WAIT)
     }
 
     fn listen(&mut self) -> ConnectError {

@@ -65,7 +65,7 @@ pub enum Input {
 const EVENT: usize = 13;
 const HEADER: usize = 1 + 4 + 1 + 8;
 /// As many as fit a datagram within the 1280-byte minimum MTU once sealed.
-const MOST_IN_A_DATAGRAM: usize = 85;
+const MAX_IN_A_DATAGRAM: usize = 85;
 const MOVES_KEPT_UNHEARD: usize = 32;
 
 impl Input {
@@ -196,7 +196,7 @@ impl Sending {
         if self.unheard.is_empty() {
             return None;
         }
-        let count = self.unheard.len().min(MOST_IN_A_DATAGRAM);
+        let count = self.unheard.len().min(MAX_IN_A_DATAGRAM);
         let mut out = Vec::with_capacity(HEADER + count * EVENT);
         out.push(INPUT);
         out.extend_from_slice(&self.first.to_le_bytes());
@@ -392,14 +392,14 @@ mod tests {
     #[test]
     fn a_long_wait_goes_as_much_as_fits() {
         let mut sending = Sending::default();
-        for _ in 0..(MOST_IN_A_DATAGRAM + 5) {
+        for _ in 0..(MAX_IN_A_DATAGRAM + 5) {
             sending.push(KEY);
         }
         let datagram = sending.datagram(0).unwrap();
-        assert!(datagram.len() + 25 <= super::super::LEAST_DATAGRAM);
+        assert!(datagram.len() + 25 <= super::super::MIN_DATAGRAM);
         assert_eq!(
             Receiving::default().take(&datagram).unwrap().0.len(),
-            MOST_IN_A_DATAGRAM
+            MAX_IN_A_DATAGRAM
         );
     }
 

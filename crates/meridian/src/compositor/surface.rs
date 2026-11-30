@@ -56,7 +56,7 @@ pub enum BufferAssignment {
 /// to the buffer's size where it is taken in. A client may damage any
 /// number before a commit, and commits without a buffer gather them until
 /// one comes, every frame drawing them working through each.
-const MOST_DAMAGE: usize = 256;
+const MAX_DAMAGE: usize = 256;
 
 /// Where a surface changed, in its own coordinates or its buffer's.
 #[derive(Debug, PartialEq, Eq)]
@@ -137,7 +137,7 @@ impl SurfaceAttributes {
     }
 
     fn bound_damage(&mut self) {
-        if self.damage.len() > MOST_DAMAGE {
+        if self.damage.len() > MAX_DAMAGE {
             let whole = Rectangle::new((0, 0).into(), (i32::MAX, i32::MAX).into());
             self.damage = vec![Damage::Buffer(whole)];
         }
@@ -608,7 +608,7 @@ mod tests {
                 (1, 1).into(),
             )));
             pending.commit().merge_into(&mut current);
-            assert!(current.damage.len() <= MOST_DAMAGE, "{at}");
+            assert!(current.damage.len() <= MAX_DAMAGE, "{at}");
         }
         for _ in 0..10_000 {
             pending.add_damage(Damage::Surface(Rectangle::new(
@@ -616,6 +616,6 @@ mod tests {
                 (1, 1).into(),
             )));
         }
-        assert!(pending.damage.len() <= MOST_DAMAGE);
+        assert!(pending.damage.len() <= MAX_DAMAGE);
     }
 }

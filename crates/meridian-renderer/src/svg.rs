@@ -13,7 +13,7 @@ use resvg::usvg::{
 use skrifa::color::{CompositeMode, Extend, Transform as Affine};
 
 use super::{
-    color_glyphs::{Brush, Clip, Item, Kind, MOST_CLIPS, MOST_STOPS, Painted},
+    color_glyphs::{Brush, Clip, Item, Kind, MAX_CLIPS, MAX_STOPS, Painted},
     raster::{Outline, Rule, extent},
 };
 use crate::geometry::Rectangle;
@@ -227,7 +227,7 @@ impl Painter {
             cut.clips.extend(inner.clips);
             cut.within.extend(inner.within);
         }
-        if cut.clips.len() > MOST_CLIPS {
+        if cut.clips.len() > MAX_CLIPS {
             return Err(Unpainted);
         }
         Ok(cut)
@@ -434,7 +434,7 @@ fn brush(
             )
         })
         .collect();
-    if stops.len() > MOST_STOPS {
+    if stops.len() > MAX_STOPS {
         return Err(Unpainted);
     }
     let Some(&(_, last)) = stops.last() else {
@@ -497,7 +497,7 @@ fn mixed_before_multiplied(stops: &[(f32, [f32; 4])]) -> Vec<(f32, [f32; 4])> {
         .windows(2)
         .filter(|pair| differ(&pair[0], &pair[1]))
         .count();
-    let between = (MOST_STOPS - stops.len())
+    let between = (MAX_STOPS - stops.len())
         .checked_div(pairs)
         .map_or(0, |room| room.min(BETWEEN));
     let mut mixed = Vec::with_capacity(stops.len() + pairs * between);

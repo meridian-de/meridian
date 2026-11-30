@@ -208,10 +208,10 @@ impl Requests<WlSubcompositor> for Subcompositor {
             );
             return;
         }
-        if depth(&parent) + height(&surface) > MOST_DEPTH {
+        if depth(&parent) + height(&surface) > MAX_DEPTH {
             resource.post_error(
                 wl_subcompositor::Error::BadParent,
-                format!("subsurfaces nested over {MOST_DEPTH} deep"),
+                format!("subsurfaces nested over {MAX_DEPTH} deep"),
             );
             return;
         }
@@ -232,7 +232,7 @@ impl Requests<WlSubcompositor> for Subcompositor {
 /// The most surfaces a tree of subsurfaces nests, its root counted: far
 /// more than any toolkit uses, and each is a step down the stack of every
 /// walk over the tree.
-const MOST_DEPTH: usize = 64;
+const MAX_DEPTH: usize = 64;
 
 fn depth(surface: &WlSurface) -> usize {
     let mut depth = 1;
@@ -247,7 +247,7 @@ fn depth(surface: &WlSurface) -> usize {
 fn height(surface: &WlSurface) -> usize {
     let mut level = vec![surface.clone()];
     let mut height = 0;
-    while !level.is_empty() && height <= MOST_DEPTH {
+    while !level.is_empty() && height <= MAX_DEPTH {
         height += 1;
         level = level.iter().flat_map(children).collect();
     }

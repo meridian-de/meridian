@@ -22,10 +22,10 @@ pub const fn shard_bytes(datagram: usize) -> usize {
 
 /// The most of a picture's bytes in one shard.
 pub const SHARD_BYTES: usize = shard_bytes(DATAGRAM);
-const MOST_SHARDS: usize = 32_000;
+const MAX_SHARDS: usize = 32_000;
 /// Pictures still coming at once: past this the oldest is hopeless anyway, and
 /// memory is not the PC's to fill.
-const MOST_COMING: usize = 64;
+const MAX_COMING: usize = 64;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ShardError {
@@ -105,7 +105,7 @@ pub fn fitting(budget: usize, recovery: Recovery, most: usize) -> usize {
 pub fn cut(picture: &[u8], recovery: Recovery, most: usize) -> Result<Vec<Vec<u8>>, ShardError> {
     let (originals, recovering) = counts(picture.len(), recovery, most);
     let shard = fitted(picture.len(), most);
-    if originals + recovering > MOST_SHARDS {
+    if originals + recovering > MAX_SHARDS {
         return Err(ShardError::TooLarge(picture.len()));
     }
     let mut shards: Vec<Vec<u8>> = picture
@@ -216,7 +216,7 @@ impl Assembler {
         let shape_is_sound = (2..=SHARD_BYTES).contains(&shard)
             && shard.is_multiple_of(2)
             && originals >= 1
-            && originals + recovery <= MOST_SHARDS
+            && originals + recovery <= MAX_SHARDS
             && usize::from(header.index) < originals + recovery
             && header.bytes as usize <= originals * shard
             && self
@@ -237,7 +237,7 @@ impl Assembler {
         if header.number < self.next || self.finished.contains(&header.number) {
             return Ok(None);
         }
-        if !self.coming.contains_key(&header.number) && self.coming.len() >= MOST_COMING {
+        if !self.coming.contains_key(&header.number) && self.coming.len() >= MAX_COMING {
             self.coming.pop_first();
         }
         let coming = self.coming.entry(header.number).or_insert_with(|| Coming {
@@ -270,7 +270,7 @@ impl Assembler {
         let own = coming.shards.range(..header.originals).count();
         self.repaired += (coming.originals - own) as u64;
         self.finished.insert(header.number);
-        while self.finished.len() > MOST_COMING {
+        while self.finished.len() > MAX_COMING {
             self.finished.pop_first();
         }
         Ok(Some(Whole {
@@ -426,7 +426,7 @@ pub fn headers(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::net::LEAST_DATAGRAM;
+    use crate::net::MIN_DATAGRAM;
 
     const OVERHEAD_SOME: Recovery = kept(0.12);
 
@@ -503,15 +503,15 @@ mod tests {
         let mut assembler = Assembler::default();
         let shard = vec![0; SHARD_BYTES];
         let now = Instant::now();
-        for number in 0..MOST_COMING as u32 * 2 {
+        for number in 0..MAX_COMING as u32 * 2 {
             let header = headers(number, None, false, SHARD_BYTES * 2, 0, 0, (2, 2))
                 .next()
                 .unwrap();
             assert!(assembler.take(&header, &shard, now).unwrap().is_none());
         }
-        assert_eq!(assembler.coming.len(), MOST_COMING);
+        assert_eq!(assembler.coming.len(), MAX_COMING);
         assert!(!assembler.is_coming(0));
-        assert!(assembler.is_coming(MOST_COMING as u32 * 2 - 1));
+        assert!(assembler.is_coming(MAX_COMING as u32 * 2 - 1));
     }
 
     #[test]
@@ -549,7 +549,7 @@ mod tests {
 
     #[test]
     fn a_picture_cut_for_the_least_datagram_comes_back_whole() {
-        let shard = shard_bytes(LEAST_DATAGRAM);
+        let shard = shard_bytes(MIN_DATAGRAM);
         let content = picture(30_000);
         let counted = counts(content.len(), kept(0.2), shard);
         let shards = cut(&content, kept(0.2), shard).unwrap();
@@ -627,7 +627,7 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
-        let small = vec![1; shard_bytes(LEAST_DATAGRAM)];
+        let small = vec![1; shard_bytes(MIN_DATAGRAM)];
         assert!(
             assembler
                 .take(&headers.next().unwrap(), &small, now)

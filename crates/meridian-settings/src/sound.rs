@@ -455,7 +455,7 @@ impl Sound {
                 "vibration-strength",
                 tr!("strength"),
                 "",
-                (groups::Sound::LEAST_VIBRATION, 1.0),
+                (groups::Sound::MIN_VIBRATION, 1.0),
             ),
             config::switch::<groups::Sound>(
                 |sound| &mut sound.vibrate_long_press,

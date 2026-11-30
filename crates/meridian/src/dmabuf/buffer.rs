@@ -54,7 +54,7 @@ impl Dmabuf {
         y_inverted: bool,
         planes: Vec<Plane>,
     ) -> Option<Self> {
-        if planes.is_empty() || planes.len() > super::MOST_PLANES as usize {
+        if planes.is_empty() || planes.len() > super::MAX_PLANES as usize {
             return None;
         }
         Some(Self(Arc::new(Shared {

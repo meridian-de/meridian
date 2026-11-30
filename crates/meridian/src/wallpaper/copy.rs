@@ -24,9 +24,9 @@ use super::Picture;
 
 const MAGIC: &[u8; 16] = b"meridian-wallp1\n";
 /// The longest side a copy is read with, past any display.
-const MOST_SIDE: u32 = 1 << 15;
+const MAX_SIDE: u32 = 1 << 15;
 /// The longest file name a copy is read naming.
-const MOST_PATH: u32 = 1 << 16;
+const MAX_PATH: u32 = 1 << 16;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Source {
@@ -104,9 +104,9 @@ impl Header {
         let (cover_width, cover_height) = (word()?, word()?);
         let (width, height) = (word()?, word()?);
         let path_length = word()?;
-        if !(1..=MOST_SIDE).contains(&width)
-            || !(1..=MOST_SIDE).contains(&height)
-            || path_length > MOST_PATH
+        if !(1..=MAX_SIDE).contains(&width)
+            || !(1..=MAX_SIDE).contains(&height)
+            || path_length > MAX_PATH
         {
             return Err(invalid("sizes out of range"));
         }

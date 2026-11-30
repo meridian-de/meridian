@@ -20,9 +20,9 @@ const LAST_IRAP: u8 = 23;
 const MAX_DPB: usize = 16;
 pub const MAX_SUB_LAYERS: usize = 7;
 /// The largest step between two pictures of a short-term set, less one.
-const MOST_DELTA: u32 = (1 << 15) - 1;
-const MOST_TILE_COLUMNS_MINUS1: u32 = 19;
-const MOST_TILE_ROWS_MINUS1: u32 = 21;
+const MAX_DELTA: u32 = (1 << 15) - 1;
+const MAX_TILE_COLUMNS_MINUS1: u32 = 19;
+const MAX_TILE_ROWS_MINUS1: u32 = 21;
 
 #[derive(Debug, Clone, thiserror::Error, PartialEq, Eq)]
 pub enum H265Error {
@@ -229,7 +229,7 @@ fn short_term_set(
             let mut delta = 0;
             let mut side = Vec::with_capacity(length);
             for _ in 0..length {
-                let step = within(get!(bits.golomb()), MOST_DELTA, name)?;
+                let step = within(get!(bits.golomb()), MAX_DELTA, name)?;
                 delta += sign * (step.cast_signed() + 1);
                 side.push((delta, get!(bits.bit()) == 1));
             }
@@ -254,7 +254,7 @@ fn short_term_set(
             .and_then(|at| earlier.get(at))
     );
     let delta_sign = get!(bits.bit()) == 1;
-    let abs_delta_minus1 = within(get!(bits.golomb()), MOST_DELTA, "abs_delta_rps_minus1")?;
+    let abs_delta_minus1 = within(get!(bits.golomb()), MAX_DELTA, "abs_delta_rps_minus1")?;
     let delta = (1 - 2 * i32::from(delta_sign)) * (abs_delta_minus1.cast_signed() + 1);
     let kept = reference.before.len() + reference.after.len();
     let (mut used_by_curr, mut use_delta) = (0, 0);
@@ -745,12 +745,12 @@ fn read_pps(bits: &mut Bits<'_>) -> Result<Option<Pps>, H265Error> {
         let mut tiles = Tiles {
             columns_minus1: within(
                 get!(bits.golomb()),
-                MOST_TILE_COLUMNS_MINUS1,
+                MAX_TILE_COLUMNS_MINUS1,
                 "num_tile_columns_minus1",
             )? as u8,
             rows_minus1: within(
                 get!(bits.golomb()),
-                MOST_TILE_ROWS_MINUS1,
+                MAX_TILE_ROWS_MINUS1,
                 "num_tile_rows_minus1",
             )? as u8,
             uniform: flag!(),

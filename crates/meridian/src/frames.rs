@@ -103,9 +103,9 @@ impl Requests<MeridianFramesV1> for Manager {
 }
 
 fn wanted(width: u32, height: u32, millihertz: u32, scale: u32) -> Option<Wanted> {
-    const MOST_SIDE: u32 = 16_384;
-    let in_reason = (1..=MOST_SIDE).contains(&width)
-        && (1..=MOST_SIDE).contains(&height)
+    const MAX_SIDE: u32 = 16_384;
+    let in_reason = (1..=MAX_SIDE).contains(&width)
+        && (1..=MAX_SIDE).contains(&height)
         && (1000..=1_000_000).contains(&millihertz)
         && (30..=1200).contains(&scale);
     in_reason.then(|| Wanted {

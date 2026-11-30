@@ -12,7 +12,7 @@ const SOCKET: &str = "/run/systemd/journal/socket";
 /// How many lines a program sends a minute; once past, a line says the
 /// rest are left out. The journal limits what the shell's unit logs as a
 /// whole, its own warnings included.
-const MOST_LINES: usize = 100;
+const MAX_LINES: usize = 100;
 const LINES_WITHIN: Duration = Duration::from_mins(1);
 /// How much of a line is sent, well within the largest datagram.
 const LONGEST: usize = 4096;
@@ -53,11 +53,11 @@ impl ErrorLog {
             self.sent.set(0);
         }
         let sent = self.sent.get();
-        if sent > MOST_LINES {
+        if sent > MAX_LINES {
             return;
         }
         self.sent.set(sent + 1);
-        let line = if sent == MOST_LINES {
+        let line = if sent == MAX_LINES {
             LEFT_OUT
         } else {
             super::cut(line, LONGEST)
@@ -96,12 +96,12 @@ mod tests {
         while let Ok(length) = journal.recv(&mut buffer) {
             heard.push(String::from_utf8_lossy(&buffer[..length]).into_owned());
         }
-        assert_eq!(heard.len(), MOST_LINES + 1);
+        assert_eq!(heard.len(), MAX_LINES + 1);
         assert_eq!(
             heard[0],
             "PRIORITY=6\nSYSLOG_IDENTIFIER=someone/x#2\nMESSAGE=line 0\n"
         );
-        assert!(heard[MOST_LINES].ends_with(&format!("MESSAGE={LEFT_OUT}\n")));
+        assert!(heard[MAX_LINES].ends_with(&format!("MESSAGE={LEFT_OUT}\n")));
         log.log_to(Some(&sender), "someone/x#2", "later", start + LINES_WITHIN);
         let length = journal.recv(&mut buffer).expect("a line a minute later");
         assert!(String::from_utf8_lossy(&buffer[..length]).ends_with("MESSAGE=later\n"));

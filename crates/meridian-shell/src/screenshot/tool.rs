@@ -27,7 +27,7 @@ use super::{
 use crate::config;
 
 const DIM: f32 = 0.45;
-const LEAST_DRAG: f64 = 4.0;
+const MIN_DRAG: f64 = 4.0;
 /// How far under the top bar the tool's bar hangs, as far as the cards that
 /// open from the top bar do.
 const BAR_GAP: i32 = 8;
@@ -873,7 +873,7 @@ impl Tool {
             Phase::Moved => {
                 let pressed = self.pressed.as_mut()?;
                 let (dx, dy) = (at.0 - pressed.from.0, at.1 - pressed.from.1);
-                pressed.far |= dx.hypot(dy) >= LEAST_DRAG;
+                pressed.far |= dx.hypot(dy) >= MIN_DRAG;
                 let (display, from) = (pressed.display, pressed.from);
                 self.dragged(display, from, (dx, dy));
             }
@@ -922,7 +922,7 @@ impl Tool {
     fn dragged(&mut self, index: usize, from: (f64, f64), (dx, dy): (f64, f64)) {
         let (width, height) = self.displays[index].size();
         let area = match self.drag {
-            Some(Drag::New { display, from }) if dx.hypot(dy) >= LEAST_DRAG => {
+            Some(Drag::New { display, from }) if dx.hypot(dy) >= MIN_DRAG => {
                 let to = (
                     (from.0 + dx).clamp(0.0, width),
                     (from.1 + dy).clamp(0.0, height),
@@ -975,7 +975,7 @@ impl Tool {
         let double = self.clicked.take().is_some_and(|(display, near, when)| {
             display == index
                 && now.duration_since(when) <= DOUBLE_CLICK
-                && (near.0 - at.0).hypot(near.1 - at.1) < LEAST_DRAG
+                && (near.0 - at.0).hypot(near.1 - at.1) < MIN_DRAG
         });
         if !double {
             self.clicked = Some((index, at, now));

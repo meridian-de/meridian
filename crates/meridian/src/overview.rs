@@ -59,7 +59,7 @@ pub const ATTENTION_INSET: f64 = 6.0;
 pub const CLOSE_SIZE: f64 = 28.0;
 pub const CLOSE_COLOR: [f32; 4] = [0.08, 0.08, 0.08, 0.85];
 /// Pointer distance threshold that starts a window drag instead of a click.
-const LEAST_DRAG: f64 = 8.0;
+const MIN_DRAG: f64 = 8.0;
 /// How long a window is held over a card at the side before the row slides
 /// over to it.
 const CARRY_WAIT: Duration = meridian_motion::SPRING_LOADING;
@@ -170,7 +170,7 @@ impl Press {
             return None;
         }
         let far = point - self.at;
-        let across = far.x.abs() >= LEAST_DRAG && far.x.abs() > far.y.abs();
+        let across = far.x.abs() >= MIN_DRAG && far.x.abs() > far.y.abs();
         let deciding = self.dragged.is_none();
         let last = self
             .row
@@ -1157,7 +1157,7 @@ impl State {
             let far = point - press.at;
             let last = press
                 .dragged
-                .or_else(|| (far.x.hypot(far.y) >= LEAST_DRAG).then_some(press.at));
+                .or_else(|| (far.x.hypot(far.y) >= MIN_DRAG).then_some(press.at));
             if let Some(last) = last {
                 if press.dragged.is_none()
                     && let Some((_, pictured)) = press.from

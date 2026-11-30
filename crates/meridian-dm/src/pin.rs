@@ -395,7 +395,7 @@ pub fn verify(arguments: &[String]) -> ExitCode {
     };
     let mut password = Zeroizing::new(String::new());
     if io::stdin()
-        .take(u64::try_from(protocol::MOST_LINE_BYTES).unwrap_or(u64::MAX))
+        .take(u64::try_from(protocol::MAX_LINE_BYTES).unwrap_or(u64::MAX))
         .read_to_string(&mut password)
         .is_err()
     {

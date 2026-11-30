@@ -33,7 +33,7 @@ use crate::{
 /// The fingers that do over a stream what three do elsewhere.
 pub const STREAM_FINGERS: usize = 5;
 /// The most signal bars a stream shows.
-pub const MOST_BARS: u32 = 3;
+pub const MAX_BARS: u32 = 3;
 const NAME_LENGTH: usize = 64;
 const LOST_TEXT_SCALE: f32 = 1.5;
 const LOST_GAP: f64 = 16.0;
@@ -115,7 +115,7 @@ impl Requests<MeridianStreamWorkspacesV1> for Manager {
             surface,
             named,
             workspace: None,
-            signal: MOST_BARS,
+            signal: MAX_BARS,
             lost: None,
             question: None,
             shown: None,
@@ -143,7 +143,7 @@ impl Requests<MeridianStreamWorkspaceV1> for Given {
             return;
         };
         match request {
-            Request::SetSignal { bars } => stream.signal = bars.min(MOST_BARS),
+            Request::SetSignal { bars } => stream.signal = bars.min(MAX_BARS),
             Request::SetLost {
                 text,
                 close,
@@ -285,7 +285,7 @@ pub struct StreamIds {
     pub strip_ring: Id,
     pub chip: Id,
     pub chip_icon: Id,
-    pub bars: [Id; MOST_BARS as usize],
+    pub bars: [Id; MAX_BARS as usize],
     pub close: Id,
     pub close_icon: Id,
     pub shade: Id,
@@ -305,7 +305,7 @@ pub struct Stream {
     pub named: Text,
     /// Once its window is mapped.
     pub workspace: Option<WorkspaceId>,
-    /// From 0 to [`MOST_BARS`].
+    /// From 0 to [`MAX_BARS`].
     pub signal: u32,
     pub lost: Option<Lost>,
     pub question: Option<Question>,

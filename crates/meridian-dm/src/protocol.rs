@@ -13,7 +13,7 @@ pub const SOCKET_VARIABLE: &str = "MERIDIAN_DM_SOCKET";
 pub const LOGIN_VT_VARIABLE: &str = "MERIDIAN_DM_LOGIN_VT";
 /// The longest protocol line accepted in bytes: far above any login or PIN
 /// request, keeping an unprivileged peer from growing memory without bound.
-pub const MOST_LINE_BYTES: usize = 4096;
+pub const MAX_LINE_BYTES: usize = 4096;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -98,19 +98,19 @@ pub fn send(to: &mut impl Write, message: &impl Serialize) -> io::Result<()> {
 /// Reads a line as a message; none once the other end has closed.
 ///
 /// # Errors
-/// When the line exceeds [`MOST_LINE_BYTES`], is no such message, or cannot
+/// When the line exceeds [`MAX_LINE_BYTES`], is no such message, or cannot
 /// be read.
 pub fn receive<T: DeserializeOwned>(from: &mut impl BufRead) -> io::Result<Option<T>> {
     // A password's answer passes through here.
     let mut bytes = Zeroizing::new(Vec::new());
-    let limit = u64::try_from(MOST_LINE_BYTES).unwrap_or(u64::MAX);
+    let limit = u64::try_from(MAX_LINE_BYTES).unwrap_or(u64::MAX);
     let read = from
         .take(limit.saturating_add(1))
         .read_until(b'\n', &mut bytes)?;
     if read == 0 {
         return Ok(None);
     }
-    if bytes.len() > MOST_LINE_BYTES {
+    if bytes.len() > MAX_LINE_BYTES {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "message exceeds line limit",

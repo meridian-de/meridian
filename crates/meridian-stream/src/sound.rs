@@ -62,15 +62,15 @@ const PACKET: usize = 240;
 const GRAPH_CYCLE: usize = 256;
 /// Samples kept for an encoder running late; sound older than a quarter of a
 /// second is of no use to anyone listening.
-const MOST_HELD: usize = RATE * CHANNELS / 4;
+const MAX_HELD: usize = RATE * CHANNELS / 4;
 const BITRATE: i32 = 160_000;
 const SINK: &str = "meridian-stream";
 const CONFIGURED_SINK: &str = "default.configured.audio.sink";
-const MOST_ENCODED: usize = 600;
+const MAX_ENCODED: usize = 600;
 /// A frame of samples, in bytes.
 const STRIDE: i32 = 8;
 /// Packets made up for when none came, before what comes after is simply next.
-const MOST_MADE_UP: u32 = 4;
+const MAX_MADE_UP: u32 = 4;
 
 #[derive(Debug, thiserror::Error)]
 pub enum SoundError {
@@ -372,7 +372,7 @@ impl Encoding {
                 used += whole;
                 continue;
             }
-            let mut packet = vec![0; MOST_ENCODED];
+            let mut packet = vec![0; MAX_ENCODED];
             match self
                 .encoder
                 .encode_float(&self.waiting[used..used + whole], &mut packet)
@@ -493,7 +493,7 @@ fn run_sink(
     )?;
     encoder.set_bitrate(opus::Bitrate::Bits(BITRATE))?;
     let heard = Arc::new(Heard {
-        samples: Mutex::new(VecDeque::with_capacity(MOST_HELD)),
+        samples: Mutex::new(VecDeque::with_capacity(MAX_HELD)),
         over: AtomicBool::new(false),
     });
     let encoding = Encoding {
@@ -621,7 +621,7 @@ fn sink_stream(
                 .map(|sample| f32::from_le_bytes(sample.try_into().unwrap_or_default()));
             if let Ok(mut held) = heard.samples.try_lock() {
                 for sample in samples {
-                    if held.len() == MOST_HELD {
+                    if held.len() == MAX_HELD {
                         held.pop_front();
                     }
                     held.push_back(sample);
@@ -721,7 +721,7 @@ impl Speakers {
         if missed == 1 && !before.is_empty() {
             self.play(before);
         } else {
-            for _ in 0..missed.min(MOST_MADE_UP) {
+            for _ in 0..missed.min(MAX_MADE_UP) {
                 // Told of nothing, it makes up what would most likely have been.
                 self.play(&[]);
             }

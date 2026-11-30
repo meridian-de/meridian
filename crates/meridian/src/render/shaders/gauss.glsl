@@ -1,6 +1,6 @@
 // Pixels either side of a pixel that a blur takes in at most: three
 // deviations of the widest look, at the largest scale it is baked at.
-const int MOST_REACH = MOST_REACH_VALUE;
+const int MAX_REACH = MAX_REACH_VALUE;
 
 // Each pixel's share of each layer's Gaussian by how many pixels it is
 // from the one blurred, the same for every pixel: the two layers' shares
@@ -20,7 +20,7 @@ vec2 weight(int away) {
 // texture's edge pixels stand for what is past it, which is clear.
 vec2 blurred(vec2 p, vec2 axis, float image) {
     vec2 sum = vec2(0.0);
-    for (int i = 0; i <= 2 * MOST_REACH; i++) {
+    for (int i = 0; i <= 2 * MAX_REACH; i++) {
         float along = float(i) - reach;
         if (along > reach)
             break;

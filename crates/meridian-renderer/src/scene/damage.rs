@@ -18,15 +18,15 @@ use super::{Element, Held, Id, Image};
 /// The most frames back a buffer's age is followed; an older buffer is
 /// drawn whole.
 const KEPT_FRAMES: usize = 4;
-const MOST_RECTS: usize = 32;
-const MOST_RECTS_SORTED: usize = MOST_RECTS * 8;
+const MAX_RECTS: usize = 32;
+const MAX_RECTS_SORTED: usize = MAX_RECTS * 8;
 /// Past this many opaque rectangles in a frame, or this many pieces of the
 /// output left uncovered by them, nothing more is culled: each element
 /// after is looked at against every piece, and each opaque rectangle cuts
 /// them up further. Culling only saves drawing, so stopping is safe, and
 /// it stops at the same point every frame.
-const MOST_OPAQUE_RECTS: usize = 64;
-const MOST_UNCOVERED: usize = 256;
+const MAX_OPAQUE_RECTS: usize = 64;
+const MAX_UNCOVERED: usize = 256;
 
 type Rect = Rectangle<i32, Physical>;
 
@@ -431,7 +431,7 @@ impl<T: Image> Tracker<T> {
                     uncovered =
                         Rect::subtract_rects_many(uncovered, opaque[added_from..].iter().copied());
                 }
-                culling = opaque.len() < MOST_OPAQUE_RECTS && uncovered.len() <= MOST_UNCOVERED;
+                culling = opaque.len() < MAX_OPAQUE_RECTS && uncovered.len() <= MAX_UNCOVERED;
             }
             was.push(rank);
             shown.push(Shown {
@@ -466,7 +466,7 @@ fn reordered<T>(was: &[Option<usize>], elements: &[Element<T>], shown: &[Shown])
     if was.iter().flatten().is_sorted() {
         return Vec::new();
     }
-    if was.iter().flatten().count() > MOST_RECTS_SORTED {
+    if was.iter().flatten().count() > MAX_RECTS_SORTED {
         return around_swapped(was, elements, shown).into_iter().collect();
     }
     let mut damage = Vec::new();
@@ -526,7 +526,7 @@ fn shaped(mut rects: Vec<Rect>, output: Rect) -> Vec<Rect> {
         }
         None => false,
     });
-    if rects.len() > MOST_RECTS_SORTED {
+    if rects.len() > MAX_RECTS_SORTED {
         let around = rects.into_iter().reduce(Rect::merge).unwrap_or(output);
         return vec![around];
     }
@@ -537,7 +537,7 @@ fn shaped(mut rects: Vec<Rect>, output: Rect) -> Vec<Rect> {
             kept.push(rect);
         }
     }
-    if kept.len() > MOST_RECTS {
+    if kept.len() > MAX_RECTS {
         let around = kept.iter().copied().reduce(Rect::merge).unwrap_or(output);
         return vec![around];
     }

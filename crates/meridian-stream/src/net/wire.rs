@@ -370,10 +370,10 @@ pub struct Level {
     pub muted: bool,
 }
 
-const MOST_VOLUME: f32 = 2.0;
+const MAX_VOLUME: f32 = 2.0;
 
 /// As much of a gamepad's name as a device made on the PC can have, in bytes.
-pub const MOST_PAD_NAME: usize = 78;
+pub const MAX_PAD_NAME: usize = 78;
 
 /// A gamepad, as the kernel tells of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -436,7 +436,7 @@ fn readable(said: &[u8]) -> String {
 impl PadDescription {
     fn write(&self, out: &mut Vec<u8>) {
         out.push(self.pad);
-        let name = &self.name.as_bytes()[..self.name.len().min(MOST_PAD_NAME)];
+        let name = &self.name.as_bytes()[..self.name.len().min(MAX_PAD_NAME)];
         out.push(name.len() as u8);
         out.extend_from_slice(name);
         for id in [self.ids.0, self.ids.1, self.ids.2, self.ids.3] {
@@ -687,7 +687,7 @@ impl Message {
             11 => Self::PadGone(reader.u8()?),
             12 => Self::Volume(Level {
                 volume: Some(f32::from_bits(reader.u32()?))
-                    .filter(|volume| (0.0..=MOST_VOLUME).contains(volume))?,
+                    .filter(|volume| (0.0..=MAX_VOLUME).contains(volume))?,
                 muted: reader.u8()? != 0,
             }),
             13 => Self::Brightness(

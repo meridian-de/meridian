@@ -732,7 +732,7 @@ fn brightness_group() -> View<Shown> {
             spin_row(
                 tr!("lowest-brightness"),
                 lowest,
-                Steps::new(0.0, groups::Displays::MOST_LOWEST_BRIGHTNESS * 100.0, 5.0),
+                Steps::new(0.0, groups::Displays::MAX_LOWEST_BRIGHTNESS * 100.0, 5.0),
                 |value| {
                     config::changing::<groups::Displays>(move |displays| {
                         displays.lowest_brightness = value / 100.0;

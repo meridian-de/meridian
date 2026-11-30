@@ -31,7 +31,7 @@ use crate::{
     text::Hinting,
 };
 
-const MOST_DEVIATION: f64 = 8.0;
+const MAX_DEVIATION: f64 = 8.0;
 
 /// Deviations past which a blur leaves less than a byte of alpha.
 const REACH: f64 = 4.0;
@@ -309,7 +309,7 @@ struct Blur {
 
 fn halvings(deviation: f64) -> u32 {
     let mut halvings = 0;
-    while deviation / f64::from(1_u32 << halvings) > MOST_DEVIATION {
+    while deviation / f64::from(1_u32 << halvings) > MAX_DEVIATION {
         halvings += 1;
     }
     halvings
@@ -1109,9 +1109,9 @@ mod tests {
 
     #[test]
     fn a_wide_blur_is_of_a_picture_halved_until_it_is_narrow_enough() {
-        assert_eq!(halvings(MOST_DEVIATION), 0);
-        assert_eq!(halvings(MOST_DEVIATION * 1.5), 1);
-        assert_eq!(halvings(MOST_DEVIATION * 5.0), 3);
+        assert_eq!(halvings(MAX_DEVIATION), 0);
+        assert_eq!(halvings(MAX_DEVIATION * 1.5), 1);
+        assert_eq!(halvings(MAX_DEVIATION * 5.0), 3);
         // What the halvings and the drawing back blur by is taken off.
         let left = left(30.0, 2);
         let blurred = (left * 4.0).powi(2) + 15.0 / 12.0 + 16.0 / 6.0;

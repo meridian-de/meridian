@@ -13,7 +13,7 @@ use crate::state::State;
 
 /// The longest request line taken: a connection sending a longer one is
 /// closed so the compositor bounds memory per connection.
-const MOST_LINE: usize = 1 << 20;
+const MAX_LINE: usize = 1 << 20;
 /// The most read from a connection at a time, so one whose writer keeps
 /// it full lets the rest of the session go on between reads.
 const READ_AT_A_TIME: usize = 64 << 10;
@@ -103,9 +103,9 @@ fn accept(stream: UnixStream, handle: &LoopHandle<'static, State>) {
                 run_line(state, &line, writer);
             }
             searched = pending.len();
-            if pending.len() > MOST_LINE {
+            if pending.len() > MAX_LINE {
                 warn!(
-                    "control connection closed: a request over {MOST_LINE} bytes, {} so far",
+                    "control connection closed: a request over {MAX_LINE} bytes, {} so far",
                     pending.len()
                 );
                 return Ok(PostAction::Remove);

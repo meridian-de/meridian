@@ -33,7 +33,7 @@ pub const PAIR_PORT: u16 = PORT + 1;
 pub const DATAGRAM: usize = 1400;
 /// The least, where the way to the other machine carries less: what any
 /// tunnel that carries the internet's least, IPv6's 1280, still takes.
-pub const LEAST_DATAGRAM: usize = 1200;
+pub const MIN_DATAGRAM: usize = 1200;
 
 /// What a socket carries, for the class its datagrams are marked with: a
 /// Wi-Fi network queues each class apart, the urgent ahead of the rest.
@@ -164,7 +164,7 @@ pub fn datagram_to(peer: std::net::SocketAddr) -> usize {
         Ok(usize::try_from(mtu).unwrap_or(0).saturating_sub(headers))
     };
     match carried() {
-        Ok(carried) => carried.clamp(LEAST_DATAGRAM, DATAGRAM),
+        Ok(carried) => carried.clamp(MIN_DATAGRAM, DATAGRAM),
         Err(error) => {
             tracing::debug!("the route to {peer} carries what it may: {error}");
             DATAGRAM

@@ -10,9 +10,9 @@ use meridian_glsl::programs::{self, Program, defined, pixel, texture};
 /// Pixels either side of a pixel that a shadow's blur takes in at most:
 /// three deviations of the widest look, at the largest scale it is baked
 /// at.
-const MOST_REACH: i32 = 72;
+const MAX_REACH: i32 = 72;
 /// The blur's weights go four to a vec4, two layers at two distances.
-const WEIGHTS: i32 = MOST_REACH / 2 + 1;
+const WEIGHTS: i32 = MAX_REACH / 2 + 1;
 
 const PROGRAMS: [Program; 9] = [
     pixel("shadow_shape", "shadow_shape.frag"),
@@ -37,7 +37,7 @@ fn main() {
         &PROGRAMS,
         &[&shaders, &pieces],
         &[
-            ("MOST_REACH_VALUE", &MOST_REACH.to_string()),
+            ("MAX_REACH_VALUE", &MAX_REACH.to_string()),
             ("WEIGHTS_VALUE", &WEIGHTS.to_string()),
         ],
         &out,
@@ -47,7 +47,7 @@ fn main() {
         "// Made by build.rs from src/render/shaders.\n\n\
          /// Pixels either side of a pixel that a shadow's blur takes in at most.\n\
          #[cfg(test)]\n\
-         pub const MOST_REACH: i32 = {MOST_REACH};\n\n\
+         pub const MAX_REACH: i32 = {MAX_REACH};\n\n\
          {modules}"
     );
     fs::write(out.join("programs.rs"), code).expect("the programs can be written");

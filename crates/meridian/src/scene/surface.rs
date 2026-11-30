@@ -52,7 +52,7 @@ const KEPT_IMPORTS: usize = 12;
 /// region is drawn as translucent. Every piece is cut out of each frame's
 /// damage, and a region may hold any number of rectangles, but it is only
 /// a hint: less of it opaque is never drawn wrong.
-const MOST_OPAQUE: usize = 32;
+const MAX_OPAQUE: usize = 32;
 
 #[derive(Debug)]
 struct Attached {
@@ -346,7 +346,7 @@ fn opaque_of(
         .rects()
         .filter_map(|rect| rect.intersection(whole))
         .filter(|rect| !rect.is_empty())
-        .take(MOST_OPAQUE)
+        .take(MAX_OPAQUE)
         .collect()
 }
 
@@ -897,7 +897,7 @@ mod tests {
         };
         let opaque = opaque_of(true, &attributes, (400, 300).into());
         assert!(!opaque.is_empty());
-        assert!(opaque.len() <= MOST_OPAQUE, "{} pieces", opaque.len());
+        assert!(opaque.len() <= MAX_OPAQUE, "{} pieces", opaque.len());
         assert!(
             opaque
                 .iter()

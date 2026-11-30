@@ -423,7 +423,7 @@ mod tests {
         let mut bad = Screen::connect();
         let oversized = format!(
             "{{\"log_in\":{{\"user\":\"{}\"}}}}\n",
-            "a".repeat(protocol::MOST_LINE_BYTES)
+            "a".repeat(protocol::MAX_LINE_BYTES)
         );
         bad.stream.write_all(oversized.as_bytes()).unwrap();
         bad.stream.shutdown(std::net::Shutdown::Write).unwrap();

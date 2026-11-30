@@ -24,7 +24,7 @@ const MARGIN_US: i64 = 500;
 /// one shows the picture before it a refresh longer, so this keeps that under
 /// 10 ms a second at any rate and however many refreshes a picture takes.
 const REFRESHES_A_STRAGGLER: u64 = 100;
-const MOST_AT_ONCE_US: i64 = 3000;
+const MAX_AT_ONCE_US: i64 = 3000;
 /// What is known of the compositor's need is forgotten this fast, for it to be
 /// found again should it have become less.
 const FORGOTTEN_A_STEP_US: i64 = 2;
@@ -100,7 +100,7 @@ fn move_for(spare: i64, period: i64) -> i64 {
     }
     let aim = MARGIN_US * 3 / 2;
     let later = (spare - aim + period / 2).rem_euclid(period) - period / 2;
-    if later > 0 { later / 2 } else { later }.clamp(-MOST_AT_ONCE_US, MOST_AT_ONCE_US)
+    if later > 0 { later / 2 } else { later }.clamp(-MAX_AT_ONCE_US, MAX_AT_ONCE_US)
 }
 
 /// How many refreshes of a display at `panel_millihertz` a picture every

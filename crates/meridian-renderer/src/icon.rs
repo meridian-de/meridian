@@ -43,7 +43,7 @@ const NICE: i32 = 10;
 
 /// The most bytes of icons kept on the GPU while none of them was drawn in
 /// the last two frames.
-const MOST_BYTES: usize = 32 << 20;
+const MAX_BYTES: usize = 32 << 20;
 
 /// How symbolic icons are colored as they are drawn: each part by the
 /// class symbolic icons mark it with, the rest as foreground as far as it
@@ -270,7 +270,7 @@ impl Icons {
             })
         };
         let mut total: usize = kept.loaded.values().map(size).sum();
-        if total <= MOST_BYTES {
+        if total <= MAX_BYTES {
             return;
         }
         let mut stale: Vec<(u64, Key)> = kept
@@ -281,7 +281,7 @@ impl Icons {
             .collect();
         stale.sort_unstable();
         for (_, key) in stale {
-            if total <= MOST_BYTES {
+            if total <= MAX_BYTES {
                 break;
             }
             if let Some(loaded) = kept.loaded.remove(&key) {

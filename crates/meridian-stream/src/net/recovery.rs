@@ -6,7 +6,7 @@
 
 use super::wire::Report;
 
-const MOST_PICTURES_BACK: u32 = 100;
+const MAX_PICTURES_BACK: u32 = 100;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Kept {
@@ -50,7 +50,7 @@ impl Recovery {
 
     fn safe_within_reach(&self) -> Option<Kept> {
         self.safe
-            .filter(|safe| self.next.saturating_sub(safe.number) < MOST_PICTURES_BACK)
+            .filter(|safe| self.next.saturating_sub(safe.number) < MAX_PICTURES_BACK)
     }
 
     pub fn plan(&self) -> Plan {
@@ -233,10 +233,10 @@ mod tests {
         let mut recovery = Recovery::default();
         encode(&mut recovery, 0);
         recovery.report(&good(0));
-        for order in 1..=MOST_PICTURES_BACK {
+        for order in 1..=MAX_PICTURES_BACK {
             encode(&mut recovery, order);
         }
-        recovery.report(&lost(MOST_PICTURES_BACK));
+        recovery.report(&lost(MAX_PICTURES_BACK));
         assert_eq!(recovery.plan().from, None);
     }
 }

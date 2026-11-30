@@ -69,20 +69,20 @@ const INTROSPECTION: &str = r#"<node>
 </node>"#;
 const INLINE_REPLY: &str = "inline-reply";
 
-const MOST_LINKS: usize = 2;
-const MOST_ACTIONS: usize = 16;
+const MAX_LINKS: usize = 2;
+const MAX_ACTIONS: usize = 16;
 /// The longest key an action is kept with: one cut short would never
 /// match when sent back.
-const MOST_ACTION_KEY_BYTES: usize = 1024;
+const MAX_ACTION_KEY_BYTES: usize = 1024;
 const RING_BUZZ_EVERY: std::time::Duration = std::time::Duration::from_secs(3);
 /// The most notifications listed: past them the oldest go, as each is
 /// kept on disk and drawn in the list.
-const MOST_KEPT: usize = 100;
+const MAX_KEPT: usize = 100;
 /// The most of a summary and of a body kept, past which they are cut, so
 /// reading, shaping and laying them out stays bounded whatever an app
 /// sends.
-const MOST_SUMMARY_BYTES: usize = 1024;
-const MOST_BODY_BYTES: usize = 64 * 1024;
+const MAX_SUMMARY_BYTES: usize = 1024;
+const MAX_BODY_BYTES: usize = 64 * 1024;
 
 #[derive(Clone, Copy)]
 enum Reason {
@@ -662,7 +662,7 @@ impl Notifications {
         } else {
             self.last_id.set(notification.id);
             self.notifications_mut().push(notification.clone());
-            let over = self.notifications.borrow().len().saturating_sub(MOST_KEPT);
+            let over = self.notifications.borrow().len().saturating_sub(MAX_KEPT);
             let oldest: Vec<u32> = self.notifications.borrow()[..over]
                 .iter()
                 .map(|kept| kept.id)
@@ -675,7 +675,7 @@ impl Notifications {
 
     fn notify(self: &Rc<Self>, notify: Notify, sender: Option<&str>, poster: &Poster) -> u32 {
         let (app, replaces, icon, summary, body, actions, hints, timeout) = notify;
-        let app = cut(app, MOST_SUMMARY_BYTES);
+        let app = cut(app, MAX_SUMMARY_BYTES);
         let text = |name: &str, alternative: &str| {
             get::<String>(&hints, name)
                 .or_else(|| get::<String>(&hints, alternative))
@@ -690,8 +690,8 @@ impl Notifications {
             settings: poster.settings(&entry, &app),
             entry: entry.trim_end_matches(".desktop").to_owned(),
             app,
-            summary: cut(summary, MOST_SUMMARY_BYTES),
-            body: cut(body, MOST_BODY_BYTES),
+            summary: cut(summary, MAX_SUMMARY_BYTES),
+            body: cut(body, MAX_BODY_BYTES),
             icon: poster.icon(text("image-path", "image_path")),
             png: None,
             actions: actions_of(actions),
@@ -699,7 +699,7 @@ impl Notifications {
             low: get::<u8>(&hints, "urgency") == Some(0),
             reply_placeholder: cut(
                 get(&hints, "x-kde-reply-placeholder-text").unwrap_or_default(),
-                MOST_SUMMARY_BYTES,
+                MAX_SUMMARY_BYTES,
             ),
             transient: flag("transient"),
             resident: flag("resident"),
@@ -1262,7 +1262,7 @@ fn places_of(links: &[String]) -> Vec<(String, String)> {
                     .or_else(|| (uri.scheme() == "mailto").then(|| uri.path().to_owned()))
             })
             .unwrap_or_else(|| link.clone());
-        if places.len() < MOST_LINKS && !places.iter().any(|(_, known)| *known == place) {
+        if places.len() < MAX_LINKS && !places.iter().any(|(_, known)| *known == place) {
             places.push((link.clone(), place));
         }
     }
@@ -1494,19 +1494,19 @@ fn actions_of(actions: Vec<String>) -> Vec<(String, String)> {
     let mut others = 0;
     let mut actions = actions.into_iter();
     while let (Some(key), Some(label)) = (actions.next(), actions.next()) {
-        if key.len() > MOST_ACTION_KEY_BYTES {
+        if key.len() > MAX_ACTION_KEY_BYTES {
             continue;
         }
         if key == "default" || key == INLINE_REPLY {
             if kept.iter().any(|(held, _)| *held == key) {
                 continue;
             }
-        } else if others == MOST_ACTIONS {
+        } else if others == MAX_ACTIONS {
             continue;
         } else {
             others += 1;
         }
-        kept.push((key, cut(label, MOST_SUMMARY_BYTES)));
+        kept.push((key, cut(label, MAX_SUMMARY_BYTES)));
     }
     kept
 }
@@ -1580,7 +1580,7 @@ fn png_of((width, height, stride, alpha, bits, given, pixels): Image) -> Option<
 /// The longest side a notification's picture is kept at. It is shown no
 /// more than 32 pixels across, and this keeps it sharp at any display's
 /// scale; larger images are scaled down before encoding.
-const MOST_PICTURE_SIDE: u32 = 256;
+const MAX_PICTURE_SIDE: u32 = 256;
 
 fn shrunk(
     width: u32,
@@ -1589,7 +1589,7 @@ fn shrunk(
     channels: usize,
     pixels: &[u8],
 ) -> (u32, u32, Vec<u8>) {
-    let factor = width.max(height).div_ceil(MOST_PICTURE_SIDE).max(1);
+    let factor = width.max(height).div_ceil(MAX_PICTURE_SIDE).max(1);
     let (kept_width, kept_height) = (width.div_ceil(factor), height.div_ceil(factor));
     let pixel = |x: u32, y: u32| {
         let at = y as usize * stride + x as usize * channels;
@@ -1866,21 +1866,21 @@ mod tests {
         }
         let kept = actions_of(actions);
         let keys: Vec<&str> = kept.iter().map(|(key, _)| key.as_str()).collect();
-        let others: Vec<String> = (0..MOST_ACTIONS)
+        let others: Vec<String> = (0..MAX_ACTIONS)
             .map(|number| format!("action-{number}"))
             .collect();
-        assert_eq!(keys[..MOST_ACTIONS], others);
-        assert_eq!(keys[MOST_ACTIONS..], ["default", INLINE_REPLY]);
-        assert_eq!(kept[0].1, "é".repeat(MOST_SUMMARY_BYTES / 2));
+        assert_eq!(keys[..MAX_ACTIONS], others);
+        assert_eq!(keys[MAX_ACTIONS..], ["default", INLINE_REPLY]);
+        assert_eq!(kept[0].1, "é".repeat(MAX_SUMMARY_BYTES / 2));
     }
 
     #[test]
     fn a_summary_or_body_too_long_is_cut_between_characters() {
         let long = format!("a{}", "é".repeat(600));
-        let kept = cut(long.clone(), MOST_SUMMARY_BYTES);
-        assert_eq!(kept.len(), MOST_SUMMARY_BYTES - 1);
+        let kept = cut(long.clone(), MAX_SUMMARY_BYTES);
+        assert_eq!(kept.len(), MAX_SUMMARY_BYTES - 1);
         assert!(long.starts_with(&kept));
-        assert_eq!(cut("short".to_owned(), MOST_SUMMARY_BYTES), "short");
+        assert_eq!(cut("short".to_owned(), MAX_SUMMARY_BYTES), "short");
     }
 
     #[test]

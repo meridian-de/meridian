@@ -6,7 +6,7 @@ use super::wire::Message;
 /// What fits a datagram within the 1280-byte minimum MTU with headers and sealing.
 const PART: usize = 1100;
 const PIXEL: usize = 4;
-const MOST_SIDE: u16 = 1024;
+const MAX_SIDE: u16 = 1024;
 
 /// A picture of the pointer in 32-bit pixels.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -100,7 +100,7 @@ impl Gathering {
         last: bool,
         bytes: &[u8],
     ) -> Option<(u64, Look)> {
-        if width > MOST_SIDE || height > MOST_SIDE {
+        if width > MAX_SIDE || height > MAX_SIDE {
             self.bytes.clear();
             return None;
         }

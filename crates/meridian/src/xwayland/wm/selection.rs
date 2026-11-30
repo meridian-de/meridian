@@ -27,16 +27,16 @@ use x11rb::{
 };
 
 use super::{Failed, Handled, Heard, atoms::Atoms, properties::answer};
-use crate::selection::MOST_TYPES;
+use crate::selection::MAX_TYPES;
 
 /// The most of a selection put in one property; larger ones go in chunks
 /// of it (ICCCM 2.7.2). Servers take far larger requests, but say nothing
 /// of how large, so this stays at a size known to be taken.
 const CHUNK: usize = 64 * 1024;
-const MOST_INCOMING: usize = 64;
-const MOST_OUTGOING: usize = 64;
+const MAX_INCOMING: usize = 64;
+const MAX_OUTGOING: usize = 64;
 /// How long a transfer may move nothing before a new one takes its place
-/// among the [`MOST_INCOMING`] or the [`MOST_OUTGOING`].
+/// among the [`MAX_INCOMING`] or the [`MAX_OUTGOING`].
 const STALLED: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -247,14 +247,14 @@ impl Selections {
     }
 
     /// The mime types XDND types name, each once, of the first
-    /// [`MOST_TYPES`].
+    /// [`MAX_TYPES`].
     pub fn mime_types_of(
         &mut self,
         conn: &RustConnection,
         atoms: &Atoms,
         targets: &[Atom],
     ) -> Result<Vec<String>, Failed> {
-        let targets = &targets[..targets.len().min(MOST_TYPES)];
+        let targets = &targets[..targets.len().min(MAX_TYPES)];
         let mut mime_types: Vec<String> = Vec::with_capacity(targets.len());
         for mime_type in self.names_of(conn, atoms, targets)? {
             if !mime_types.contains(&mime_type) {
@@ -276,11 +276,11 @@ impl Selections {
         time: u32,
     ) -> Handled {
         let now = Instant::now();
-        if self.incoming.len() >= MOST_INCOMING {
+        if self.incoming.len() >= MAX_INCOMING {
             let moved = (self.incoming.iter()).map(|(&window, incoming)| (window, incoming.moved));
             let Some(stalled) = giving_way(moved, now, STALLED) else {
                 return Err(Failed::Refused(format!(
-                    "a selection read past the {MOST_INCOMING} being read"
+                    "a selection read past the {MAX_INCOMING} being read"
                 )));
             };
             self.finish_incoming(conn, stalled)?;
@@ -789,14 +789,14 @@ impl Selections {
     }
 
     /// Whether `requestor` may be handed what it asks for now: past
-    /// [`MOST_OUTGOING`], only in the place of the transfer stalled
+    /// [`MAX_OUTGOING`], only in the place of the transfer stalled
     /// longest, which gives way.
     fn room_for_outgoing(
         &mut self,
         conn: &RustConnection,
         requestor: XWindow,
     ) -> Result<bool, Failed> {
-        if self.outgoing.contains_key(&requestor) || self.outgoing.len() < MOST_OUTGOING {
+        if self.outgoing.contains_key(&requestor) || self.outgoing.len() < MAX_OUTGOING {
             return Ok(true);
         }
         let moved = (self.outgoing.iter()).map(|(&window, outgoing)| (window, outgoing.moved));

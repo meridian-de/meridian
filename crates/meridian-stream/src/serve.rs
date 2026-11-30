@@ -51,13 +51,13 @@ use crate::{
 
 /// Bits a pixel that look right at the start, before the link has been seen.
 const START_BITS_A_PIXEL: f64 = 0.1;
-const MOST_OVER_START: u64 = 2;
+const MAX_OVER_START: u64 = 2;
 /// What an encoder is made with, before what suits its size is worked out.
-const LEAST_START: u64 = 2_000_000;
+const MIN_START: u64 = 2_000_000;
 /// How fast a picture goes out. Fast enough to hardly add to the wait, and
 /// well below what bursts on Wi-Fi lose.
-const LEAST_PACE: u64 = 200_000_000;
-const MOST_PACE: u64 = 800_000_000;
+const MIN_PACE: u64 = 200_000_000;
+const MAX_PACE: u64 = 800_000_000;
 const PACE_OVER_RATE: u64 = 4;
 
 const PASSWORD_TRIES: u8 = 3;
@@ -69,10 +69,10 @@ const KNOCK_EVERY: Duration = Duration::from_millis(250);
 /// before it is taken to be lost whole, which nothing else would show.
 const UNCONFIRMED_FOR: Duration = Duration::from_millis(150);
 /// Connections being talked to at once, before the oldest is let go of.
-const MOST_PENDING: usize = 4;
+const MAX_PENDING: usize = 4;
 /// Answering a greeting costs key agreement on the thread sending pictures, and
 /// anyone can greet: more than this in a second wait for the next.
-const MOST_GREETINGS_A_SECOND: u32 = 32;
+const MAX_GREETINGS_A_SECOND: u32 = 32;
 const PICTURES_TRIED: u8 = 5;
 /// Pixels a picture with nothing in it takes a byte for: about a coding block.
 const EMPTY_PICTURE_PIXELS: u32 = 64 * 64;
@@ -207,7 +207,7 @@ impl GreetingsLately {
             self.answered = 0;
         }
         self.answered += 1;
-        self.answered <= MOST_GREETINGS_A_SECOND
+        self.answered <= MAX_GREETINGS_A_SECOND
     }
 }
 
@@ -332,7 +332,7 @@ impl Server<'_> {
             return Ok(());
         }
         // Anyone can greet, and nobody can push out a paired device still authenticating.
-        if self.pending.len() >= MOST_PENDING {
+        if self.pending.len() >= MAX_PENDING {
             match evictable_pending(&self.pending) {
                 Some(evicted) => {
                     self.pending.remove(&evicted);
@@ -344,8 +344,7 @@ impl Server<'_> {
         let mut read = vec![0; secure::NOISE_MESSAGE];
         // No larger answer than what asked for it, so that nobody gets it sent
         // to someone else for less than it costs them.
-        if message.len() < secure::LEAST_GREETING || noise.read_message(message, &mut read).is_err()
-        {
+        if message.len() < secure::MIN_GREETING || noise.read_message(message, &mut read).is_err() {
             return Ok(());
         }
         let mut second = vec![wire::HANDSHAKE, 1];
@@ -875,7 +874,7 @@ impl Server<'_> {
             pace: self
                 .cli
                 .pace
-                .unwrap_or_else(|| (bits * PACE_OVER_RATE).clamp(LEAST_PACE, MOST_PACE)),
+                .unwrap_or_else(|| (bits * PACE_OVER_RATE).clamp(MIN_PACE, MAX_PACE)),
             bits,
             told: active.told_bits,
         };
@@ -1150,7 +1149,7 @@ impl Active {
             codecs: self.codecs,
             pictures: rate,
             turn: self.turn,
-            rate: Rate::Bits(LEAST_START),
+            rate: Rate::Bits(MIN_START),
             kept: 3,
             range: Range::Limited,
             sharper: self.sharper,
@@ -1189,7 +1188,7 @@ impl Active {
         let start = bits.unwrap_or_else(|| start_rate(picture, rate));
         self.rate = RateControl::new(
             start,
-            start * MOST_OVER_START,
+            start * MAX_OVER_START,
             Duration::from_secs(1) / rate.max(1),
             self.shard_bytes,
             Instant::now(),

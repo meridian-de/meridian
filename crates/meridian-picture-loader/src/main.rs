@@ -33,14 +33,14 @@ use std::{
 use resvg::{tiny_skia, usvg};
 
 /// The most of a file read, and of memory a decoder may take.
-const MOST_READ: u64 = 512 << 20;
-const MOST_DECODED: u64 = 1 << 30;
+const MAX_READ: u64 = 512 << 20;
+const MAX_DECODED: u64 = 1 << 30;
 /// How many pixels a side a picture without a size of its own, a drawing,
 /// is drawn at most.
-const MOST_DRAWN: u32 = 16_384;
+const MAX_DRAWN: u32 = 16_384;
 /// The most bytes of frames a moving picture is read to, as scaled: the
 /// frames past it are left out.
-const MOST_FRAMES: usize = 256 << 20;
+const MAX_FRAMES: usize = 256 << 20;
 
 /// A picture decoded: straight RGBA, row after row.
 pub struct Picture {
@@ -113,7 +113,7 @@ fn run() -> Result<(), LoaderError> {
     let mut data = Vec::new();
     io::stdin()
         .lock()
-        .take(MOST_READ)
+        .take(MAX_READ)
         .read_to_end(&mut data)
         .map_err(LoaderError::Input)?;
     // A drawing's text is set in the system's fonts, found while files can
@@ -258,7 +258,7 @@ fn raster(data: Vec<u8>) -> Result<Picture, LoaderError> {
         .with_guessed_format()
         .map_err(LoaderError::ReadIo)?;
     let mut limits = image::Limits::default();
-    limits.max_alloc = Some(MOST_DECODED);
+    limits.max_alloc = Some(MAX_DECODED);
     reader.limits(limits);
     let mut decoder = reader.into_decoder()?;
     let orientation = decoder
@@ -302,7 +302,7 @@ fn frames(data: Vec<u8>, asked: &Asked, threads: usize) -> Result<Frames, Loader
                 threads,
             );
             taken += picture.pixels.len();
-            if taken > MOST_FRAMES && !frames.is_empty() {
+            if taken > MAX_FRAMES && !frames.is_empty() {
                 break;
             }
             frames.push((delay, picture));
@@ -338,7 +338,7 @@ fn moving(data: &[u8]) -> Result<Option<image::Frames<'_>>, LoaderError> {
 
 fn jpeg_xl(data: &[u8]) -> Result<Picture, LoaderError> {
     use jxl_oxide::{AllocTracker, EnumColourEncoding, JxlImage, JxlThreadPool, RenderingIntent};
-    let most = usize::try_from(MOST_DECODED).unwrap_or(usize::MAX);
+    let most = usize::try_from(MAX_DECODED).unwrap_or(usize::MAX);
     let mut image = JxlImage::builder()
         .pool(JxlThreadPool::none())
         .alloc_tracker(AllocTracker::with_limit(most))
@@ -395,7 +395,7 @@ fn drawing(
     let longest = size.width().max(size.height());
     let most = asked
         .largest
-        .map_or(MOST_DRAWN, |largest| largest.min(MOST_DRAWN));
+        .map_or(MAX_DRAWN, |largest| largest.min(MAX_DRAWN));
     let scale = match (asked.drawn, asked.cover) {
         (Some(drawn), _) => drawn.min(most) as f32 / longest,
         (None, Some((width, height))) => (width as f32 / size.width())
@@ -409,7 +409,7 @@ fn drawing(
     } else {
         f32::round
     };
-    let scaled = |length: f32| (round(length * scale) as u32).clamp(1, MOST_DRAWN);
+    let scaled = |length: f32| (round(length * scale) as u32).clamp(1, MAX_DRAWN);
     let (width, height) = (scaled(size.width()), scaled(size.height()));
     let mut canvas =
         tiny_skia::Pixmap::new(width, height).ok_or(LoaderError::Pixmap { width, height })?;
@@ -424,7 +424,7 @@ fn drawing(
             [color.red(), color.green(), color.blue(), color.alpha()]
         })
         .collect();
-    let own = |length: f32| (length.round() as u32).clamp(1, MOST_DRAWN);
+    let own = |length: f32| (length.round() as u32).clamp(1, MAX_DRAWN);
     let picture = Picture {
         width,
         height,

@@ -57,10 +57,10 @@ const CHUNK: usize = 64 * 1024;
 /// How many lines wait to be written to a program that reads none, beside
 /// its newest settings and the newest value of each slider, which take
 /// the place of those before them.
-const MOST_WAITING: usize = 64;
-const MOST_WIDGETS: usize = 200;
-const MOST_ITEMS: usize = 500;
-const MOST_CHARS: usize = 4096;
+const MAX_WAITING: usize = 64;
+const MAX_WIDGETS: usize = 200;
+const MAX_ITEMS: usize = 500;
+const MAX_CHARS: usize = 4096;
 
 /// The applets enabled that can run, by id: looked for off the main loop,
 /// and again whenever which are enabled, or where from, changes, or the
@@ -258,8 +258,8 @@ fn fit(update: &mut Map<String, Value>) -> bool {
         .get_mut("card")
         .and_then(|card| card.get_mut("widgets"))
     {
-        cut = widgets.len() > MOST_WIDGETS;
-        widgets.truncate(MOST_WIDGETS);
+        cut = widgets.len() > MAX_WIDGETS;
+        widgets.truncate(MAX_WIDGETS);
     }
     for value in update.values_mut() {
         cut |= cut_to_size(value);
@@ -269,7 +269,7 @@ fn fit(update: &mut Map<String, Value>) -> bool {
 
 fn cut_to_size(value: &mut Value) -> bool {
     match value {
-        Value::String(text) => match text.char_indices().nth(MOST_CHARS) {
+        Value::String(text) => match text.char_indices().nth(MAX_CHARS) {
             Some((at, _)) => {
                 text.truncate(at);
                 true
@@ -277,8 +277,8 @@ fn cut_to_size(value: &mut Value) -> bool {
             None => false,
         },
         Value::Array(items) => {
-            let mut cut = items.len() > MOST_ITEMS;
-            items.truncate(MOST_ITEMS);
+            let mut cut = items.len() > MAX_ITEMS;
+            items.truncate(MAX_ITEMS);
             for item in items {
                 cut |= cut_to_size(item);
             }
@@ -1045,7 +1045,7 @@ impl Waiting {
         let stands_in = stands_in(event);
         if stands_in.is_some() {
             self.lines.retain(|(waiting, _)| *waiting != stands_in);
-        } else if self.lines.len() >= MOST_WAITING {
+        } else if self.lines.len() >= MAX_WAITING {
             return std::mem::replace(&mut self.full, true);
         }
         self.lines.push_back((stands_in, format!("{event}\n")));
@@ -1185,7 +1185,7 @@ impl<R: futures_util::AsyncRead + Unpin> Lines<R> {
 mod tests {
     use serde_json::{Value, json};
 
-    use super::{Gauge, Level, MOST_CHARS, MOST_ITEMS, MOST_WIDGETS, State, Waiting, fit, spoken};
+    use super::{Gauge, Level, MAX_CHARS, MAX_ITEMS, MAX_WIDGETS, State, Waiting, fit, spoken};
 
     #[test]
     fn screen_readers_hear_an_applet_s_name_and_its_label() {
@@ -1196,12 +1196,12 @@ mod tests {
 
     #[test]
     fn what_a_program_shows_is_cut_to_the_most_the_shell_takes() {
-        let long = "é".repeat(MOST_CHARS + 10);
-        let mut items: Vec<_> = (0..MOST_ITEMS + 10)
+        let long = "é".repeat(MAX_CHARS + 10);
+        let mut items: Vec<_> = (0..MAX_ITEMS + 10)
             .map(|item| json!({"id": item.to_string()}))
             .collect();
         items[0]["label"] = json!(long);
-        let widgets: Vec<_> = (0..MOST_WIDGETS + 10)
+        let widgets: Vec<_> = (0..MAX_WIDGETS + 10)
             .map(|_| json!({"type": "list", "items": items}))
             .collect();
         let mut update = json!({
@@ -1213,15 +1213,15 @@ mod tests {
         assert!(fit(update));
         let chars =
             |value: &serde_json::Value| value.as_str().map_or(0, |text| text.chars().count());
-        assert_eq!(chars(&update["label"]), MOST_CHARS);
+        assert_eq!(chars(&update["label"]), MAX_CHARS);
         let submenu = update["menu"][0]["submenu"].as_array().expect("a submenu");
-        assert_eq!(submenu.len(), MOST_ITEMS);
-        assert_eq!(chars(&submenu[0]["label"]), MOST_CHARS);
+        assert_eq!(submenu.len(), MAX_ITEMS);
+        assert_eq!(chars(&submenu[0]["label"]), MAX_CHARS);
         let widgets = update["card"]["widgets"].as_array().expect("widgets");
-        assert_eq!(widgets.len(), MOST_WIDGETS);
+        assert_eq!(widgets.len(), MAX_WIDGETS);
         assert_eq!(
             widgets[0]["items"].as_array().map(Vec::len),
-            Some(MOST_ITEMS)
+            Some(MAX_ITEMS)
         );
         assert!(!fit(update));
     }

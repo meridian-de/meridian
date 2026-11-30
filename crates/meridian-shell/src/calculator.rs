@@ -86,7 +86,7 @@ fn tokens(text: &str) -> Option<Vec<Token>> {
 /// The deepest brackets, signs and powers nest in a sum worked out: no
 /// sum anyone means comes near, and each level is a call deeper on the
 /// shell's stack.
-const MOST_DEPTH: usize = 64;
+const MAX_DEPTH: usize = 64;
 
 struct Parser {
     tokens: Vec<Token>,
@@ -96,7 +96,7 @@ struct Parser {
 
 impl Parser {
     fn nested(&mut self, inner: fn(&mut Self) -> Option<f64>) -> Option<f64> {
-        if self.depth == MOST_DEPTH {
+        if self.depth == MAX_DEPTH {
             return None;
         }
         self.depth += 1;

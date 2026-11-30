@@ -47,7 +47,7 @@ pub enum RunError {
 }
 
 /// Any rate does, for finding out what the GPU can do at all.
-const LEAST_START_FOR_CHECK: u64 = 2_000_000;
+const MIN_START_FOR_CHECK: u64 = 2_000_000;
 
 #[derive(Debug, thiserror::Error)]
 pub enum EncodeError {
@@ -232,7 +232,7 @@ impl Encoder {
         if asked.codecs & wire::CODEC_H264 != 0 {
             let bits = match asked.rate {
                 Rate::Bits(bits) => bits,
-                Rate::Constant => LEAST_START_FOR_CHECK,
+                Rate::Constant => MIN_START_FOR_CHECK,
             };
             let encoder = Openh264::new_bitrate(picture, bits, asked.pictures)?;
             let coded = (
@@ -286,7 +286,7 @@ impl Encoder {
             matrix: MATRIX,
             range: Range::Limited,
             depth: Depth::Eight,
-            rate: Rate::Bits(LEAST_START_FOR_CHECK),
+            rate: Rate::Bits(MIN_START_FOR_CHECK),
             kept: 1,
             quality_level: 0,
         };

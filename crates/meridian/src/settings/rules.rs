@@ -36,7 +36,7 @@ pub struct WindowRule {
 }
 
 /// The least opacity a rule can give, so a window is never lost.
-const LEAST_OPACITY: f64 = 0.1;
+const MIN_OPACITY: f64 = 0.1;
 
 impl WindowRule {
     pub(crate) fn matches(&self, app_id: &str, title: &str, tag: &str) -> bool {
@@ -63,7 +63,7 @@ impl WindowRule {
             opacity: kept
                 .opacity
                 .filter(|&opacity| opacity < 1.0)
-                .map(|opacity| opacity.max(LEAST_OPACITY)),
+                .map(|opacity| opacity.max(MIN_OPACITY)),
             titlebar: kept.titlebar,
             shadow: kept.shadow,
             hidden_from_captures: kept.hidden_from_captures,
@@ -139,7 +139,7 @@ mod tests {
                 app_id: "org.example.Chat".to_owned(),
                 workspace: Some(3),
                 above: true,
-                opacity: Some(LEAST_OPACITY),
+                opacity: Some(MIN_OPACITY),
                 ..WindowRule::default()
             }
         );

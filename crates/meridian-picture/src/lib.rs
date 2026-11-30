@@ -23,7 +23,7 @@ const LIBEXECDIR: &str = match option_env!("LIBEXECDIR") {
 /// processor's work, so more than it has cores gains nothing, and each may
 /// hold up to a gigabyte decoded: a folder of large pictures opened at
 /// once queues instead of exhausting system memory.
-const MOST_LOADERS: usize = 4;
+const MAX_LOADERS: usize = 4;
 
 /// A picture as read, upright: four bytes to a pixel, red, green, blue and
 /// alpha, not premultiplied, row after row.
@@ -211,7 +211,7 @@ impl Turn {
         let (given_back, waiting) = TURNS.get_or_init(|| {
             let most = std::thread::available_parallelism()
                 .map_or(1, NonZero::get)
-                .min(MOST_LOADERS);
+                .min(MAX_LOADERS);
             let (given_back, waiting) = async_channel::bounded(most);
             for _ in 0..most {
                 let _ = given_back.try_send(());

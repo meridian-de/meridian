@@ -747,7 +747,7 @@ pub fn wait_for(sync_file: BorrowedFd<'_>, timeout: Option<Duration>) -> Result<
     }
 }
 
-const MOST_RUNS: usize = 16;
+const MAX_RUNS: usize = 16;
 
 /// What the copies of textures uploaded at the start of a run are marked
 /// as, while passes are timed.
@@ -1392,7 +1392,7 @@ impl Renderer {
             idle.or_else(|| oldest.filter(|&at| self.runs[at].commands.done().unwrap_or(false)));
         let run = match free {
             Some(free) => free,
-            None if self.runs.len() < MOST_RUNS => {
+            None if self.runs.len() < MAX_RUNS => {
                 self.runs.push(Run {
                     commands: Commands::new(&self.device, self.device.graphics, &self.timeline)?,
                     done: Semaphore::exportable(&self.device)?,

@@ -68,20 +68,20 @@ const CHEVRON_ITEM: &str = "chevron";
 /// scale.
 const LOOKED_UP: u32 = 32;
 const LARGEST_PIXMAP: i32 = 512;
-const MOST_MENU_ITEMS: usize = 500;
+const MAX_MENU_ITEMS: usize = 500;
 /// How many levels of submenus an app's menu may nest before deeper items
 /// are left out.
-const MOST_MENU_DEPTH: usize = 8;
+const MAX_MENU_DEPTH: usize = 8;
 /// The largest dbusmenu `GetLayout` reply body deserialized; a real menu is a
 /// few kilobytes, whereas deeply nested variants expand far past wire size.
-const MOST_MENU_BYTES: usize = 1024 * 1024;
-const MOST_ITEMS: usize = 64;
+const MAX_MENU_BYTES: usize = 1024 * 1024;
+const MAX_ITEMS: usize = 64;
 /// Caps tray icons per D-Bus sender so one app cannot occupy every slot in the
 /// tray.
 const MAX_ITEMS_PER_SENDER: usize = 8;
 /// The most of a tooltip or a label shown, past which it is cut: a label
 /// is shaped whole before it is laid out.
-const MOST_TEXT_BYTES: usize = 1024;
+const MAX_TEXT_BYTES: usize = 1024;
 const SIDES: f32 = 6.0;
 const BEHIND_SPACING: f32 = 2.0;
 const BEHIND_BUTTON: f32 = 24.0;
@@ -320,8 +320,8 @@ impl Bars {
             return;
         }
         // Registrations answered before the first of them is taken.
-        if self.tray.items.len() >= MOST_ITEMS {
-            tracing::debug!("{key} is not shown: the tray holds {MOST_ITEMS} icons");
+        if self.tray.items.len() >= MAX_ITEMS {
+            tracing::debug!("{key} is not shown: the tray holds {MAX_ITEMS} icons");
             return;
         }
         if self
@@ -767,10 +767,10 @@ fn refusal(registered: &[(String, String)], caller: &str, item: &str) -> Option<
     if registered.iter().any(|(existing, _)| existing == &key) {
         return None;
     }
-    if registered.len() >= MOST_ITEMS {
+    if registered.len() >= MAX_ITEMS {
         return Some((
             bus::error::FAILED,
-            format!("the tray holds {MOST_ITEMS} icons already"),
+            format!("the tray holds {MAX_ITEMS} icons already"),
         ));
     }
     if !caller.is_empty()
@@ -857,7 +857,7 @@ fn tooltip_of(properties: &Properties) -> String {
         .filter(|title| !title.is_empty())
         .or_else(|| get::<String>(properties, "Title"))
         .unwrap_or_default();
-    cut(tooltip, MOST_TEXT_BYTES)
+    cut(tooltip, MAX_TEXT_BYTES)
 }
 
 async fn describe(properties: &Properties, theme: String) -> Described {
@@ -964,9 +964,9 @@ async fn menu_items(connection: &Connection, service: &str, path: &str) -> Vec<V
         return Vec::new();
     };
     let body = reply.body();
-    if body.len() > MOST_MENU_BYTES {
+    if body.len() > MAX_MENU_BYTES {
         tracing::debug!(
-            "tray menu from {service} is {} bytes, past the {MOST_MENU_BYTES}-byte limit",
+            "tray menu from {service} is {} bytes, past the {MAX_MENU_BYTES}-byte limit",
             body.len()
         );
         return Vec::new();
@@ -986,7 +986,7 @@ fn menu_item(child: &OwnedValue) -> Option<(i32, Properties, Vec<OwnedValue>)> {
 }
 
 fn described_items(children: &[OwnedValue]) -> Vec<Value> {
-    let mut remaining = MOST_MENU_ITEMS;
+    let mut remaining = MAX_MENU_ITEMS;
     described_items_within(children, &mut remaining, 0)
 }
 
@@ -995,7 +995,7 @@ fn described_items_within(
     remaining: &mut usize,
     depth: usize,
 ) -> Vec<Value> {
-    if depth >= MOST_MENU_DEPTH || *remaining == 0 {
+    if depth >= MAX_MENU_DEPTH || *remaining == 0 {
         return Vec::new();
     }
     let mut items = Vec::new();
@@ -1016,7 +1016,7 @@ fn described_items_within(
             items.push(json!({"separator": true}));
             continue;
         }
-        let label = without_mnemonics(&cut(text("label"), MOST_TEXT_BYTES));
+        let label = without_mnemonics(&cut(text("label"), MAX_TEXT_BYTES));
         let mut item = if text("children-display") == "submenu" || !grandchildren.is_empty() {
             let submenu = described_items_within(&grandchildren, remaining, depth + 1);
             json!({"label": label, "submenu": submenu})
@@ -1057,8 +1057,8 @@ mod tests {
     use zbus::zvariant::{OwnedValue, Value};
 
     use super::{
-        Icon, LARGEST_PIXMAP, MAX_ITEMS_PER_SENDER, MOST_ITEMS, MOST_MENU_DEPTH, MOST_MENU_ITEMS,
-        MOST_TEXT_BYTES, described_items, pixels_of, refusal, tooltip_of, without_mnemonics,
+        Icon, LARGEST_PIXMAP, MAX_ITEMS, MAX_ITEMS_PER_SENDER, MAX_MENU_DEPTH, MAX_MENU_ITEMS,
+        MAX_TEXT_BYTES, described_items, pixels_of, refusal, tooltip_of, without_mnemonics,
     };
 
     #[test]
@@ -1087,8 +1087,8 @@ mod tests {
             let child = Value::from((id, label, Vec::<Value>::new()));
             OwnedValue::try_from(Value::Value(Box::new(child))).expect("an item")
         };
-        let children: Vec<OwnedValue> = (0..).take(MOST_MENU_ITEMS + 100).map(item).collect();
-        assert_eq!(described_items(&children).len(), MOST_MENU_ITEMS);
+        let children: Vec<OwnedValue> = (0..).take(MAX_MENU_ITEMS + 100).map(item).collect();
+        assert_eq!(described_items(&children).len(), MAX_MENU_ITEMS);
     }
 
     fn count_items(items: &[serde_json::Value]) -> usize {
@@ -1132,22 +1132,22 @@ mod tests {
             Value::Value(Box::new(child))
         };
 
-        // 10 submenus with 60 leaves each = 610 items total -> capped at MOST_MENU_ITEMS.
+        // 10 submenus with 60 leaves each = 610 items total -> capped at MAX_MENU_ITEMS.
         let spread: Vec<OwnedValue> = (0..10)
             .map(|group| {
                 let leaves: Vec<Value> = (0..60).map(|i| leaf(group * 100 + i + 1)).collect();
                 OwnedValue::try_from(branch(group * 100, leaves)).expect("a submenu")
             })
             .collect();
-        assert_eq!(count_items(&described_items(&spread)), MOST_MENU_ITEMS);
+        assert_eq!(count_items(&described_items(&spread)), MAX_MENU_ITEMS);
 
-        // A chain nested deeper than MOST_MENU_DEPTH is cut at MOST_MENU_DEPTH.
+        // A chain nested deeper than MAX_MENU_DEPTH is cut at MAX_MENU_DEPTH.
         let mut nested = leaf(100);
-        for level in 0..(MOST_MENU_DEPTH + 4) {
+        for level in 0..(MAX_MENU_DEPTH + 4) {
             nested = branch(i32::try_from(level).unwrap(), vec![nested]);
         }
         let deep = [OwnedValue::try_from(nested).expect("a nested menu")];
-        assert_eq!(menu_depth(&described_items(&deep)), MOST_MENU_DEPTH);
+        assert_eq!(menu_depth(&described_items(&deep)), MAX_MENU_DEPTH);
     }
 
     #[test]
@@ -1171,7 +1171,7 @@ mod tests {
         )]);
         let shown = tooltip_of(&tooltip);
         assert!(
-            shown.len() <= MOST_TEXT_BYTES && shown.len() > 1000,
+            shown.len() <= MAX_TEXT_BYTES && shown.len() > 1000,
             "{}",
             shown.len()
         );
@@ -1179,22 +1179,22 @@ mod tests {
             "Title".to_owned(),
             OwnedValue::try_from(Value::from(long.clone())).expect("a title"),
         )]);
-        assert!(tooltip_of(&title).len() <= MOST_TEXT_BYTES);
+        assert!(tooltip_of(&title).len() <= MAX_TEXT_BYTES);
 
         let label = HashMap::from([("label".to_owned(), Value::from(long))]);
         let child = Value::from((1, label, Vec::<Value>::new()));
         let children = [OwnedValue::try_from(Value::Value(Box::new(child))).expect("an item")];
         let items = described_items(&children);
         let shown = items[0]["label"].as_str().expect("a label");
-        assert!(shown.len() <= MOST_TEXT_BYTES, "{}", shown.len());
+        assert!(shown.len() <= MAX_TEXT_BYTES, "{}", shown.len());
     }
 
     #[test]
     fn no_more_icons_are_taken_than_the_tray_holds() {
-        let registered: Vec<(String, String)> = (0..MOST_ITEMS)
+        let registered: Vec<(String, String)> = (0..MAX_ITEMS)
             .map(|at| (format!(":1.{at}/item"), format!(":1.{at}")))
             .collect();
-        assert!(refusal(&registered[..MOST_ITEMS - 1], ":1.999", "/item").is_none());
+        assert!(refusal(&registered[..MAX_ITEMS - 1], ":1.999", "/item").is_none());
         assert!(refusal(&registered, ":1.999", "/item").is_some());
     }
 

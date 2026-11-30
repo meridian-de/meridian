@@ -56,7 +56,7 @@ fn control_center(cited: &mut Cited) {
             "{}, from {} to {}",
             ControlCenter::default().visible_rows,
             ControlCenter::FEWEST_ROWS,
-            ControlCenter::MOST_ROWS
+            ControlCenter::MAX_ROWS
         ),
     );
     cited.value(

@@ -14,7 +14,7 @@ pub(super) const GAP: f64 = 32.0;
 const ROW_GAP: f64 = 56.0;
 /// The most of itself a window is shown at, so that even one alone is seen
 /// to be in the overview.
-const MOST_SCALE: f64 = 0.95;
+const MAX_SCALE: f64 = 0.95;
 const SHORT_BOOST: f64 = 0.5;
 const SPACE_WEIGHT: f64 = 0.1;
 const LEVEL: f64 = 64.0;
@@ -140,7 +140,7 @@ impl Sizing {
     }
 
     fn shown(&self, frame: Rectangle<i32, Logical>, scale: f64) -> f64 {
-        (scale * self.boost(frame)).min(MOST_SCALE)
+        (scale * self.boost(frame)).min(MAX_SCALE)
     }
 
     fn row_width(&self, row: &Row, scale: f64) -> f64 {
@@ -175,10 +175,10 @@ impl Sizing {
     /// The largest scale the rows fit at. As windows reach the most they
     /// are shown at, the rest keep growing, so it is searched for.
     fn largest(&self, rows: &[Row]) -> f64 {
-        if self.fits(rows, MOST_SCALE) {
-            return MOST_SCALE;
+        if self.fits(rows, MAX_SCALE) {
+            return MAX_SCALE;
         }
-        let (mut fitting, mut over) = (0.0, MOST_SCALE);
+        let (mut fitting, mut over) = (0.0, MAX_SCALE);
         for _ in 0..32 {
             let middle = f64::midpoint(fitting, over);
             if self.fits(rows, middle) {
@@ -222,7 +222,7 @@ impl Sizing {
 /// windows of a row standing on one line with room for a title under it.
 /// Windows keep their sizes to each other, but a short one is shown larger
 /// against the rest, so a small window beside a large one can still be made
-/// out; none is shown larger than [`MOST_SCALE`] of itself. Every window
+/// out; none is shown larger than [`MAX_SCALE`] of itself. Every window
 /// with its frame there and its row.
 pub(super) fn lay_out(
     windows: &[(WindowId, Rectangle<i32, Logical>)],
@@ -358,7 +358,7 @@ mod tests {
         );
         let scale = |index: usize, width: i32| f64::from(placed[index].1.size.w) / f64::from(width);
         assert!(scale(1, 200) > 1.3 * scale(0, 1800), "{placed:?}");
-        assert!(scale(1, 200) <= MOST_SCALE);
+        assert!(scale(1, 200) <= MAX_SCALE);
     }
 
     #[test]

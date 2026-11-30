@@ -34,7 +34,7 @@ use crate::{
 
 /// Datagrams waiting for the main thread, before more are dropped as the
 /// socket's buffer would drop them.
-const MOST_WAITING: usize = 4096;
+const MAX_WAITING: usize = 4096;
 const RUMBLING_LOOKS: Timespec = Timespec {
     tv_sec: 0,
     tv_nsec: 50_000_000,
@@ -75,7 +75,7 @@ impl Arrivals {
         let flags = EventfdFlags::CLOEXEC | EventfdFlags::NONBLOCK;
         let wake = eventfd(0, flags)?;
         let nudge = eventfd(0, flags)?;
-        let (sent, received) = mpsc::sync_channel(MOST_WAITING);
+        let (sent, received) = mpsc::sync_channel(MAX_WAITING);
         let arrivals = Self {
             received,
             wake,

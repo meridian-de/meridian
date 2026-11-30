@@ -26,7 +26,7 @@ const RATE: u32 = 48_000;
 const CHANNELS: usize = 2;
 /// 20 ms, which Opus encodes best.
 pub const PACKET_SAMPLES: usize = 960;
-const MOST_AHEAD: usize = RATE as usize / 10;
+const MAX_AHEAD: usize = RATE as usize / 10;
 const BITRATE: i32 = 160_000;
 
 #[derive(Debug, thiserror::Error)]
@@ -116,7 +116,7 @@ impl Mixer {
                 return;
             }
             if self.queues.iter().any(|queue| queue.len() < packet)
-                && longest < MOST_AHEAD * CHANNELS
+                && longest < MAX_AHEAD * CHANNELS
             {
                 return;
             }

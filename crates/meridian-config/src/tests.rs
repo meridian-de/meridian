@@ -41,14 +41,14 @@ impl Group for Dock {
 struct Shelf {
     #[key(one_of = Self::SIZES)]
     size: String,
-    #[key(items = Self::MOST_BOOKS)]
+    #[key(items = Self::MAX_BOOKS)]
     books: Vec<String>,
     lit: bool,
 }
 
 impl Shelf {
     const SIZES: [&'static str; 2] = ["small", "large"];
-    const MOST_BOOKS: usize = 2;
+    const MAX_BOOKS: usize = 2;
 }
 
 impl Default for Shelf {

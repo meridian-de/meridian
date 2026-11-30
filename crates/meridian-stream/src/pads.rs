@@ -40,7 +40,7 @@ use crate::{
     hands::Link,
     net::{
         input::Input,
-        wire::{MOST_PAD_NAME, Message, PadAxis, PadDescription, Rumble},
+        wire::{MAX_PAD_NAME, Message, PadAxis, PadDescription, Rumble},
     },
 };
 
@@ -48,13 +48,13 @@ const INPUT_DIRECTORY: &str = "/dev/input";
 const SYNCHRONIZE: u16 = EventType::SYNCHRONIZATION.0;
 const KEY: u16 = EventType::KEY.0;
 const AXIS: u16 = EventType::ABSOLUTE.0;
-const MOST_WAITING: usize = 256;
-const MOST_EFFECTS: u32 = 16;
+const MAX_WAITING: usize = 256;
+const MAX_EFFECTS: u32 = 16;
 const RUMBLE_AGAIN_AFTER: Duration = Duration::from_millis(100);
 /// How many ms a gamepad goes on with a rumble it was told of. Told again before
 /// then it goes on longer; with the network gone, it stops by itself.
 const RUMBLE_LASTS: u16 = 500;
-const MOST_RUMBLES_WAITING: usize = 32;
+const MAX_RUMBLES_WAITING: usize = 32;
 /// How many times an end to rumbling is said after the first.
 const STOPS_AGAIN: u8 = 2;
 
@@ -118,7 +118,7 @@ impl RumbleTold {
 /// When the thread cannot be started.
 pub fn follow(link: Link, taken: Arc<AtomicBool>, said: ToPc) -> io::Result<RumbleTold> {
     let wake = eventfd(0, EventfdFlags::CLOEXEC | EventfdFlags::NONBLOCK)?;
-    let (sent, rumbles) = mpsc::sync_channel(MOST_RUMBLES_WAITING);
+    let (sent, rumbles) = mpsc::sync_channel(MAX_RUMBLES_WAITING);
     let resend = Arc::new(AtomicBool::new(false));
     let told = RumbleTold {
         sent,
@@ -459,13 +459,13 @@ impl Mirror {
                 let keys: AttributeSet<KeyCode> = codes.iter().map(|key| KeyCode(*key)).collect();
                 let (bus, vendor, product, version) = description.ids;
                 let mut builder = VirtualDevice::builder()?
-                    .name(&description.name.as_bytes()[..description.name.len().min(MOST_PAD_NAME)])
+                    .name(&description.name.as_bytes()[..description.name.len().min(MAX_PAD_NAME)])
                     .input_id(InputId::new(BusType(bus), vendor, product, version))
                     .with_keys(&keys)?;
                 if description.rumble {
                     let rumble: AttributeSet<FFEffectCode> =
                         [FFEffectCode::FF_RUMBLE].into_iter().collect();
-                    builder = builder.with_ff(&rumble)?.with_ff_effects_max(MOST_EFFECTS);
+                    builder = builder.with_ff(&rumble)?.with_ff_effects_max(MAX_EFFECTS);
                 }
                 for axis in &description.axes {
                     builder = builder.with_absolute_axis(&UinputAbsSetup::new(
@@ -631,7 +631,7 @@ impl Mirror {
         match kind {
             SYNCHRONIZE => self.report(),
             // Nobody is owed an end to a report that never ends.
-            _ if self.waiting.len() >= MOST_WAITING => {}
+            _ if self.waiting.len() >= MAX_WAITING => {}
             KEY => {
                 if value == 0 {
                     self.pressed.remove(&code);
@@ -868,7 +868,7 @@ mod tests {
             .unwrap()
             .unwrap();
         let seen = evdev::Device::open(node).unwrap();
-        assert_eq!(seen.name().map(str::len), Some(MOST_PAD_NAME));
+        assert_eq!(seen.name().map(str::len), Some(MAX_PAD_NAME));
         let keys: Vec<KeyCode> = seen.supported_keys().unwrap().iter().collect();
         assert_eq!(keys, [KeyCode::BTN_SOUTH]);
     }
