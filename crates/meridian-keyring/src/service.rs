@@ -4,7 +4,7 @@
 
 use std::{
     cell::{Cell, RefCell},
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
     fmt::Write as _,
     rc::Rc,
 };
@@ -58,6 +58,35 @@ pub const LOGIN_ID: &str = "login";
 
 const MAX_SESSIONS: usize = 64;
 const MAX_PROMPTS: usize = 16;
+const MAX_PENDING_CALLS: usize = 64;
+/// Attribute tagging items owned by a sandboxed app on `org.freedesktop.secrets`.
+pub const APP_ATTRIBUTE: &str = "org.meridian.app_id";
+
+/// Who made a D-Bus call to the keyring.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Caller {
+    /// An unsandboxed program of the user's session.
+    Session,
+    /// A sandboxed app with its verified app id, or none when unidentifiable.
+    App(Option<String>),
+}
+
+impl Caller {
+    pub fn is_session(&self) -> bool {
+        matches!(self, Self::Session)
+    }
+
+    fn sandbox_app(&self) -> Result<Option<&str>, Refusal> {
+        match self {
+            Self::Session => Ok(None),
+            Self::App(Some(app_id)) => Ok(Some(app_id.as_str())),
+            Self::App(None) => Err(Refusal::new(
+                ACCESS_DENIED,
+                "sandboxed application has no verified app id".to_owned(),
+            )),
+        }
+    }
+}
 
 const INTROSPECTION: &str = r#"<node>
 <interface name="org.freedesktop.Secret.Service">
@@ -211,6 +240,7 @@ pub struct Other {
 /// A method call, as the daemon is handed it.
 pub struct Call<'a> {
     pub sender: &'a str,
+    pub caller: &'a Caller,
     pub path: &'a str,
     pub member: &'a str,
     pub message: &'a Message,
@@ -255,6 +285,9 @@ pub struct Daemon {
     pub login_password: RefCell<Option<crate::sys::Locked>>,
     /// Wrong passwords in a row, by keyring, for backing off.
     pub failures: RefCell<HashMap<String, u32>>,
+    callers: RefCell<HashMap<String, Caller>>,
+    looking_up: RefCell<meridian_desktop::access::Lookups>,
+    pending: RefCell<HashMap<String, VecDeque<Message>>>,
 }
 
 impl Daemon {
@@ -285,6 +318,9 @@ impl Daemon {
             tasks: RefCell::default(),
             login_password: RefCell::default(),
             failures: RefCell::default(),
+            callers: RefCell::default(),
+            looking_up: RefCell::default(),
+            pending: RefCell::default(),
         });
         daemon.sync_objects();
         let weak = Rc::downgrade(&daemon);
@@ -534,6 +570,80 @@ impl Daemon {
         if header.message_type() != Type::MethodCall {
             return;
         }
+        let sender = header.sender().map_or("", |sender| sender.as_str());
+        if sender.is_empty() {
+            self.dispatch_as(message, &Caller::App(None));
+            return;
+        }
+        if let Some(caller) = self.callers.borrow().get(sender).cloned() {
+            self.dispatch_as(message, &caller);
+            return;
+        }
+        let start_lookup = {
+            let mut pending = self.pending.borrow_mut();
+            let queue = pending.entry(sender.to_owned()).or_default();
+            if queue.len() >= MAX_PENDING_CALLS {
+                self.reply_error(
+                    &header,
+                    &Refusal::new(
+                        LIMITS_EXCEEDED,
+                        format!("{sender} has {MAX_PENDING_CALLS} calls waiting"),
+                    ),
+                );
+                return;
+            }
+            let first = queue.is_empty();
+            queue.push_back(message.clone());
+            first
+        };
+        if start_lookup {
+            self.lookup_caller(sender.to_owned());
+        }
+    }
+
+    fn lookup_caller(self: &Rc<Self>, sender: String) {
+        self.looking_up.borrow_mut().start(&sender);
+        let weak = Rc::downgrade(self);
+        let bus = self.bus.clone();
+        meridian_loop::spawn(async move {
+            let caller = identify_caller(&bus, &sender).await;
+            let Some(daemon) = weak.upgrade() else {
+                return;
+            };
+            if !daemon.looking_up.borrow_mut().end(&sender) {
+                daemon.pending.borrow_mut().remove(&sender);
+                return;
+            }
+            daemon
+                .callers
+                .borrow_mut()
+                .insert(sender.clone(), caller.clone());
+            let queued = daemon.pending.borrow_mut().remove(&sender);
+            if let Some(queued) = queued {
+                for message in queued {
+                    daemon.dispatch_as(&message, &caller);
+                }
+            }
+        });
+    }
+
+    fn reply_error(&self, header: &message::Header<'_>, refusal: &Refusal) {
+        if header
+            .primary()
+            .flags()
+            .contains(message::Flags::NoReplyExpected)
+        {
+            return;
+        }
+        if let Ok(reply) = Message::error(header, refusal.name)
+            .and_then(|builder| builder.build(&(&refusal.message,)))
+        {
+            self.outbox.send(reply);
+        }
+    }
+
+    fn dispatch_as(self: &Rc<Self>, message: &Message, caller: &Caller) {
+        let header = message.header();
         let (Some(path), Some(member)) = (header.path(), header.member()) else {
             return;
         };
@@ -542,6 +652,7 @@ impl Daemon {
             .map_or("", |interface| interface.as_str());
         let call = Call {
             sender: header.sender().map_or("", |sender| sender.as_str()),
+            caller,
             path: path.as_str(),
             member: member.as_str(),
             message,
@@ -612,6 +723,13 @@ impl Daemon {
     }
 
     fn properties_call(self: &Rc<Self>, call: &Call<'_>) -> Answer {
+        let app_id = call.caller.sandbox_app()?;
+        if let Some(app_id) = app_id
+            && let Some(Target::Item(id, number)) = self.resolve(call.path)
+            && !self.item_owned_by(&id, number, app_id)
+        {
+            return Err(access_denied());
+        }
         let names = |interface: &str| {
             let names = property_names(interface);
             if self.interface_at(call.path) == Some(interface) && !names.is_empty() {
@@ -630,21 +748,29 @@ impl Daemon {
                     return Err(Refusal::new(INVALID_ARGS, format!("no property {name}")));
                 }
                 Ok(Return::with((
-                    self.property_or_empty(call.path, &interface, &name),
+                    self.property_or_empty(call.path, &interface, &name, app_id),
                 )))
             }
             "GetAll" => {
                 let (interface,) = call.args::<(String,)>()?;
                 let all: HashMap<&str, OwnedValue> = names(&interface)?
                     .iter()
-                    .map(|&name| (name, self.property_or_empty(call.path, &interface, name)))
+                    .map(|&name| {
+                        (
+                            name,
+                            self.property_or_empty(call.path, &interface, name, app_id),
+                        )
+                    })
                     .collect();
                 Ok(Return::with((all,)))
             }
             "Set" => {
                 let (interface, name, value) = call.args::<(String, String, OwnedValue)>()?;
                 names(&interface)?;
-                if self.set_property(call.path, &interface, &name, &value) {
+                if app_id.is_some() && interface == COLLECTION {
+                    return Err(access_denied());
+                }
+                if self.set_property(call.path, &interface, &name, &value, app_id) {
                     Ok(Return::empty())
                 } else {
                     Err(Refusal::new(
@@ -657,9 +783,22 @@ impl Daemon {
         }
     }
 
-    fn property_or_empty(&self, path: &str, interface: &str, name: &str) -> OwnedValue {
-        self.property(path, interface, name)
+    fn property_or_empty(
+        &self,
+        path: &str,
+        interface: &str,
+        name: &str,
+        app_id: Option<&str>,
+    ) -> OwnedValue {
+        self.property(path, interface, name, app_id)
             .unwrap_or_else(|| empty_property(interface, name))
+    }
+
+    fn item_owned_by(&self, id: &str, number: u32, app_id: &str) -> bool {
+        self.with_keyring(id, |keyring| {
+            keyring.item_matches(number, APP_ATTRIBUTE, app_id)
+        })
+        .unwrap_or(false)
     }
 
     fn introspect(&self, path: &str) -> String {
@@ -719,35 +858,52 @@ impl Daemon {
 
     fn service_call(self: &Rc<Self>, call: &Call<'_>) -> Answer {
         let sender = call.sender;
+        let app_id = call.caller.sandbox_app()?;
         match call.member {
             "OpenSession" => {
                 let (algorithm, input) = call.args::<(String, OwnedValue)>()?;
                 self.open_session(sender, &algorithm, &input)
             }
             "CreateCollection" => {
+                if app_id.is_some() {
+                    return Err(access_denied());
+                }
                 let (properties, alias) = call.args::<(HashMap<String, OwnedValue>, String)>()?;
                 let label = text_property(&properties, &format!("{COLLECTION}.Label"));
                 self.create_collection(sender, label, alias)
             }
             "SearchItems" => {
-                let (attributes,) = call.args::<(Attributes,)>()?;
+                let (mut attributes,) = call.args::<(Attributes,)>()?;
+                if let Some(app_id) = app_id {
+                    attributes.insert(APP_ATTRIBUTE.to_owned(), app_id.to_owned());
+                }
                 Ok(Return::with(self.search_all(&attributes)))
             }
             "Unlock" => {
                 let (objects,) = call.args::<(Vec<OwnedObjectPath>,)>()?;
-                self.unlock(
-                    sender,
-                    objects
-                        .iter()
-                        .map(|path| path.as_str().to_owned())
-                        .collect(),
-                )
+                let objects: Vec<String> = objects
+                    .iter()
+                    .map(|path| path.as_str().to_owned())
+                    .filter(|path| match (app_id, self.resolve(path)) {
+                        (Some(app_id), Some(Target::Item(id, number))) => {
+                            self.item_owned_by(&id, number, app_id)
+                        }
+                        _ => true,
+                    })
+                    .collect();
+                self.unlock(sender, objects)
             }
             "Lock" => {
+                if app_id.is_some() {
+                    return Err(access_denied());
+                }
                 let (objects,) = call.args::<(Vec<OwnedObjectPath>,)>()?;
                 Ok(Return::with(self.lock_objects(&objects)))
             }
             "LockService" => {
+                if app_id.is_some() {
+                    return Err(access_denied());
+                }
                 let ids: Vec<String> = self
                     .keyrings
                     .borrow()
@@ -760,6 +916,9 @@ impl Daemon {
                 Ok(Return::empty())
             }
             "ChangeLock" => {
+                if app_id.is_some() {
+                    return Err(access_denied());
+                }
                 let (collection,) = call.args::<(OwnedObjectPath,)>()?;
                 match self.resolve(collection.as_str()) {
                     Some(Target::Collection(id)) if id != SESSION_ID => {
@@ -771,7 +930,7 @@ impl Daemon {
             }
             "GetSecrets" => {
                 let (items, session) = call.args::<(Vec<OwnedObjectPath>, OwnedObjectPath)>()?;
-                self.get_secrets(sender, &items, session.as_str())
+                self.get_secrets(sender, app_id, &items, session.as_str())
             }
             "ReadAlias" => {
                 let (name,) = call.args::<(String,)>()?;
@@ -781,6 +940,9 @@ impl Daemon {
                 Ok(Return::with((object_path(&path),)))
             }
             "SetAlias" => {
+                if app_id.is_some() {
+                    return Err(access_denied());
+                }
                 let (name, collection) = call.args::<(String, OwnedObjectPath)>()?;
                 self.set_alias_call(&name, collection.as_str())
             }
@@ -821,12 +983,19 @@ impl Daemon {
         (object_paths(locked), object_path("/"))
     }
 
-    fn get_secrets(&self, sender: &str, items: &[OwnedObjectPath], session: &str) -> Answer {
+    fn get_secrets(
+        &self,
+        sender: &str,
+        app_id: Option<&str>,
+        items: &[OwnedObjectPath],
+        session: &str,
+    ) -> Answer {
         let sessions = self.sessions.borrow();
         let session = own_session(&sessions, sender, session)?;
         let mut secrets: HashMap<OwnedObjectPath, Secret> = HashMap::new();
         for path in items {
             if let Some(Target::Item(id, number)) = self.resolve(path.as_str())
+                && app_id.is_none_or(|app| self.item_owned_by(&id, number, app))
                 && let Some(Some(secret)) = self.with_keyring(&id, |keyring| {
                     keyring
                         .item(number)
@@ -969,12 +1138,16 @@ impl Daemon {
     }
 
     fn collection_call(self: &Rc<Self>, call: &Call<'_>) -> Answer {
+        let app_id = call.caller.sandbox_app()?;
         let path = call.path;
         let Some(Target::Collection(id)) = self.resolve(path) else {
             return Err(no_such_object(path));
         };
         match call.member {
             "Delete" => {
+                if app_id.is_some() {
+                    return Err(access_denied());
+                }
                 if id == SESSION_ID {
                     return Err(Refusal::new(
                         NOT_SUPPORTED,
@@ -1025,7 +1198,10 @@ impl Daemon {
                 Ok(Return::with((object_path("/"),)))
             }
             "SearchItems" => {
-                let (attributes,) = call.args::<(Attributes,)>()?;
+                let (mut attributes,) = call.args::<(Attributes,)>()?;
+                if let Some(app_id) = app_id {
+                    attributes.insert(APP_ATTRIBUTE.to_owned(), app_id.to_owned());
+                }
                 let found = self
                     .with_keyring(&id, |keyring| keyring.search(&attributes))
                     .unwrap_or_default();
@@ -1036,7 +1212,7 @@ impl Daemon {
             "CreateItem" => {
                 let (properties, secret, replace) =
                     call.args::<(HashMap<String, OwnedValue>, Secret, bool)>()?;
-                self.create_item(call.sender, &id, &properties, &secret, replace)
+                self.create_item(call.sender, app_id, &id, &properties, &secret, replace)
             }
             method => Err(Refusal::new(UNKNOWN_METHOD, format!("no method {method}"))),
         }
@@ -1045,6 +1221,7 @@ impl Daemon {
     fn create_item(
         self: &Rc<Self>,
         sender: &str,
+        app_id: Option<&str>,
         id: &str,
         properties: &HashMap<String, OwnedValue>,
         secret: &Secret,
@@ -1057,10 +1234,13 @@ impl Daemon {
                 .map_err(|error| Refusal::new(INVALID_ARGS, error.to_string()))?
         };
         let label = text_property(properties, &format!("{ITEM}.Label"));
-        let attributes = properties
+        let mut attributes = properties
             .get(&format!("{ITEM}.Attributes"))
             .and_then(attributes_of)
             .unwrap_or_default();
+        if let Some(app_id) = app_id {
+            attributes.insert(APP_ATTRIBUTE.to_owned(), app_id.to_owned());
+        }
         let draft = Draft {
             label,
             attributes,
@@ -1096,10 +1276,16 @@ impl Daemon {
     }
 
     fn item_call(self: &Rc<Self>, call: &Call<'_>) -> Answer {
+        let app_id = call.caller.sandbox_app()?;
         let (sender, path) = (call.sender, call.path);
         let Some(Target::Item(id, number)) = self.resolve(path) else {
             return Err(no_such_object(path));
         };
+        if let Some(app_id) = app_id
+            && !self.item_owned_by(&id, number, app_id)
+        {
+            return Err(access_denied());
+        }
         if self.with_keyring(&id, Keyring::is_locked).unwrap_or(true) {
             return Err(Refusal::new(IS_LOCKED, format!("{path} is locked")));
         }
@@ -1263,19 +1449,31 @@ impl Daemon {
             .retain(|prompt| prompt.path != path);
     }
 
-    fn property(&self, path: &str, interface: &str, property: &str) -> Option<OwnedValue> {
+    fn property(
+        &self,
+        path: &str,
+        interface: &str,
+        property: &str,
+        app_id: Option<&str>,
+    ) -> Option<OwnedValue> {
         if interface == SERVICE {
             return (property == "Collections").then(|| owned(self.collections()));
         }
         match (self.resolve(path)?, interface) {
             (Target::Collection(id), COLLECTION) => {
                 self.with_keyring(&id, |keyring| match property {
-                    "Items" => Some(owned(object_paths(
-                        keyring
-                            .item_ids()
-                            .into_iter()
-                            .map(|number| item_path(&id, number)),
-                    ))),
+                    "Items" => {
+                        let numbers = match app_id {
+                            Some(app) => keyring.search(&BTreeMap::from([(
+                                APP_ATTRIBUTE.to_owned(),
+                                app.to_owned(),
+                            )])),
+                            None => keyring.item_ids(),
+                        };
+                        Some(owned(object_paths(
+                            numbers.into_iter().map(|number| item_path(&id, number)),
+                        )))
+                    }
                     "Label" => Some(owned(keyring.label())),
                     "Locked" => Some(owned(keyring.is_locked())),
                     "Created" => Some(owned(keyring.created())),
@@ -1310,6 +1508,7 @@ impl Daemon {
         interface: &str,
         property: &str,
         value: &OwnedValue,
+        app_id: Option<&str>,
     ) -> bool {
         let text = || <&str>::try_from(value).ok().map(str::to_owned);
         match (self.resolve(path), interface, property) {
@@ -1336,9 +1535,12 @@ impl Daemon {
                         .is_ok()
             }
             (Some(Target::Item(id, number)), ITEM, "Attributes") => {
-                let Some(attributes) = attributes_of(value) else {
+                let Some(mut attributes) = attributes_of(value) else {
                     return false;
                 };
+                if let Some(app_id) = app_id {
+                    attributes.insert(APP_ATTRIBUTE.to_owned(), app_id.to_owned());
+                }
                 keyring::check_attributes(&attributes).is_ok()
                     && self
                         .change_item(&id, number, |item| item.attributes = attributes)
@@ -1384,6 +1586,9 @@ impl Daemon {
     }
 
     fn forget_client(self: &Rc<Self>, name: &str) {
+        self.callers.borrow_mut().remove(name);
+        self.pending.borrow_mut().remove(name);
+        self.looking_up.borrow_mut().left(name);
         self.sessions
             .borrow_mut()
             .retain(|session| session.sender != name);
@@ -1504,6 +1709,31 @@ fn own_session<'a>(
 
 fn no_such_object(path: &str) -> Refusal {
     Refusal::new(NO_SUCH_OBJECT, format!("no object {path}"))
+}
+
+fn access_denied() -> Refusal {
+    Refusal::new(
+        ACCESS_DENIED,
+        "sandboxed application cannot access this keyring object".to_owned(),
+    )
+}
+
+async fn identify_caller(bus: &Connection, sender: &str) -> Caller {
+    let Ok(proxy) = DBusProxy::builder(bus)
+        .cache_properties(CacheProperties::No)
+        .build()
+        .await
+    else {
+        return Caller::App(None);
+    };
+    let Ok(name) = zbus::names::BusName::try_from(sender) else {
+        return Caller::App(None);
+    };
+    match proxy.get_connection_unix_process_id(name).await {
+        Ok(pid) if !meridian_desktop::access::sandboxed(pid) => Caller::Session,
+        Ok(pid) => Caller::App(meridian_desktop::access::app_id(pid)),
+        Err(_) => Caller::App(None),
+    }
 }
 
 fn keyring_refusal(error: &KeyringError) -> Refusal {

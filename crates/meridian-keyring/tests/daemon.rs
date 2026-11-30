@@ -475,3 +475,154 @@ fn a_write_that_fails_keeps_the_old_file_and_says_so() {
     assert!(error.message().contains("could not be saved"), "{error}");
     assert_eq!(std::fs::read(&file).unwrap(), before);
 }
+
+fn run_in_sandbox(bus_address: &str, app_id: &str, script: &str) -> String {
+    let folder = tempfile::tempdir().expect("sandbox folder");
+    let info = folder.path().join("flatpak-info");
+    std::fs::write(&info, format!("[Application]\nname={app_id}\n")).expect("flatpak-info");
+    let socket = bus_address
+        .strip_prefix("unix:path=")
+        .and_then(|rest| rest.split(',').next())
+        .map(std::path::Path::new)
+        .and_then(std::path::Path::parent)
+        .expect("bus socket dir");
+    let ran = std::process::Command::new("bwrap")
+        .args(["--ro-bind", "/usr", "/usr"])
+        .args(["--symlink", "usr/lib64", "/lib64"])
+        .args(["--symlink", "usr/lib", "/lib"])
+        .args(["--symlink", "usr/bin", "/bin"])
+        .args(["--proc", "/proc", "--dev", "/dev"])
+        .arg("--bind")
+        .args([socket, socket])
+        .arg("--ro-bind")
+        .arg(&info)
+        .arg("/.flatpak-info")
+        .env("DBUS_SESSION_BUS_ADDRESS", bus_address)
+        .args(["python3", "-c", script])
+        .output()
+        .expect("bwrap runs");
+    assert!(
+        ran.status.success(),
+        "sandbox script failed: {}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    String::from_utf8(ran.stdout).expect("utf8 output")
+}
+
+#[test]
+fn sandboxed_callers_are_refused_on_keyring1_and_scoped_on_secret_service() {
+    let home = Home::new();
+    assert_eq!(home.login("correct horse"), control::DONE);
+    let connection = home.bus.connect();
+    let session = plain_session(&connection);
+    let host_item = create_item(
+        &connection,
+        LOGIN,
+        &session,
+        "Host Secret",
+        &[("kind", "host")],
+        b"host-only",
+    )
+    .unwrap();
+
+    // App A: refused on org.meridian.Keyring1, can create and read its own
+    // secret (even if it tries to spoof App B's app_id), and cannot see or
+    // read the host's secret.
+    let script_a = format!(
+        r"
+import sys, gi
+gi.require_version('Gio', '2.0')
+from gi.repository import Gio, GLib
+
+bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+def call(path, iface, method, params=None):
+    return bus.call_sync('org.freedesktop.secrets', path, iface, method, params, None, Gio.DBusCallFlags.NONE, 5000, None)
+
+# 1. org.meridian.Keyring1 must refuse sandboxed callers.
+try:
+    call('/org/meridian/Keyring', 'org.meridian.Keyring1', 'SshKeys')
+    sys.exit('Keyring1 unexpectedly succeeded')
+except GLib.Error as e:
+    assert 'AccessDenied' in e.message, e.message
+
+# 2. Open plain session and create item (attempting to spoof another app id).
+_, sess_path = call('/org/freedesktop/secrets', 'org.freedesktop.Secret.Service', 'OpenSession',
+    GLib.Variant('(sv)', ('plain', GLib.Variant('s', '')))).unpack()
+props = {{
+    'org.freedesktop.Secret.Item.Label': GLib.Variant('s', 'AppA Secret'),
+    'org.freedesktop.Secret.Item.Attributes': GLib.Variant('a{{ss}}', {{'kind': 'app', 'org.meridian.app_id': 'org.example.AppB'}}),
+}}
+secret = (sess_path, b'', b'app-a-secret', 'text/plain')
+item_path, _ = call('/org/freedesktop/secrets/collection/login', 'org.freedesktop.Secret.Collection', 'CreateItem',
+    GLib.Variant('(a{{sv}}(oayays)b)', (props, secret, True))).unpack()
+
+# 3. SearchItems and Collection.Items only return AppA's own item.
+unlocked, locked = call('/org/freedesktop/secrets', 'org.freedesktop.Secret.Service', 'SearchItems',
+    GLib.Variant('(a{{ss}})', ({{}},))).unpack()
+assert unlocked == [item_path], f'unexpected search: {{unlocked}}'
+assert locked == [], f'unexpected locked: {{locked}}'
+items_prop = call('/org/freedesktop/secrets/collection/login', 'org.freedesktop.DBus.Properties', 'Get',
+    GLib.Variant('(ss)', ('org.freedesktop.Secret.Collection', 'Items'))).unpack()[0]
+assert items_prop == [item_path], f'unexpected items prop: {{items_prop}}'
+
+# 4. Reading own item works and has verified app_id tag.
+got = call(item_path, 'org.freedesktop.Secret.Item', 'GetSecret', GLib.Variant('(o)', (sess_path,))).unpack()[0]
+assert bytes(got[2]) == b'app-a-secret', got
+attrs = call(item_path, 'org.freedesktop.DBus.Properties', 'Get',
+    GLib.Variant('(ss)', ('org.freedesktop.Secret.Item', 'Attributes'))).unpack()[0]
+assert attrs['org.meridian.app_id'] == 'org.example.AppA', attrs
+
+# 5. Accessing host item directly is refused.
+host_path = {host_item:?}
+try:
+    call(host_path, 'org.freedesktop.Secret.Item', 'GetSecret', GLib.Variant('(o)', (sess_path,)))
+    sys.exit('host GetSecret unexpectedly succeeded')
+except GLib.Error as e:
+    assert 'AccessDenied' in e.message, e.message
+secrets_map = call('/org/freedesktop/secrets', 'org.freedesktop.Secret.Service', 'GetSecrets',
+    GLib.Variant('(aoo)', ([host_path, item_path], sess_path))).unpack()[0]
+assert list(secrets_map.keys()) == [item_path], secrets_map
+
+print(item_path)
+"
+    );
+    let app_a_item = run_in_sandbox(home.bus.address(), "org.example.AppA", &script_a)
+        .trim()
+        .to_owned();
+    assert!(app_a_item.starts_with("/org/freedesktop/secrets/collection/login/"));
+
+    // App B sees neither host secret nor App A's secret, and cannot read or delete App A's item.
+    let script_b = format!(
+        r"
+import sys, gi
+gi.require_version('Gio', '2.0')
+from gi.repository import Gio, GLib
+
+bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+def call(path, iface, method, params=None):
+    return bus.call_sync('org.freedesktop.secrets', path, iface, method, params, None, Gio.DBusCallFlags.NONE, 5000, None)
+
+_, sess_path = call('/org/freedesktop/secrets', 'org.freedesktop.Secret.Service', 'OpenSession',
+    GLib.Variant('(sv)', ('plain', GLib.Variant('s', '')))).unpack()
+unlocked, locked = call('/org/freedesktop/secrets', 'org.freedesktop.Secret.Service', 'SearchItems',
+    GLib.Variant('(a{{ss}})', ({{}},))).unpack()
+assert unlocked == [] and locked == [], (unlocked, locked)
+for target in [{host_item:?}, {app_a_item:?}]:
+    try:
+        call(target, 'org.freedesktop.Secret.Item', 'GetSecret', GLib.Variant('(o)', (sess_path,)))
+        sys.exit(f'unexpected GetSecret on {{target}}')
+    except GLib.Error as e:
+        assert 'AccessDenied' in e.message, e.message
+    try:
+        call(target, 'org.freedesktop.Secret.Item', 'Delete')
+        sys.exit(f'unexpected Delete on {{target}}')
+    except GLib.Error as e:
+        assert 'AccessDenied' in e.message, e.message
+print('ok')
+"
+    );
+    assert_eq!(
+        run_in_sandbox(home.bus.address(), "org.example.AppB", &script_b).trim(),
+        "ok"
+    );
+}

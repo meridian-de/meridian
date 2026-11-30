@@ -639,6 +639,12 @@ fn end(child: &mut Child) {
 fn export_keys(daemon: &Daemon, keys: &Path, agent: &Path) {
     let (keys, agent, outbox) = (keys.to_owned(), agent.to_owned(), daemon.outbox.clone());
     let answer = move |call: &Call<'_>| -> Answer {
+        if !call.caller.is_session() {
+            return Err(Refusal::new(
+                crate::service::ACCESS_DENIED,
+                "sandboxed applications cannot access org.meridian.Keyring1".to_owned(),
+            ));
+        }
         match call.member {
             "LockSshKey" => {
                 let (path,) = call.args::<(String,)>()?;

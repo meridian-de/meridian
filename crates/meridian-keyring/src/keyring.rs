@@ -273,6 +273,29 @@ impl Keyring {
         }
     }
 
+    /// Whether item `id` has attribute `key` equal to `value` (works both
+    /// locked and unlocked).
+    pub fn item_matches(&self, id: u32, key: &str, value: &str) -> bool {
+        match &self.state {
+            State::Locked(header) => {
+                let wanted = BTreeMap::from([(key.to_owned(), value.to_owned())]);
+                let digests = format::digests(&header.index_key, &wanted);
+                header
+                    .index
+                    .iter()
+                    .find(|entry| entry.id == id)
+                    .is_some_and(|entry| format::index_matches(&entry.digests, &digests))
+            }
+            State::Open(opened) => opened
+                .contents
+                .items
+                .iter()
+                .find(|item| item.id == id)
+                .is_some_and(|item| item.attributes.get(key).map(String::as_str) == Some(value)),
+            State::Broken { .. } => false,
+        }
+    }
+
     /// Adds `draft`, or with `replace` puts it in place of an item with the
     /// same attributes. The item's id, and whether it is a new one.
     pub fn create_item(

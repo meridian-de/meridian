@@ -8,7 +8,10 @@ imports nothing from another keyring and relies on no other desktop's daemons.
 
 - **The Secret Service API** (`org.freedesktop.secrets`) on the session bus,
   which browsers, mail clients, `secret-tool` and libsecret use. The `default`
-  alias is the login keyring.
+  alias is the login keyring. Sandboxed apps granted direct bus access to
+  `org.freedesktop.secrets` are scoped to items tagged with their own app id,
+  so they cannot read or delete other apps' secrets, and they are refused on
+  `org.meridian.Keyring1`.
 - **The Secret portal**, through `xdg-desktop-portal-meridian`, for sandboxed
   apps: each gets a secret of its own, kept in the default keyring, without
   any access to the bus.
@@ -91,7 +94,9 @@ readable by you alone.
 ## What it protects against, and what not
 
 It protects secrets from other users of the computer, from sandboxed apps
-(which reach secrets only through the portal, each its own), from someone with
+(which reach secrets through the portal, or, when granted direct access to
+`org.freedesktop.secrets`, only items tagged with their own app id, while
+`org.meridian.Keyring1` refuses sandboxed callers outright), from someone with
 your disk but not your password, and from a program trying to fake a prompt:
 the prompt is drawn by the session over everything, where an app cannot draw or
 grab, and is black in every screen capture. Wrong passwords at a prompt slow
