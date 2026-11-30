@@ -5,10 +5,11 @@
 
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
-    pin::pin,
+    collections::{HashMap, VecDeque},
+    pin::{Pin, pin},
     rc::{Rc, Weak},
-    sync::{Mutex, PoisonError},
+    sync::{Arc, Mutex, PoisonError},
+    task::{Context, Poll, Waker},
     time::Duration,
 };
 
@@ -195,18 +196,9 @@ pub fn when_gone(connection: &Connection, name: String, gone: impl FnOnce() + 's
 }
 
 async fn until_gone(connection: &Connection, name: &str) -> zbus::Result<()> {
-    let bus = DBusProxy::builder(connection)
-        .cache_properties(CacheProperties::No)
-        .build()
-        .await?;
-    let mut changes = bus
-        .receive_name_owner_changed_with_args(&[(0, name)])
-        .await?;
-    if !bus.name_has_owner(BusName::try_from(name)?).await? {
-        return Ok(());
-    }
-    while let Some(change) = changes.next().await {
-        if change.args().is_ok_and(|args| args.new_owner().is_none()) {
+    let mut there = pin!(presence(connection, name).await?);
+    while let Some(owned) = there.next().await {
+        if !owned {
             break;
         }
     }
@@ -391,11 +383,189 @@ pub async fn signals(
     followed(bus, sender, rule).await
 }
 
+/// Messages held per continuously drained D-Bus stream before older unread
+/// items are dropped and an overflow sequence is reported.
+const MAX_QUEUED_SIGNALS: usize = 256;
+
+#[derive(Debug)]
+enum Drained<T> {
+    Item(T),
+    Overflow(message::Sequence),
+}
+
+struct QueueState<T> {
+    items: VecDeque<T>,
+    overflow_at: Option<message::Sequence>,
+    closed: bool,
+    waker: Option<Waker>,
+}
+
+struct DrainedStream<T> {
+    shared: Arc<Mutex<QueueState<T>>>,
+    _task: zbus::Task<()>,
+}
+
+impl<T> Stream for DrainedStream<T> {
+    type Item = Drained<T>;
+
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        let mut state = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(seq) = state.overflow_at.take() {
+            return Poll::Ready(Some(Drained::Overflow(seq)));
+        }
+        if let Some(item) = state.items.pop_front() {
+            return Poll::Ready(Some(Drained::Item(item)));
+        }
+        if state.closed {
+            return Poll::Ready(None);
+        }
+        state.waker = Some(cx.waker().clone());
+        Poll::Pending
+    }
+}
+
+fn push_bounded(state: &mut QueueState<Message>, message: Message) {
+    if state.items.len() >= MAX_QUEUED_SIGNALS
+        && let Some(dropped) = state.items.pop_front()
+    {
+        let seq = dropped.recv_position();
+        state.overflow_at = Some(state.overflow_at.map_or(seq, |prev| prev.max(seq)));
+    }
+    state.items.push_back(message);
+}
+
+fn drain_messages<S>(
+    bus: &Connection,
+    name: &'static str,
+    initial: Vec<Message>,
+    stream: S,
+) -> DrainedStream<Message>
+where
+    S: Stream<Item = Message> + Send + 'static,
+{
+    let mut state = QueueState {
+        items: VecDeque::new(),
+        overflow_at: None,
+        closed: false,
+        waker: None,
+    };
+    for message in initial {
+        push_bounded(&mut state, message);
+    }
+    let shared = Arc::new(Mutex::new(state));
+    let sink = Arc::clone(&shared);
+    let task = bus.executor().spawn(
+        async move {
+            let mut stream = pin!(stream);
+            while let Some(message) = stream.next().await {
+                let mut state = sink.lock().unwrap_or_else(PoisonError::into_inner);
+                push_bounded(&mut state, message);
+                if let Some(waker) = state.waker.take() {
+                    waker.wake();
+                }
+            }
+            let mut state = sink.lock().unwrap_or_else(PoisonError::into_inner);
+            state.closed = true;
+            if let Some(waker) = state.waker.take() {
+                waker.wake();
+            }
+        },
+        name,
+    );
+    DrainedStream {
+        shared,
+        _task: task,
+    }
+}
+
+struct LatestState<T> {
+    value: Option<T>,
+    closed: bool,
+    waker: Option<Waker>,
+}
+
+struct LatestStream<T> {
+    shared: Arc<Mutex<LatestState<T>>>,
+    _task: zbus::Task<()>,
+}
+
+impl<T> Stream for LatestStream<T> {
+    type Item = T;
+
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        let mut state = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(value) = state.value.take() {
+            return Poll::Ready(Some(value));
+        }
+        if state.closed {
+            return Poll::Ready(None);
+        }
+        state.waker = Some(cx.waker().clone());
+        Poll::Pending
+    }
+}
+
+fn drain_latest<T, S>(bus: &Connection, name: &'static str, stream: S) -> LatestStream<T>
+where
+    T: Send + 'static,
+    S: Stream<Item = T> + Send + 'static,
+{
+    let shared = Arc::new(Mutex::new(LatestState {
+        value: None,
+        closed: false,
+        waker: None,
+    }));
+    let sink = Arc::clone(&shared);
+    let task = bus.executor().spawn(
+        async move {
+            let mut stream = pin!(stream);
+            while let Some(item) = stream.next().await {
+                let mut state = sink.lock().unwrap_or_else(PoisonError::into_inner);
+                state.value = Some(item);
+                if let Some(waker) = state.waker.take() {
+                    waker.wake();
+                }
+            }
+            let mut state = sink.lock().unwrap_or_else(PoisonError::into_inner);
+            state.closed = true;
+            if let Some(waker) = state.waker.take() {
+                waker.wake();
+            }
+        },
+        name,
+    );
+    LatestStream {
+        shared,
+        _task: task,
+    }
+}
+
 async fn followed(
     bus: &Connection,
     sender: Option<&str>,
     rule: zbus::match_rule::Builder<'_>,
 ) -> zbus::Result<impl Stream<Item = Message> + use<>> {
+    Ok(followed_drained(bus, sender, rule)
+        .await?
+        .filter_map(|item| {
+            let message = match item {
+                Drained::Item(message) => Some(message),
+                Drained::Overflow(_) => {
+                    tracing::debug!("dropped unread D-Bus signals past {MAX_QUEUED_SIGNALS}");
+                    None
+                }
+            };
+            std::future::ready(message)
+        }))
+}
+
+/// The signals `rule` matches from `sender`, continuously drained on zbus's
+/// executor into a bounded queue so unread signals never stall the connection.
+async fn followed_drained(
+    bus: &Connection,
+    sender: Option<&str>,
+    rule: zbus::match_rule::Builder<'_>,
+) -> zbus::Result<DrainedStream<Message>> {
     let name = match sender.map(BusName::try_from).transpose()? {
         Some(BusName::WellKnown(name)) => name,
         unique => {
@@ -404,9 +574,12 @@ async fn followed(
                 None => rule,
             };
             let said = MessageStream::for_match_rule(rule.build(), bus, None).await?;
-            return Ok(said
-                .filter_map(|message| std::future::ready(message.ok()))
-                .left_stream());
+            return Ok(drain_messages(
+                bus,
+                "bus-signals",
+                Vec::new(),
+                said.filter_map(|message| std::future::ready(message.ok())),
+            ));
         }
     };
     let changes = MatchRule::builder()
@@ -488,9 +661,7 @@ async fn followed(
             std::future::ready(Some(said))
         })
         .filter_map(std::future::ready);
-    Ok(futures_util::stream::iter(earlier)
-        .chain(later)
-        .right_stream())
+    Ok(drain_messages(bus, "bus-signals", earlier, later))
 }
 
 enum Heard {
@@ -573,22 +744,14 @@ pub async fn watch_properties(
     start: bool,
 ) -> zbus::Result<impl Stream<Item = Properties> + use<>> {
     let cut = Cut::default();
-    let mut changed = Box::pin(
-        signals(
-            bus,
-            (Some(service), path, PROPERTIES),
-            Some("PropertiesChanged"),
-        )
-        .await?
-        .filter(cut.passing())
-        .map(Told::Said),
-    );
-    let mut there = Box::pin(draining(presence(bus, service), &mut changed, drop).await?);
+    let rule = MatchRule::builder()
+        .msg_type(message::Type::Signal)
+        .path(path)?
+        .interface(PROPERTIES)?
+        .member("PropertiesChanged")?;
+    let changed = followed_drained(bus, Some(service), rule).await?;
+    let mut there = Box::pin(presence(bus, service).await?);
     let running = there.next().await.unwrap_or(false);
-    let mut told = Box::pin(futures_util::stream::select(
-        there.map(Told::There),
-        changed,
-    ));
     let names = (
         bus.clone(),
         service.to_owned(),
@@ -596,65 +759,68 @@ pub async fn watch_properties(
         interface.to_owned(),
     );
     let now = if running || start {
-        read_properties(&names, &cut, &mut told).await
+        read_properties(&names, &cut, &mut there).await
     } else {
         Properties::new()
     };
     let later = futures_util::stream::unfold(
-        (told, now.clone(), names),
-        move |(mut told, mut now, names)| {
+        (there, changed, now.clone(), names),
+        move |(mut there, mut changed, mut now, names)| {
             let cut = cut.clone();
             async move {
-                let reread = match told.next().await? {
-                    Told::There(false) => {
-                        now.clear();
-                        false
-                    }
-                    Told::There(true) => true,
-                    Told::Said(signal) => {
-                        match body::<(String, Properties, Vec<String>)>(&signal) {
-                            Some((of, _, _)) if of != names.3 => {
-                                return Some((None, (told, now, names)));
+                loop {
+                    let reread =
+                        match futures_util::future::select(there.next(), changed.next()).await {
+                            Either::Left((None, _)) | Either::Right((None, _)) => return None,
+                            Either::Left((Some(false), _)) => {
+                                now.clear();
+                                false
                             }
-                            Some((_, changed, invalidated)) => {
-                                now.extend(changed);
-                                !invalidated.is_empty()
+                            Either::Left((Some(true), _)) => true,
+                            Either::Right((Some(Drained::Overflow(seq)), _)) => {
+                                if !cut.passes_sequence(seq) {
+                                    continue;
+                                }
+                                true
                             }
-                            None => false,
-                        }
+                            Either::Right((Some(Drained::Item(signal)), _)) => {
+                                if !cut.passes(&signal) {
+                                    continue;
+                                }
+                                match body::<(String, Properties, Vec<String>)>(&signal) {
+                                    Some((of, _, _)) if of != names.3 => continue,
+                                    Some((_, changed, invalidated)) => {
+                                        now.extend(changed);
+                                        !invalidated.is_empty()
+                                    }
+                                    None => false,
+                                }
+                            }
+                        };
+                    if reread {
+                        now = read_properties(&names, &cut, &mut there).await;
                     }
-                };
-                if reread {
-                    now = read_properties(&names, &cut, &mut told).await;
+                    return Some((now.clone(), (there, changed, now, names)));
                 }
-                Some((Some(now.clone()), (told, now, names)))
             }
         },
-    )
-    .filter_map(std::future::ready);
+    );
     Ok(futures_util::stream::once(std::future::ready(now)).chain(later))
-}
-
-enum Told {
-    There(bool),
-    Said(Message),
 }
 
 async fn read_told(
     call: impl AsyncFn() -> zbus::Result<Message>,
     cut: &Cut,
-    told: &mut (impl Stream<Item = Told> + Unpin),
+    there: &mut (impl Stream<Item = bool> + Unpin),
 ) -> Option<zbus::Result<Message>> {
     loop {
-        let mut there = None;
-        let answer = draining(call(), told, |told| {
-            if let Told::There(now) = told {
-                there = Some(now);
-            }
+        let mut present = None;
+        let answer = draining(call(), there, |now| {
+            present = Some(now);
         })
         .await;
         cut.answered(&answer);
-        match there {
+        match present {
             Some(true) => {}
             Some(false) => return None,
             None => return Some(answer),
@@ -665,10 +831,10 @@ async fn read_told(
 async fn read_properties(
     (bus, service, path, interface): &(Connection, String, String, String),
     cut: &Cut,
-    told: &mut (impl Stream<Item = Told> + Unpin),
+    there: &mut (impl Stream<Item = bool> + Unpin),
 ) -> Properties {
     let call = async || get_all(bus, service, path, interface).await;
-    match read_told(call, cut, told).await {
+    match read_told(call, cut, there).await {
         Some(answer) => properties_in(answer, service, path, interface),
         None => Properties::new(),
     }
@@ -931,38 +1097,48 @@ pub async fn watch_objects(
     root: &str,
 ) -> zbus::Result<impl Stream<Item = Objects> + use<>> {
     let cut = Cut::default();
-    let mut said = Box::pin(
-        signals_of(bus, service)
-            .await?
-            .filter(cut.passing())
-            .map(Told::Said),
-    );
-    let there = draining(presence(bus, service), &mut said, drop)
-        .await?
-        .map(Told::There);
-    let told = Box::pin(futures_util::stream::select(there, said));
+    let said = followed_drained(
+        bus,
+        Some(service),
+        MatchRule::builder().msg_type(message::Type::Signal),
+    )
+    .await?;
+    let there = Box::pin(presence(bus, service).await?);
     let names = (bus.clone(), service.to_owned(), root.to_owned());
     Ok(futures_util::stream::unfold(
-        (told, Objects::new(), names),
-        move |(mut told, mut objects, names)| {
+        (there, said, Objects::new(), names),
+        move |(mut there, mut said, mut objects, names)| {
             let cut = cut.clone();
             async move {
                 loop {
-                    let reread = match told.next().await? {
-                        Told::There(false) => {
+                    let reread = match futures_util::future::select(there.next(), said.next()).await
+                    {
+                        Either::Left((None, _)) | Either::Right((None, _)) => return None,
+                        Either::Left((Some(false), _)) => {
                             objects.clear();
                             false
                         }
-                        Told::There(true) => true,
-                        Told::Said(signal) => match merged(&mut objects, &signal, &names.2) {
-                            Some(reread) => reread,
-                            None => continue,
-                        },
+                        Either::Left((Some(true), _)) => true,
+                        Either::Right((Some(Drained::Overflow(seq)), _)) => {
+                            if !cut.passes_sequence(seq) {
+                                continue;
+                            }
+                            true
+                        }
+                        Either::Right((Some(Drained::Item(signal)), _)) => {
+                            if !cut.passes(&signal) {
+                                continue;
+                            }
+                            match merged(&mut objects, &signal, &names.2) {
+                                Some(reread) => reread,
+                                None => continue,
+                            }
+                        }
                     };
                     if reread {
-                        objects = managed_objects(&names, &cut, &mut told).await;
+                        objects = managed_objects(&names, &cut, &mut there).await;
                     }
-                    return Some((objects.clone(), (told, objects, names)));
+                    return Some((objects.clone(), (there, said, objects, names)));
                 }
             }
         },
@@ -1007,7 +1183,7 @@ fn merged(objects: &mut Objects, signal: &Message, root: &str) -> Option<bool> {
 async fn managed_objects(
     (bus, service, root): &(Connection, String, String),
     cut: &Cut,
-    told: &mut (impl Stream<Item = Told> + Unpin),
+    there: &mut (impl Stream<Item = bool> + Unpin),
 ) -> Objects {
     let call = async || {
         bus.call_method(
@@ -1019,7 +1195,7 @@ async fn managed_objects(
         )
         .await
     };
-    let Some(answer) = read_told(call, cut, told).await else {
+    let Some(answer) = read_told(call, cut, there).await else {
         return Objects::new();
     };
     match answer.and_then(|reply| reply.body().deserialize::<(Objects,)>()) {
@@ -1222,43 +1398,35 @@ pub async fn owners(
         .build()
         .await?;
     let cut = Cut::default();
-    let mut changes = owners
+    let raw = owners
         .receive_name_owner_changed_with_args(&[(0, name)])
         .await?
-        .filter_map({
-            let cut = cut.clone();
-            move |change| {
-                let owner = cut
-                    .passes(change.message())
-                    .then(|| change.args().ok())
-                    .flatten();
-                std::future::ready(
-                    owner.map(|args| args.new_owner().as_ref().map(ToString::to_string)),
-                )
-            }
+        .filter_map(|change| {
+            let seq = change.message().recv_position();
+            let next = change
+                .args()
+                .ok()
+                .map(|args| (seq, args.new_owner().as_ref().map(ToString::to_string)));
+            std::future::ready(next)
         });
-    let now = owner_of(bus, name, &cut, &mut changes, drop).await;
-    Ok(futures_util::stream::once(std::future::ready(now)).chain(changes))
-}
-
-async fn owner_of<S: Stream + Unpin>(
-    bus: &Connection,
-    name: &str,
-    cut: &Cut,
-    changes: &mut S,
-    taken: impl FnMut(S::Item),
-) -> Option<String> {
+    let changes = drain_latest(bus, "bus-owners", raw);
     let asked = (name,);
-    let call = bus.call_method(
-        Some("org.freedesktop.DBus"),
-        "/org/freedesktop/DBus",
-        Some("org.freedesktop.DBus"),
-        "GetNameOwner",
-        &asked,
-    );
-    let answer = draining(call, changes, taken).await;
+    let answer = bus
+        .call_method(
+            Some("org.freedesktop.DBus"),
+            "/org/freedesktop/DBus",
+            Some("org.freedesktop.DBus"),
+            "GetNameOwner",
+            &asked,
+        )
+        .await;
     cut.answered(&answer);
-    body::<String>(&answer.ok()?)
+    let now = answer.ok().and_then(|reply| body::<String>(&reply));
+    let changes = changes.filter_map(move |(seq, owner)| {
+        let keep = cut.passes_sequence(seq);
+        std::future::ready(keep.then_some(owner))
+    });
+    Ok(futures_util::stream::once(std::future::ready(now)).chain(changes))
 }
 
 /// Where a stream of a connection's signals goes on from after a call
@@ -1275,9 +1443,11 @@ impl Cut {
     /// Whether the connection received `message` after the answer last cut
     /// at.
     pub fn passes(&self, message: &Message) -> bool {
-        self.0
-            .get()
-            .is_none_or(|answer| message.recv_position() > answer)
+        self.passes_sequence(message.recv_position())
+    }
+
+    fn passes_sequence(&self, seq: message::Sequence) -> bool {
+        self.0.get().is_none_or(|answer| seq > answer)
     }
 
     /// [`Cut::passes`], for [`StreamExt::filter`].

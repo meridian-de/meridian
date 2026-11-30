@@ -393,3 +393,138 @@ fn signals_of_a_name_follow_it_from_owner_to_owner_in_order() {
         Some(vec!["first".to_owned(), "second".to_owned()])
     );
 }
+
+#[test]
+fn unpolled_signals_and_owners_never_stall_the_shared_connection() {
+    let folder = tempfile::tempdir().unwrap();
+    let (_daemon, address) = start_bus(folder.path());
+    let sender = connect(&address);
+    let receiver = connect(&address);
+    owned(&sender);
+
+    let (_signals, mut owners) = zbus::block_on(async {
+        let signals = bus::signals(&receiver, (Some(NAME), PATH, NAME), Some("Said"))
+            .await
+            .unwrap();
+        let owners = bus::owners(&receiver, NAME).await.unwrap();
+        (signals, Box::pin(owners))
+    });
+    assert_eq!(
+        zbus::block_on(owners.next()),
+        Some(sender.unique_name().map(ToString::to_string))
+    );
+
+    // Flood well past zbus's 64-message channel bound while neither stream is polled.
+    for i in 0..400 {
+        say(&sender, None, &format!("msg-{i}"));
+    }
+    for _ in 0..80 {
+        zbus::block_on(sender.release_name(NAME)).unwrap();
+        owned(&sender);
+    }
+    sent(&sender);
+
+    // The shared connection still answers method calls immediately.
+    let answered = zbus::block_on(async {
+        let call = receiver.call_method(
+            Some("org.freedesktop.DBus"),
+            "/org/freedesktop/DBus",
+            Some("org.freedesktop.DBus"),
+            "GetId",
+            &(),
+        );
+        let timeout = async_io::Timer::after(Duration::from_secs(3));
+        matches!(
+            futures_util::future::select(std::pin::pin!(call), std::pin::pin!(timeout)).await,
+            futures_util::future::Either::Left((Ok(_), _))
+        )
+    });
+    assert!(answered, "shared zbus connection stalled on unread streams");
+
+    // Owners coalesces to the latest owner without stalling.
+    assert_eq!(
+        zbus::block_on(owners.next()),
+        Some(sender.unique_name().map(ToString::to_string))
+    );
+}
+
+const BURST_SERVICE: &str = r#"
+from gi.repository import Gio, GLib
+
+XML = """<node><interface name="org.example.Flood">
+  <method name="Burst"/>
+  <property name="Level" type="u" access="read"/>
+</interface></node>"""
+bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+state = {"level": 0}
+
+def get_property(connection, sender, path, interface, name):
+    return GLib.Variant("u", state["level"])
+
+def method_call(connection, sender, path, interface, method, parameters, invocation):
+    for _ in range(400):
+        state["level"] += 1
+        bus.emit_signal(None, "/org/example/Flood", "org.freedesktop.DBus.Properties",
+            "PropertiesChanged",
+            GLib.Variant("(sa{sv}as)", ("org.example.Flood", {"Level": GLib.Variant("u", state["level"])}, [])))
+    invocation.return_value(None)
+
+info = Gio.DBusNodeInfo.new_for_xml(XML).interfaces[0]
+bus.register_object("/org/example/Flood", info, method_call, get_property, None)
+Gio.bus_own_name_on_connection(bus, "org.example.Flood", Gio.BusNameOwnerFlags.NONE,
+    lambda *_: print("owned", flush=True), None)
+GLib.MainLoop().run()
+"#;
+
+#[test]
+fn watch_properties_rereads_after_unread_signal_overflow() {
+    let folder = tempfile::tempdir().unwrap();
+    let (_daemon, address) = start_bus(folder.path());
+    let _service = start_service(folder.path(), &address, BURST_SERVICE);
+    let connection = connect(&address);
+    let trigger = connect(&address);
+
+    let mut watched = zbus::block_on(async {
+        Box::pin(
+            bus::watch_properties(&connection, (NAME, PATH, NAME), false)
+                .await
+                .unwrap(),
+        )
+    });
+    let initial = zbus::block_on(watched.next()).unwrap();
+    assert_eq!(bus::get::<u32>(&initial, "Level"), Some(0));
+
+    // Trigger 400 PropertiesChanged signals while watched is not polled.
+    zbus::block_on(trigger.call_method(Some(NAME), PATH, Some(NAME), "Burst", &())).unwrap();
+    sent(&trigger);
+
+    // The shared connection still answers method calls immediately.
+    let ping = zbus::block_on(async {
+        let call = connection.call_method(
+            Some(NAME),
+            PATH,
+            Some("org.freedesktop.DBus.Peer"),
+            "Ping",
+            &(),
+        );
+        let timeout = async_io::Timer::after(Duration::from_secs(3));
+        matches!(
+            futures_util::future::select(std::pin::pin!(call), std::pin::pin!(timeout)).await,
+            futures_util::future::Either::Left((Ok(_), _))
+        )
+    });
+    assert!(ping, "shared zbus connection stalled during property burst");
+
+    // Polling after overflow rereads and converges to the latest value.
+    let latest = zbus::block_on(async {
+        let mut level = None;
+        while let Some(props) = watched.next().await {
+            level = bus::get::<u32>(&props, "Level");
+            if level == Some(400) {
+                break;
+            }
+        }
+        level
+    });
+    assert_eq!(latest, Some(400));
+}
