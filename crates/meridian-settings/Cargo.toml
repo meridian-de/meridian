@@ -36,7 +36,6 @@ meridian-malloc.workspace = true
 meridian-pages.workspace = true
 meridian-paired.workspace = true
 meridian-picture.workspace = true
-meridian-records.workspace = true
 meridian-services.workspace = true
 meridian-tailscale.workspace = true
 meridian-text.workspace = true

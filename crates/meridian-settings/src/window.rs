@@ -20,9 +20,8 @@ use meridian_toolkit::{
 use crate::{
     about, appearance, applet_sources, applets, autostart, behaviour, bluetooth,
     connection_details, control_center, date_time, default_apps, displays, dock, edge_style, fonts,
-    keyboard, mobile_network, mouse, multitasking, network, notifications, online_accounts, panel,
-    power, privacy, screen_time, search, shortcuts, sound, streaming, themes, users, wifi,
-    window_rules,
+    keyboard, mobile_network, mouse, multitasking, network, notifications, panel, power, privacy,
+    screen_time, search, shortcuts, sound, streaming, themes, users, wifi, window_rules,
 };
 
 /// A page of settings, made the first time it is shown.
@@ -356,12 +355,6 @@ const SECTIONS: [(&str, &[Entry]); 5] = [
                 Some(privacy::page),
             ),
             entry(
-                "online-accounts",
-                tr_noop!("online-accounts"),
-                "network-server-symbolic",
-                Some(online_accounts::page),
-            ),
-            entry(
                 "users",
                 tr_noop!("users"),
                 "system-users-symbolic",
@@ -570,7 +563,6 @@ pub enum Message {
     ScreenTime(screen_time::Message),
     Privacy(privacy::Message),
     Users(users::Message),
-    OnlineAccounts(online_accounts::Message),
     Autostart(autostart::Message),
     Streaming(streaming::Message),
     About(about::Message),

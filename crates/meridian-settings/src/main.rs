@@ -27,7 +27,6 @@ mod mouse;
 mod multitasking;
 mod network;
 mod notifications;
-mod online_accounts;
 mod panel;
 mod passwd;
 mod passwords;

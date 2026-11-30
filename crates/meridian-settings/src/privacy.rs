@@ -1,8 +1,7 @@
 //! When the screen locks; whether the shell keeps a clipboard history;
 //! screen sharing and remote control that apps may
 //! start again without asking, as the portal frontend keeps them in the
-//! permission store, and the records sandboxed apps were let use, one row
-//! an app and kind, each to be forgotten; and the keyrings.
+//! permission store; and the keyrings.
 
 use meridian_i18n::{tr, tr_noop};
 use std::{cell::Cell, collections::HashMap, rc::Rc};
@@ -32,37 +31,7 @@ const TABLES: [(&str, &str); 2] = [
     ),
 ];
 
-const RECORDS: &str = "meridian-records";
-const RECORD_KINDS: [(&str, &str, &str); 5] = [
-    (
-        "contacts",
-        tr_noop!("uses-your-contacts"),
-        tr_noop!("kept-from-your-contacts"),
-    ),
-    (
-        "calls",
-        tr_noop!("uses-your-call-history"),
-        tr_noop!("kept-from-your-call-history"),
-    ),
-    (
-        "messages",
-        tr_noop!("uses-your-text-messages"),
-        tr_noop!("kept-from-your-text-messages"),
-    ),
-    (
-        "mail",
-        tr_noop!("uses-your-mail"),
-        tr_noop!("kept-from-your-mail"),
-    ),
-    (
-        "calendars",
-        tr_noop!("uses-your-calendars"),
-        tr_noop!("kept-from-your-calendars"),
-    ),
-];
-
-/// An entry of a table, for one app: the whole entry is the app's, or,
-/// in the records' table, the app's part of it.
+/// An entry of a table, for one app.
 #[derive(Debug, Clone)]
 pub struct Granted {
     table: &'static str,
@@ -409,19 +378,6 @@ impl Store {
                         granted.push(Granted::new(table, id.clone(), None, &app_id, does));
                     }
                 }
-            }
-        }
-        // A refusal is listed too: it is kept, and the app is not asked
-        // again until it is forgotten.
-        for (kind, uses, kept_from) in RECORD_KINDS {
-            for (app_id, allowed) in self.answers(RECORDS, kind).await {
-                granted.push(Granted::new(
-                    RECORDS,
-                    kind.to_owned(),
-                    Some(app_id.clone()),
-                    &app_id,
-                    if allowed { uses } else { kept_from },
-                ));
             }
         }
         granted

@@ -3854,7 +3854,6 @@ dependencies = [
  "meridian-pages",
  "meridian-paired",
  "meridian-picture",
- "meridian-records",
  "meridian-services",
  "meridian-tailscale",
  "meridian-testing",
