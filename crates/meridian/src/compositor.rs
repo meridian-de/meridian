@@ -37,9 +37,11 @@ use crate::{
     state::{ClientState, State},
 };
 
+#[cfg(test)]
+pub use self::region::RectangleKind;
 pub use self::{
     cache::Cacheable,
-    region::{RectangleKind, RegionAttributes, region_of},
+    region::{RegionAttributes, region_of},
     surface::{
         BufferAssignment, Damage, SurfaceAttributes, SurfaceData, add_blocker,
         add_destruction_hook, add_pre_commit_hook, attaches, get_role, give_role,

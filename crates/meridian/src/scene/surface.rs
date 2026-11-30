@@ -30,9 +30,8 @@ use crate::{
     alpha_modifier::multiplier_of,
     color::representation::{self, encoding_of},
     compositor::{
-        BufferAssignment, Damage, RectangleKind, Role, SurfaceAttributes, SurfaceData,
-        TraversalAction, is_sync_subsurface, with_states, with_surface_tree_downward,
-        with_surface_tree_upward,
+        BufferAssignment, Damage, Role, SurfaceAttributes, SurfaceData, TraversalAction,
+        is_sync_subsurface, with_states, with_surface_tree_downward, with_surface_tree_upward,
     },
     dmabuf::{Dmabuf, WeakDmabuf, dmabuf_of},
     geometry::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size, Transform},
@@ -344,25 +343,11 @@ fn opaque_of(
         return Vec::new();
     };
     region
-        .rects
-        .iter()
-        .fold(Vec::new(), |opaque, (kind, rect)| {
-            let Some(rect) = rect.intersection(whole) else {
-                return opaque;
-            };
-            let mut opaque = match kind {
-                RectangleKind::Add if opaque.len() >= MOST_OPAQUE => opaque,
-                RectangleKind::Add => {
-                    let mut opaque = opaque;
-                    let added = rect.subtract_rects(opaque.iter().copied());
-                    opaque.extend(added);
-                    opaque
-                }
-                RectangleKind::Subtract => Rectangle::subtract_rects_many(opaque, [rect]),
-            };
-            opaque.truncate(MOST_OPAQUE);
-            opaque
-        })
+        .rects()
+        .filter_map(|rect| rect.intersection(whole))
+        .filter(|rect| !rect.is_empty())
+        .take(MOST_OPAQUE)
+        .collect()
 }
 
 fn copy_memory(
@@ -860,7 +845,7 @@ fn element_of(
 
 #[cfg(test)]
 mod tests {
-    use crate::compositor::RegionAttributes;
+    use crate::compositor::{RectangleKind, RegionAttributes};
 
     use super::*;
 
@@ -881,13 +866,11 @@ mod tests {
     #[test]
     fn an_opaque_region_adds_and_subtracts_in_order_cut_to_the_surface() {
         let attributes = SurfaceAttributes {
-            opaque_region: Some(RegionAttributes {
-                rects: vec![
-                    (RectangleKind::Add, logical(-10, 0, 60, 30)),
-                    (RectangleKind::Subtract, logical(10, 10, 10, 10)),
-                    (RectangleKind::Add, logical(12, 12, 2, 2)),
-                ],
-            }),
+            opaque_region: Some(RegionAttributes::from_ops([
+                (RectangleKind::Add, logical(-10, 0, 60, 30)),
+                (RectangleKind::Subtract, logical(10, 10, 10, 10)),
+                (RectangleKind::Add, logical(12, 12, 2, 2)),
+            ])),
             ..SurfaceAttributes::default()
         };
         let opaque = opaque_of(true, &attributes, (40, 30).into());
@@ -909,7 +892,7 @@ mod tests {
             .collect();
         rects.push((RectangleKind::Subtract, logical(0, 0, 10, 1)));
         let attributes = SurfaceAttributes {
-            opaque_region: Some(RegionAttributes { rects }),
+            opaque_region: Some(RegionAttributes::from_ops(rects)),
             ..SurfaceAttributes::default()
         };
         let opaque = opaque_of(true, &attributes, (400, 300).into());

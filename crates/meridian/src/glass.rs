@@ -9,7 +9,7 @@ use wayland_server::{Resource, protocol::wl_surface::WlSurface};
 
 use crate::{
     background_effect::blur_region_of,
-    compositor::{RectangleKind, RegionAttributes, with_states},
+    compositor::{RegionAttributes, with_states},
     geometry::{Logical, Rectangle, Size},
     scene,
     state::State,
@@ -171,21 +171,9 @@ pub fn pictured_glass(surface: &WlSurface) -> Option<Glass> {
 }
 
 fn blurred(region: &RegionAttributes, size: Size<i32, Logical>) -> Vec<Shape> {
-    let mut rects: Vec<Rectangle<i32, Logical>> = Vec::new();
-    for &(kind, rect) in &region.rects {
-        match kind {
-            RectangleKind::Add => rects.push(rect),
-            RectangleKind::Subtract => {
-                rects = rects
-                    .into_iter()
-                    .flat_map(|kept| kept.subtract_rect(rect))
-                    .collect();
-            }
-        }
-    }
     let surface = Rectangle::from_size(size);
-    rects
-        .into_iter()
+    region
+        .rects()
         .filter_map(|rect| rect.intersection(surface))
         .filter(|rect| !rect.is_empty())
         .map(|rect| Shape {

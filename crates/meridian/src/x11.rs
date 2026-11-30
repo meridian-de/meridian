@@ -25,7 +25,7 @@ use wayland_server::{Client, Resource, protocol::wl_surface::WlSurface};
 use x11rb::protocol::xproto::Window as XWindow;
 
 use crate::{
-    compositor::{self, RectangleKind, RegionAttributes, SurfaceAttributes},
+    compositor::{self, RegionAttributes, SurfaceAttributes},
     control::{Image, WindowChange},
     cursor::CursorIcon,
     geometry::{Logical, Point, Size},
@@ -839,12 +839,7 @@ impl State {
             return;
         };
         let region = match x11.opaque_region() {
-            Opaque::Lay(rects) => Some(RegionAttributes {
-                rects: rects
-                    .into_iter()
-                    .map(|rect| (RectangleKind::Add, rect))
-                    .collect(),
-            }),
+            Opaque::Lay(rects) => Some(RegionAttributes::from_rects(rects)),
             Opaque::Clear => None,
             Opaque::Leave => return,
         };
