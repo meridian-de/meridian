@@ -62,12 +62,6 @@ const ITEM_XML: &str = r#"<node><interface name="org.kde.StatusNotifierItem">
 const MENU_PATH: &str = "/Menu";
 /// Of a day in the calendar, and as far from the next.
 const DAY_WIDTH: i32 = 38;
-const RECORDS_CALENDARS_XML: &str = r#"<node><interface name="org.meridian.Records.Calendars">
-  <method name="Occurrences">
-    <arg type="x" direction="in"/><arg type="x" direction="in"/><arg type="a(sssxxbs)" direction="out"/>
-  </method>
-  <signal name="Changed"/>
-</interface></node>"#;
 const CAPSULE_SIDES: i32 = 2;
 const ICON_ROOM: i32 = 20;
 const DOT_ROOM: i32 = 14;
@@ -389,71 +383,6 @@ impl Panel {
             .find(|&y| !Self::on_card(&image, left + 8, y))
             .expect("the card to end")
     }
-
-    fn today_and_tomorrow(&self) -> ((i32, i32), (i32, i32)) {
-        let image = self.screenshot();
-        let x = self.session.compositor().outputs()[0].width / 2;
-        let top = self.menu_top(x).expect("the calendar open");
-        let accent: Vec<(i32, i32)> = (top..top + 400)
-            .flat_map(|y| (x - 200..x + 200).map(move |x| (x, y)))
-            .filter(|&(x, y)| accented(image.pixel(x, y)))
-            .collect();
-        let middle = |pick: fn(&(i32, i32)) -> i32| {
-            let shown = || accent.iter().map(pick);
-            i32::midpoint(
-                shown().min().expect("today drawn"),
-                shown().max().expect("today drawn"),
-            )
-        };
-        let today = (middle(|&(x, _)| x), middle(|&(_, y)| y));
-        let (_, right) = self.card_ends(today.1);
-        let tomorrow = if today.0 + DAY_WIDTH < right - 16 {
-            (today.0 + DAY_WIDTH, today.1)
-        } else {
-            (today.0 - 6 * DAY_WIDTH, today.1 + DAY_WIDTH)
-        };
-        (today, tomorrow)
-    }
-}
-
-fn calendar_service(session: &Session, summary: &str, days: i32) -> Service {
-    slow_calendar_service(session, summary, days, Duration::ZERO)
-}
-
-fn slow_calendar_service(session: &Session, summary: &str, days: i32, slow: Duration) -> Service {
-    let noon = jiff::ZonedDateTime::now()
-        .date()
-        .checked_add(jiff::Span::new().days(days))
-        .and_then(|day| {
-            day.at(12, 0, 0, 0)
-                .to_zoned_datetime(jiff::tz::TimeZone::system())
-        })
-        .expect("the day")
-        .timestamp()
-        .as_second();
-    let summary = summary.to_owned();
-    Service::builder(meridian_records::NAME)
-        .object(meridian_records::PATH, RECORDS_CALENDARS_XML, move |call| {
-            std::thread::sleep(slow);
-            let (from, to): (i64, i64) = call.parameters.get().expect("a stretch");
-            let found: Vec<(String, String, String, i64, i64, bool, String)> = (from < noon + 3600
-                && to > noon)
-                .then(|| {
-                    (
-                        "event".to_owned(),
-                        "work".to_owned(),
-                        summary.clone(),
-                        noon,
-                        noon + 3600,
-                        false,
-                        "#e01b24".to_owned(),
-                    )
-                })
-                .into_iter()
-                .collect();
-            Ok(Some((found,).to_variant()))
-        })
-        .start(session.session_bus().address())
 }
 
 fn tray_app(panel: &Panel, labels: &[&str]) -> Service {
@@ -3108,37 +3037,6 @@ fn a_microphone_alone_opens_no_menu() {
 }
 
 #[test]
-fn today_s_events_are_listed_under_the_month_and_none_without_the_service() {
-    let panel = Panel::start();
-    panel.click_clock();
-    let bare = panel.calendar_bottom();
-    panel.click_clock();
-    let _service = calendar_service(&panel.session, "Standup", 0);
-    panel.click_clock();
-    wait_until("today's event to be listed", || {
-        panel.calendar_bottom() > bare + 30
-    });
-}
-
-#[test]
-fn a_day_chosen_has_its_events_listed_and_a_day_without_none() {
-    let panel = Panel::start();
-    let _service = calendar_service(&panel.session, "Dentist", 1);
-    panel.click_clock();
-    let bare = panel.calendar_bottom();
-    let (today, tomorrow) = panel.today_and_tomorrow();
-    let compositor = panel.session.compositor();
-    compositor.click(tomorrow.0, tomorrow.1);
-    wait_until("tomorrow's event to be listed", || {
-        panel.calendar_bottom() > bare + 30
-    });
-    compositor.click(today.0, today.1);
-    wait_until("nothing listed for today", || {
-        panel.calendar_bottom() == bare
-    });
-}
-
-#[test]
 fn a_city_kept_has_its_time_under_the_month() {
     let panel = Panel::start();
     panel.click_clock();
@@ -3192,20 +3090,6 @@ fn the_calendar_keeps_its_size_from_month_to_month() {
         compositor.settle();
         assert_eq!(size(), first);
     }
-}
-
-#[test]
-fn the_calendar_opens_with_today_s_events_listed_already() {
-    let (panel, _service) = Panel::start_beside(Panel::builder(), |session| {
-        slow_calendar_service(session, "Standup", 0, Duration::from_secs(2))
-    });
-    // Time for the shell to read them, as it would long before a click.
-    std::thread::sleep(Duration::from_secs(3));
-    panel.click_clock();
-    let first = panel.calendar_bottom();
-    std::thread::sleep(Duration::from_secs(3));
-    panel.session.compositor().settle();
-    assert_eq!(panel.calendar_bottom(), first);
 }
 
 fn accented([red, green, blue]: [u8; 3]) -> bool {

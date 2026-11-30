@@ -1,22 +1,17 @@
-//! The clock's card: the day, the month around it with a dot on each day
-//! something is on, the events of the day chosen, and the time in other
+//! The clock's card: the day, the month around it, and the time in other
 //! cities. Opened, it starts on today.
 
 use meridian_i18n::tr;
-use std::rc::Rc;
 
-use jiff::{Span, Timestamp, civil, tz::TimeZone};
+use jiff::{Span, civil};
 use meridian_config::groups;
 use meridian_time::{Clock, Written, ZonedDateTime};
 use meridian_toolkit::{
-    Align, Font, Insets, Paint, View, Weight, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook,
-    WidgetMaterial, column, empty, grid, icon, label, overlay, paint, row, style::DIM, swatch,
+    Align, Font, Insets, View, Weight, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook,
+    WidgetMaterial, column, empty, grid, icon, label, overlay, paint, row, style::DIM,
 };
 
-use super::{
-    Bars, Message,
-    events::{Event, Events},
-};
+use super::{Bars, Message};
 use crate::config;
 
 /// Rows of days, as many as any month takes.
@@ -44,9 +39,6 @@ const DAY: f32 = 36.0;
 const DAY_MARGIN: f32 = 1.0;
 /// Of a day of another month, how much of the color drawn on it.
 const OTHER_MONTH: f32 = 0.35;
-/// The dot under a day with something on, and how far up from its bottom.
-const DOT: f32 = 4.0;
-const DOT_ABOVE: f32 = 3.0;
 const NAME_BELOW: f32 = 4.0;
 const WEEK_WIDTH: f32 = 24.0;
 const BLOCK_ABOVE: f32 = 12.0;
@@ -58,31 +50,24 @@ const ROW_PADDING: Insets = Insets {
     bottom: 6.0,
     left: 16.0,
 };
-const EVENT_SPACING: f32 = 10.0;
 const CITY_SPACING: f32 = 12.0;
-const MARK: f32 = 8.0;
-const NO_COLOR: [f32; 4] = [0.5, 0.5, 0.5, 1.0];
 
 pub(super) struct Calendar {
-    events: Rc<Events>,
     first_weekday: civil::Weekday,
     today: Option<civil::Date>,
     month: Option<civil::Date>,
     first: Option<civil::Date>,
     chosen: Option<civil::Date>,
-    read: Vec<Event>,
 }
 
 impl Default for Calendar {
     fn default() -> Self {
         Self {
-            events: Rc::default(),
             first_weekday: meridian_time::first_weekday(),
             today: None,
             month: None,
             first: None,
             chosen: None,
-            read: Vec::new(),
         }
     }
 }
@@ -90,11 +75,6 @@ impl Default for Calendar {
 impl Calendar {
     fn weeks_shown() -> bool {
         config::get::<groups::Panel>().week_numbers
-    }
-
-    /// Tells `changed` each time the events or calendars change.
-    pub fn follow_events(&self, changed: impl Fn() + 'static) {
-        self.events.follow(changed);
     }
 
     /// Whether `now` is another day than the one shown as today.
@@ -149,9 +129,6 @@ impl Bars {
         }
     }
 
-    /// Lays the month out, and reads its events. Those read last stay until
-    /// these are read, so that the list under the month does not drop out
-    /// and come back.
     pub(super) fn show_month(&mut self) {
         let calendar = &mut self.calendar;
         let Some(month) = calendar.month else {
@@ -162,18 +139,6 @@ impl Bars {
             return;
         };
         calendar.first = Some(first);
-        let from = start_of(first);
-        let to = after(first, WEEKS * 7).and_then(start_of);
-        if let (Some(from), Some(to)) = (from, to) {
-            let sender = self.sender.clone();
-            calendar.events.read(from, to, move |events| {
-                sender.send(Message::EventsRead(events));
-            });
-        }
-    }
-
-    pub(super) fn events_read(&mut self, events: Vec<Event>) {
-        self.calendar.read = events;
     }
 
     pub(super) fn twelve_hour() -> bool {
@@ -216,7 +181,6 @@ impl Bars {
             self.heading(),
             self.month_grid(),
         ];
-        parts.extend(self.agenda());
         parts.extend(Self::cities(now));
         crate::program::applet_card(column(parts))
     }
@@ -321,9 +285,6 @@ impl Bars {
                 let Some(date) = after(first, index) else {
                     continue;
                 };
-                let busy = day_bounds(date).is_some_and(|(start, end)| {
-                    calendar.read.iter().any(|event| event.on(start, end))
-                });
                 cells.push(
                     day(
                         date.day(),
@@ -331,7 +292,6 @@ impl Bars {
                             today: Some(date) == calendar.today,
                             chosen: Some(date) == calendar.chosen,
                             other_month: date.month() != month,
-                            busy,
                         },
                         i32::try_from(index).unwrap_or(0),
                     )
@@ -340,48 +300,6 @@ impl Bars {
             }
         }
         grid(cells).align(Align::Center, Align::Start).into()
-    }
-
-    fn agenda(&self) -> Option<View<Message>> {
-        let calendar = &self.calendar;
-        let (start, end) = day_bounds(calendar.chosen?)?;
-        let clock = Self::clock();
-        let zone = TimeZone::system();
-        let rows: Vec<View<Message>> = calendar
-            .read
-            .iter()
-            .filter(|event| event.on(start, end))
-            .map(|event| {
-                let whole_day = event.all_day || (event.start <= start && event.end >= end);
-                let when = if whole_day {
-                    tr!("all-day")
-                } else {
-                    let time = |at: Timestamp| {
-                        meridian_time::time(at.to_zoned_datetime(zone.clone()).time(), clock, false)
-                    };
-                    format!("{} \u{2013} {}", time(event.start), time(event.end))
-                };
-                row![
-                    swatch(event.color.unwrap_or(NO_COLOR))
-                        .min_size(MARK, MARK)
-                        .radius(MARK / 2.0)
-                        .align(Align::Start, Align::Center),
-                    label(event.summary.clone())
-                        .font(SUMMARY_FONT)
-                        .ellipsize()
-                        .expand_width()
-                        .align(Align::Fill, Align::Center),
-                    label(when)
-                        .font(WHEN_FONT)
-                        .opacity(WHEN_OPACITY)
-                        .align(Align::End, Align::Center),
-                ]
-                .spacing(EVENT_SPACING)
-                .margin(ROW_PADDING)
-            })
-            .map(Into::into)
-            .collect();
-        (!rows.is_empty()).then(|| block(rows))
     }
 
     fn cities(now: &ZonedDateTime) -> Option<View<Message>> {
@@ -439,29 +357,16 @@ struct DayIs {
     today: bool,
     chosen: bool,
     other_month: bool,
-    busy: bool,
 }
 
 fn day(number: i8, is: DayIs, index: i32) -> View<Message> {
-    let mut content: Vec<View<_>> = vec![
+    let content: Vec<View<_>> = vec![
         label(number.to_string())
             .font(if is.today { TODAY_FONT } else { DAY_FONT })
             .centered()
             .align(Align::Center, Align::Center)
             .into(),
     ];
-    content.push(
-        empty()
-            .min_size(DOT, DOT)
-            .radius(DOT / 2.0)
-            .background(Paint::Foreground(1.0))
-            .opacity(if is.busy { 1.0 } else { 0.0 })
-            .align(Align::Center, Align::End)
-            .margin(Insets {
-                bottom: DOT_ABOVE,
-                ..Insets::default()
-            }),
-    );
     let day = overlay(content)
         .min_size(DAY, DAY)
         .radius(DAY / 2.0)
@@ -508,14 +413,4 @@ fn city_of(zone: &str) -> String {
 
 fn after(date: civil::Date, days: i64) -> Option<civil::Date> {
     date.checked_add(Span::new().days(days)).ok()
-}
-
-fn start_of(date: civil::Date) -> Option<Timestamp> {
-    date.to_zoned_datetime(TimeZone::system())
-        .ok()
-        .map(|start| start.timestamp())
-}
-
-fn day_bounds(date: civil::Date) -> Option<(Timestamp, Timestamp)> {
-    Some((start_of(date)?, start_of(date.tomorrow().ok()?)?))
 }

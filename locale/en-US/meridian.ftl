@@ -1359,7 +1359,6 @@ previous-month = Previous Month
 next-month = Next Month
 hour = Hour
 minute = Minute
-all-day = All Day
 tomorrow = Tomorrow
 restart-4 = Restart…
 power-off-2 = Power Off…
