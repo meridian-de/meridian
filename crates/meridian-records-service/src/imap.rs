@@ -17,6 +17,9 @@ pub const IDLE_FOR: Duration = Duration::from_mins(25);
 /// message comes as one literal, and mail servers take messages up to
 /// about 150 MB, base64 on the wire.
 const MOST_RESPONSE_BYTES: usize = 256 << 20;
+/// Maximum parentheses nesting depth allowed in an IMAP response before
+/// handing it to `imap-proto`, bounding recursive `BODYSTRUCTURE` parsing.
+const MAX_PAREN_DEPTH: usize = 64;
 
 /// Why the server could not be asked.
 #[derive(Debug, thiserror::Error)]
@@ -488,41 +491,296 @@ impl Imap {
     }
 }
 
+enum FrameScan {
+    Incomplete,
+    Complete { end: usize, max_depth: usize },
+}
+
+enum LiteralHeader {
+    NotLiteral,
+    Incomplete,
+    Complete { len: usize, body_start: usize },
+}
+
+fn parse_literal_header(buf: &[u8], start: usize) -> LiteralHeader {
+    if buf.get(start) != Some(&b'{') {
+        return LiteralHeader::NotLiteral;
+    }
+    let mut i = start + 1;
+    let digits_start = i;
+    while i < buf.len() && buf[i].is_ascii_digit() {
+        i += 1;
+    }
+    if i == digits_start {
+        return if i == buf.len() {
+            LiteralHeader::Incomplete
+        } else {
+            LiteralHeader::NotLiteral
+        };
+    }
+    if i == buf.len() {
+        return LiteralHeader::Incomplete;
+    }
+    if buf[i] == b'+' {
+        i += 1;
+        if i == buf.len() {
+            return LiteralHeader::Incomplete;
+        }
+    }
+    if buf[i] != b'}' {
+        return LiteralHeader::NotLiteral;
+    }
+    let digits_end = if buf[i - 1] == b'+' { i - 1 } else { i };
+    let Ok(len) = std::str::from_utf8(&buf[digits_start..digits_end])
+        .ok()
+        .and_then(|s| s.parse::<usize>().ok())
+        .ok_or(())
+    else {
+        return LiteralHeader::NotLiteral;
+    };
+    i += 1;
+    if i >= buf.len() {
+        return LiteralHeader::Incomplete;
+    }
+    if buf[i] != b'\r' {
+        return LiteralHeader::NotLiteral;
+    }
+    if i + 1 >= buf.len() {
+        return LiteralHeader::Incomplete;
+    }
+    if buf[i + 1] != b'\n' {
+        return LiteralHeader::NotLiteral;
+    }
+    LiteralHeader::Complete {
+        len,
+        body_start: i + 2,
+    }
+}
+
+fn scan_frame(buf: &[u8]) -> FrameScan {
+    let mut i = 0;
+    let mut depth = 0usize;
+    let mut max_depth = 0usize;
+    let mut in_quote = false;
+    while i < buf.len() {
+        if in_quote {
+            match buf[i] {
+                b'\\' => {
+                    if i + 1 >= buf.len() {
+                        return FrameScan::Incomplete;
+                    }
+                    i += 2;
+                }
+                b'"' => {
+                    in_quote = false;
+                    i += 1;
+                }
+                _ => i += 1,
+            }
+            continue;
+        }
+        match buf[i] {
+            b'"' => {
+                in_quote = true;
+                i += 1;
+            }
+            b'(' => {
+                depth += 1;
+                max_depth = max_depth.max(depth);
+                i += 1;
+            }
+            b')' => {
+                depth = depth.saturating_sub(1);
+                i += 1;
+            }
+            b'{' => match parse_literal_header(buf, i) {
+                LiteralHeader::Complete { len, body_start } => {
+                    let Some(after) = body_start.checked_add(len) else {
+                        return FrameScan::Incomplete;
+                    };
+                    if after > buf.len() {
+                        return FrameScan::Incomplete;
+                    }
+                    i = after;
+                }
+                LiteralHeader::Incomplete => return FrameScan::Incomplete,
+                LiteralHeader::NotLiteral => i += 1,
+            },
+            b'\r' if i + 1 < buf.len() && buf[i + 1] == b'\n' => {
+                return FrameScan::Complete {
+                    end: i + 2,
+                    max_depth,
+                };
+            }
+            _ => i += 1,
+        }
+    }
+    FrameScan::Incomplete
+}
+
+fn balanced_parens_end(frame: &[u8], open: usize) -> Option<usize> {
+    if frame.get(open) != Some(&b'(') {
+        return None;
+    }
+    let mut end = open + 1;
+    let mut depth = 1usize;
+    let mut in_quote = false;
+    while end < frame.len() && depth > 0 {
+        if in_quote {
+            if frame[end] == b'\\' {
+                end += 2;
+            } else {
+                if frame[end] == b'"' {
+                    in_quote = false;
+                }
+                end += 1;
+            }
+            continue;
+        }
+        match frame[end] {
+            b'"' => {
+                in_quote = true;
+                end += 1;
+            }
+            b'(' => {
+                depth += 1;
+                end += 1;
+            }
+            b')' => {
+                depth -= 1;
+                end += 1;
+            }
+            b'{' => {
+                if let LiteralHeader::Complete { len, body_start } =
+                    parse_literal_header(frame, end)
+                {
+                    end = body_start.checked_add(len)?;
+                } else {
+                    end += 1;
+                }
+            }
+            _ => end += 1,
+        }
+    }
+    (depth == 0).then_some(end)
+}
+
+/// Removes a top-level `BODYSTRUCTURE (...)` attribute from an untagged
+/// `FETCH` response frame so the rest of the message's headers and flags can
+/// still be parsed safely.
+fn strip_bodystructure(frame: &[u8]) -> Option<Vec<u8>> {
+    const KEYWORD: &[u8] = b"BODYSTRUCTURE";
+    let mut i = 0;
+    let mut depth = 0usize;
+    let mut in_quote = false;
+    while i < frame.len() {
+        if in_quote {
+            if frame[i] == b'\\' {
+                i += 2;
+            } else {
+                if frame[i] == b'"' {
+                    in_quote = false;
+                }
+                i += 1;
+            }
+            continue;
+        }
+        if frame[i] == b'"' {
+            in_quote = true;
+            i += 1;
+            continue;
+        }
+        if frame[i] == b'{'
+            && let LiteralHeader::Complete { len, body_start } = parse_literal_header(frame, i)
+        {
+            i = body_start.checked_add(len)?;
+            continue;
+        }
+        if depth == 1
+            && frame
+                .get(i..i + KEYWORD.len())
+                .is_some_and(|slice| slice.eq_ignore_ascii_case(KEYWORD))
+            && i > 0
+            && matches!(frame[i - 1], b'(' | b' ')
+        {
+            let mut val = i + KEYWORD.len();
+            while val < frame.len() && frame[val] == b' ' {
+                val += 1;
+            }
+            if let Some(end) = balanced_parens_end(frame, val) {
+                let remove_start = if frame[i - 1] == b' ' { i - 1 } else { i };
+                let remove_end = if remove_start == i && frame.get(end) == Some(&b' ') {
+                    end + 1
+                } else {
+                    end
+                };
+                let mut out = Vec::with_capacity(frame.len() - (remove_end - remove_start));
+                out.extend_from_slice(&frame[..remove_start]);
+                out.extend_from_slice(&frame[remove_end..]);
+                return Some(out);
+            }
+        }
+        match frame[i] {
+            b'(' => depth += 1,
+            b')' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
 async fn response(
     line: &mut Line,
     within: Duration,
     most: usize,
 ) -> Result<Response<'static>, Error> {
-    // Where the search for a line's end picks up, so a long response not
-    // understood is searched once rather than again on every read.
-    let mut scanned = 0;
     loop {
-        if !line.buffer.is_empty() {
-            match Response::parse(&line.buffer) {
+        if let FrameScan::Complete { end, max_depth } = scan_frame(&line.buffer) {
+            if max_depth > MAX_PAREN_DEPTH {
+                let frame = &line.buffer[..end];
+                if let Some(stripped) = strip_bodystructure(frame)
+                    && matches!(
+                        scan_frame(&stripped),
+                        FrameScan::Complete { max_depth: d, .. } if d <= MAX_PAREN_DEPTH
+                    )
+                    && let Ok((rest, parsed)) = Response::parse(&stripped)
+                    && rest.is_empty()
+                {
+                    tracing::warn!(
+                        depth = max_depth,
+                        "IMAP FETCH BODYSTRUCTURE exceeds nesting depth {MAX_PAREN_DEPTH}; skipping structure"
+                    );
+                    let parsed = parsed.into_owned();
+                    line.buffer.drain(..end);
+                    return Ok(parsed);
+                }
+                tracing::warn!(
+                    depth = max_depth,
+                    "IMAP response exceeds nesting depth {MAX_PAREN_DEPTH}; skipping response"
+                );
+                line.buffer.drain(..end);
+                continue;
+            }
+            match Response::parse(&line.buffer[..end]) {
+                Ok(([], response)) => {
+                    let response = response.into_owned();
+                    line.buffer.drain(..end);
+                    return Ok(response);
+                }
                 Ok((rest, response)) => {
-                    let used = line.buffer.len() - rest.len();
+                    let used = end - rest.len();
                     let response = response.into_owned();
                     line.buffer.drain(..used);
                     return Ok(response);
                 }
-                Err(nom::Err::Incomplete(_)) => {}
                 Err(_) => {
-                    // A response not understood is skipped by its line,
-                    // which holds unless it carries a literal.
-                    if let Some(end) = line.buffer[scanned..]
-                        .windows(2)
-                        .position(|pair| pair == b"\r\n")
-                        .map(|found| scanned + found)
-                    {
-                        let skipped: Vec<u8> = line.buffer.drain(..end + 2).collect();
-                        tracing::debug!(
-                            "an IMAP response was not read: {}",
-                            String::from_utf8_lossy(&skipped).trim_end()
-                        );
-                        scanned = 0;
-                        continue;
-                    }
-                    scanned = line.buffer.len().saturating_sub(1);
+                    let skipped: Vec<u8> = line.buffer.drain(..end).collect();
+                    tracing::debug!(
+                        "an IMAP response was not read: {}",
+                        String::from_utf8_lossy(&skipped).trim_end()
+                    );
+                    continue;
                 }
             }
         }
@@ -693,5 +951,63 @@ mod tests {
     fn uids_are_written_as_runs() {
         assert_eq!(set_of(&[5, 1, 2, 3, 9, 10]), "1:3,5,9:10");
         assert_eq!(set_of(&[]), "");
+    }
+
+    #[test]
+    fn deeply_nested_bodystructure_is_skipped_and_batch_continues() {
+        let deep = format!(
+            "{}\"text\" \"plain\" NIL NIL NIL \"7bit\" 0 0{}",
+            "(".repeat(80),
+            ")".repeat(80)
+        );
+        let first =
+            format!("* 1 FETCH (UID 101 FLAGS (\\Seen) RFC822.SIZE 42 BODYSTRUCTURE {deep})\r\n");
+        let second = b"* 2 FETCH (UID 102 FLAGS () RFC822.SIZE 99 BODYSTRUCTURE (\"text\" \"plain\" NIL NIL NIL \"7bit\" 5 1))\r\n";
+        let mut line = served(vec![first.into_bytes(), second.to_vec()]);
+
+        let r1 = async_io::block_on(response(&mut line, Duration::from_secs(5), 256 * 1024))
+            .expect("first fetch parsed without BODYSTRUCTURE");
+        let Response::Fetch(_, attrs1) = r1 else {
+            panic!("expected Fetch, got {r1:?}");
+        };
+        assert!(
+            attrs1
+                .iter()
+                .any(|attr| matches!(attr, imap_proto::AttributeValue::Uid(101)))
+        );
+        assert!(
+            attrs1
+                .iter()
+                .all(|attr| !matches!(attr, imap_proto::AttributeValue::BodyStructure(_)))
+        );
+
+        let r2 = async_io::block_on(response(&mut line, Duration::from_secs(5), 256 * 1024))
+            .expect("second fetch in batch still parsed");
+        let Response::Fetch(_, attrs2) = r2 else {
+            panic!("expected Fetch, got {r2:?}");
+        };
+        assert!(
+            attrs2
+                .iter()
+                .any(|attr| matches!(attr, imap_proto::AttributeValue::Uid(102)))
+        );
+        assert!(
+            attrs2
+                .iter()
+                .any(|attr| matches!(attr, imap_proto::AttributeValue::BodyStructure(_)))
+        );
+    }
+
+    #[test]
+    fn parens_inside_literals_do_not_trigger_nesting_cap() {
+        let payload = format!("Subject: {}\r\n", "(".repeat(100));
+        let frame = format!(
+            "* 1 FETCH (UID 7 BODY[HEADER.FIELDS (SUBJECT)] {{{}}}\r\n{payload})\r\n",
+            payload.len()
+        );
+        let mut line = served(vec![frame.into_bytes()]);
+        let parsed = async_io::block_on(response(&mut line, Duration::from_secs(5), 256 * 1024))
+            .expect("literal with many parens parses normally");
+        assert!(matches!(parsed, Response::Fetch(1, _)));
     }
 }
