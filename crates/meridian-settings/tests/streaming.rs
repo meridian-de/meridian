@@ -21,6 +21,9 @@ const SYSTEMD_XML: &str = r#"<node>
         <method name="GetUnitFileState">
           <arg type="s" direction="in"/><arg type="s" direction="out"/>
         </method>
+        <method name="LoadUnit">
+          <arg type="s" direction="in"/><arg type="o" direction="out"/>
+        </method>
         <method name="EnableUnitFiles">
           <arg type="as" direction="in"/><arg type="b" direction="in"/><arg type="b" direction="in"/>
         </method>
@@ -37,10 +40,21 @@ const SYSTEMD_XML: &str = r#"<node>
       </interface>
     </node>"#;
 
+const SYSTEMD_UNIT_XML: &str = r#"<node>
+      <interface name="org.freedesktop.systemd1.Unit">
+        <property name="ActiveState" type="s" access="read"/>
+      </interface>
+    </node>"#;
+
+const UNIT_PATH: &str = "/org/freedesktop/systemd1/unit/meridian_2dstream_2eservice";
+
 /// systemd, with the unit turned off until told otherwise.
 fn systemd(session: &Session) -> Service {
     let on = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    Service::builder("org.freedesktop.systemd1")
+    let unit: std::sync::Arc<std::sync::OnceLock<meridian_testing::Properties>> =
+        std::sync::Arc::new(std::sync::OnceLock::new());
+    let unit_props = std::sync::Arc::clone(&unit);
+    let service = Service::builder("org.freedesktop.systemd1")
         .object("/org/freedesktop/systemd1", SYSTEMD_XML, move |call| {
             use std::sync::atomic::Ordering;
             let job = || {
@@ -56,6 +70,10 @@ fn systemd(session: &Session) -> Service {
                     };
                     Some((state,).to_variant())
                 }
+                "LoadUnit" => {
+                    let path = glib::variant::ObjectPath::try_from(UNIT_PATH).expect("a path");
+                    Some((path,).to_variant())
+                }
                 "EnableUnitFiles" => {
                     on.store(true, Ordering::SeqCst);
                     None
@@ -64,11 +82,29 @@ fn systemd(session: &Session) -> Service {
                     on.store(false, Ordering::SeqCst);
                     None
                 }
-                "StartUnit" | "StopUnit" => job(),
+                "StartUnit" => {
+                    if let Some(props) = unit_props.get() {
+                        props.set("ActiveState", "active".to_variant());
+                    }
+                    job()
+                }
+                "StopUnit" => {
+                    if let Some(props) = unit_props.get() {
+                        props.set("ActiveState", "inactive".to_variant());
+                    }
+                    job()
+                }
                 _ => None,
             })
         })
-        .start(session.session_bus().address())
+        .properties(
+            UNIT_PATH,
+            SYSTEMD_UNIT_XML,
+            &[("ActiveState", "inactive".to_variant())],
+        )
+        .start(session.session_bus().address());
+    let _ = unit.set(service.properties(UNIT_PATH).clone());
+    service
 }
 
 fn stand_in_program(session: &Session) -> String {
