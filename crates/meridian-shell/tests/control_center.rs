@@ -3252,18 +3252,27 @@ fn a_control_put_at_another_size_shrinks_to_it() {
     // has faded in: wider than that at first, and narrower as it goes.
     center.click(DARK);
     let mut widths = Vec::new();
-    wait_until("Dark Style small", || {
+    let deadline = std::time::Instant::now() + meridian_testing::PATIENCE;
+    loop {
         if let Some(width) = lit_across(&center, DARK.1)
             .map(|(from, to)| to - from)
             .filter(|&width| width > 45)
         {
             widths.push(width);
         }
-        widths.len() > 3
-            && widths[widths.len() - 3..]
+        if widths.len() > 5
+            && widths[widths.len() - 5..]
                 .iter()
                 .all(|&width| width == widths[widths.len() - 1])
-    });
+        {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out waiting for Dark Style small: {widths:?}"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
     let small = widths[widths.len() - 1];
     let mut on_the_way: Vec<i32> = widths
         .iter()
