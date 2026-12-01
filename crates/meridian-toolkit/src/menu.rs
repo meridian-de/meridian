@@ -43,6 +43,7 @@ pub struct MenuItem<M> {
     inline_submenu: bool,
     leading: Option<View<M>>,
     enabled: bool,
+    heading: bool,
 }
 
 impl<M> MenuItem<M> {
@@ -69,11 +70,30 @@ impl<M> MenuItem<M> {
             inline_submenu: self.inline_submenu,
             leading: self.leading.map(|view| view.mapped(told)),
             enabled: self.enabled,
+            heading: self.heading,
         }
     }
 
     pub fn new(label: impl Into<String>, pressed: M) -> Self {
         Self::with_sink(label, Sink::Tell(pressed))
+    }
+
+    /// A non-interactive dimmed section heading inside a menu, skipped by
+    /// keyboard focus and pointer clicks.
+    pub fn heading(label: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            pressed: Sink::Run(std::rc::Rc::new(|| {})),
+            check: None,
+            swatch: None,
+            widest: None,
+            opens: false,
+            submenu: None,
+            inline_submenu: false,
+            leading: None,
+            enabled: false,
+            heading: true,
+        }
     }
 
     /// An item that opens a submenu of `sections` as a cascading child popup
@@ -94,6 +114,7 @@ impl<M> MenuItem<M> {
             inline_submenu: false,
             leading: None,
             enabled: true,
+            heading: false,
         }
     }
 
@@ -121,6 +142,7 @@ impl<M> MenuItem<M> {
             inline_submenu: false,
             leading: None,
             enabled: true,
+            heading: false,
         }
     }
 
@@ -290,12 +312,20 @@ fn build_owned_page<M: Clone + 'static>(
             .key(("line", at))
     };
     let titled = first.is_some();
+    let mut first_focusable = titled.then_some(0);
     built_rows.extend(first);
     for (at, items) in sections.into_iter().enumerate() {
         if at > 0 || titled {
             built_rows.push(line(at));
         }
         for mut item in items {
+            if item.heading {
+                built_rows.push(heading_row(item.label, item.widest));
+                continue;
+            }
+            if first_focusable.is_none() && item.enabled {
+                first_focusable = Some(built_rows.len());
+            }
             if let Some(sub) = item.submenu.take() {
                 let child_id = pages.len();
                 let title = item.label.clone();
@@ -308,8 +338,10 @@ fn build_owned_page<M: Clone + 'static>(
             }
         }
     }
-    if let Some(first_row) = built_rows.first_mut() {
-        *first_row = std::mem::replace(first_row, empty()).autofocus();
+    if let Some(at) = first_focusable
+        && let Some(row) = built_rows.get_mut(at)
+    {
+        *row = std::mem::replace(row, empty()).autofocus();
     }
     let mut page: View<M> = column(built_rows)
         .arrow_navigation()
@@ -456,12 +488,20 @@ fn rows<M: Clone + 'static>(
             .key(("line", at))
     };
     let titled = first.is_some();
+    let mut first_focusable = titled.then_some(0);
     rows.extend(first);
     for (at, items) in sections.into_iter().enumerate() {
         if at > 0 || titled {
             rows.push(line(at));
         }
         for mut item in items {
+            if item.heading {
+                rows.push(heading_row(item.label, item.widest));
+                continue;
+            }
+            if first_focusable.is_none() && item.enabled {
+                first_focusable = Some(rows.len());
+            }
             if let Some(sub) = item.submenu.take() {
                 rows.push(submenu_popup_row(item, indented, swatched, sub));
             } else {
@@ -469,10 +509,32 @@ fn rows<M: Clone + 'static>(
             }
         }
     }
-    if let Some(first) = rows.first_mut() {
+    if let Some(at) = first_focusable
+        && let Some(first) = rows.get_mut(at)
+    {
         *first = std::mem::replace(first, empty()).autofocus();
     }
     rows
+}
+
+#[track_caller]
+fn heading_row<M>(text: String, widest: Option<f32>) -> View<M> {
+    let key = ("heading", text.clone());
+    let title = label(text).font(Font::SMALL).opacity(crate::style::DIM);
+    let title = match widest {
+        Some(widest) => title.ellipsize().max_text_width(widest),
+        None => title,
+    };
+    title
+        .align(Align::Start, Align::Center)
+        .margin(Insets {
+            top: 6.0,
+            right: ITEM_SIDES,
+            bottom: 4.0,
+            left: ITEM_SIDES,
+        })
+        .key(key)
+        .into()
 }
 
 /// Outer corner radius of a menu or popover card in `style`, capped so it
@@ -895,5 +957,42 @@ mod tests {
         let row = &column.children[0].children[0];
         assert_eq!(row.children.len(), 2);
         assert_eq!(row.children[0].key, Some(crate::view::Key::of("lead")));
+    }
+
+    #[test]
+    fn menu_item_heading_is_non_interactive_and_autofocus_lands_on_first_item() {
+        let node = drawn(
+            menu([vec![
+                MenuItem::heading("Recent"),
+                MenuItem::new("Open", 1),
+                MenuItem::new("Save", 2),
+            ]]),
+            200.0,
+            150.0,
+        );
+        let column = &node.children[0].children[0];
+        assert_eq!(column.children.len(), 3);
+        let heading = &column.children[0];
+        let open = &column.children[1];
+        assert!(!heading.handlers.pressable());
+        assert!(!heading.handlers.autofocus());
+        assert!(open.handlers.pressable());
+        assert!(open.handlers.autofocus());
+    }
+
+    #[test]
+    fn menu_autofocus_skips_disabled_leading_items() {
+        let node = drawn(
+            menu([vec![
+                MenuItem::heading("Edit"),
+                MenuItem::new("Undo", 1).enabled(false),
+                MenuItem::new("Redo", 2),
+            ]]),
+            200.0,
+            150.0,
+        );
+        let column = &node.children[0].children[0];
+        assert!(!column.children[1].handlers.autofocus());
+        assert!(column.children[2].handlers.autofocus());
     }
 }

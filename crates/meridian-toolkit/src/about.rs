@@ -30,6 +30,10 @@ pub struct About {
     /// The license, as `GPL-3.0-or-later`.
     pub license: String,
     pub copyright: String,
+    /// Short description of the app shown under its version.
+    pub comments: String,
+    /// Translator credits shown in a credits section when non-empty.
+    pub translators: String,
 }
 
 impl About {
@@ -80,6 +84,18 @@ impl About {
         self.copyright = copyright.into();
         self
     }
+
+    #[must_use]
+    pub fn comments(mut self, comments: impl Into<String>) -> Self {
+        self.comments = comments.into();
+        self
+    }
+
+    #[must_use]
+    pub fn translators(mut self, translators: impl Into<String>) -> Self {
+        self.translators = translators.into();
+        self
+    }
 }
 
 /// Builds an [`About`] populated from the calling crate's Cargo package
@@ -112,6 +128,8 @@ macro_rules! about {
                 .unwrap_or("")
                 .to_owned(),
             copyright: ::std::string::String::new(),
+            comments: ::std::string::String::new(),
+            translators: ::std::string::String::new(),
         }
     }};
 }
@@ -176,10 +194,28 @@ pub(crate) fn about_dialog_sink<M: Clone + 'static>(
             .align(Align::Center, Align::Start),
         ..dim(&about.developer),
         ..dim(&about.version),
+        ..dim(&about.comments),
         ..(!links.is_empty()).then(|| card_list(links).margin(Insets {
             top: 12.0,
             ..Insets::default()
         })),
+        ..(!about.translators.is_empty()).then(|| {
+            crate::column![
+                label(tr!("translators"))
+                    .font(Font::HEADING)
+                    .align(Align::Center, Align::Start),
+                label(about.translators.clone())
+                    .opacity(DIM)
+                    .wrap()
+                    .centered()
+                    .align(Align::Center, Align::Start),
+            ]
+            .spacing(4.0)
+            .margin(Insets {
+                top: 12.0,
+                ..Insets::default()
+            })
+        }),
         ..dim(&about.copyright),
         ..dim(&about.license),
     ]
@@ -192,4 +228,42 @@ pub(crate) fn about_dialog_sink<M: Clone + 'static>(
     )
     .width(ABOUT_WIDTH)
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::access::{self, Role};
+    use crate::tree::{Node, Place};
+    use meridian_text::Typesetter;
+
+    #[test]
+    fn about_dialog_renders_comments_and_translators_when_present() {
+        let info = About::default()
+            .name("Demo")
+            .version("2.0")
+            .comments("A concise description of the app.")
+            .translators("Ada Lovelace\nGrace Hopper");
+        let mut view = about_dialog(&info, (), |_| ());
+        view.in_style(&meridian_style::Style::new(
+            meridian_style::Choices::default(),
+        ));
+        let mut node = Node::new(view);
+        let mut typesetter = Typesetter::default();
+        node.allocate_root(
+            Place {
+                x: 0.0,
+                y: 0.0,
+                width: 480.0,
+                height: 600.0,
+            },
+            &mut typesetter,
+        );
+        crate::draw::unseen(&mut node, &mut typesetter, &mut crate::draw::Ids::default());
+        let update = access::tree(&node, (Role::Window, ""), None, &[]);
+        let texts: Vec<_> = update.nodes.iter().filter_map(|(_, n)| n.value()).collect();
+        assert!(texts.contains(&"A concise description of the app."));
+        assert!(texts.contains(&"Translators"));
+        assert!(texts.contains(&"Ada Lovelace\nGrace Hopper"));
+    }
 }

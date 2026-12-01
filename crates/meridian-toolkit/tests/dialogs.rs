@@ -57,6 +57,7 @@ impl Component for Shown {
                     issues: Some("https://example.org/issues".to_owned()),
                     license: "GPL-3.0-or-later".to_owned(),
                     copyright: String::new(),
+                    ..About::default()
                 },
                 Told::Close,
                 Told::Open,

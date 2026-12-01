@@ -547,15 +547,12 @@ pub struct ComboRow<M> {
     closed: Option<M>,
 }
 
-/// A row titled `title` showing which of `choices` is `chosen`, telling
-/// `picked` with the one pressed in its menu.
 #[track_caller]
-pub fn combo_row<M: 'static>(
-    title: impl Into<String>,
+fn choice_menu<M: 'static>(
     choices: &[String],
     chosen: usize,
     picked: impl Fn(usize) -> M,
-) -> ComboRow<M> {
+) -> View<M> {
     let menu = column(choices.iter().enumerate().map(|(at, choice)| {
         let item = View::from(
             crate::overlay![
@@ -588,13 +585,154 @@ pub fn combo_row<M: 'static>(
     }))
     .arrow_navigation()
     .role(Role::Menu);
+    popover_card(menu)
+}
+
+/// A row titled `title` showing which of `choices` is `chosen`, telling
+/// `picked` with the one pressed in its menu.
+#[track_caller]
+pub fn combo_row<M: 'static>(
+    title: impl Into<String>,
+    choices: &[String],
+    chosen: usize,
+    picked: impl Fn(usize) -> M,
+) -> ComboRow<M> {
     ComboRow {
         line: opening_line(),
         title: title.into(),
         subtitle: String::new(),
         shown: choices.get(chosen).cloned().unwrap_or_default(),
-        menu: popover_card(menu),
+        menu: choice_menu(choices, chosen, picked),
         closed: None,
+    }
+}
+
+/// A compact inline selector button, from [`dropdown`]: shows the chosen
+/// choice beside a trailing chevron and opens a popover menu on press.
+/// Fits directly inside a toolbar or compact filter bar.
+#[must_use]
+pub struct Dropdown<M> {
+    button: View<M>,
+    shown: String,
+    menu: View<M>,
+    closed: Option<M>,
+    flat: bool,
+    leading: Option<View<M>>,
+}
+
+/// A compact selector button showing `choices[chosen]` with a popover menu
+/// of `choices` telling `picked` with the index pressed.
+#[track_caller]
+pub fn dropdown<M: 'static>(
+    choices: &[String],
+    chosen: usize,
+    picked: impl Fn(usize) -> M,
+) -> Dropdown<M> {
+    Dropdown {
+        button: opening_line(),
+        shown: choices.get(chosen).cloned().unwrap_or_default(),
+        menu: choice_menu(choices, chosen, picked),
+        closed: None,
+        flat: false,
+        leading: None,
+    }
+}
+
+impl<M> Dropdown<M> {
+    /// Filled only under the pointer and while pressed, as toolbar buttons are.
+    pub fn flat(mut self) -> Self {
+        self.flat = true;
+        self
+    }
+
+    /// A leading icon or indicator placed before the selected label.
+    pub fn leading(mut self, view: impl IntoView<M>) -> Self {
+        self.leading = Some(view.into());
+        self
+    }
+
+    /// Tells `opened` when its menu opens.
+    pub fn on_open(mut self, opened: M) -> Self {
+        self.button.handlers_mut().press = Some(opened);
+        self
+    }
+
+    /// Tells `closed` when its menu closes.
+    pub fn on_close(mut self, closed: M) -> Self {
+        self.closed = Some(closed);
+        self
+    }
+}
+
+impl<M: 'static> From<Dropdown<M>> for View<M> {
+    fn from(dropdown: Dropdown<M>) -> Self {
+        let Dropdown {
+            mut button,
+            shown,
+            menu,
+            closed,
+            flat,
+            leading,
+        } = dropdown;
+        let height = crate::button::REGULAR;
+        let mut parts: Vec<View<M>> = Vec::with_capacity(3);
+        if let Some(lead) = leading {
+            parts.push(lead.align(Align::Center, Align::Center));
+        }
+        parts.push(
+            label(shown.clone())
+                .ellipsize()
+                .align(Align::Start, Align::Center)
+                .into(),
+        );
+        parts.push(
+            icon("pan-down-symbolic", 16.0)
+                .opacity(DIM)
+                .align(Align::Center, Align::Center)
+                .into(),
+        );
+        let content = row(parts)
+            .spacing(6.0)
+            .align(Align::Center, Align::Center)
+            .margin(Insets {
+                top: 0.0,
+                right: crate::button::SIDES,
+                bottom: 0.0,
+                left: crate::button::SIDES,
+            });
+        button.kind = Kind::Overlay(vec![content.into()]);
+        let access = button
+            .handlers_mut()
+            .access
+            .get_or_insert_with(Box::default);
+        access.role.get_or_insert(Role::ComboBox);
+        access.name.get_or_insert(shown.clone());
+        access.shows.get_or_insert(shown);
+        let mut view = button
+            .min_size(0.0, height)
+            .radius(height / 2.0)
+            .hover_background(paint::ROW_HOVER)
+            .pressed_background(paint::LIST_ROW_PRESSED)
+            .color_transition(Spring::QUICK)
+            .press_scale()
+            .owned_popover(Side::Bottom, menu, closed);
+        if !flat {
+            view = view.background(Paint::Foreground(0.08));
+        }
+        view
+    }
+}
+
+impl<M: 'static> IntoView<M> for Dropdown<M> {}
+
+impl<M: 'static> Widget for Dropdown<M> {
+    type Message = M;
+
+    fn with_view(self, change: impl FnOnce(View<M>) -> View<M>) -> Self {
+        Self {
+            button: change(self.button),
+            ..self
+        }
     }
 }
 
@@ -2162,5 +2300,21 @@ mod tests {
             "child top margin should be preserved inside search_bar, got y={}",
             inner.place.y
         );
+    }
+
+    #[test]
+    fn dropdown_shows_selected_choice_with_combobox_role_and_menu() {
+        let choices = vec!["Name".to_owned(), "Date".to_owned(), "Size".to_owned()];
+        let view = super::dropdown(&choices, 1, |idx| idx);
+        let node = drawn(view, 200.0, 60.0);
+        let update = crate::access::tree(&node, (crate::access::Role::Window, ""), None, &[]);
+        let combo = update
+            .nodes
+            .iter()
+            .find(|(_, n)| n.role() == accesskit::Role::ComboBox)
+            .expect("combobox accessible node");
+        assert_eq!(combo.1.label(), Some("Date"));
+        assert_eq!(combo.1.value(), Some("Date"));
+        assert!(node.closed_popover.is_some());
     }
 }

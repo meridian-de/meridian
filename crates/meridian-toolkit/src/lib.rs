@@ -118,10 +118,10 @@ pub use preferences::{
 pub use program::Program;
 pub use reorder::{Reorder, ReorderDrop, ReorderEvent, ReorderItem, ReorderTarget, drag_handle};
 pub use rows::{
-    Choice, ComboRow, EntryRow, ExpanderRow, ListRow, SearchComboRow, SearchEntry, SpinButton,
-    SpinRow, Steps, SwitchRow, TextArea, Toggle, combo_row, entry_row, expander_row, list_row,
-    popover_card, popover_menu, row_height, search_bar, search_combo_row, search_entry,
-    spin_button, spin_row, suffix, switch_row, text_area, toggle_group,
+    Choice, ComboRow, Dropdown, EntryRow, ExpanderRow, ListRow, SearchComboRow, SearchEntry,
+    SpinButton, SpinRow, Steps, SwitchRow, TextArea, Toggle, combo_row, dropdown, entry_row,
+    expander_row, list_row, popover_card, popover_menu, row_height, search_bar, search_combo_row,
+    search_entry, spin_button, spin_row, suffix, switch_row, text_area, toggle_group,
 };
 pub use selection::Selection;
 pub use shortcuts::{ShortcutSection, keycaps, shortcuts_dialog};

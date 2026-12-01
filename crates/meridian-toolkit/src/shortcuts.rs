@@ -27,16 +27,59 @@ const SHORTCUTS_MOST: f32 = 560.0;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShortcutSection {
     pub title: String,
-    /// What each does, and its accelerators, as `<Control>q`.
+    /// What each does, and its accelerators, as `<Control>q` or key ranges
+    /// such as `<Alt>1..9`.
     pub shortcuts: Vec<(String, Vec<String>)>,
 }
 
-/// The keys of `accelerators` that `accelerator::listed` picks, each in a
-/// cap, the accelerators apart by a slash; nothing for none.
+enum CapEntry {
+    Single(Vec<String>),
+    Range(Vec<String>, Vec<String>),
+}
+
+fn parse_cap_entry(text: &str) -> Option<CapEntry> {
+    if let Some((start, end)) = text.split_once("..") {
+        let from = accelerator::parts(start);
+        let to = accelerator::parts(end);
+        if !from.is_empty() && !to.is_empty() {
+            return Some(CapEntry::Range(from, to));
+        }
+        return None;
+    }
+    let parts = accelerator::parts(text);
+    (!parts.is_empty()).then_some(CapEntry::Single(parts))
+}
+
+fn listed_caps(accelerators: &[String]) -> Vec<CapEntry> {
+    let parsed: Vec<(bool, CapEntry)> = accelerators
+        .iter()
+        .filter_map(|text| {
+            let entry = parse_cap_entry(text)?;
+            let is_keypad = match &entry {
+                CapEntry::Single(parts) => parts.iter().any(|part| part.starts_with("KP ")),
+                CapEntry::Range(from, to) => from
+                    .iter()
+                    .chain(to.iter())
+                    .any(|part| part.starts_with("KP ")),
+            };
+            Some((is_keypad, entry))
+        })
+        .collect();
+    let has_non_keypad = parsed.iter().any(|(keypad, _)| !keypad);
+    parsed
+        .into_iter()
+        .filter(|(keypad, _)| !(has_non_keypad && *keypad))
+        .map(|(_, entry)| entry)
+        .take(2)
+        .collect()
+}
+
+/// The keys of `accelerators`, each in a cap, alternatives apart by a slash
+/// and ranges (`<Alt>1..9`) joined by an en-dash; nothing for none.
 #[track_caller]
 pub fn keycaps<M>(accelerators: &[String]) -> View<M> {
     let mut parts: Vec<View<M>> = Vec::new();
-    for (at, keys) in accelerator::listed(accelerators).into_iter().enumerate() {
+    for (at, entry) in listed_caps(accelerators).into_iter().enumerate() {
         if at > 0 {
             parts.push(
                 label("/")
@@ -45,8 +88,26 @@ pub fn keycaps<M>(accelerators: &[String]) -> View<M> {
                     .into(),
             );
         }
-        for key in keys {
-            parts.push(keycap(key));
+        match entry {
+            CapEntry::Single(keys) => {
+                for key in keys {
+                    parts.push(keycap(key));
+                }
+            }
+            CapEntry::Range(from, to) => {
+                for key in from {
+                    parts.push(keycap(key));
+                }
+                parts.push(
+                    label("–")
+                        .opacity(DIM)
+                        .align(Align::Center, Align::Center)
+                        .into(),
+                );
+                for key in to {
+                    parts.push(keycap(key));
+                }
+            }
         }
     }
     row(parts).spacing(6.0).into()
@@ -108,4 +169,32 @@ pub(crate) fn shortcuts_dialog_sink<M: Clone + 'static>(
     dialog_sink(tr!("keyboard-shortcuts"), close, content)
         .width(SHORTCUTS_WIDTH)
         .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::access::{self, Role};
+    use crate::tree::{Node, Place};
+    use meridian_text::Typesetter;
+
+    #[test]
+    fn keycaps_renders_key_ranges_with_en_dash() {
+        let view = keycaps::<()>(&["<Alt>1..9".to_owned()]);
+        let mut node = Node::new(view);
+        let mut typesetter = Typesetter::default();
+        node.allocate_root(
+            Place {
+                x: 0.0,
+                y: 0.0,
+                width: 240.0,
+                height: 40.0,
+            },
+            &mut typesetter,
+        );
+        crate::draw::unseen(&mut node, &mut typesetter, &mut crate::draw::Ids::default());
+        let update = access::tree(&node, (Role::Window, ""), None, &[]);
+        let texts: Vec<_> = update.nodes.iter().filter_map(|(_, n)| n.value()).collect();
+        assert_eq!(texts, ["Alt", "1", "–", "9"]);
+    }
 }
