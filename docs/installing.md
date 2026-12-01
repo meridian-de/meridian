@@ -29,7 +29,6 @@ At run time a few more things are used when they are there:
 - **xdg-desktop-portal-gtk**, for the portals Meridian does not answer:
   notifications, opening links and files, printing. Without it, sandboxed
   apps have none of them.
-- **evolution-data-server**, for events in the calendar.
 - **NetworkManager**, **BlueZ**, **UPower**, **power-profiles-daemon**,
   **WirePlumber** and **logind**, behind the Control Center and Settings.
   A page or control whose service is missing is left out rather than shown
@@ -53,9 +52,9 @@ builds. The two steps can therefore run as different users, for instance
 building in a container and installing on the host from the same folder.
 
 The default prefix is `/usr`. Another one is given as
-`sudo just prefix=/usr/local install`. The PAM files, the udev rule, the
-kernel module list and the fontconfig file go under `/etc` whatever the prefix,
-as nothing reads them from `/usr/local`. Distributions without `/usr/libexec` pass their own, as
+`sudo just prefix=/usr/local install`. The PAM files, the kernel module list
+and the fontconfig file go under `/etc` whatever the prefix, as nothing reads
+them from `/usr/local`. Distributions without `/usr/libexec` pass their own, as
 `libexec=/usr/lib/meridian`, and `PAM_MODULE_DIR` names where PAM looks for
 modules when it is not `/usr/lib64/security`.
 
@@ -63,19 +62,23 @@ What gets installed:
 
 - the programs in the prefix's `bin`: `meridian` (the compositor and its
   command), `mdm` (the display manager), `meridian-greeter`, `meridian-lock`,
-  `meridian-shell`, `meridian-settings` and `meridian-recorder`
-- the helpers in `libexec`: `meridian-daemon`, `meridian-dmem`,
-  `meridian-keyboard`, `meridian-keyring`, `meridian-polkit-agent`
+  `meridian-shell`, `meridian-settings`, `meridian-recorder` and
+  `meridian-stream`
+- the helpers in `libexec`: `meridian-daemon`, `meridian-ddc-helper`,
+  `meridian-dmem`, `meridian-keyboard`, `meridian-keyring`,
+  `meridian-picture-loader`, `meridian-polkit-agent`, `meridian-uinput-helper`
   and `xdg-desktop-portal-meridian`
 - the portal configuration, the session's desktop entry
   in `wayland-sessions`, the Settings app's desktop entry and the translations
-- the systemd units: `meridian-dm.service` and `meridian-dmem.service` for
-  the system, and for each user the session target, the parts of the session
-  and the keyring's sockets
-- the PAM services `meridian-login`, `meridian-greeter` and `meridian-lock`,
-  and the keyring's PAM module `pam_meridian_keyring.so`
-- the udev rule and module list that let the session's user set the
-  brightness of displays plugged in by cable (DDC/CI over `i2c-dev`)
+- the systemd units: `meridian-dm.service`, `meridian-dmem.service`,
+  `meridian-ddc.socket`, `meridian-ddc.service`, `meridian-uinput.socket` and
+  `meridian-uinput.service` for the system, and for each user the session
+  target, the parts of the session and the keyring's sockets
+- the PAM services `meridian-login`, `meridian-greeter`, `meridian-lock`,
+  `meridian-pin` and `meridian-stream`, and the keyring's PAM module
+  `pam_meridian_keyring.so`
+- the kernel module list that loads `i2c-dev` for `meridian-ddc-helper` (DDC/CI
+  brightness of displays plugged in by cable)
 - shell completions for `meridian` in bash, zsh and fish
 - the interface's faces, Manrope and Roboto with their licences, in
   `share/meridian/fonts`, and `/etc/fonts/conf.d/60-meridian-fonts.conf`,

@@ -11,8 +11,8 @@
 #   sudo systemctl enable --force meridian-dm   (the login screen, in place of
 #                                                the display manager there was)
 #
-# The PAM files, the udev rule, the module to load and the fontconfig file go
-# under /etc whatever the prefix, as nothing reads them from /usr/local.
+# The PAM files, the module to load and the fontconfig file go under /etc
+# whatever the prefix, as nothing reads them from /usr/local.
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 

@@ -164,11 +164,8 @@ Center.
 ## The calendar
 
 The clock opens the calendar: the day and date over the month, with a way back
-to today and week numbers when the date settings ask for them. Days with events
-have a dot, and today's events, or those of the day clicked, are listed under
-the month. Events come from the calendars your online accounts feed into the
-calendar data service; with none, the calendar shows the month alone. World
-clocks kept on the Date & Time page of Settings are listed with their time and
+to today and week numbers when the date settings ask for them. World clocks
+kept on the Date & Time page of Settings are listed with their time and
 offset.
 
 ## Clipboard history and emoji

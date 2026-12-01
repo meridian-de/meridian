@@ -45,7 +45,7 @@ rather than left to chance.
 - A [Control Center](docs/getting-around.md#the-control-center) you rearrange in
   place, with tiles of your own that run commands, and notifications with
   inline replies, clickable links and one-tap copying of codes.
-- A calendar with your online accounts' events and world clocks.
+- A calendar with week numbers and world clocks.
 - A [screenshot tool](docs/screenshots-and-recording.md) that lets you paint on
   the shot before taking it, screen recording encoded on the GPU, a colour
   picker with a loupe, clipboard history and an emoji picker.
