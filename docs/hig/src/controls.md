@@ -143,16 +143,19 @@ Inline validation errors show beneath the row in the error colour. Where
 the form is too narrow for the pill beside the title, the field goes under
 its title and takes the row's width.
 
-A search field has a magnifier before it, a dimmed placeholder, and a
-built-in clear button inside its right end while text is present. It takes
-the focus as it shows, so typing starts the search at once. A password
-field can enable a built-in reveal toggle inside its right end without
-keeping reveal state in the app.
+A search field has a magnifier before it, a dimmed placeholder, a built-in
+clear button inside its right end while text is present, and optional
+trailing controls such as match counters or next/previous buttons. Call
+`.autofocus()` when opening a dedicated search bar or popover so typing
+starts at once without stealing focus on ordinary pages. A password field
+can enable a built-in reveal toggle inside its right end without keeping
+reveal state in the app.
 
 Read-only text that a person may want to copy (such as an address, an
 identifier, or a log line) can be made selectable, allowing pointer drag,
 double-click word selection, Shift+Arrow, Ctrl+A and Ctrl+C while ignoring
-edits and input methods.
+edits and input methods and preserving links, styled spans, ellipsization,
+and line limits.
 
 ## Badges
 
@@ -170,7 +173,9 @@ Enter is struck or the field is left, and kept within its steps.
 
 A combo row is a choice of several, shown as the chosen one at the row's end
 with an arrow. Pressing the row opens the choices on a card under it, the
-chosen one ticked and focused, so the arrow keys move on from it. The card
+chosen one ticked and focused, so the arrow keys move on from it. For a
+compact choice inside a toolbar or filter bar, a dropdown button uses the
+same popover menu in a pill control. The card
 is {{#include values.txt:popover-radius}} round and its choices
 {{#include values.txt:popover-item}} tall; at large corner sizes the card
 caps its outer radius to stay concentric with its rows so items never clip

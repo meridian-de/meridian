@@ -1,8 +1,8 @@
 # Searching
 
 A search field over the list keeps only the contacts that match what is
-typed, by name or by number. It has the keyboard as the window opens, so
-finding someone is a matter of typing a few letters of their name.
+typed, by name or by number. Finding someone is a matter of typing a few
+letters of their name or digits of their number.
 
 <img src="images/search-light.png" alt="The search field holding 9876, the list showing the three contacts whose numbers hold those digits, in the light style" width="24%">
 <img src="images/no-results-light.png" alt="A search that finds nobody, saying No Results, in the light style" width="24%">
@@ -40,8 +40,10 @@ found first:
 
 - The contacts found keep their places in the full list, so pressing one
   still opens the right page, whatever the search leaves out around it.
-- `search_entry` is a text field with a magnifier before it and a dimmed
-  placeholder while it is empty. It takes the focus as it shows.
+- `search_entry` is a text field with a magnifier before it, a dimmed
+  placeholder while it is empty, and a clear button while it holds text.
+  Call `.autofocus()` when opening a search bar that should take keyboard
+  focus immediately.
 - With nothing found, an empty state says so and what to try instead.
 - The sections are made as in the chapter before, from the contacts found
   instead of all of them. The index then holds only the letters left, and
