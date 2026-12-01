@@ -445,17 +445,29 @@ pub fn copy<M>(
     }
 }
 
+pub(crate) struct LaidSurface<M> {
+    pub(crate) key: Key,
+    pub(crate) size: Option<(f32, f32)>,
+    pub(crate) title: Option<String>,
+    pub(crate) view: View<M>,
+}
+
 impl<M: 'static> Surface<M> {
-    pub(crate) fn laid_out(mut self, style: &Style) -> (Key, Option<(f32, f32)>, View<M>) {
+    pub(crate) fn laid_out(mut self, style: &Style) -> LaidSurface<M> {
         self.in_style(style);
-        let size = match &self.role {
-            Role::Layer(options) => options.size,
-            Role::Window(options) => options.size,
-            Role::Copy(size, _) => *size,
-            Role::Lock(..) => (0, 0),
+        let (size, title) = match &self.role {
+            Role::Layer(options) => (options.size, None),
+            Role::Window(options) => (options.size, Some(options.title.clone())),
+            Role::Copy(size, _) => (*size, None),
+            Role::Lock(..) => ((0, 0), None),
         };
         let size = (size.0 > 0 && size.1 > 0).then_some((size.0 as f32, size.1 as f32));
-        (self.key, size, self.root)
+        LaidSurface {
+            key: self.key,
+            size,
+            title,
+            view: self.root,
+        }
     }
 
     fn in_style(&mut self, style: &Style) {
@@ -759,6 +771,7 @@ impl<M> Shell<M> {
         root: &mut Node<M>,
         typesetter: &mut Typesetter,
         hidden: bool,
+        parent_toplevel: Option<&wayland_protocols::xdg::shell::client::xdg_toplevel::XdgToplevel>,
     ) -> Option<Self> {
         Some(match role {
             Role::Layer(mut options) => {
@@ -793,6 +806,7 @@ impl<M> Shell<M> {
                     display,
                     &options,
                     least(&options, root, typesetter),
+                    parent_toplevel,
                 )),
                 sent: options.clone(),
                 options,
@@ -849,6 +863,7 @@ impl<M> Shell<M> {
             (Self::Window { options, .. }, Role::Window(described)) => {
                 options.app_id == described.app_id
                     && options.parent == described.parent
+                    && options.parent_window == described.parent_window
                     && options.modal == described.modal
             }
             _ => false,

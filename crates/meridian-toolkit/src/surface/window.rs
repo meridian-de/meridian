@@ -125,7 +125,12 @@ impl WindowSurface {
         &self.toplevel
     }
 
-    pub(crate) fn new(display: &Display, options: &WindowOptions, least: (u32, u32)) -> Self {
+    pub(crate) fn new(
+        display: &Display,
+        options: &WindowOptions,
+        least: (u32, u32),
+        parent_toplevel: Option<&XdgToplevel>,
+    ) -> Self {
         let mut painted = Painted::new(display);
         let shared = display.shared();
         let handle = &shared.handle;
@@ -137,6 +142,9 @@ impl WindowSurface {
         let toplevel = xdg.get_toplevel(handle, Arc::clone(&painted.told));
         toplevel.set_title(options.title.clone());
         toplevel.set_app_id(options.app_id.clone());
+        if let Some(parent) = parent_toplevel {
+            toplevel.set_parent(Some(parent));
+        }
         let pixels = |length: u32| i32::try_from(length).unwrap_or(i32::MAX);
         toplevel.set_min_size(pixels(least.0), pixels(least.1));
         if options.maximized {

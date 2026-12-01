@@ -32,10 +32,15 @@ pub struct ExtraWindow<M> {
     pub(crate) key: Key,
     pub(crate) options: WindowOptions,
     pub(crate) body: Body<M>,
+    pub(crate) parent_main: bool,
 }
 
 impl<M> ExtraWindow<M> {
     /// A secondary window known by `key`, titled `title`, showing `body`.
+    ///
+    /// By default it is parented to the main window (`xdg_toplevel::set_parent`)
+    /// so auxiliary tool windows keep their own size without colliding with
+    /// remembered app sizes. Call [`Self::independent`] for peer document windows.
     pub fn new(key: impl Hash, title: impl Into<String>, body: Body<M>) -> Self {
         Self {
             key: Key::of(key),
@@ -44,6 +49,7 @@ impl<M> ExtraWindow<M> {
                 ..WindowOptions::default()
             },
             body,
+            parent_main: true,
         }
     }
 
@@ -72,6 +78,22 @@ impl<M> ExtraWindow<M> {
     #[must_use]
     pub fn modal(mut self, modal: bool) -> Self {
         self.options.modal = modal;
+        self
+    }
+
+    /// Marks the window as an independent top-level peer instead of transient
+    /// for the main window.
+    #[must_use]
+    pub fn independent(mut self) -> Self {
+        self.parent_main = false;
+        self
+    }
+
+    /// Controls whether the built-in window menu button (Shortcuts / About) is
+    /// shown on this window.
+    #[must_use]
+    pub fn window_menu(mut self, show: bool) -> Self {
+        self.body = self.body.window_menu(show);
         self
     }
 
@@ -145,7 +167,7 @@ pub struct Windowed<A> {
     app: A,
     window: AppWindow,
     extras: RefCell<HashMap<Key, AppWindow>>,
-    closed_extras: HashSet<Key>,
+    closed_extras: RefCell<HashSet<Key>>,
     chrome_queue: Rc<RefCell<Vec<ChromeEvent>>>,
     wake: Rc<dyn Fn()>,
     display: Option<Display>,
@@ -209,7 +231,7 @@ impl<A: App> Windowed<A> {
             app: build(sender.clone()),
             window,
             extras: RefCell::default(),
-            closed_extras: HashSet::new(),
+            closed_extras: RefCell::default(),
             chrome_queue,
             wake,
             display: display.cloned(),
@@ -272,7 +294,7 @@ impl<A: App> Component for Windowed<A> {
                     changed = true;
                 }
                 ChromeEvent::CloseExtra(key) => {
-                    self.closed_extras.insert(key);
+                    self.closed_extras.borrow_mut().insert(key);
                     changed = true;
                 }
                 ChromeEvent::Made(surface) => {
@@ -324,16 +346,22 @@ impl<A: App> Component for Windowed<A> {
         let extra_specs = self.app.windows(&main_cx);
         self.window.note_size_read(main_cx.size_read.get());
         let active_keys: HashSet<Key> = extra_specs.iter().map(|spec| spec.key).collect();
+        self.closed_extras
+            .borrow_mut()
+            .retain(|key| active_keys.contains(key));
         let mut extras = self.extras.borrow_mut();
         extras.retain(|key, _| active_keys.contains(key));
         for spec in extra_specs {
-            if self.closed_extras.contains(&spec.key) {
+            if self.closed_extras.borrow().contains(&spec.key) {
                 continue;
             }
             let key = spec.key;
             let mut options = spec.options;
             if options.app_id.is_empty() {
                 options.app_id.clone_from(&self.options.app_id);
+            }
+            if spec.parent_main && options.parent.is_none() && options.parent_window.is_none() {
+                options.parent_window = Some(Key::of("main"));
             }
             let run = Self::dispatch_extra(&self.chrome_queue, &self.wake, key);
             let win = extras.entry(key).or_insert_with(|| {
@@ -371,5 +399,75 @@ impl<A: App> Component for Windowed<A> {
         let subs = self.app.subscriptions(&cx);
         self.window.note_size_read(cx.size_read.get());
         subs
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Page, label, testing::Driver};
+
+    struct ReopenApp {
+        show: bool,
+    }
+
+    impl App for ReopenApp {
+        type Message = bool;
+
+        fn update(&mut self, show: bool) {
+            self.show = show;
+        }
+
+        fn body(&self, _: &Context) -> Body<bool> {
+            Body::page(Page::new(label("Main")))
+        }
+
+        fn windows(&self, _: &Context) -> Vec<ExtraWindow<bool>> {
+            if !self.show {
+                return Vec::new();
+            }
+            vec![ExtraWindow::new(
+                "logs",
+                "Logs",
+                Body::page(Page::new(label("Log lines"))),
+            )]
+        }
+    }
+
+    #[test]
+    fn closed_extra_window_reopens_under_same_key_after_leaving_windows() {
+        let mut driver = Driver::new(|sender| {
+            Windowed::new(
+                &sender,
+                None,
+                Made {
+                    options: WindowOptions::default(),
+                    about: About::default(),
+                    shortcuts: Vec::new(),
+                },
+                |_| ReopenApp { show: true },
+            )
+        });
+        assert!(driver.shows("Log lines"));
+
+        driver.with(|windowed| {
+            windowed
+                .chrome_queue
+                .borrow_mut()
+                .push(ChromeEvent::CloseExtra(Key::of("logs")));
+        });
+        driver.settle();
+        assert!(
+            !driver.shows("Log lines"),
+            "closed extra window stays hidden while still listed"
+        );
+
+        driver.send(false);
+        assert!(!driver.shows("Log lines"));
+        driver.send(true);
+        assert!(
+            driver.shows("Log lines"),
+            "pruned closed key must allow reopening under the same key"
+        );
     }
 }

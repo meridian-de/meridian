@@ -311,6 +311,11 @@ impl<M: Clone + 'static> Program<M> {
         // again on the next one.
         display.on_lost(meridian_loop::quit);
         let app = Running::new(&display, |sender| build(sender, &display));
+        let outward_sender = outward(&app.sender());
+        outward_sender
+            .asks()
+            .quit
+            .replace(Some(Rc::new(meridian_loop::quit)));
         let kept = self.keeps_running.then(|| running.hold());
         // Started by the bus, it is held until the call it was started for is
         // answered, or until it shows something: a call to another name it
@@ -328,7 +333,7 @@ impl<M: Clone + 'static> Program<M> {
             });
         }
         let told = Told {
-            sender: outward(&app.sender()),
+            sender: outward_sender,
             app,
             arguments: self.arguments,
             started: self.started,
@@ -415,7 +420,7 @@ enum Asked {
     CommandLine(Vec<String>, Option<String>),
     Activate(Option<String>),
     Open(Vec<String>, Option<String>),
-    Action(String, Option<OwnedValue>),
+    Action(String, Option<OwnedValue>, Option<String>),
 }
 
 fn token_in(data: &HashMap<String, OwnedValue>) -> Option<String> {
@@ -449,15 +454,17 @@ impl Application {
         parameter: Vec<OwnedValue>,
         platform_data: HashMap<String, OwnedValue>,
     ) -> fdo::Result<()> {
-        // An action brings nothing forward by itself.
-        drop(platform_data);
+        let token = token_in(&platform_data);
         if !self.actions.contains(&action_name) {
             return Err(fdo::Error::InvalidArgs(format!(
                 "there is no action {action_name}"
             )));
         }
         let target = parameter.into_iter().next();
-        let _ = self.asking.send(Asked::Action(action_name, target)).await;
+        let _ = self
+            .asking
+            .send(Asked::Action(action_name, target, token))
+            .await;
         Ok(())
     }
 }
@@ -492,9 +499,12 @@ impl<C: Component + 'static, M: Clone + 'static> Told<C, M> {
                 self.start(&arguments, token);
             }
             Asked::Activate(token) => self.start(&[], token),
-            Asked::Action(name, target) => {
+            Asked::Action(name, target, token) => {
                 if let Some(message) = self.actions.get(&name).and_then(|told| told(target)) {
                     self.sender.send(message);
+                }
+                if token.is_some() {
+                    self.app.present(token);
                 }
                 self.hold_until_idle();
             }

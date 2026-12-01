@@ -448,6 +448,8 @@ pub struct Body<M> {
     close: Option<M>,
     taken_back: Option<TakenBack<M>>,
     default_shortcuts: bool,
+    window_title: Option<String>,
+    window_menu: bool,
 }
 
 type Keys<M> = Rc<dyn Fn(&Keystroke) -> Option<M>>;
@@ -474,6 +476,8 @@ impl<M> Body<M> {
             close: None,
             taken_back: None,
             default_shortcuts: true,
+            window_title: None,
+            window_menu: true,
         }
     }
 
@@ -497,6 +501,8 @@ impl<M> Body<M> {
             close: None,
             taken_back: None,
             default_shortcuts: true,
+            window_title: None,
+            window_menu: true,
         }
     }
 
@@ -528,6 +534,8 @@ impl<M> Body<M> {
             close: None,
             taken_back: None,
             default_shortcuts: true,
+            window_title: None,
+            window_menu: true,
         }
     }
 
@@ -555,6 +563,8 @@ impl<M> Body<M> {
             close: None,
             taken_back: None,
             default_shortcuts: true,
+            window_title: None,
+            window_menu: true,
         }
     }
 
@@ -563,6 +573,23 @@ impl<M> Body<M> {
     #[must_use]
     pub fn default_shortcuts(mut self, enabled: bool) -> Self {
         self.default_shortcuts = enabled;
+        self
+    }
+
+    /// Overrides the Wayland window title (`xdg_toplevel::set_title`) for this
+    /// window, replacing [`Program::name`](crate::Program::name) dynamically.
+    #[must_use]
+    pub fn window_title(mut self, title: impl Into<String>) -> Self {
+        self.window_title = Some(title.into());
+        self
+    }
+
+    /// Controls whether the built-in window menu button (Shortcuts / About) is
+    /// shown on this window (default `true`). When `false`, the button is
+    /// omitted unless the page has its own menu items or overflowed actions.
+    #[must_use]
+    pub fn window_menu(mut self, show: bool) -> Self {
+        self.window_menu = show;
         self
     }
 
@@ -912,6 +939,7 @@ struct Chrome<'a, M> {
     actions: RefCell<Vec<View<M>>>,
     end_on_info: bool,
     sidebars: (Option<bool>, Option<bool>),
+    show_window_menu: bool,
 }
 
 impl<M: Clone + 'static> Chrome<'_, M> {
@@ -971,38 +999,40 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         let mut sections: Vec<Vec<MenuItem<M>>> =
             (!page.is_empty()).then_some(page).into_iter().collect();
         sections.extend(self.menu.take());
-        let (sidebar, info) = self.sidebars;
-        let sidebar = sidebar.map(|shown| {
-            let name = if shown {
-                tr!("hide-sidebar")
-            } else {
-                tr!("show-sidebar")
-            };
-            MenuItem::with_sink(name, told.sink(AppWindowMessage::Sidebar))
-        });
-        let info = info.map(|shown| {
-            let name = if shown {
-                tr!("hide-details")
-            } else {
-                tr!("show-details")
-            };
-            MenuItem::with_sink(name, self.info_toggle.clone())
-        });
-        let shortcuts = MenuItem::with_sink(
-            tr!("keyboard-shortcuts"),
-            told.sink(AppWindowMessage::Shortcuts),
-        );
-        sections.push(
-            sidebar
-                .into_iter()
-                .chain(info)
-                .chain([shortcuts])
-                .chain([MenuItem::with_sink(
-                    about,
-                    told.sink(AppWindowMessage::About),
-                )])
-                .collect(),
-        );
+        if self.show_window_menu {
+            let (sidebar, info) = self.sidebars;
+            let sidebar = sidebar.map(|shown| {
+                let name = if shown {
+                    tr!("hide-sidebar")
+                } else {
+                    tr!("show-sidebar")
+                };
+                MenuItem::with_sink(name, told.sink(AppWindowMessage::Sidebar))
+            });
+            let info = info.map(|shown| {
+                let name = if shown {
+                    tr!("hide-details")
+                } else {
+                    tr!("show-details")
+                };
+                MenuItem::with_sink(name, self.info_toggle.clone())
+            });
+            let shortcuts = MenuItem::with_sink(
+                tr!("keyboard-shortcuts"),
+                told.sink(AppWindowMessage::Shortcuts),
+            );
+            sections.push(
+                sidebar
+                    .into_iter()
+                    .chain(info)
+                    .chain([shortcuts])
+                    .chain([MenuItem::with_sink(
+                        about,
+                        told.sink(AppWindowMessage::About),
+                    )])
+                    .collect(),
+            );
+        }
         match shown {
             Some(shown) => button.owned_popover(
                 Side::Bottom,
@@ -1011,6 +1041,10 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             ),
             None => button.owned_popover(Side::Bottom, menu(sections), None),
         }
+    }
+
+    fn has_app_menu(&self) -> bool {
+        self.menu.borrow().iter().any(|section| !section.is_empty())
     }
 
     #[track_caller]
@@ -1023,7 +1057,8 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         };
         let actions = self.actions.take();
         let actions = (!actions.is_empty()).then(|| navigation::capsule(actions));
-        let menu = menu.then(|| navigation::capsule([self.menu_button(Vec::new(), None)]));
+        let menu = (menu && (self.show_window_menu || self.has_app_menu()))
+            .then(|| navigation::capsule([self.menu_button(Vec::new(), None)]));
         let start = self.start().into_iter();
         let end = actions.into_iter().chain(menu).chain(end);
         let centered = |pill: View<M>| pill.align(Align::Start, Align::Center);
@@ -1163,7 +1198,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
                 },
             )
             .collect();
-        let items = moved.into_iter().chain(items).collect();
+        let items: Vec<MenuItem<M>> = moved.into_iter().chain(items).collect();
         let actions = (!actions.is_empty()).then(|| {
             let row = self.told.attach_overflow(
                 crate::row(actions).spacing(navigation::CAPSULE_ROOM).into(),
@@ -1171,7 +1206,13 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             );
             navigation::pill(row, Insets::all(navigation::CAPSULE_ROOM)).collapse_when_empty()
         });
-        let window_menu = menu.then(|| navigation::capsule([self.menu_button(items, submenu)]));
+        let show_menu = menu
+            && (self.show_window_menu
+                || self.has_app_menu()
+                || !items.is_empty()
+                || submenu.is_some());
+        let window_menu =
+            show_menu.then(|| navigation::capsule([self.menu_button(items, submenu)]));
         [actions, window_menu]
     }
 
@@ -2031,7 +2072,7 @@ impl AppWindow {
     fn build_window<M: Clone + 'static>(
         &self,
         key: impl Hash,
-        options: WindowOptions,
+        mut options: WindowOptions,
         body: Body<M>,
         told: Dispatch<M>,
         close: Sink<M>,
@@ -2057,7 +2098,12 @@ impl AppWindow {
             close: asked_first,
             taken_back,
             default_shortcuts,
+            window_title,
+            window_menu,
         } = body;
+        if let Some(title) = window_title {
+            options.title = title;
+        }
         self.default_shortcuts.set(default_shortcuts);
         {
             let mut sections: Vec<ShortcutSection> = Vec::new();
@@ -2131,6 +2177,7 @@ impl AppWindow {
                 }),
                 self.has_info.get().then_some(info_shown),
             ),
+            show_window_menu: window_menu,
         };
         let sidebar_out = narrow && self.sidebar_out;
         let main = match panel {
@@ -2810,5 +2857,30 @@ mod tests {
         assert!(win.update_changed(AppWindowMessage::Sized(1000.0, 720.0)));
         assert!(!win.update_changed(AppWindowMessage::Sized(1001.0, 720.0)));
         assert!(win.update_changed(AppWindowMessage::Sized(1004.0, 720.0)));
+    }
+
+    #[test]
+    fn window_menu_false_still_shows_app_supplied_menu_items() {
+        fn has_popover<M>(node: &crate::tree::Node<M>) -> bool {
+            node.closed_popover.is_some() || node.children.iter().any(has_popover)
+        }
+        let _loop = meridian_loop::Loop::new().expect("loop");
+        let win = AppWindow::on_run(None, About::default(), &noop_run());
+        let body = Body::page(Page::new(label("Body")))
+            .menu(vec![vec![MenuItem::new("Export", ())]])
+            .window_menu(false);
+        let surface: crate::Surface<()> = win.managed_window(
+            "custom-menu",
+            WindowOptions::default(),
+            body,
+            noop_run(),
+            Rc::new(|| {}),
+            1.0,
+        );
+        let node = drawn(surface.into_root(), 700.0, 500.0);
+        assert!(
+            has_popover(&node),
+            "app-supplied .menu() items should remain accessible when window_menu(false) hides built-ins"
+        );
     }
 }

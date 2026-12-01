@@ -42,6 +42,7 @@ pub(crate) struct Asks {
     pub(crate) commands: RefCell<Vec<Command>>,
     wake: Weak<dyn Wake>,
     pub(crate) close: RefCell<Option<Rc<dyn Fn()>>>,
+    pub(crate) quit: RefCell<Option<Rc<dyn Fn()>>>,
     pub(crate) not_opened: RefCell<Option<NotOpened>>,
     pub(crate) toast: RefCell<Option<OnToast>>,
 }
@@ -79,6 +80,7 @@ impl<M: 'static> Sender<M> {
                 commands: RefCell::default(),
                 wake,
                 close: RefCell::default(),
+                quit: RefCell::default(),
                 not_opened: RefCell::default(),
                 toast: RefCell::default(),
             }),
@@ -163,6 +165,17 @@ impl<M> Sender<M> {
             close();
         } else {
             tracing::warn!("a component has no main window to close");
+        }
+    }
+
+    /// Exits the program cleanly, even when [`Program::keeps_running`](crate::Program::keeps_running)
+    /// keeps the loop alive after windows close.
+    pub fn quit(&self) {
+        let quit = self.asks.quit.borrow().clone();
+        if let Some(quit) = quit {
+            quit();
+        } else {
+            meridian_loop::quit();
         }
     }
 

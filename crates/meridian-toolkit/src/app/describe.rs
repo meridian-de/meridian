@@ -61,6 +61,19 @@ pub(super) fn describe<M: 'static>(
             }
             told.extend(going.told_gone.take());
         }
+        let parent_toplevel = match &described.role {
+            crate::app::Role::Window(options) => options.parent_window.and_then(|parent_key| {
+                shown
+                    .iter()
+                    .chain(kept.iter().flatten())
+                    .find(|candidate| candidate.key == parent_key)
+                    .and_then(|candidate| match &candidate.surface {
+                        Shell::Window { surface, .. } => Some(surface.toplevel()),
+                        _ => None,
+                    })
+            }),
+            _ => None,
+        };
         let mut root = Node::new(described.root);
         let Some(surface) = Shell::make(
             display,
@@ -69,6 +82,7 @@ pub(super) fn describe<M: 'static>(
             &mut root,
             typesetter,
             described.hidden,
+            parent_toplevel,
         ) else {
             continue;
         };

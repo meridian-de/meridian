@@ -16,7 +16,7 @@
 //! and glyphs are only measured.
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     ops::{Deref, DerefMut},
     rc::Rc,
     time::{Duration, Instant},
@@ -61,11 +61,13 @@ pub struct Driver<C: Component> {
     opened_in: Vec<(String, String)>,
     opens_nothing: bool,
     fullscreen: Option<bool>,
+    quit_requested: Rc<Cell<bool>>,
 }
 
 struct Laid<M> {
     key: Key,
     size: (f32, f32),
+    title: Option<String>,
     root: Node<M>,
     ids: Ids,
 }
@@ -91,6 +93,11 @@ impl<C: Component + 'static> Driver<C> {
         let woken = Rc::new(Unwoken);
         let weak = Rc::downgrade(&woken);
         let sender = Sender::new(Rc::clone(&inbox), weak);
+        let quit_requested = Rc::new(Cell::new(false));
+        let quit_flag = Rc::clone(&quit_requested);
+        sender.asks().quit.replace(Some(Rc::new(move || {
+            quit_flag.set(true);
+        })));
         let component = build(sender.clone());
         let style = Style::new(component.choices(Choices::default()));
         let mut driver = Self {
@@ -108,6 +115,7 @@ impl<C: Component + 'static> Driver<C> {
             opened_in: Vec::new(),
             fullscreen: None,
             opens_nothing: false,
+            quit_requested,
         };
         driver.settle();
         driver
@@ -460,9 +468,15 @@ impl<C: Component + 'static> Driver<C> {
         let surfaces = self.component.view(&cx);
         let mut laid_out = Vec::with_capacity(surfaces.len());
         for surface in surfaces {
-            let (key, size, view) = surface.laid_out(&self.style);
+            let crate::app::LaidSurface {
+                key,
+                size,
+                title,
+                view,
+            } = surface.laid_out(&self.style);
             let mut laid = if let Some(at) = self.surfaces.iter().position(|laid| laid.key == key) {
                 let mut laid = self.surfaces.swap_remove(at);
+                laid.title = title;
                 laid.root.update(view, &mut Vec::new());
                 laid
             } else {
@@ -470,6 +484,7 @@ impl<C: Component + 'static> Driver<C> {
                 Laid {
                     key,
                     size: size.unwrap_or(ROOM),
+                    title,
                     root,
                     ids: Ids::default(),
                 }
@@ -629,6 +644,19 @@ impl<A: App> AppDriver<A> {
     /// How many windows the app currently shows.
     pub fn window_count(&self) -> usize {
         self.0.surfaces.len()
+    }
+
+    /// Whether the app called [`Sender::quit`].
+    pub fn quit_requested(&self) -> bool {
+        self.0.quit_requested.get()
+    }
+
+    /// Title of the main window, if open.
+    pub fn window_title(&self) -> Option<&str> {
+        self.0
+            .surfaces
+            .first()
+            .and_then(|surface| surface.title.as_deref())
     }
 
     /// Whether the app closed its window.

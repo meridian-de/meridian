@@ -623,3 +623,80 @@ fn retained_context_menu_submenu_expander_reveal_and_search_clear() {
     assert_eq!(app.with(|a| a.search.clone()), "");
     assert!(!app.shows("Clear"));
 }
+
+#[derive(Clone)]
+enum LifecycleMsg {
+    SetTitle(String),
+    ShowLogs(bool),
+    Quit,
+}
+
+struct LifecycleApp {
+    sender: Sender<LifecycleMsg>,
+    title: String,
+    show_logs: bool,
+}
+
+impl App for LifecycleApp {
+    type Message = LifecycleMsg;
+
+    fn update(&mut self, message: LifecycleMsg) {
+        match message {
+            LifecycleMsg::SetTitle(title) => self.title = title,
+            LifecycleMsg::ShowLogs(show) => self.show_logs = show,
+            LifecycleMsg::Quit => self.sender.quit(),
+        }
+    }
+
+    fn body(&self, _: &Context) -> Body<LifecycleMsg> {
+        Body::page(Page::new(label("Main"))).window_title(self.title.clone())
+    }
+
+    fn windows(&self, _: &Context) -> Vec<meridian_toolkit::ExtraWindow<LifecycleMsg>> {
+        if !self.show_logs {
+            return Vec::new();
+        }
+        vec![
+            meridian_toolkit::ExtraWindow::new(
+                "logs",
+                "Logs",
+                Body::page(Page::new(label("Log output")).title("Logs")),
+            )
+            .size(820, 440)
+            .window_menu(false),
+        ]
+    }
+}
+
+#[test]
+fn extra_window_reopens_under_same_key_omits_window_menu_and_supports_title_and_quit() {
+    let mut app = AppDriver::new(|sender| LifecycleApp {
+        sender,
+        title: "Initial".to_owned(),
+        show_logs: true,
+    });
+    assert_eq!(app.window_title(), Some("Initial"));
+    assert_eq!(app.window_count(), 2);
+    assert!(app.shows("Log output"));
+
+    // Dynamic Body::window_title updates the main window title.
+    app.send(LifecycleMsg::SetTitle("Renamed".to_owned()));
+    assert_eq!(app.window_title(), Some("Renamed"));
+
+    // Only the main window has a Window Menu button (Logs opted out via window_menu(false)),
+    // so pressing it by name is unambiguous.
+    app.press("Window Menu");
+    assert!(app.shows("Keyboard Shortcuts"));
+
+    // Closing Logs hides it; removing and re-adding the same key reopens it.
+    app.send(LifecycleMsg::ShowLogs(false));
+    assert_eq!(app.window_count(), 1);
+    app.send(LifecycleMsg::ShowLogs(true));
+    assert_eq!(app.window_count(), 2);
+    assert!(app.shows("Log output"));
+
+    // Sender::quit records a quit request without terminating the test process.
+    assert!(!app.quit_requested());
+    app.send(LifecycleMsg::Quit);
+    assert!(app.quit_requested());
+}

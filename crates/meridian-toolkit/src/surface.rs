@@ -126,6 +126,10 @@ pub struct WindowOptions {
     /// The window of another program it is a dialog of, by the handle that
     /// program exported it with.
     pub parent: Option<String>,
+    /// Another window of this same component it is transient for, by its
+    /// surface [`crate::Key`]: sets `xdg_toplevel::set_parent` so the window
+    /// keeps its own size without colliding with the app's remembered size.
+    pub parent_window: Option<crate::view::Key>,
     /// Its parent cannot be used while it is open.
     pub modal: bool,
     /// How round its corners are, and its shadow, in logical pixels, for
