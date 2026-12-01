@@ -708,9 +708,10 @@ pub trait WidgetInput: Widget {
     }
 
     /// Has it take the keyboard's focus from whatever has it as it comes
-    /// onto a surface already shown or opens on a popover; described with
-    /// its surface, it does not. To give it the focus later, key it and
-    /// ask with [`Sender::focus`](crate::Sender::focus).
+    /// onto a surface already shown or opens on a popover, and gives it
+    /// initial focus when described on a new surface with no other focused
+    /// or autofocused view. To give it the focus later, key it and ask with
+    /// [`Sender::focus`](crate::Sender::focus).
     #[must_use]
     fn focus_on_show(self) -> Self {
         self.with_view(move |mut view| {

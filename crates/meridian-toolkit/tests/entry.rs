@@ -159,3 +159,49 @@ fn a_press_on_a_fields_frame_beside_its_text_gives_it_the_focus() {
     })
     .unwrap();
 }
+
+#[derive(Default)]
+struct TakingFocus {
+    typed: String,
+}
+
+impl Component for TakingFocus {
+    type Message = String;
+
+    fn update(&mut self, typed: String) {
+        self.typed = typed;
+    }
+
+    fn view(&self, _: &Context) -> Vec<Surface<String>> {
+        vec![layer(
+            "taking-focus",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                keyboard: KeyboardInteractivity::Exclusive,
+                size: (300, 100),
+                namespace: "test".to_owned(),
+                ..LayerOptions::default()
+            },
+            entry(&self.typed).focus_on_show().on_input(|typed| typed),
+        )]
+    }
+}
+
+#[test]
+fn take_focus_on_first_view_of_exclusive_layer_receives_keys_without_clicking() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    crate::looping::on_loop(|| {
+        let display = Display::from_socket(compositor.connect()).unwrap();
+        let app = Running::new(&display, |_| TakingFocus::default());
+        run_until("exclusive layer mapped", || {
+            compositor.layers().iter().any(|l| l.namespace == "test")
+        });
+        compositor.type_text("hello");
+        run_until("typed without clicking", || {
+            app.with(|state| state.typed == "hello")
+        });
+    })
+    .unwrap();
+}
