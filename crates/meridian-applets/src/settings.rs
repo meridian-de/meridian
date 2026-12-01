@@ -275,7 +275,7 @@ const SPACE_WIDTH: &str = "width";
 const SPACE_UNIT: &str = "unit";
 /// The most of a display's length one Space takes, so that what is beside
 /// it keeps some room.
-const SPACE_MOST_PERCENT: i32 = 50;
+const SPACE_MAX_PERCENT: i32 = 50;
 
 /// How wide a Space is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -299,7 +299,7 @@ impl SpaceWidth {
             .and_then(|width| width.as_number())
             .unwrap_or_default();
         if value(SPACE_UNIT).as_ref().and_then(AppletValue::as_str) == Some("percent") {
-            Self::Percent(width.min(SPACE_MOST_PERCENT))
+            Self::Percent(width.min(SPACE_MAX_PERCENT))
         } else {
             Self::Pixels(width)
         }

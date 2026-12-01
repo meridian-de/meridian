@@ -212,17 +212,6 @@ impl<N: Coordinate, Kind> Point<N, Kind> {
         let scale = scale.into();
         Self::new(self.x.downscale(scale.x), self.y.downscale(scale.y))
     }
-
-    /// The point in `rect`, its bottom and right edges included, nearest it.
-    #[must_use]
-    pub fn constrain(self, rect: impl Into<Rectangle<N, Kind>>) -> Self {
-        let rect = rect.into();
-        let end = rect.loc + rect.size;
-        Self::new(
-            self.x.max(rect.loc.x).min(end.x),
-            self.y.max(rect.loc.y).min(end.y),
-        )
-    }
 }
 
 impl<Kind> Point<f64, Kind> {
@@ -475,15 +464,6 @@ impl<N: Coordinate, Kind> Rectangle<N, Kind> {
             (self.loc.x.min(other.loc.x), self.loc.y.min(other.loc.y)),
             (end.x.max(other_end.x), end.y.max(other_end.y)),
         )
-    }
-
-    /// What of it `other` does not cover, in up to four pieces.
-    pub fn subtract_rect(self, other: Self) -> Vec<Self> {
-        Self::subtract_rects_many([self], [other])
-    }
-
-    pub fn subtract_rects(self, others: impl IntoIterator<Item = Self>) -> Vec<Self> {
-        Self::subtract_rects_many([self], others)
     }
 
     /// What of `rects` none of `others` covers, as rectangles that do not
@@ -1179,7 +1159,6 @@ mod tests {
             Rectangle::from_extremities((1, 2), (4, 6)),
             rect(1, 2, 3, 4)
         );
-        assert_eq!(Point::new(50, 0).constrain(window), Point::new(30, 10));
         assert_eq!(Rect::zero(), rect(0, 0, 0, 0));
         assert!(Rect::zero().is_empty() && rect(0, 0, 3, 0).is_empty() && !window.is_empty());
         assert_eq!(Rect::from_size(Size::new(3, 4)), rect(0, 0, 3, 4));
@@ -1200,7 +1179,7 @@ mod tests {
             rect(8, 2, 3, 3),
         ];
         for cut in cuts {
-            let left = base.subtract_rect(cut);
+            let left = Rect::subtract_rects_many([base], [cut]);
             let mut expected = pixels(&[base]);
             expected.retain(|&(x, y)| !cut.contains((x, y)));
             assert_eq!(pixels(&left), expected, "{base:?} less {cut:?}");
@@ -1209,7 +1188,7 @@ mod tests {
         let left =
             Rect::subtract_rects_many([base, rect(20, 20, 2, 2)], [cuts[1], rect(0, 0, 22, 22)]);
         assert!(left.is_empty());
-        let left = base.subtract_rects([rect(3, 3, 2, 2), rect(5, 0, 2, 20)]);
+        let left = Rect::subtract_rects_many([base], [rect(3, 3, 2, 2), rect(5, 0, 2, 20)]);
         let mut expected = pixels(&[base]);
         expected.retain(|&(x, y)| !rect(3, 3, 2, 2).contains((x, y)) && !(5..7).contains(&x));
         assert_eq!(pixels(&left), expected);

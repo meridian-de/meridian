@@ -66,12 +66,6 @@ pub fn resolve(from_wallpaper: bool, name: &str, wallpaper: (&str, &str), dark: 
         .unwrap_or_else(|| named(name))
 }
 
-/// Index into [`NAMED`] of the accent closest in hue, slate for a
-/// color close to gray.
-pub fn nearest_named(color: u32) -> usize {
-    nearest(&NAMED, color)
-}
-
 /// The name of the accent in [`KNOWN`] closest in hue.
 pub fn nearest_known(color: u32) -> &'static str {
     KNOWN[nearest(&KNOWN, color)].name
@@ -561,11 +555,11 @@ mod tests {
     #[test]
     fn the_named_accents_are_nearest_to_themselves() {
         for (index, preset) in NAMED.iter().enumerate() {
-            assert_eq!(nearest_named(preset.color), index, "{}", preset.name);
+            assert_eq!(nearest(&NAMED, preset.color), index, "{}", preset.name);
         }
-        assert_eq!(NAMED[nearest_named(0x808080)].name, "slate");
-        assert_eq!(NAMED[nearest_named(0x3584e4)].name, "blue");
-        assert_eq!(NAMED[nearest_named(0xe0664f)].name, "orange");
+        assert_eq!(NAMED[nearest(&NAMED, 0x808080)].name, "slate");
+        assert_eq!(NAMED[nearest(&NAMED, 0x3584e4)].name, "blue");
+        assert_eq!(NAMED[nearest(&NAMED, 0xe0664f)].name, "orange");
     }
 
     #[test]
@@ -735,7 +729,7 @@ mod tests {
         pixels.extend([grey; 1100]);
         for dark in [false, true] {
             let accent = from_pixels(&pixels, 40, dark).unwrap();
-            assert_eq!(NAMED[nearest_named(accent)].name, "green");
+            assert_eq!(NAMED[nearest(&NAMED, accent)].name, "green");
             assert!(text_contrast(accent) >= 4.5);
             for [red, green, blue] in [green, red, grey] {
                 let part = Oklab::of(u32::from_be_bytes([0, red, green, blue]));

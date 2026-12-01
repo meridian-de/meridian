@@ -8,11 +8,11 @@
 // this pass blurs.
 uniform vec2 texel;
 uniform vec2 axis;
-// The blur's standard deviation, in texels, at most a third of MOST_TAPS.
+// The blur's standard deviation, in texels, at most a third of MAX_TAPS.
 uniform float deviation;
 
 // Texels either side of a pixel the blur takes in at most.
-const int MOST_TAPS = 24;
+const int MAX_TAPS = 24;
 
 vec4 at(vec2 coords) {
     vec4 color = texture2D(tex, coords);
@@ -28,12 +28,12 @@ vec4 at(vec2 coords) {
 // pass takes the picture as drawn into light. What lies past the
 // texture's edge is its edge, which is clear.
 void main() {
-    float reach = min(ceil(3.0 * deviation), float(MOST_TAPS));
+    float reach = min(ceil(3.0 * deviation), float(MAX_TAPS));
     float across = deviation * 1.41421356;
     float near = erfc((reach + 0.5) / across);
     vec4 sum = vec4(0.0);
     float total = 0.0;
-    for (int i = 0; i <= 2 * MOST_TAPS; i++) {
+    for (int i = 0; i <= 2 * MAX_TAPS; i++) {
         float along = float(i) - reach;
         if (along > reach)
             break;

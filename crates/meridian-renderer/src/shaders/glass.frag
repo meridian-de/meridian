@@ -62,7 +62,7 @@ const float BEVEL_SATURATION = 1.85;
 // it lets in white: brightened, a colour keeps its hue and how colourful it
 // is, where white turns it milky. Past this, a dark window's faint cast
 // would come out garish.
-const float MOST_BRIGHTENED = 3.2;
+const float MAX_BRIGHTENED = 3.2;
 // The edge is a rounded bevel across the band, the squircle
 // h(t) = (1 - (1 - t)^4)^(1/4), STEEPNESS times as high as the band is
 // deep, of glass with this index of refraction.
@@ -106,7 +106,7 @@ vec3 through_glass(vec3 color, bool light, float bevel_edge) {
         float lifted = 1.0 - rolled_off(1.0 - min(luminance, 1.0), 1.0 - pow(darkest, 2.2));
         float brightest = max(max(color.r, color.g), color.b);
         if (luminance > 1e-6 && brightest > 1e-6) {
-            color *= clamp(lifted / luminance, 1.0, max(1.0, min(MOST_BRIGHTENED, 1.0 / brightest)));
+            color *= clamp(lifted / luminance, 1.0, max(1.0, min(MAX_BRIGHTENED, 1.0 / brightest)));
             luminance = clamp(dot(color, LUMINANCE), 0.0, 1.0);
         }
         float white = luminance < 1.0 ? max(0.0, (lifted - luminance) / (1.0 - luminance)) : 0.0;

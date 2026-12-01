@@ -304,12 +304,6 @@ impl Assembler {
         }
     }
 
-    /// Whether anything of a picture has come.
-    #[cfg(test)]
-    pub fn is_coming(&self, number: u32) -> bool {
-        self.coming.contains_key(&number)
-    }
-
     /// As many of picture `number`'s shards as it is short of, of those not
     /// come, its own first: none when it is not coming, or it is short of
     /// more than can be asked for at once.
@@ -485,9 +479,9 @@ mod tests {
     fn too_many_lost_leaves_it_coming() {
         let mut assembler = Assembler::default();
         assert!(deliver(&mut assembler, 3, 70_000, kept(0.1), |at| at % 2 == 0).is_none());
-        assert!(assembler.is_coming(3));
+        assert!(assembler.coming.contains_key(&3));
         assembler.give_up_before(4);
-        assert!(!assembler.is_coming(3));
+        assert!(!assembler.coming.contains_key(&3));
         assert!(assembler.given_up > 0);
     }
 
@@ -510,8 +504,8 @@ mod tests {
             assert!(assembler.take(&header, &shard, now).unwrap().is_none());
         }
         assert_eq!(assembler.coming.len(), MAX_COMING);
-        assert!(!assembler.is_coming(0));
-        assert!(assembler.is_coming(MAX_COMING as u32 * 2 - 1));
+        assert!(!assembler.coming.contains_key(&0));
+        assert!(assembler.coming.contains_key(&(MAX_COMING as u32 * 2 - 1)));
     }
 
     #[test]

@@ -185,12 +185,6 @@ impl DesktopEntry {
         self.boolean("DBusActivatable")
     }
 
-    /// Whether it says it takes an activation token; none when it does
-    /// not say.
-    pub fn startup_notify(&self) -> Option<bool> {
-        self.file.boolean(GROUP, "StartupNotify")
-    }
-
     pub fn startup_wm_class(&self) -> Option<String> {
         self.string("StartupWMClass")
             .filter(|class| !class.is_empty())
@@ -348,7 +342,6 @@ mod tests {
         assert_eq!(editor.kind().as_deref(), Some("Application"));
         assert_eq!(editor.categories(), ["Utility", "TextEditor"]);
         assert_eq!(editor.mime_types(), ["text/plain"]);
-        assert_eq!(editor.startup_notify(), None);
         assert_eq!(editor.startup_wm_class().as_deref(), Some("Editor"));
         assert_eq!(editor.icon(), Some(Icon::Named("editor".to_owned())));
         assert_eq!(editor.program().as_deref(), Some("editor"));

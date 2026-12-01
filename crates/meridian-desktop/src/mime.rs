@@ -314,11 +314,6 @@ impl Database {
         self.guess_file_inner(path, meta.as_ref())
     }
 
-    /// Like [`Self::guess_file`], reusing metadata the caller already fetched.
-    pub fn guess_file_with_metadata(&self, path: &Path, meta: &fs::Metadata) -> String {
-        self.guess_file_inner(path, Some(meta))
-    }
-
     fn guess_file_inner(&self, path: &Path, meta: Option<&fs::Metadata>) -> String {
         use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
         if let Some(meta) = meta {

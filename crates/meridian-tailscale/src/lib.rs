@@ -65,15 +65,6 @@ impl Tailnet {
     pub fn exiting(&self) -> bool {
         self.running() && self.exit_node.is_some()
     }
-
-    /// The name of the exit node in use.
-    pub fn exit_node_name(&self) -> Option<&str> {
-        let id = self.exit_node.as_deref()?;
-        self.exit_nodes
-            .iter()
-            .find(|peer| peer.id == id)
-            .map(|peer| peer.name.as_str())
-    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -435,7 +426,7 @@ mod tests {
     fn the_exit_node_in_use_and_those_offered_are_read() {
         let tailnet = read(STATUS, "alex");
         assert!(tailnet.exiting());
-        assert_eq!(tailnet.exit_node_name(), Some("home-router"));
+        assert_eq!(tailnet.exit_node.as_deref(), Some("n2"));
         let offered: Vec<&str> = tailnet.exit_nodes.iter().map(|p| p.name.as_str()).collect();
         assert_eq!(offered, ["home-router", "vps"]);
         assert_eq!(tailnet.name, "desk");
