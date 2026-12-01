@@ -1051,9 +1051,13 @@ fn anchored<M>(node: &Node<M>, parent: Frame, anchors: &mut Vec<(NodeId, Bounds)
             anchors.push((*id, bounds(frame, node)));
         }
     }
-    let inner = frame.within(node);
-    for child in node.children.iter().filter(|child| node.shown.shows(child)) {
-        anchored(child, inner, anchors);
+    for (idx, child) in node
+        .children
+        .iter()
+        .enumerate()
+        .filter(|(_, child)| node.shown.shows(child))
+    {
+        anchored(child, frame.within_child(node, idx), anchors);
     }
 }
 

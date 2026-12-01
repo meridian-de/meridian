@@ -60,9 +60,13 @@ pub(crate) fn solid<M>(node: &Node<M>, parent: Frame, found: &mut Vec<Bounds>) {
         ));
         return;
     }
-    let inner = frame.within(node);
-    for child in node.children.iter().filter(|child| node.shown.shows(child)) {
-        solid(child, inner, found);
+    for (idx, child) in node
+        .children
+        .iter()
+        .enumerate()
+        .filter(|(_, child)| node.shown.shows(child))
+    {
+        solid(child, frame.within_child(node, idx), found);
     }
 }
 
@@ -75,10 +79,10 @@ pub(crate) fn find<M>(node: &Node<M>, id: NodeId, parent: Frame) -> Option<(&Nod
     if id_of(node) == Some(id) {
         return Some((node, frame));
     }
-    let inner = frame.within(node);
     node.children
         .iter()
-        .find_map(|child| find(child, id, inner))
+        .enumerate()
+        .find_map(|(idx, child)| find(child, id, frame.within_child(node, idx)))
 }
 
 pub(crate) fn find_mut<M>(
@@ -90,10 +94,19 @@ pub(crate) fn find_mut<M>(
     if id_of(node) == Some(id) {
         return Some((node, frame));
     }
-    let inner = frame.within(node);
+    let is_scroll = matches!(node.shown, Shown::Scroll(_));
+    let scrolled = frame.within(node);
     node.children
         .iter_mut()
-        .find_map(|child| find_mut(child, id, inner))
+        .enumerate()
+        .find_map(|(idx, child)| {
+            let child_frame = if idx > 0 && is_scroll {
+                frame
+            } else {
+                scrolled
+            };
+            find_mut(child, id, child_frame)
+        })
 }
 
 pub(super) fn scrolled<M>(node: &mut Node<M>, id: NodeId) -> Option<&mut Scrolled> {
@@ -228,8 +241,8 @@ fn touchable<M>(node: &Node<M>, parent: Frame, at: (f32, f32)) -> Option<NodeId>
     if node.handlers.get().is_some_and(|h| h.touch.is_some()) && frame.covers(node, at) {
         return id_of(node);
     }
-    let inner = frame.within(node);
-    topmost_first(node).find_map(|child| touchable(child, inner, at))
+    topmost_first_indexed(node)
+        .find_map(|(idx, child)| touchable(child, frame.within_child(node, idx), at))
 }
 
 pub(super) fn pointer_taker_path<M>(root: &Node<M>, at: (f32, f32)) -> Vec<usize> {
@@ -239,10 +252,9 @@ pub(super) fn pointer_taker_path<M>(root: &Node<M>, at: (f32, f32)) -> Vec<usize
             return Hit::Missed;
         }
         let covers = frame.covers(node, at);
-        let inner = frame.within(node);
         let mut under = Hit::Missed;
         for (idx, child) in topmost_first_indexed(node) {
-            let h = walk(child, inner, at, path);
+            let h = walk(child, frame.within_child(node, idx), at, path);
             if !matches!(h, Hit::Missed) {
                 path.push(idx);
                 under = h;
@@ -282,12 +294,6 @@ pub(super) fn drawn_under<M>(node: &Node<M>, index: usize, over: usize) -> bool 
     }
 }
 
-fn topmost_first<M>(node: &Node<M>) -> impl Iterator<Item = &Node<M>> {
-    let shown = || node.children.iter().filter(|child| node.shown.shows(child));
-    let sticky = shown().filter(|child| child.stuck.is_some());
-    sticky.chain(shown().rev().filter(|child| child.stuck.is_none()))
-}
-
 fn topmost_first_indexed<M>(node: &Node<M>) -> impl Iterator<Item = (usize, &Node<M>)> {
     let shown = || {
         node.children
@@ -312,9 +318,13 @@ pub(crate) fn pressed_within<M>(node: &Node<M>, parent: Frame, at: (f32, f32), t
     {
         told.push(pressed(at.0, at.1));
     }
-    let inner = frame.within(node);
-    for child in node.children.iter().filter(|child| node.shown.shows(child)) {
-        pressed_within(child, inner, at, told);
+    for (idx, child) in node
+        .children
+        .iter()
+        .enumerate()
+        .filter(|(_, child)| node.shown.shows(child))
+    {
+        pressed_within(child, frame.within_child(node, idx), at, told);
     }
 }
 
@@ -579,13 +589,13 @@ fn banding<M>(node: &Node<M>, parent: Frame, at: (f32, f32), scrolled: bool) -> 
     {
         return Hit::Missed;
     }
-    let inner = frame.within(node);
     let under = node
         .children
         .iter()
+        .enumerate()
         .rev()
-        .filter(|child| node.shown.shows(child))
-        .map(|child| banding(child, inner, at, scrolled))
+        .filter(|(_, child)| node.shown.shows(child))
+        .map(|(idx, child)| banding(child, frame.within_child(node, idx), at, scrolled))
         .find(|hit| !matches!(hit, Hit::Missed))
         .unwrap_or(Hit::Missed);
     let grid = id_of(node)
@@ -636,7 +646,6 @@ pub(super) fn bar_at<M>(root: &Node<M>, at: (f32, f32), thumb: bool) -> Option<N
         {
             return Hit::Found(id);
         }
-        let inner = frame.within(node);
         let first_scroll = node
             .children
             .iter()
@@ -650,7 +659,7 @@ pub(super) fn bar_at<M>(root: &Node<M>, at: (f32, f32), thumb: bool) -> Option<N
             .rev()
             .map(|(idx, child)| {
                 let behind = inner_behind || first_scroll.is_some_and(|first| first < idx);
-                search(child, inner, at, thumb, behind)
+                search(child, frame.within_child(node, idx), at, thumb, behind)
             })
             .find(|hit| !matches!(hit, Hit::Missed))
             .unwrap_or(Hit::Missed);
@@ -699,8 +708,9 @@ pub(super) fn scroll_at_edge<M>(
     if !frame.may_hold(node, at) || node.handlers.insensitive() || node.handlers.inert() {
         return None;
     }
-    let inner = frame.within(node);
-    if let Some(deeper) = topmost_first(node).find_map(|child| scroll_at_edge(child, inner, at)) {
+    if let Some(deeper) = topmost_first_indexed(node)
+        .find_map(|(idx, child)| scroll_at_edge(child, frame.within_child(node, idx), at))
+    {
         return Some(deeper);
     }
     let id = id_of(node).filter(|_| frame.covers(node, at))?;
@@ -743,9 +753,8 @@ fn hit<M>(node: &Node<M>, parent: Frame, at: (f32, f32), wanted: &dyn Fn(&Node<M
         return Hit::Missed;
     }
     let covers = frame.covers(node, at);
-    let inner = frame.within(node);
-    let under = topmost_first(node)
-        .map(|child| hit(child, inner, at, wanted))
+    let under = topmost_first_indexed(node)
+        .map(|(idx, child)| hit(child, frame.within_child(node, idx), at, wanted))
         .find(|hit| !matches!(hit, Hit::Missed))
         .unwrap_or(Hit::Missed);
     match (under, id_of(node).filter(|_| covers && wanted(node))) {

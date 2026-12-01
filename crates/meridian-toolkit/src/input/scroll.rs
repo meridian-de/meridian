@@ -26,9 +26,15 @@ pub(super) fn stop_glides<M>(node: &mut Node<M>, parent: Frame, at: (f32, f32), 
     {
         scrolled.offset = glide.at(now);
     }
-    let inner = frame.within(node);
-    for child in &mut node.children {
-        stop_glides(child, inner, at, now);
+    let is_scroll = matches!(node.shown, Shown::Scroll(_));
+    let scrolled = frame.within(node);
+    for (idx, child) in node.children.iter_mut().enumerate() {
+        let child_frame = if idx > 0 && is_scroll {
+            frame
+        } else {
+            scrolled
+        };
+        stop_glides(child, child_frame, at, now);
     }
 }
 

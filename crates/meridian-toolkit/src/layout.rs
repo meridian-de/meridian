@@ -527,9 +527,7 @@ impl<M> Node<M> {
             Shown::Empty | Shown::Icon(_) | Shown::Picture(_) | Shown::Spinner | Shown::Path(_) => {
             }
             Shown::Scroll(scrolled) => {
-                if let Some(content) = self.children.first_mut() {
-                    lay_out_scrolled(scrolled, content, whole, typesetter);
-                }
+                lay_out_scrolled(scrolled, &mut self.children, whole, typesetter);
             }
             Shown::Marquee(_) => {
                 if let Some(line) = self.children.first_mut() {

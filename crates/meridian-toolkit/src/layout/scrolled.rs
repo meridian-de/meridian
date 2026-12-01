@@ -132,21 +132,42 @@ impl<M> Node<M> {
 
 pub(super) fn lay_out_scrolled<M>(
     scrolled: &mut Scrolled,
-    content: &mut Node<M>,
+    children: &mut [Node<M>],
     whole: Place,
     typesetter: &mut Typesetter,
 ) {
+    let Some((content, rest_children)) = children.split_first_mut() else {
+        return;
+    };
     let Place { width, height, .. } = whole;
+    let pinned_h = if scrolled.axis == Axis::Down
+        && let Some(pinned) = rest_children.first_mut()
+    {
+        let top = scrolled.base_covered;
+        pinned.allocate(
+            Place {
+                x: 0.0,
+                y: top,
+                width,
+                height: (height - top).max(0.0),
+            },
+            typesetter,
+        );
+        pinned.place.height + pinned.layout.margin.along(Axis::Down)
+    } else {
+        0.0
+    };
+    scrolled.pinned_height = pinned_h;
+    scrolled.covered = scrolled.base_covered + pinned_h;
+    scrolled.bar_ends.0 = scrolled.base_bar_start + pinned_h;
+
     let (shown, across) = match scrolled.axis {
         Axis::Across => (width, height),
         Axis::Down => (height, width),
     };
     let mut length = match scrolled.paged {
         Some(_) => shown * content.children.len().max(1) as f32,
-        None => content
-            .measure(scrolled.axis, Some(across), typesetter)
-            .1
-            .max(shown),
+        None => (content.measure(scrolled.axis, Some(across), typesetter).1 + pinned_h).max(shown),
     };
     // One at its end stays there as its room changes, showing what it
     // leads to, as a path does.
@@ -170,10 +191,7 @@ pub(super) fn lay_out_scrolled<M>(
         if !content.take_lazy_resized() {
             break;
         }
-        length = content
-            .measure(scrolled.axis, Some(across), typesetter)
-            .1
-            .max(shown);
+        length = (content.measure(scrolled.axis, Some(across), typesetter).1 + pinned_h).max(shown);
         scrolled.most = length - shown;
         scrolled.offset = scrolled.offset.clamp(0.0, scrolled.most);
         place_scrolled(scrolled, content, whole, length, typesetter);
@@ -183,8 +201,8 @@ pub(super) fn lay_out_scrolled<M>(
     if let Some((start, end, sight)) = content.scroll_target(scrolled.axis) {
         let target = if !sight || start < scrolled.offset {
             start
-        } else if end > scrolled.offset + shown {
-            end - shown
+        } else if end + pinned_h > scrolled.offset + shown {
+            end + pinned_h - shown
         } else {
             scrolled.offset
         };
@@ -207,10 +225,8 @@ pub(super) fn lay_out_scrolled<M>(
             if !content.take_lazy_resized() {
                 break;
             }
-            length = content
-                .measure(scrolled.axis, Some(across), typesetter)
-                .1
-                .max(shown);
+            length =
+                (content.measure(scrolled.axis, Some(across), typesetter).1 + pinned_h).max(shown);
             scrolled.most = length - shown;
             scrolled.offset = scrolled.offset.clamp(0.0, scrolled.most);
             if let Some(glide) = &mut scrolled.glide {
@@ -278,7 +294,12 @@ fn place_scrolled<M>(
     let (start, end) = scrolled
         .glide
         .map_or((scrolled.offset, scrolled.offset), |glide| glide.span());
-    content.window = Some((scrolled.axis, start, end + shown));
+    let pinned_h = scrolled.pinned_height;
+    content.window = Some((
+        scrolled.axis,
+        (start - pinned_h).max(0.0),
+        (end + shown - pinned_h).max(0.0),
+    ));
     // Moved by whole pixels, so that what is in it stays sharp.
     let moved = -scrolled.offset.round();
     let place = match scrolled.axis {
@@ -288,8 +309,8 @@ fn place_scrolled<M>(
             ..whole
         },
         Axis::Down => Place {
-            y: moved,
-            height: length,
+            y: pinned_h + moved,
+            height: (length - pinned_h).max(0.0),
             ..whole
         },
     };

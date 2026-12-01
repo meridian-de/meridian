@@ -437,15 +437,20 @@ fn walk<M>(
     let group = access
         .filter(|access| access.role == Some(Role::Group))
         .and_then(|access| access.name.as_deref());
-    let inner = Within {
-        frame: frame.within(node),
-        insensitive,
-        row: group.or(within.row),
-        ..within
-    };
     let mut children = Vec::new();
     let mut inner_toggle = None;
-    for child in node.children.iter().filter(|child| node.shown.shows(child)) {
+    for (idx, child) in node
+        .children
+        .iter()
+        .enumerate()
+        .filter(|(_, child)| node.shown.shows(child))
+    {
+        let inner = Within {
+            frame: frame.within_child(node, idx),
+            insensitive,
+            row: group.or(within.row),
+            ..within
+        };
         walk(child, inner, &mut inner_toggle, nodes, &mut children);
     }
     if let Some(popover) = &node.popover {

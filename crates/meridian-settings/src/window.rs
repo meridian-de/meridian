@@ -780,7 +780,7 @@ impl Settings {
         let content = shown.map_or_else(empty, |page| page.view(&self.ui));
         let page = meridian_toolkit::Page::scrolled(content.key(entry.name))
             .title(tr!(entry.title))
-            .pinned(shown.and_then(|page| page.pinned()));
+            .sticky_overlay(shown.and_then(|page| page.pinned()));
         match shown.and_then(|page| page.on_placed()) {
             Some(placed) => page.on_placed(placed),
             None => page,

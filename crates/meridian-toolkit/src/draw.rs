@@ -985,8 +985,22 @@ impl Drawing<'_> {
             }
             let own = cut.len();
             self.children(node, drawn, parent_fade, children_out, &folds, &mut cut);
-            self.departing(node, own, &folds, &mut cut);
+            let is_scroll = matches!(node.shown, Shown::Scroll(_));
+            let content_count = usize::from(node.children.first().is_some_and(|c| c.sent.listed));
+            let mut pinned_ids = if is_scroll && cut.len() > own + content_count {
+                cut.split_off(own + content_count)
+            } else {
+                Vec::new()
+            };
+            self.departing(
+                node,
+                own,
+                &folds,
+                &mut cut,
+                is_scroll.then_some(&mut pinned_ids),
+            );
             children.push(self.cut(node, cut));
+            children.extend(pinned_ids);
             self.bar(node, glided, children);
         } else {
             // A cut group it no longer has lets go of what it held.
@@ -996,7 +1010,7 @@ impl Drawing<'_> {
             }
             let own = children.len();
             self.children(node, drawn, parent_fade, children_out, &folds, children);
-            self.departing(node, own, &folds, children);
+            self.departing(node, own, &folds, children, None);
         }
     }
 
@@ -1334,11 +1348,9 @@ impl Drawing<'_> {
                 top: 0.0,
                 until: room - child.place.height,
             });
-            let attached = child
-                .sent
-                .group
-                .as_ref()
-                .is_some_and(|(id, _)| sent.children.contains(id));
+            let attached = child.sent.group.as_ref().is_some_and(|(id, _)| {
+                sent.children.contains(id) || sent.cut_children.contains(id)
+            });
             child.sent.listed = false;
             if shown.shows(child) {
                 if child.sent.group.is_none() && !self.ids.fit() {
@@ -1416,10 +1428,12 @@ impl Drawing<'_> {
         own: usize,
         folds: &Folds,
         ids: &mut Vec<NodeId>,
+        mut outside: Option<&mut Vec<NodeId>>,
     ) {
         let mut at = 0;
         while at < node.departing.len() {
             let departing = &mut node.departing[at];
+            let goes_outside = outside.is_some() && departing.at > 0;
             if departing.slide_out {
                 if departing.cookie.is_none() {
                     let gone = node.departing.remove(at);
@@ -1427,7 +1441,11 @@ impl Drawing<'_> {
                     continue;
                 }
                 let (id, _) = self.node(&mut departing.node, None);
-                ids.insert((own + departing.at).min(ids.len()), id);
+                if let (true, Some(out)) = (goes_outside, outside.as_deref_mut()) {
+                    out.push(id);
+                } else {
+                    ids.insert((own + departing.at).min(ids.len()), id);
+                }
                 at += 1;
                 continue;
             }
@@ -1453,7 +1471,11 @@ impl Drawing<'_> {
                 self.forget(gone.node);
                 continue;
             }
-            ids.insert((own + departing.at).min(ids.len()), id);
+            if let (true, Some(out)) = (goes_outside, outside.as_deref_mut()) {
+                out.push(id);
+            } else {
+                ids.insert((own + departing.at).min(ids.len()), id);
+            }
             at += 1;
         }
     }

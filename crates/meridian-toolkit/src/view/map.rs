@@ -116,9 +116,10 @@ fn kind<M: 'static, N: 'static>(kind: Kind<M>, told: &Told<M, N>) -> Kind<N> {
             crossfade: stack.crossfade,
             children: views(stack.children, told),
         }),
-        Kind::Scroll(axis, content, grows, page, bar_ends, covered) => Kind::Scroll(
+        Kind::Scroll(axis, content, pinned, grows, page, bar_ends, covered) => Kind::Scroll(
             axis,
             Box::new(content.mapped(told)),
+            pinned.map(|header| Box::new(header.mapped(told))),
             grows,
             page,
             bar_ends,

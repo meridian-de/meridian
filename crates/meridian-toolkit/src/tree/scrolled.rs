@@ -38,7 +38,10 @@ impl Scrolled {
             }),
             bar: Bar::default(),
             bar_ends,
+            base_bar_start: bar_ends.0,
             covered,
+            base_covered: covered,
+            pinned_height: 0.0,
         }
     }
 

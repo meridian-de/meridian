@@ -243,7 +243,13 @@ pub(crate) struct Scrolled {
     pub(crate) paged: Option<Paged>,
     pub(crate) bar: Bar,
     pub(crate) bar_ends: (f32, f32),
+    /// Base start bar clearance before adding any pinned header's height.
+    pub(crate) base_bar_start: f32,
     pub(crate) covered: f32,
+    /// Base top clearance before adding any pinned header's height.
+    pub(crate) base_covered: f32,
+    /// Laid-out height of the optional pinned header (`children[1]`).
+    pub(crate) pinned_height: f32,
 }
 
 /// How long a scroll view's bar stays after its content stops moving, or

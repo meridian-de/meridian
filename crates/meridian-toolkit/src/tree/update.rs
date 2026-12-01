@@ -324,13 +324,17 @@ impl<M> Node<M> {
             (Shown::Scroll(scrolled), Shown::Scroll(new)) => {
                 let scroll_changed = scrolled.axis != new.axis
                     || scrolled.grows != new.grows
-                    || scrolled.bar_ends != new.bar_ends;
-                changed |= scroll_changed;
-                draw_dirty |= scroll_changed || scrolled.covered.to_bits() != new.covered.to_bits();
+                    || scrolled.base_bar_start.to_bits() != new.base_bar_start.to_bits()
+                    || scrolled.bar_ends.1.to_bits() != new.bar_ends.1.to_bits();
+                let covered_changed = scrolled.base_covered.to_bits() != new.base_covered.to_bits();
+                changed |= scroll_changed || covered_changed;
+                draw_dirty |= scroll_changed || covered_changed;
                 scrolled.axis = new.axis;
                 scrolled.grows = new.grows;
-                scrolled.bar_ends = new.bar_ends;
-                scrolled.covered = new.covered;
+                scrolled.base_bar_start = new.base_bar_start;
+                scrolled.bar_ends = (new.base_bar_start + scrolled.pinned_height, new.bar_ends.1);
+                scrolled.base_covered = new.base_covered;
+                scrolled.covered = new.base_covered + scrolled.pinned_height;
                 match (&mut scrolled.paged, new.paged) {
                     (Some(paged), Some(new)) if paged.asked != new.asked => {
                         paged.asked = new.asked;
@@ -751,10 +755,16 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
         Kind::Spinner => (Shown::Spinner, Vec::new()),
         Kind::Path(path) => (Shown::Path(path), Vec::new()),
         Kind::Marquee(content, widest) => (Shown::Marquee(widest), vec![*content]),
-        Kind::Scroll(axis, content, grows, paged, bar_ends, covered) => (
-            Shown::Scroll(Scrolled::new(axis, grows, paged, (bar_ends, covered))),
-            vec![*content],
-        ),
+        Kind::Scroll(axis, content, pinned, grows, paged, bar_ends, covered) => {
+            let mut children = vec![*content];
+            if let Some(pinned) = pinned {
+                children.push(*pinned);
+            }
+            (
+                Shown::Scroll(Scrolled::new(axis, grows, paged, (bar_ends, covered))),
+                children,
+            )
+        }
         Kind::LazyGrid(grid) => (
             Shown::LazyGrid(Box::new(Lazy {
                 columns: grid.columns,

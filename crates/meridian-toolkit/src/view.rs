@@ -819,6 +819,7 @@ pub(crate) enum Kind<M> {
     Scroll(
         Axis,
         Box<View<M>>,
+        Option<Box<View<M>>>,
         Option<f32>,
         Option<usize>,
         (f32, f32),
@@ -969,7 +970,13 @@ impl<M: 'static> View<M> {
                     child.in_style(&style);
                 }
             }
-            Kind::Scroll(_, content, ..) | Kind::Marquee(content, _) => content.in_style(&style),
+            Kind::Scroll(_, content, pinned, ..) => {
+                content.in_style(&style);
+                if let Some(pinned) = pinned {
+                    pinned.in_style(&style);
+                }
+            }
+            Kind::Marquee(content, _) => content.in_style(&style),
             Kind::LazyGrid(grid) => {
                 let build = Rc::clone(&grid.build);
                 grid.build = Rc::new(move |at| {
@@ -1737,8 +1744,18 @@ impl<M> View<M> {
 
     #[must_use]
     pub(crate) fn grows_to(mut self, most: f32) -> Self {
-        if let Kind::Scroll(_, _, grows, ..) = &mut self.kind {
+        if let Kind::Scroll(_, _, _, grows, ..) = &mut self.kind {
             *grows = Some(most);
+        }
+        self
+    }
+
+    /// Pins `header` below the scroll view's top clearance (`covered`),
+    /// offsetting scrolled content below it so nothing is overlapped.
+    #[must_use]
+    pub(crate) fn pinned_header(mut self, header: View<M>) -> Self {
+        if let Kind::Scroll(_, _, pinned, ..) = &mut self.kind {
+            *pinned = Some(Box::new(header));
         }
         self
     }
@@ -1767,7 +1784,7 @@ impl<M> View<M> {
 
     #[must_use]
     pub(crate) fn showing(mut self, index: usize) -> Self {
-        if let Kind::Scroll(_, _, _, Some(showing), ..) = &mut self.kind {
+        if let Kind::Scroll(_, _, _, _, Some(showing), ..) = &mut self.kind {
             *showing = index;
         }
         self

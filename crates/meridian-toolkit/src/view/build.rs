@@ -318,6 +318,7 @@ pub fn scroll<M>(axis: Axis, content: impl IntoView<M>) -> widgets::Scroll<M> {
         Box::new(content.into()),
         None,
         None,
+        None,
         (crate::tree::BAR_ENDS, crate::tree::BAR_ENDS),
         0.0,
     )))
@@ -336,6 +337,7 @@ pub fn carousel<M>(
     widgets::Carousel(view(Kind::Scroll(
         axis,
         Box::new(pages),
+        None,
         None,
         Some(0),
         (0.0, 0.0),

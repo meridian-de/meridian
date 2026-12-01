@@ -204,6 +204,7 @@ pub struct Page<M> {
     menu: Vec<MenuItem<M>>,
     submenu: Option<Submenu<M>>,
     pinned: Option<View<M>>,
+    sticky_overlay: Option<View<M>>,
     placed: Option<Rc<dyn Fn(Placed) -> M>>,
     pill: Option<View<M>>,
     over: Vec<View<M>>,
@@ -235,6 +236,7 @@ impl<M> Page<M> {
             menu: Vec::new(),
             submenu: None,
             pinned: None,
+            sticky_overlay: None,
             placed: None,
             pill: None,
             over: Vec::new(),
@@ -326,11 +328,19 @@ impl<M> Page<M> {
         self
     }
 
-    /// `view` kept under the toolbar over what scrolls, as a group's header
-    /// kept in sight while its rows still are.
+    /// `view` pinned under the toolbar above page content without overlapping
+    /// top rows (such as a search bar or banner).
     #[must_use]
     pub fn pinned(mut self, view: Option<View<M>>) -> Self {
         self.pinned = view;
+        self
+    }
+
+    /// `view` overlaid under the toolbar over scrolled content without shifting
+    /// the scroll offset, for mid-scroll sticky section headers.
+    #[must_use]
+    pub fn sticky_overlay(mut self, view: Option<View<M>>) -> Self {
+        self.sticky_overlay = view;
         self
     }
 
@@ -718,6 +728,7 @@ impl<M: 'static> Page<M> {
                     .collect(),
             }),
             pinned: self.pinned.map(|view| view.mapped(told)),
+            sticky_overlay: self.sticky_overlay.map(|view| view.mapped(told)),
             placed: self.placed.map(|placed| {
                 let told = Rc::clone(told);
                 Rc::new(move |at| told(placed(at))) as Rc<dyn Fn(Placed) -> N>
@@ -1267,30 +1278,34 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         } else {
             0.0
         };
+        let sticky_over = page.sticky_overlay.map(|sticky| {
+            sticky.align(Align::Fill, Align::Start).margin(Insets {
+                top: TOOLBAR,
+                ..Insets::default()
+            })
+        });
         let (body, pinned_over) = if page.scrolled {
-            let content = Self::scrolled(page.content, page.title, below);
+            let content = Self::scrolled(page.content, page.title, below, page.pinned);
             let content = match page.placed {
                 Some(placed) => content.on_placed(move |at| placed(at)),
                 None => content,
             };
-            let pinned = page.pinned.map(|pinned| {
-                pinned.align(Align::Fill, Align::Start).margin(Insets {
-                    top: TOOLBAR,
-                    ..Insets::default()
-                })
-            });
-            (content, pinned)
+            (content, sticky_over)
         } else if page.under_toolbar {
             let content = match page.placed {
                 Some(placed) => page.content.on_placed(move |at| placed(at)),
                 None => page.content,
             };
-            let pinned = page.pinned.map(|pinned| {
+            let pinned_view = page.pinned.map(|pinned| {
                 pinned.align(Align::Fill, Align::Start).margin(Insets {
                     top: TOOLBAR,
                     ..Insets::default()
                 })
             });
+            let pinned = match (pinned_view, sticky_over) {
+                (Some(p), Some(s)) => Some(crate::overlay![p, s].into()),
+                (p, s) => p.or(s),
+            };
             (content, pinned)
         } else {
             let content = match page.placed {
@@ -1314,7 +1329,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
                     bottom: below,
                     ..Insets::default()
                 }),
-                None,
+                sticky_over,
             )
         };
         let background = page
@@ -1519,18 +1534,32 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         navigation::pill(content, Insets::x(TITLE_SIDES))
     }
 
+    /// `content` of the page titled `title` scrolled under the toolbar,
+    /// with `below` to spare after it and an optional `pinned` header below
+    /// the toolbar.
     #[track_caller]
-    fn scrolled(content: View<M>, title: Option<String>, below: f32) -> View<M> {
-        let column = crate::column![content].margin(Insets {
-            top: TOOLBAR,
-            bottom: below,
-            ..Insets::default()
-        });
+    fn scrolled(
+        content: View<M>,
+        title: Option<String>,
+        below: f32,
+        pinned: Option<View<M>>,
+    ) -> View<M> {
+        let column = crate::column![content]
+            .margin(Insets {
+                top: TOOLBAR,
+                bottom: below,
+                ..Insets::default()
+            })
+            .key("scroll-content");
         // Its bar, and what is sticky in it, keep clear of the toolbar; its
         // bar keeps clear of the window's corner too.
-        View::from(scroll(Axis::Down, column).key(("page", title)))
+        let view = View::from(scroll(Axis::Down, column).key(("page", title)))
             .bar_ends(TOOLBAR, meridian_style::WINDOW_RADIUS)
-            .covered(TOOLBAR)
+            .covered(TOOLBAR);
+        match pinned {
+            Some(header) => view.pinned_header(header.align(Align::Fill, Align::Start)),
+            None => view,
+        }
     }
 }
 
@@ -2411,6 +2440,39 @@ mod tests {
             (content_y + content.place.height - expected_bottom).abs() < 0.5,
             "content reserves bottom clearance for action pill: end={} vs {expected_bottom}",
             content_y + content.place.height
+        );
+    }
+
+    #[test]
+    fn page_scrolled_offsets_content_below_pinned_header() {
+        let _loop = meridian_loop::Loop::new().expect("loop");
+        let win = AppWindow::on_run(None, About::default(), &noop_run());
+        let body = Body::page(
+            Page::scrolled(empty::<()>().min_size(0.0, 1200.0).key("content"))
+                .title("Library")
+                .pinned(Some(empty().min_size(0.0, 44.0).key("pinned"))),
+        );
+        let surface = win.managed_window(
+            "main",
+            WindowOptions::default(),
+            body,
+            noop_run(),
+            Rc::new(|| {}),
+            1.0,
+        );
+        let root = drawn(surface.into_root(), 800.0, 600.0);
+
+        let (pinned, _, pinned_y) = find_key(&root, Key::of("pinned")).expect("pinned node");
+        let (_, _, content_y) = find_key(&root, Key::of("content")).expect("content node");
+
+        assert!(
+            (pinned_y - TOOLBAR).abs() < 0.5,
+            "pinned starts right below toolbar: {pinned_y}"
+        );
+        assert!(
+            (content_y - (TOOLBAR + pinned.place.height)).abs() < 0.5,
+            "scrolled content starts below pinned without overlap: {content_y} vs {}",
+            TOOLBAR + pinned.place.height
         );
     }
 

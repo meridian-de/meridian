@@ -273,6 +273,16 @@ impl Frame {
         }
     }
 
+    /// The frame child `index` of `node` (framed by `self`) is laid out in:
+    /// a scroll view's pinned header (`index > 0`) stays fixed at `self`,
+    /// unaffected by unlaid scroll offsets.
+    pub(crate) fn within_child<M>(self, node: &Node<M>, index: usize) -> Self {
+        if index > 0 && matches!(node.shown, Shown::Scroll(_)) {
+            return self;
+        }
+        self.within(node)
+    }
+
     pub(crate) fn local(self, (x, y): (f32, f32)) -> Option<(f32, f32)> {
         (self.scale > 0.0).then(|| ((x - self.x) / self.scale, (y - self.y) / self.scale))
     }
@@ -905,19 +915,19 @@ fn pointed_in<M>(
         }
     }
     let pointer_inside = pointer.filter(|&at| frame.may_hold(node, at));
-    let inner = frame.within(node);
     let taken = pointer_inside.and_then(|_| path.and_then(|p| p.first().copied()));
     let rest = path.and_then(|p| p.get(1..));
     for at in 0..node.children.len() {
         if !node.shown.shows(&node.children[at]) {
             continue;
         }
+        let child_frame = frame.within_child(node, at);
         let child_pointer =
             pointer_inside.filter(|_| taken.is_none_or(|over| !hit::drawn_under(node, at, over)));
         let child_path = if taken == Some(at) { rest } else { None };
         pointed_in(
             &mut node.children[at],
-            inner,
+            child_frame,
             child_pointer,
             child_path,
             told,
@@ -942,9 +952,10 @@ fn left_tooltips<M>(
         node.rest = None;
     }
     let mut rests = node.rest.is_some() || node.tooltip.is_some();
-    let inner = frame.within(node);
-    for child in &mut node.children {
-        let (child_showed, child_rests) = left_tooltips(child, inner, pointer);
+    for at in 0..node.children.len() {
+        let child_frame = frame.within_child(node, at);
+        let (child_showed, child_rests) =
+            left_tooltips(&mut node.children[at], child_frame, pointer);
         showed |= child_showed;
         rests |= child_rests;
     }
@@ -1007,7 +1018,6 @@ fn rested_in<M>(
         }
         *rests = true;
     }
-    let inner = frame.within(node);
     let taken = path.and_then(|p| p.first().copied());
     let rest = path.and_then(|p| p.get(1..));
     let mut next = due;
@@ -1015,12 +1025,13 @@ fn rested_in<M>(
         if taken.is_some_and(|over| hit::drawn_under(node, at, over)) {
             continue;
         }
+        let child_frame = frame.within_child(node, at);
         let child_path = if taken == Some(at) { rest } else { None };
         next = next
             .into_iter()
             .chain(rested_in(
                 &mut node.children[at],
-                inner,
+                child_frame,
                 resting,
                 child_path,
                 rests,
@@ -1105,19 +1116,19 @@ fn mark_in<M>(
     let mut within = false;
     let mut dirty = node.touched != was;
     if reached || node.touched_within || (node.touched.held && node.holds.held_scaled) {
-        let inner = frame.within(node);
         // A view taking the pointer hides it from those drawn under it, as
         // a dialog's shade does from the window.
         let taken = pointer.and_then(|_| path.and_then(|p| p.first().copied()));
         let rest = path.and_then(|p| p.get(1..));
         let held = node.touched.held;
         for at in 0..node.children.len() {
+            let child_frame = frame.within_child(node, at);
             let child_pointer =
                 pointer.filter(|_| taken.is_none_or(|over| !hit::drawn_under(node, at, over)));
             let child_path = if taken == Some(at) { rest } else { None };
             let (child_within, child_dirty) = mark_in(
                 &mut node.children[at],
-                inner,
+                child_frame,
                 child_pointer,
                 child_path,
                 presses,
@@ -3701,5 +3712,35 @@ mod tests {
         assert!(recorded.iter().any(|e| e.contains("Back")));
         assert!(recorded.iter().any(|e| e == "scroll:Finger:-15"));
         assert!(recorded.iter().any(|e| e == "scroll_end"));
+    }
+
+    #[test]
+    fn pinned_header_hit_stays_fixed_during_unlaid_scroll() {
+        let header = empty().min_size(200.0, 40.0).on_press(Told::Pressed(1));
+        let content = empty().min_size(200.0, 800.0).on_press(Told::Pressed(2));
+        let view = View::from(scroll(Axis::Down, content))
+            .covered(50.0)
+            .pinned_header(header);
+        let mut surface = Surface::new(view);
+
+        if let Shown::Scroll(scrolled) = &mut surface.root.shown {
+            scrolled.offset = 120.0;
+        }
+        let mods = Modifiers::default();
+        assert_eq!(
+            surface.take(&Input::Down {
+                by: Finger::Pointer,
+                x: 100.0,
+                y: 70.0,
+                keys: mods,
+            }),
+            []
+        );
+        assert_eq!(
+            surface.take(&Input::Up {
+                by: Finger::Pointer,
+            }),
+            [Told::Pressed(1)]
+        );
     }
 }
