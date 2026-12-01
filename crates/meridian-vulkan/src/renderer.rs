@@ -12,6 +12,7 @@ use std::{
 };
 
 use ash::{khr, vk};
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
 use crate::{
     Access, Called, Commands, Device, Dmabuf, Encoding, Exported, FOURCCS, Format, Host, Image,
@@ -727,7 +728,6 @@ fn half(bits: u16) -> f32 {
 /// # Errors
 /// When polling it fails.
 pub fn wait_for(sync_file: BorrowedFd<'_>, timeout: Option<Duration>) -> Result<bool, VulkanError> {
-    use rustix::event::{PollFd, PollFlags, Timespec, poll};
     let timeout = timeout.map(|timeout| Timespec {
         tv_sec: timeout.as_secs().cast_signed(),
         tv_nsec: i64::from(timeout.subsec_nanos()),
@@ -737,10 +737,10 @@ pub fn wait_for(sync_file: BorrowedFd<'_>, timeout: Option<Duration>) -> Result<
         match poll(&mut fds, timeout.as_ref()) {
             Ok(ready) => return Ok(ready > 0),
             Err(rustix::io::Errno::INTR) => {}
-            Err(_) => {
-                return Err(VulkanError::Call(
+            Err(error) => {
+                return Err(VulkanError::System(
                     "waiting for a sync file",
-                    vk::Result::ERROR_UNKNOWN,
+                    std::io::Error::from(error),
                 ));
             }
         }

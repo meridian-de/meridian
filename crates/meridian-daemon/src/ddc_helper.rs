@@ -59,8 +59,13 @@ fn main() -> ExitCode {
 }
 
 fn handle_peer(stream: &mut UnixStream) {
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+    if let Err(error) = stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .and_then(|()| stream.set_write_timeout(Some(Duration::from_secs(5))))
+    {
+        tracing::warn!("DDC helper could not set socket timeouts: {error}");
+        return;
+    }
     let allowed = sockopt::socket_peercred(stream.as_fd()).is_ok_and(|cred| {
         let pid = cred.pid.as_raw_nonzero().get().cast_unsigned();
         let uid = cred.uid.as_raw();

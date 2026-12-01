@@ -179,8 +179,12 @@ impl ExchangeError {
 /// [`ExchangeError::Io`] if writing, reading, or decoding fails.
 pub fn exchange(socket: &std::path::Path, request: &Request) -> Result<Response, ExchangeError> {
     let mut stream = UnixStream::connect(socket).map_err(ExchangeError::Connect)?;
-    let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
-    let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
+    stream
+        .set_read_timeout(Some(IO_TIMEOUT))
+        .map_err(ExchangeError::Io)?;
+    stream
+        .set_write_timeout(Some(IO_TIMEOUT))
+        .map_err(ExchangeError::Io)?;
     write_line(&mut stream, request).map_err(ExchangeError::Io)?;
     let line = read_bounded_line(&mut stream).map_err(ExchangeError::Io)?;
     serde_json::from_str(&line)

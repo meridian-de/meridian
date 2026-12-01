@@ -47,6 +47,8 @@ pub enum VulkanError {
     Missing(&'static str),
     #[error("{0} failed: {1}")]
     Call(&'static str, vk::Result),
+    #[error("{0} failed: {1}")]
+    System(&'static str, std::io::Error),
     #[error("the GPU has no memory for {0}")]
     NoMemory(&'static str),
     #[error("the format {0:#010x} is not one Meridian draws")]

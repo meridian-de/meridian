@@ -232,8 +232,10 @@ impl ScreenSaver {
                     .object_server()
                     .interface::<_, ScreenSaverIface>(path)
                     .await
+                    && let Err(error) =
+                        ScreenSaverIface::active_changed(iface.signal_emitter(), locked).await
                 {
-                    let _ = ScreenSaverIface::active_changed(iface.signal_emitter(), locked).await;
+                    tracing::warn!("could not emit ScreenSaver ActiveChanged on {path}: {error}");
                 }
             }
         });
@@ -253,12 +255,18 @@ async fn reconcile_senders(bus: &Connection, shared: &Arc<Shared>) {
     if tracked.is_empty() {
         return;
     }
-    let Ok(dbus) = fdo::DBusProxy::builder(bus)
+    let dbus = match fdo::DBusProxy::builder(bus)
         .cache_properties(zbus::proxy::CacheProperties::No)
         .build()
         .await
-    else {
-        return;
+    {
+        Ok(dbus) => dbus,
+        Err(error) => {
+            tracing::warn!(
+                "could not build D-Bus proxy to reconcile screen saver senders: {error}"
+            );
+            return;
+        }
     };
     let mut gone = Vec::new();
     for sender in tracked {
@@ -266,8 +274,12 @@ async fn reconcile_senders(bus: &Connection, shared: &Arc<Shared>) {
             gone.push(sender);
             continue;
         };
-        if let Ok(false) = dbus.name_has_owner(name).await {
-            gone.push(sender);
+        match dbus.name_has_owner(name).await {
+            Ok(false) => gone.push(sender),
+            Ok(true) => {}
+            Err(error) => {
+                tracing::warn!("could not check screen saver sender {sender}: {error}");
+            }
         }
     }
     if gone.is_empty() {
