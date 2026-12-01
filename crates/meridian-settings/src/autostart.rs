@@ -306,6 +306,7 @@ impl Page for Autostart {
             search_entry(search, tr!("search-apps"), |text| {
                 Shown::Autostart(Message::Search(text))
             })
+            .autofocus()
             .key("search"),
             scroll(Axis::Down, list).expand().key("list"),
         ]

@@ -255,6 +255,7 @@ impl Page for Fonts {
             search_entry(&picking.search, tr!("search-font-name"), |text| {
                 Shown::Fonts(Message::Search(text))
             })
+            .autofocus()
             .on_key(move |keystroke| picked_by_key(keystroke, &found, at))
             .key("search"),
             list.key("list"),

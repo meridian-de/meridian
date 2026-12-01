@@ -384,7 +384,9 @@ pub fn zones_dialog(
         overlay![meridian_toolkit::spinner().align(Align::Center, Align::Center)].into()
     };
     let content = column![
-        search_entry(search, tr!("search-for-a-city-or-region"), searched).key("search"),
+        search_entry(search, tr!("search-for-a-city-or-region"), searched)
+            .autofocus()
+            .key("search"),
         list.expand().key("list"),
     ]
     .spacing(6.0)

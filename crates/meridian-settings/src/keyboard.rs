@@ -293,6 +293,7 @@ impl Page for Keyboard {
             search_entry(search, tr!("search-layouts"), |text| {
                 Shown::Keyboard(Message::Search(text))
             })
+            .autofocus()
             .key("search"),
             scroll(Axis::Down, list).expand().key("list"),
         ]
