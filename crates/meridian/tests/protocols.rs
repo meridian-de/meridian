@@ -1207,3 +1207,168 @@ fn sandboxed_shortcuts_inhibit_denied_in_permission_store_stays_inactive() {
     );
     assert!(portal.calls_to("AccessDialog").is_empty());
 }
+
+struct CancellablePortal {
+    dialog_started: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    request_closed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    main_loop: glib::MainLoop,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for CancellablePortal {
+    fn drop(&mut self) {
+        self.main_loop.quit();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn start_cancellable_access_portal(bus_address: &str) -> CancellablePortal {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    };
+
+    use glib::variant::ToVariant;
+
+    const ACCESS_XML: &str = r#"<node><interface name="org.freedesktop.impl.portal.Access">
+      <method name="AccessDialog">
+        <arg type="o" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/>
+        <arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/>
+        <arg type="a{sv}" direction="in"/>
+        <arg type="u" direction="out"/><arg type="a{sv}" direction="out"/>
+      </method>
+    </interface></node>"#;
+    const REQUEST_XML: &str = r#"<node><interface name="org.freedesktop.impl.portal.Request">
+      <method name="Close"/>
+    </interface></node>"#;
+
+    let dialog_started = Arc::new(AtomicBool::new(false));
+    let request_closed = Arc::new(AtomicBool::new(false));
+    let started_flag = Arc::clone(&dialog_started);
+    let closed_flag = Arc::clone(&request_closed);
+    let bus_addr = bus_address.to_owned();
+    let (ready_tx, ready_rx) = mpsc::channel();
+    let thread = std::thread::spawn(move || {
+        let context = glib::MainContext::new();
+        let _guard = context.acquire().expect("main context acquired");
+        context
+            .with_thread_default(|| {
+                let main_loop = glib::MainLoop::new(Some(&context), false);
+                let conn = gio::DBusConnection::for_address_sync(
+                    &bus_addr,
+                    gio::DBusConnectionFlags::AUTHENTICATION_CLIENT
+                        | gio::DBusConnectionFlags::MESSAGE_BUS_CONNECTION,
+                    None,
+                    gio::Cancellable::NONE,
+                )
+                .expect("connected to test session bus");
+                let pending: std::rc::Rc<std::cell::RefCell<Option<gio::DBusMethodInvocation>>> =
+                    std::rc::Rc::default();
+                let access_pending = std::rc::Rc::clone(&pending);
+                let access_node = gio::DBusNodeInfo::for_xml(ACCESS_XML).expect("valid access xml");
+                let _access_reg = conn
+                    .register_object(
+                        "/org/freedesktop/portal/desktop",
+                        &access_node.interfaces()[0],
+                    )
+                    .method_call(move |_, _, _, _, _, _, invocation| {
+                        *access_pending.borrow_mut() = Some(invocation);
+                        started_flag.store(true, Ordering::Release);
+                    })
+                    .build()
+                    .expect("access object registered");
+                let req_node = gio::DBusNodeInfo::for_xml(REQUEST_XML).expect("valid request xml");
+                let _req_reg = conn
+                    .register_object(
+                        "/org/freedesktop/portal/desktop/request/meridian/shortcuts_inhibit_1",
+                        &req_node.interfaces()[0],
+                    )
+                    .method_call(move |_, _, _, _, _, _, invocation| {
+                        closed_flag.store(true, Ordering::Release);
+                        if let Some(dialog) = pending.borrow_mut().take() {
+                            let empty: std::collections::HashMap<String, glib::Variant> =
+                                std::collections::HashMap::new();
+                            dialog.return_value(Some(&(2u32, empty).to_variant()));
+                        }
+                        invocation.return_value(None);
+                    })
+                    .build()
+                    .expect("request object registered");
+                let loop_clone = main_loop.clone();
+                let _own = gio::bus_own_name_on_connection(
+                    &conn,
+                    "org.freedesktop.impl.portal.desktop.meridian",
+                    gio::BusNameOwnerFlags::NONE,
+                    move |_, _| {
+                        let _ = ready_tx.send(loop_clone.clone());
+                    },
+                    |_, _| {},
+                );
+                main_loop.run();
+            })
+            .expect("thread-default context active");
+    });
+    let main_loop = ready_rx.recv().expect("mock portal ready");
+    CancellablePortal {
+        dialog_started,
+        request_closed,
+        main_loop,
+        thread: Some(thread),
+    }
+}
+
+#[test]
+fn sandboxed_shortcuts_inhibit_closes_portal_request_on_disconnect() {
+    use std::sync::atomic::Ordering;
+
+    use glib::variant::ToVariant;
+    use meridian_testing::{Bus, Service, wait_until};
+
+    const STORE_XML: &str = r#"<node><interface name="org.freedesktop.impl.portal.PermissionStore">
+      <method name="Lookup">
+        <arg type="s" direction="in"/><arg type="s" direction="in"/>
+        <arg type="a{sas}" direction="out"/><arg type="v" direction="out"/>
+      </method>
+    </interface></node>"#;
+
+    let dir = tempfile::tempdir().unwrap();
+    let bus = Bus::start(dir.path());
+    let _store = Service::builder("org.freedesktop.impl.portal.PermissionStore")
+        .object(
+            "/org/freedesktop/impl/portal/PermissionStore",
+            STORE_XML,
+            |call| {
+                if call.method == "Lookup" {
+                    let map: std::collections::HashMap<String, Vec<String>> =
+                        std::collections::HashMap::new();
+                    let data = glib::Variant::from_variant(&"".to_variant());
+                    Ok(Some((map, data).to_variant()))
+                } else {
+                    Ok(None)
+                }
+            },
+        )
+        .start(bus.address());
+    let portal = start_cancellable_access_portal(bus.address());
+
+    let session = Session::configured(|config| {
+        config
+            .environment
+            .push(("DBUS_SESSION_BUS_ADDRESS".into(), bus.address().into()));
+    });
+    let sandbox = Sandbox::new(session.connect(), &dir.path().join("boxed.sock"));
+    let client = Solid::new("boxed-inhibit-close", 0x0000FF)
+        .inhibiting_shortcuts()
+        .run(sandbox.connect());
+    let _window = session.wait_window("org.example.Boxed");
+    wait_until("AccessDialog prompt started", || {
+        portal.dialog_started.load(Ordering::Acquire)
+    });
+    drop(client);
+    wait_until("orphaned AccessDialog closed via Request.Close", || {
+        portal.request_closed.load(Ordering::Acquire)
+    });
+}

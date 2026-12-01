@@ -8,7 +8,7 @@
 //! no remembered answer exists.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
     thread,
 };
@@ -41,6 +41,7 @@ const PERMISSION_ID: &str = "inhibit";
 const PORTAL_BACKEND: &str = "org.freedesktop.impl.portal.desktop.meridian";
 const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
 const ACCESS_INTERFACE: &str = "org.freedesktop.impl.portal.Access";
+const REQUEST_INTERFACE: &str = "org.freedesktop.impl.portal.Request";
 
 pub fn create_global(display: &DisplayHandle) {
     display.create_global::<State, ZwpKeyboardShortcutsInhibitManagerV1, _>(VERSION, ManagerGlobal);
@@ -49,22 +50,22 @@ pub fn create_global(display: &DisplayHandle) {
 /// Active shortcut inhibitors and in-flight sandbox permission requests.
 pub struct ShortcutInhibitors {
     inhibitors: Vec<ZwpKeyboardShortcutsInhibitorV1>,
-    asking: HashSet<String>,
-    grants: channel::Sender<(String, bool)>,
+    asking: HashMap<String, String>,
+    grants: channel::Sender<(String, String, bool)>,
     next_prompt: AtomicU64,
 }
 
 impl ShortcutInhibitors {
     pub fn new(handle: &LoopHandle<'static, State>) -> Self {
-        let (tx, rx) = channel::channel::<(String, bool)>();
+        let (tx, rx) = channel::channel::<(String, String, bool)>();
         let _ = handle.insert_source(rx, |event, (), state| {
-            if let channel::Event::Msg((app_id, allowed)) = event {
-                state.shortcuts_inhibit_answered(&app_id, allowed);
+            if let channel::Event::Msg((app_id, request_path, allowed)) = event {
+                state.shortcuts_inhibit_answered(&app_id, &request_path, allowed);
             }
         });
         Self {
             inhibitors: Vec::new(),
-            asking: HashSet::new(),
+            asking: HashMap::new(),
             grants: tx,
             next_prompt: AtomicU64::new(1),
         }
@@ -179,6 +180,20 @@ impl Requests<ZwpKeyboardShortcutsInhibitorV1> for Inhibitor {
             .shortcut_inhibitors
             .inhibitors
             .retain(|inhibitor| inhibitor != resource);
+        let Some(app_id) = self.app_id.as_deref() else {
+            return;
+        };
+        let still_waiting = state
+            .shortcut_inhibitors
+            .inhibitors
+            .iter()
+            .any(|inhibitor| inhibitor_of(inhibitor).app_id.as_deref() == Some(app_id));
+        if still_waiting {
+            return;
+        }
+        if let Some(request_path) = state.shortcut_inhibitors.asking.remove(app_id) {
+            state.close_shortcuts_inhibit_prompt(request_path);
+        }
     }
 }
 
@@ -216,7 +231,7 @@ impl State {
     }
 
     fn ask_shortcuts_inhibit_grant(&mut self, app_id: &str) {
-        if !self.shortcut_inhibitors.asking.insert(app_id.to_owned()) {
+        if self.shortcut_inhibitors.asking.contains_key(app_id) {
             return;
         }
         let bus_address = session::bus_address(&self.environment, BusType::Session);
@@ -224,14 +239,20 @@ impl State {
             .shortcut_inhibitors
             .next_prompt
             .fetch_add(1, Ordering::Relaxed);
+        let request_path = format!(
+            "/org/freedesktop/portal/desktop/request/meridian/shortcuts_inhibit_{prompt_id}"
+        );
+        self.shortcut_inhibitors
+            .asking
+            .insert(app_id.to_owned(), request_path.clone());
         let grants = self.shortcut_inhibitors.grants.clone();
         let thread_app_id = app_id.to_owned();
         let spawned = thread::Builder::new()
             .name("shortcuts-inhibit-grant".to_owned())
             .spawn(move || {
                 let allowed =
-                    resolve_sandbox_grant(bus_address.as_deref(), &thread_app_id, prompt_id);
-                let _ = grants.send((thread_app_id, allowed));
+                    resolve_sandbox_grant(bus_address.as_deref(), &thread_app_id, &request_path);
+                let _ = grants.send((thread_app_id, request_path, allowed));
             });
         if let Err(error) = spawned {
             warn!("cannot check shortcut inhibition permission: {error}");
@@ -239,8 +260,25 @@ impl State {
         }
     }
 
-    fn shortcuts_inhibit_answered(&mut self, app_id: &str, allowed: bool) {
-        self.shortcut_inhibitors.asking.remove(app_id);
+    fn close_shortcuts_inhibit_prompt(&self, request_path: String) {
+        let bus_address = session::bus_address(&self.environment, BusType::Session);
+        let _ = thread::Builder::new()
+            .name("shortcuts-inhibit-close".to_owned())
+            .spawn(move || {
+                close_portal_request(bus_address.as_deref(), &request_path);
+            });
+    }
+
+    fn shortcuts_inhibit_answered(&mut self, app_id: &str, request_path: &str, allowed: bool) {
+        if self
+            .shortcut_inhibitors
+            .asking
+            .get(app_id)
+            .map(String::as_str)
+            == Some(request_path)
+        {
+            self.shortcut_inhibitors.asking.remove(app_id);
+        }
         if !allowed {
             return;
         }
@@ -284,20 +322,41 @@ impl State {
     }
 }
 
-fn resolve_sandbox_grant(bus_address: Option<&str>, app_id: &str, prompt_id: u64) -> bool {
-    let bus = match bus_address {
+fn connect_session_bus(bus_address: Option<&str>) -> zbus::Result<zbus::blocking::Connection> {
+    match bus_address {
         Some(address) => zbus::blocking::connection::Builder::address(address)
             .and_then(zbus::blocking::connection::Builder::build),
         None => zbus::blocking::Connection::session(),
+    }
+}
+
+fn close_portal_request(bus_address: Option<&str>, request_path: &str) {
+    let Ok(bus) = connect_session_bus(bus_address) else {
+        return;
     };
-    let Ok(bus) = bus else {
+    let Ok(path) = ObjectPath::try_from(request_path) else {
+        return;
+    };
+    if let Err(error) = bus.call_method(
+        Some(PORTAL_BACKEND),
+        path,
+        Some(REQUEST_INTERFACE),
+        "Close",
+        &(),
+    ) {
+        warn!("cannot close orphaned shortcut inhibition prompt {request_path}: {error}");
+    }
+}
+
+fn resolve_sandbox_grant(bus_address: Option<&str>, app_id: &str, request_path: &str) -> bool {
+    let Ok(bus) = connect_session_bus(bus_address) else {
         warn!("no session bus for shortcut inhibition permission check");
         return false;
     };
     if let Some(remembered) = lookup_permission(&bus, app_id) {
         return remembered;
     }
-    let Some(allowed) = prompt_user(&bus, app_id, prompt_id) else {
+    let Some(allowed) = prompt_user(&bus, app_id, request_path) else {
         return false;
     };
     store_permission(&bus, app_id, allowed);
@@ -338,11 +397,8 @@ fn store_permission(bus: &zbus::blocking::Connection, app_id: &str, allowed: boo
     }
 }
 
-fn prompt_user(bus: &zbus::blocking::Connection, app_id: &str, prompt_id: u64) -> Option<bool> {
-    let handle = ObjectPath::try_from(format!(
-        "/org/freedesktop/portal/desktop/request/meridian/shortcuts_inhibit_{prompt_id}"
-    ))
-    .ok()?;
+fn prompt_user(bus: &zbus::blocking::Connection, app_id: &str, request_path: &str) -> Option<bool> {
+    let handle = ObjectPath::try_from(request_path).ok()?;
     let app_name = meridian_desktop::apps::find(app_id)
         .map_or_else(|| app_id.to_owned(), |entry| entry.name());
     let title = tr!("allow-shortcuts-inhibit");

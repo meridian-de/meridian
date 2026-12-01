@@ -118,11 +118,42 @@ impl Banded {
         let added_rects: usize = replacement.iter().map(|band| band.spans.len()).sum();
         let next_count = self.rect_count - removed_rects + added_rects;
         if next_count > MAX_RECTS {
+            if kind == RectangleKind::Subtract {
+                self.subtract_conservative(start, end, rx0, rx1);
+            }
             return;
         }
         let inserted = replacement.len();
         self.bands.splice(start..end, replacement);
         self.rect_count = next_count;
+        if inserted > 0 {
+            self.coalesce_around(start + inserted - 1);
+            if start < self.bands.len() {
+                self.coalesce_around(start);
+            }
+        } else if start < self.bands.len() {
+            self.coalesce_around(start);
+        }
+    }
+
+    /// Removes `[rx0, rx1)` across every band in `start..end` without splitting
+    /// bands vertically or increasing any band's span count, so `rect_count`
+    /// never exceeds `MAX_RECTS` and no subtracted pixel stays contained.
+    fn subtract_conservative(&mut self, start: usize, end: usize, rx0: i32, rx1: i32) {
+        let mut removed_rects = 0usize;
+        let mut kept = Vec::with_capacity(end - start);
+        for band in &self.bands[start..end] {
+            removed_rects += band.spans.len();
+            let mut spans = band.spans.clone();
+            sub_span_non_growing(&mut spans, rx0, rx1);
+            if !spans.is_empty() {
+                push_band(&mut kept, band.y0, band.y1, spans);
+            }
+        }
+        let added_rects: usize = kept.iter().map(|band| band.spans.len()).sum();
+        let inserted = kept.len();
+        self.bands.splice(start..end, kept);
+        self.rect_count = self.rect_count - removed_rects + added_rects;
         if inserted > 0 {
             self.coalesce_around(start + inserted - 1);
             if start < self.bands.len() {
@@ -162,9 +193,14 @@ impl Banded {
             RectangleKind::Add => add_span(&mut spans, rx0, rx1),
             RectangleKind::Subtract => sub_span(&mut spans, rx0, rx1),
         }
-        let next_count = self.rect_count - before + spans.len();
+        let mut next_count = self.rect_count - before + spans.len();
         if next_count > MAX_RECTS {
-            return;
+            if kind == RectangleKind::Add {
+                return;
+            }
+            spans.clone_from(&self.bands[index].spans);
+            sub_span_non_growing(&mut spans, rx0, rx1);
+            next_count = self.rect_count - before + spans.len();
         }
         self.rect_count = next_count;
         if spans.is_empty() {
@@ -243,6 +279,30 @@ fn sub_span(spans: &mut Vec<(i32, i32)>, x0: i32, x1: i32) {
             replacement.push((sx0, x0));
         }
         if sx1 > x1 {
+            replacement.push((x1, sx1));
+        }
+        end += 1;
+    }
+    if start != end {
+        spans.splice(start..end, replacement);
+    }
+}
+
+fn sub_span_non_growing(spans: &mut Vec<(i32, i32)>, x0: i32, x1: i32) {
+    let start = spans.partition_point(|&(_, sx1)| sx1 <= x0);
+    let mut end = start;
+    let mut replacement = Vec::new();
+    while end < spans.len() && spans[end].0 < x1 {
+        let (sx0, sx1) = spans[end];
+        if sx0 < x0 && sx1 > x1 {
+            if i64::from(x0) - i64::from(sx0) >= i64::from(sx1) - i64::from(x1) {
+                replacement.push((sx0, x0));
+            } else {
+                replacement.push((x1, sx1));
+            }
+        } else if sx0 < x0 {
+            replacement.push((sx0, x0));
+        } else if sx1 > x1 {
             replacement.push((x1, sx1));
         }
         end += 1;
@@ -409,5 +469,30 @@ mod tests {
         assert_eq!(rects.len(), 1);
         assert_eq!(rects[0].size.w, i32::MAX);
         assert_eq!(rects[0].size.h, i32::MAX);
+    }
+
+    #[test]
+    fn subtract_at_rect_cap_never_leaves_subtracted_area_contained() {
+        let mut ops = Vec::with_capacity(MAX_RECTS + 2);
+        for i in 0..i32::try_from(MAX_RECTS).unwrap() {
+            let x = (i % 256) * 20;
+            let y = (i / 256) * 20;
+            ops.push((RectangleKind::Add, rect(x, y, 10, 10)));
+        }
+        // Subtract inside a middle band (would vertically split and exceed MAX_RECTS)
+        // and inside the last band with matching y (would split one span into two).
+        let mid_cut = rect(4, 24, 2, 2);
+        let last_y = (i32::try_from(MAX_RECTS - 1).unwrap() / 256) * 20;
+        let last_cut = rect(4, last_y, 2, 10);
+        ops.push((RectangleKind::Subtract, mid_cut));
+        ops.push((RectangleKind::Subtract, last_cut));
+
+        let region = RegionAttributes::from_ops(ops);
+        assert!(region.rect_count() <= MAX_RECTS);
+        assert_eq!(region.rects().count(), region.rect_count());
+        assert!(!region.contains((4, 24)));
+        assert!(!region.contains((5, 25)));
+        assert!(!region.contains((4, last_y)));
+        assert!(!region.contains((5, last_y + 5)));
     }
 }
