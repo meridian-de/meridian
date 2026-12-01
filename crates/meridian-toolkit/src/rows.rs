@@ -808,7 +808,7 @@ pub fn search_combo_row<M: 'static>(
         )
         .max_content_size(SEARCHED_LIST);
         let menu = crate::column![
-            search_entry(search, "", searched).key("search"),
+            search_entry(search, "", searched).autofocus().key("search"),
             list.key("list"),
         ]
         .spacing(MENU_PADDING)
@@ -1599,59 +1599,182 @@ impl<M> Widget for TextArea<M> {
     }
 }
 
+/// A search field pill, from [`search_entry`]: leading search icon, text entry,
+/// optional trailing clear button while non-empty, and optional trailing controls
+/// (such as match counters or next/previous/close buttons).
+///
+/// Autofocus is opt-in via [`Self::autofocus`] so pages and settings dialogs do
+/// not steal focus on open.
+#[must_use]
+pub struct SearchEntry<M> {
+    pill: View<M>,
+    text: String,
+    placeholder: String,
+    edited: Rc<dyn Fn(String) -> M>,
+    autofocus: bool,
+    focus_on_show: bool,
+    enabled: bool,
+    on_focus: Option<Rc<dyn Fn(bool) -> M>>,
+    on_submit: Option<M>,
+    suffixes: Vec<View<M>>,
+}
+
 /// A field `text` is searched for in, `placeholder` (or "Search" when that
-/// is empty) dimmed in it while it is empty, a magnifier before it; it has
-/// the focus as it shows, and typed in, it tells `edited`. Shows a clear
-/// button at its trailing end while non-empty.
+/// is empty) dimmed in it while it is empty, a magnifier before it; typed in,
+/// it tells `edited`. Shows a clear button at its trailing end while non-empty.
 #[track_caller]
 pub fn search_entry<M: 'static>(
     text: &str,
     placeholder: impl Into<String>,
     edited: impl Fn(String) -> M + 'static,
-) -> View<M> {
+) -> SearchEntry<M> {
     let placeholder = placeholder.into();
     let placeholder = if placeholder.is_empty() {
         tr!("search")
     } else {
         placeholder
     };
-    let edited = Rc::new(edited);
-    let clear = (!text.is_empty()).then(|| {
-        crate::widgets::inline_icon_button("edit-clear-symbolic", tr!("clear"))
-            .on_press(edited(String::new()))
-            .fade_transition(Spring::QUICK)
-            .key("clear")
-    });
-    let has_clear = clear.is_some();
-    let on_input = Rc::clone(&edited);
-    crate::overlay![
-        crate::row![
+    SearchEntry {
+        pill: crate::overlay(Vec::<View<M>>::new())
+            .min_size(0.0, SPIN_BUTTON_HEIGHT)
+            .radius(SPIN_BUTTON_RADIUS)
+            .background(Paint::Foreground(0.1))
+            .focus_within()
+            .into(),
+        text: text.to_owned(),
+        placeholder,
+        edited: Rc::new(edited),
+        autofocus: false,
+        focus_on_show: false,
+        enabled: true,
+        on_focus: None,
+        on_submit: None,
+        suffixes: Vec::new(),
+    }
+}
+
+impl<M: 'static> SearchEntry<M> {
+    /// Gives the inner search field keyboard focus when it first shows.
+    pub fn autofocus(mut self) -> Self {
+        self.autofocus = true;
+        self
+    }
+
+    /// Gives the inner search field keyboard focus when shown if nothing else
+    /// took focus.
+    pub fn focus_on_show(mut self) -> Self {
+        self.focus_on_show = true;
+        self
+    }
+
+    /// Enables or disables the search field and its trailing controls.
+    pub fn enabled(mut self, on: bool) -> Self {
+        self.enabled = on;
+        self
+    }
+
+    /// Tells what `focused` makes of whether the inner search field has focus.
+    pub fn on_focus(mut self, focused: impl Fn(bool) -> M + 'static) -> Self {
+        self.on_focus = Some(Rc::new(focused));
+        self
+    }
+
+    /// Tells `message` when Enter is pressed inside the search field.
+    pub fn on_submit(mut self, message: M) -> Self {
+        self.on_submit = Some(message);
+        self
+    }
+
+    /// Appends a trailing control inside the right end of the search pill.
+    pub fn suffix(mut self, view: impl IntoView<M>) -> Self {
+        self.suffixes.push(view.into());
+        self
+    }
+
+    /// Appends trailing controls inside the right end of the search pill.
+    pub fn suffixes(mut self, views: impl IntoIterator<Item = impl IntoView<M>>) -> Self {
+        self.suffixes.extend(views.into_iter().map(Into::into));
+        self
+    }
+}
+
+impl<M: 'static> From<SearchEntry<M>> for View<M> {
+    fn from(search: SearchEntry<M>) -> Self {
+        let SearchEntry {
+            mut pill,
+            text,
+            placeholder,
+            edited,
+            autofocus,
+            focus_on_show,
+            enabled,
+            on_focus,
+            on_submit,
+            suffixes,
+        } = search;
+        let clear = (!text.is_empty()).then(|| {
+            crate::widgets::inline_icon_button("edit-clear-symbolic", tr!("clear"))
+                .on_press(edited(String::new()))
+                .fade_transition(Spring::QUICK)
+                .key("clear")
+        });
+        let has_trailing = clear.is_some() || !suffixes.is_empty();
+        let on_input = Rc::clone(&edited);
+        let mut field = entry(&text)
+            .placeholder(placeholder)
+            .role(Role::SearchInput)
+            .on_input(move |typed| on_input(typed))
+            .expand_width()
+            .align(Align::Fill, Align::Center)
+            .key("field");
+        if autofocus {
+            field = field.autofocus();
+        }
+        if focus_on_show {
+            field = field.focus_on_show();
+        }
+        if !enabled {
+            field = field.enabled(false);
+            pill = pill.enabled(false);
+        }
+        if let Some(focused) = on_focus {
+            field = field.on_focus(move |has_focus| focused(has_focus));
+        }
+        if let Some(submitted) = on_submit {
+            field = field.on_submit(submitted);
+        }
+        let trailing: Vec<View<M>> = suffixes.into_iter().map(compact_inline).collect();
+        let inner = crate::row![
             icon("system-search-symbolic", 16.0)
                 .opacity(DIM)
                 .align(Align::Center, Align::Center),
-            entry(text)
-                .placeholder(placeholder)
-                .role(Role::SearchInput)
-                .on_input(move |text| on_input(text))
-                .autofocus()
-                .expand_width()
-                .align(Align::Fill, Align::Center)
-                .key("field"),
+            field,
             ..clear,
+            ..trailing,
         ]
         .spacing(6.0)
         .margin(Insets {
             top: 0.0,
-            right: if has_clear { 3.0 } else { SPIN_BUTTON_TEXT },
+            right: if has_trailing { 3.0 } else { SPIN_BUTTON_TEXT },
             bottom: 0.0,
             left: SPIN_BUTTON_TEXT,
-        })
-    ]
-    .min_size(0.0, SPIN_BUTTON_HEIGHT)
-    .radius(SPIN_BUTTON_RADIUS)
-    .background(Paint::Foreground(0.1))
-    .focus_within()
-    .into()
+        });
+        pill.kind = Kind::Overlay(vec![inner.into()]);
+        pill
+    }
+}
+
+impl<M: 'static> IntoView<M> for SearchEntry<M> {}
+
+impl<M: 'static> Widget for SearchEntry<M> {
+    type Message = M;
+
+    fn with_view(self, change: impl FnOnce(View<M>) -> View<M>) -> Self {
+        Self {
+            pill: change(self.pill),
+            ..self
+        }
+    }
 }
 
 /// A collapsible bar holding `entry`, sliding and fading open on
@@ -1660,9 +1783,8 @@ pub fn search_entry<M: 'static>(
 pub fn search_bar<M>(revealed: bool, entry: impl IntoView<M>) -> View<M> {
     let entry = revealed.then(|| {
         crate::overlay![
-            entry
-                .into()
-                .clamp(crate::preferences::PAGE_MOST, crate::preferences::PAGE_MOST,)
+            crate::overlay![entry.into()]
+                .clamp(crate::preferences::PAGE_MOST, crate::preferences::PAGE_MOST)
                 .align(Align::Fill, Align::Center)
                 .margin(Insets::xy(ROW_SIDES, 6.0))
         ]
@@ -1968,6 +2090,77 @@ mod tests {
                 .and_then(|h| h.tooltip.as_ref())
                 .is_none(),
             "plain text toggle should not attach a redundant hover tooltip"
+        );
+    }
+
+    #[test]
+    fn search_entry_autofocus_is_opt_in_and_builder_supports_suffix_focus_and_submit() {
+        use crate::Widget;
+        let plain = super::search_entry("hi", "Find", |_| 0u8);
+        let node = drawn(plain, 300.0, 60.0);
+        let field = keyed(&node, Key::of("field")).expect("inner entry");
+        assert!(
+            !field.handlers.autofocus(),
+            "plain search_entry must not autofocus by default"
+        );
+
+        let rich = super::search_entry("hi", "Find", |_| 0u8)
+            .autofocus()
+            .on_focus(u8::from)
+            .on_submit(7)
+            .suffix(crate::label("1/3").key("matches"));
+        let mut node = drawn(rich, 300.0, 60.0);
+        let field = keyed(&node, Key::of("field")).expect("inner entry");
+        assert!(field.handlers.autofocus());
+        assert!(field.handlers.get().is_some_and(|h| h.focus.is_some()));
+        assert!(keyed(&node, Key::of("matches")).is_some());
+
+        let mut focus = crate::focus::Focus::default();
+        let mut typesetter = meridian_text::Typesetter::default();
+        focus.keyboard(true);
+        focus.mark(&mut node);
+        let mut told = Vec::new();
+        let enter = crate::Keystroke {
+            keysym: crate::Keysym::Return,
+            plain: crate::Keysym::Return,
+            latin_keysym: Some(crate::Keysym::Return),
+            keycode: 36,
+            pressed: true,
+            repeat: false,
+            modifiers: crate::Modifiers::default(),
+            text: String::new(),
+        };
+        focus.key(&mut node, &enter, &mut typesetter, &mut told);
+        assert_eq!(told, [7]);
+
+        let shown = super::search_entry("", "Find", |_| 0u8).focus_on_show();
+        let node = drawn(shown, 300.0, 60.0);
+        let field = keyed(&node, Key::of("field")).expect("inner entry");
+        assert!(field.handlers.take_focus());
+
+        let disabled = super::search_entry("hi", "Find", |_| 0u8).enabled(false);
+        let node = drawn(disabled, 300.0, 60.0);
+        let field = keyed(&node, Key::of("field")).expect("inner entry");
+        assert!(node.handlers.insensitive());
+        assert!(field.handlers.insensitive());
+    }
+
+    #[test]
+    fn search_bar_preserves_caller_margins_on_its_child() {
+        use crate::{Insets, Widget, WidgetLayout};
+        let child = super::search_entry("", "Find", |_| ())
+            .margin(Insets {
+                top: 40.0,
+                ..Insets::default()
+            })
+            .key("inner");
+        let bar = super::search_bar(true, child);
+        let node = drawn(bar, 400.0, 120.0);
+        let inner = keyed(&node, Key::of("inner")).expect("inner search entry");
+        assert!(
+            inner.place.y >= 40.0 - 0.5,
+            "child top margin should be preserved inside search_bar, got y={}",
+            inner.place.y
         );
     }
 }

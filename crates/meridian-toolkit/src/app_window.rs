@@ -150,6 +150,12 @@ impl<M> ToolbarItem<M> for crate::widgets::Column<M> {
     }
 }
 
+impl<M: 'static> ToolbarItem<M> for crate::rows::SearchEntry<M> {
+    fn into_toolbar_item(self) -> View<M> {
+        self.into()
+    }
+}
+
 impl<M> ToolbarItem<M> for crate::widgets::Entry<M> {
     fn into_toolbar_item(self) -> View<M> {
         self.into()
