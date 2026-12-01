@@ -428,6 +428,7 @@ pub(crate) struct Text {
     pub(crate) font: Font,
     pub(crate) whole: Option<Set>,
     pub(crate) fitted: Option<(f32, Set)>,
+    pub(crate) selection: Option<(usize, usize)>,
 }
 
 #[derive(Default)]
@@ -690,6 +691,14 @@ pub(crate) struct Node<M> {
 
 impl<M> Node<M> {
     pub(crate) fn focusable(&self) -> bool {
+        self.handlers.focusable().unwrap_or(
+            self.handlers.pressable()
+                || matches!(self.shown, Shown::Entry(_))
+                || matches!(&self.shown, Shown::Label(text) if text.label.selectable),
+        )
+    }
+
+    pub(crate) fn tab_focusable(&self) -> bool {
         self.handlers
             .focusable()
             .unwrap_or(self.handlers.pressable() || matches!(self.shown, Shown::Entry(_)))

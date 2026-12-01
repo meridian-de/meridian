@@ -824,7 +824,8 @@ fn fire_gesture_action<M: Clone>(
         .filter(|_| matches!(press.by, Finger::Touch(_)));
     let with_keys = handlers.press_with.as_ref().filter(|_| by_finger.is_none());
     let run = handlers.run.as_deref();
-    if let Some(link) = link_under(node, frame, press.at) {
+    let dragged_selection = matches!(&node.shown, crate::tree::Shown::Label(text) if text.label.selectable && text.selected_range().is_some());
+    if !dragged_selection && let Some(link) = link_under(node, frame, press.at) {
         if let Some(pressed) = &handlers.link {
             told.push(pressed(link));
             return false;

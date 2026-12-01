@@ -191,7 +191,8 @@ impl<M> Node<M> {
             laid_out,
             scroll: matches!(self.shown, Shown::Scroll(_)),
             lazy_list: matches!(self.shown, Shown::LazyList(_)),
-            entry: matches!(self.shown, Shown::Entry(_)),
+            entry: matches!(self.shown, Shown::Entry(_))
+                || matches!(&self.shown, Shown::Label(text) if text.label.selectable),
             submenu: self.has_submenu_popover(),
             direct_pointer: handlers
                 .and_then(|h| h.direct.as_deref())
@@ -311,10 +312,15 @@ impl<M> Node<M> {
                     *text = new;
                     draw_dirty = true;
                 } else {
-                    draw_dirty |=
-                        text.label.color != new.label.color || text.label.links != new.label.links;
+                    draw_dirty |= text.label.color != new.label.color
+                        || text.label.links != new.label.links
+                        || text.label.selectable != new.label.selectable;
                     text.label.color = new.label.color;
                     text.label.links = new.label.links;
+                    if !new.label.selectable {
+                        text.selection = None;
+                    }
+                    text.label.selectable = new.label.selectable;
                 }
                 changed |= reset;
             }
@@ -812,6 +818,7 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
                 label,
                 whole: None,
                 fitted: None,
+                selection: None,
             })),
             Vec::new(),
         ),

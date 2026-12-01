@@ -435,6 +435,7 @@ fn width_free_label<M>(node: &Node<M>) -> bool {
     let look = &node.look;
     let t = touched(node);
     node.layout.align[0] == crate::view::Align::Start
+        && !text.label.selectable
         && text.fitted.is_none()
         && !look.clip
         && look.fill.is_none()
@@ -472,6 +473,7 @@ fn touched<M>(node: &Node<M>) -> Touched {
 fn steady<M>(node: &Node<M>) -> bool {
     match &node.shown {
         Shown::Picture(crate::view::Pictured::Held { .. }) => true,
+        Shown::Label(text) if text.label.selectable => false,
         Shown::Entry(_)
         | Shown::Scroll(_)
         | Shown::LazyGrid(_)

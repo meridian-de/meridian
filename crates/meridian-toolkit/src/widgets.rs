@@ -573,36 +573,13 @@ impl<M> Label<M> {
     }
 
     /// Lets the user select and copy the label's text with the pointer or
-    /// keyboard (Shift+Arrow, Ctrl+A, Ctrl+C) while keeping it read-only.
+    /// keyboard (Shift+Arrow, Ctrl+A, Ctrl+C) while keeping it read-only and
+    /// preserving links, spans, ellipsization, and line limits.
     pub fn selectable(self) -> Self {
         let mut view = self.0;
-        let kind = std::mem::replace(&mut view.kind, crate::view::Kind::Empty);
-        if let crate::view::Kind::Label(lbl) = kind {
-            view.kind = crate::view::Kind::Entry(crate::view::Entry {
-                text: Secret::from(lbl.text),
-                secret: false,
-                revealed: false,
-                owned_reveal: false,
-                read_only: true,
-                natural_width: true,
-                placeholder: String::new(),
-                digits: false,
-                font: lbl.font,
-                color: lbl.color,
-                centred: lbl.centred,
-                lines: lbl.wrap,
-                submit_on_enter: false,
-                kept: false,
-                completion: String::new(),
-                focus_selects: None,
-                line_numbers: false,
-                highlights: Vec::new(),
-                active_highlight: None,
-            });
-            view.look.ringless = true;
+        if let crate::view::Kind::Label(lbl) = &mut view.kind {
+            lbl.selectable = true;
             view.handlers_mut().cursor = Some(crate::view::Cursor::Text);
-        } else {
-            view.kind = kind;
         }
         Self(view)
     }

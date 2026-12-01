@@ -299,6 +299,7 @@ mod tests {
             &mut root,
             (10.0, 10.0),
             false,
+            false,
             std::time::Instant::now(),
             &mut Typesetter::default()
         ));

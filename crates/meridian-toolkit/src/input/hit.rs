@@ -360,7 +360,10 @@ pub(super) fn cursor<M>(root: &Node<M>, at: (f32, f32)) -> Cursor {
         return Cursor::Default;
     };
     find(root, id, Frame::SURFACE)
-        .and_then(|(node, _)| {
+        .and_then(|(node, frame)| {
+            if link_under(node, frame, at).is_some() {
+                return Some(Cursor::Pointer);
+            }
             let handlers = node.handlers.get()?;
             handlers
                 .dynamic_cursor

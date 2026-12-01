@@ -182,11 +182,15 @@ impl Drawn {
                     self.focus.compose(root, composed.clone(), heard.told);
                 }
             }
-            &Input::Down { by, x, y, .. } => {
-                if self
-                    .focus
-                    .pressed(root, (x, y), by == Finger::Pointer, at, typesetter)
-                {
+            &Input::Down { by, x, y, keys } => {
+                if self.focus.pressed(
+                    root,
+                    (x, y),
+                    by == Finger::Pointer,
+                    keys.shift,
+                    at,
+                    typesetter,
+                ) {
                     self.text_input.pressed();
                 }
             }

@@ -732,6 +732,7 @@ pub(crate) struct Label {
     pub(crate) widest: Option<f32>,
     pub(crate) links: Vec<Range<usize>>,
     pub(crate) spans: Vec<TextSpan>,
+    pub(crate) selectable: bool,
 }
 
 pub(crate) struct Boxed<M> {

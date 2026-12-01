@@ -156,7 +156,7 @@ impl Drawing<'_> {
                 .into_iter()
                 .collect()
             }
-            Shown::Label(text) => self.text(text, place, node.layout.align[0]),
+            Shown::Label(text) => self.text(text, typing, place, node.layout.align[0]),
             Shown::Path(path) => vec![self.path(path, place)],
             Shown::Icon(icon) if icon.names.is_empty() => Vec::new(),
             Shown::Icon(icon) => vec![NodeData::Icon(Icon {
@@ -218,7 +218,13 @@ impl Drawing<'_> {
         clippy::too_many_lines,
         reason = "renders base text, links, colored spans, and underlines"
     )]
-    fn text(&mut self, text: &tree::Text, place: Place, aligned: Align) -> Vec<NodeData> {
+    fn text(
+        &mut self,
+        text: &tree::Text,
+        typing: bool,
+        place: Place,
+        aligned: Align,
+    ) -> Vec<NodeData> {
         let (Some(set), Some((x, y))) = (
             text.shown(),
             text.origin(place.width, place.height, aligned),
@@ -226,6 +232,23 @@ impl Drawing<'_> {
             return Vec::new();
         };
         let origin = Point { x, y };
+        let mut selection_nodes = Vec::new();
+        if typing && text.label.selectable {
+            for [x0, y0, x1, y1] in text.selection_boxes() {
+                selection_nodes.push(NodeData::Rectangle(Rectangle {
+                    rect: Rect {
+                        x: x + x0,
+                        y: y + y0,
+                        width: x1 - x0,
+                        height: y1 - y0,
+                    },
+                    radii: [2.0; 4],
+                    color: self.selection,
+                    bottom: None,
+                    border: None,
+                }));
+            }
+        }
         let color = text
             .label
             .color
@@ -236,7 +259,8 @@ impl Drawing<'_> {
             .iter()
             .any(|span| span.color.is_some() || span.underline);
         if text.label.links.is_empty() && !has_span_paint {
-            return self.glyphs(set, origin, color);
+            selection_nodes.extend(self.glyphs(set, origin, color));
+            return selection_nodes;
         }
         let spot_color = |spot: &Spot| -> Option<(Color, bool)> {
             if spot.text.is_empty() {
@@ -300,7 +324,8 @@ impl Drawing<'_> {
             run.glyphs
                 .retain(|glyph| !buckets.iter().any(|(_, spots)| in_spots(glyph, spots)));
         }
-        let mut nodes = self.glyphs(&plain, origin, color);
+        let mut nodes = selection_nodes;
+        nodes.extend(self.glyphs(&plain, origin, color));
         for (bucket_color, spots) in &buckets {
             let mut colored = set.clone();
             for run in &mut colored.runs {

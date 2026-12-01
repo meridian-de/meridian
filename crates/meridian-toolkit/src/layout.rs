@@ -7,6 +7,8 @@ mod measure;
 mod scrolled;
 mod text;
 
+pub(crate) use self::text::LabelKey;
+
 use std::cell::Cell as Shared;
 
 use meridian_text::Typesetter;

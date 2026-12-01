@@ -68,6 +68,7 @@ impl Focus {
         root: &mut Node<M>,
         (x, y): (f32, f32),
         selects: bool,
+        extend: bool,
         time: Instant,
         typesetter: &mut Typesetter,
     ) -> bool {
@@ -90,9 +91,34 @@ impl Focus {
             }
             (None, None) => return false,
         };
+        let extend = extend && self.node == Some(id);
         self.node = Some(id);
         self.visible = false;
         let Some((field, place)) = entry(root, id) else {
+            if let Some((text, place, aligned)) = selectable_label(root, id) {
+                let (origin_x, origin_y) = text
+                    .origin(place.width, place.height, aligned)
+                    .unwrap_or((0.0, 0.0));
+                let local = (place.across(x) - origin_x, place.down(y) - origin_y);
+                text.point(local, extend);
+                let again = !extend
+                    && self
+                        .clicked
+                        .take()
+                        .is_some_and(|(clicked, when, (from_x, from_y))| {
+                            clicked == id
+                                && time.saturating_duration_since(when) <= DOUBLE_CLICK
+                                && f32::hypot(x - from_x, y - from_y) <= NEAR
+                        });
+                if selects && again {
+                    text.select_word();
+                    self.selecting = None;
+                } else {
+                    self.clicked = selects.then_some((id, time, (x, y)));
+                    self.selecting = selects.then_some(id);
+                }
+                return true;
+            }
             return custom_ime_of(root, id).is_some();
         };
         let gutter = field.gutter_width(typesetter);
@@ -100,15 +126,16 @@ impl Focus {
             (place.across(x) - gutter).max(0.0) + field.scroll,
             place.down(y) + field.scroll_down,
         );
-        field.point(across, down, false, typesetter);
-        let again = self
-            .clicked
-            .take()
-            .is_some_and(|(clicked, when, (from_x, from_y))| {
-                clicked == id
-                    && time.saturating_duration_since(when) <= DOUBLE_CLICK
-                    && f32::hypot(x - from_x, y - from_y) <= NEAR
-            });
+        field.point(across, down, extend, typesetter);
+        let again = !extend
+            && self
+                .clicked
+                .take()
+                .is_some_and(|(clicked, when, (from_x, from_y))| {
+                    clicked == id
+                        && time.saturating_duration_since(when) <= DOUBLE_CLICK
+                        && f32::hypot(x - from_x, y - from_y) <= NEAR
+                });
         if selects && again {
             field.select_word(typesetter);
             self.selecting = None;
@@ -134,6 +161,11 @@ impl Focus {
                 place.down(y) + field.scroll_down,
             );
             field.point(across, down, true, typesetter);
+        } else if let Some((text, place, aligned)) = selectable_label(root, id) {
+            let (origin_x, origin_y) = text
+                .origin(place.width, place.height, aligned)
+                .unwrap_or((0.0, 0.0));
+            text.point((place.across(x) - origin_x, place.down(y) - origin_y), true);
         }
     }
 
@@ -722,6 +754,17 @@ fn field_key<M>(
         return ControlFlow::Continue(());
     };
     let Shown::Entry(field) = &mut node.shown else {
+        if let Shown::Label(text) = &mut node.shown
+            && text.label.selectable
+        {
+            return match text.key(keystroke) {
+                crate::layout::LabelKey::Passed => ControlFlow::Continue(()),
+                crate::layout::LabelKey::Changed => ControlFlow::Break(None),
+                crate::layout::LabelKey::Copy(copied) => {
+                    ControlFlow::Break(Some(Clip::Copy(copied)))
+                }
+            };
+        }
         return ControlFlow::Continue(());
     };
     let completing = field.completes();
@@ -905,7 +948,7 @@ fn focusable<M>(node: &Node<M>, order: &mut Vec<NodeId>) {
     if node.handlers.insensitive() {
         return;
     }
-    if node.focusable()
+    if node.tab_focusable()
         && let Some(id) = id_of(node)
     {
         order.push(id);
@@ -1020,9 +1063,10 @@ fn mark<M>(
     }
     let was = node.touched;
     let has = focused.is_some() && id_of(node) == focused;
-    let typed_in = matches!(node.shown, Shown::Entry(_));
-    let shows = has && (visible || typed_in);
-    node.touched.typing = has && typed_in;
+    let editable = matches!(node.shown, Shown::Entry(_));
+    let selectable = matches!(&node.shown, Shown::Label(text) if text.label.selectable);
+    let shows = has && (visible || editable);
+    node.touched.typing = has && (editable || selectable);
     let ringed = within || node.look.focus_within;
     let mut inside = false;
     let mut dirty = false;
@@ -1217,6 +1261,27 @@ pub(crate) fn entry<M>(root: &mut Node<M>, id: NodeId) -> Option<(&mut Field, Fr
             width,
             height,
         },
+    ))
+}
+
+fn selectable_label<M>(
+    root: &mut Node<M>,
+    id: NodeId,
+) -> Option<(&mut crate::tree::Text, Framed, crate::view::Align)> {
+    let (node, frame) = find_mut(root, id, Frame::SURFACE)?;
+    let Place { width, height, .. } = node.place;
+    let aligned = node.layout.align[0];
+    let Shown::Label(text) = &mut node.shown else {
+        return None;
+    };
+    text.label.selectable.then_some((
+        text,
+        Framed {
+            frame,
+            width,
+            height,
+        },
+        aligned,
     ))
 }
 
@@ -1563,12 +1628,14 @@ mod tests {
             &mut root,
             (5.0, 5.0),
             false,
+            false,
             Instant::now(),
             &mut typesetter,
         );
         focus.pressed(
             &mut root,
             (5.0, 15.0),
+            false,
             false,
             Instant::now(),
             &mut typesetter,
@@ -1588,6 +1655,7 @@ mod tests {
             &mut root,
             (5.0, 25.0),
             true,
+            false,
             Instant::now(),
             &mut Typesetter::default(),
         );
@@ -1930,6 +1998,7 @@ mod tests {
             &mut root,
             (15.0, 15.0),
             false,
+            false,
             Instant::now(),
             &mut typesetter,
         );
@@ -1993,6 +2062,7 @@ mod tests {
             &mut root,
             (90.0, 10.0),
             true,
+            false,
             Instant::now(),
             &mut typesetter,
         );
@@ -2033,7 +2103,7 @@ mod tests {
         };
         let first = Instant::now();
         let mut click = |root: &mut Node<Told>, at: Instant| {
-            focus.pressed(root, (190.0, 10.0), true, at, &mut typesetter);
+            focus.pressed(root, (190.0, 10.0), true, false, at, &mut typesetter);
             focus.let_go();
         };
         click(&mut root, first);
@@ -2253,5 +2323,184 @@ mod tests {
             "direct key handler must suppress message emission"
         );
         assert_eq!(*seen.borrow(), vec![(16, Some(Keysym::q))]);
+    }
+
+    #[test]
+    fn selectable_label_preserves_links_spans_ellipsize_and_copies_selection() {
+        let link_range = 6..25;
+        let view: View<Told> = crate::label("Visit https://example.org for bold notes")
+            .links(vec![link_range.clone()], |idx| {
+                Told::Pressed(u8::try_from(idx).unwrap())
+            })
+            .spans(vec![
+                crate::TextSpan::new(30..34)
+                    .bold()
+                    .color([1.0, 0.2, 0.2, 1.0]),
+            ])
+            .wrap()
+            .max_lines(2)
+            .selectable()
+            .into();
+        let mut root = drawn(view, 320.0, 60.0);
+        let Shown::Label(text) = &root.shown else {
+            panic!("selectable label must remain Shown::Label, not Shown::Entry");
+        };
+        assert!(text.label.selectable);
+        assert_eq!(text.label.links, vec![link_range]);
+        assert_eq!(text.label.spans.len(), 1);
+        assert_eq!(text.label.lines, Some(2));
+
+        let mut focus = Focus::default();
+        let mut typesetter = Typesetter::default();
+        focus.keyboard(true);
+        let now = Instant::now();
+        assert!(focus.pressed(&mut root, (4.0, 10.0), true, false, now, &mut typesetter,));
+        focus.pointed(&mut root, (40.0, 10.0), &mut typesetter);
+        focus.let_go();
+        focus.mark(&mut root);
+        assert!(root.touched.typing);
+        assert!(!root.touched.focused, "pointer click draws no focus ring");
+
+        let mut told = Vec::new();
+        let ctrl_c = Keystroke {
+            keysym: Keysym::c,
+            plain: Keysym::c,
+            text: "c".to_owned(),
+            modifiers: Modifiers {
+                control: true,
+                ..Modifiers::default()
+            },
+            pressed: true,
+            repeat: false,
+            keycode: 54,
+            latin_keysym: Some(Keysym::c),
+        };
+        let clip = focus.key(&mut root, &ctrl_c, &mut typesetter, &mut told);
+        match clip {
+            Some(super::Clip::Copy(copied)) => assert!(!copied.is_empty()),
+            other => panic!("expected selected text copied, got {other:?}"),
+        }
+
+        // Ctrl+A selects the entire text and copies it cleanly.
+        let ctrl_a = Keystroke {
+            keysym: Keysym::a,
+            plain: Keysym::a,
+            text: "a".to_owned(),
+            modifiers: Modifiers {
+                control: true,
+                ..Modifiers::default()
+            },
+            pressed: true,
+            repeat: false,
+            keycode: 38,
+            latin_keysym: Some(Keysym::a),
+        };
+        focus.key(&mut root, &ctrl_a, &mut typesetter, &mut told);
+        let clip = focus.key(&mut root, &ctrl_c, &mut typesetter, &mut told);
+        assert_eq!(
+            clip,
+            Some(super::Clip::Copy(
+                "Visit https://example.org for bold notes".to_owned()
+            ))
+        );
+    }
+
+    #[test]
+    fn selectable_label_skips_tab_by_default_and_supports_shift_click_word_and_vertical_selection()
+    {
+        // Tab skips selectable labels unless explicitly marked focusable(true).
+        let page: View<Told> = crate::column![
+            empty().min_size(20.0, 20.0).on_press(Told::Pressed(1)),
+            crate::label("First line here\nSecond line here")
+                .wrap()
+                .selectable(),
+            empty().min_size(20.0, 20.0).on_press(Told::Pressed(2)),
+        ]
+        .into();
+        let mut root = drawn(page, 260.0, 120.0);
+        let mut focus = Focus::default();
+        focus.keyboard(true);
+        tap(&mut focus, &mut root, Keysym::Tab, false);
+        assert_eq!(focus.node, id_of(&root.children[0]));
+        tap(&mut focus, &mut root, Keysym::Tab, false);
+        assert_eq!(
+            focus.node,
+            id_of(&root.children[2]),
+            "Tab skips selectable label"
+        );
+
+        // Shift+Click extends selection, Ctrl+Shift+Right selects by word,
+        // Shift+Down extends to the next line, and selection_boxes merges across spaces.
+        let label_view: View<Told> = crate::label("alpha beta gamma\ndelta epsilon")
+            .wrap()
+            .selectable()
+            .align(crate::Align::Start, crate::Align::Start)
+            .into();
+        let mut root = drawn(label_view, 260.0, 80.0);
+        let mut focus = Focus::default();
+        let mut typesetter = Typesetter::default();
+        focus.keyboard(true);
+        let now = Instant::now();
+        assert!(focus.pressed(&mut root, (0.0, 6.0), true, false, now, &mut typesetter));
+        focus.let_go();
+        assert!(focus.pressed(
+            &mut root,
+            (100.0, 6.0),
+            true,
+            true,
+            now + Duration::from_millis(50),
+            &mut typesetter,
+        ));
+        focus.let_go();
+        let Shown::Label(text) = &root.shown else {
+            panic!("expected Shown::Label");
+        };
+        let shifted = text.selected_text().expect("Shift+Click selection");
+        assert!(shifted.starts_with("alpha "), "got {shifted:?}");
+        // Single visual line selection merges across spaces into one box.
+        assert_eq!(text.selection_boxes().len(), 1);
+
+        // Reset at start and test Ctrl+Shift+Right then Shift+Down.
+        let mut told = Vec::new();
+        assert!(focus.pressed(
+            &mut root,
+            (0.0, 6.0),
+            true,
+            false,
+            now + Duration::from_secs(1),
+            &mut typesetter,
+        ));
+        focus.let_go();
+        let ctrl_shift_right = Keystroke {
+            keysym: Keysym::Right,
+            plain: Keysym::Right,
+            text: String::new(),
+            modifiers: Modifiers {
+                control: true,
+                shift: true,
+                ..Modifiers::default()
+            },
+            pressed: true,
+            repeat: false,
+            keycode: 0,
+            latin_keysym: None,
+        };
+        focus.key(&mut root, &ctrl_shift_right, &mut typesetter, &mut told);
+        let Shown::Label(text) = &root.shown else {
+            panic!("expected Shown::Label");
+        };
+        assert_eq!(text.selected_text().as_deref(), Some("alpha"));
+
+        let shift_down = struck(Keysym::Down, true, true);
+        focus.key(&mut root, &shift_down, &mut typesetter, &mut told);
+        let Shown::Label(text) = &root.shown else {
+            panic!("expected Shown::Label");
+        };
+        let multiline = text.selected_text().expect("Shift+Down selection");
+        assert!(
+            multiline.contains('\n'),
+            "expected selection across newline, got {multiline:?}"
+        );
+        assert_eq!(text.selection_boxes().len(), 2);
     }
 }

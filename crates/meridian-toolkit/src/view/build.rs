@@ -109,6 +109,7 @@ pub fn label<M>(text: impl Into<String>) -> widgets::Label<M> {
         widest: None,
         links: Vec::new(),
         spans: Vec::new(),
+        selectable: false,
     })))
 }
 
