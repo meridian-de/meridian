@@ -55,6 +55,7 @@ mod protocol;
 mod reorder;
 mod rows;
 mod seat;
+pub mod secrets;
 mod selection;
 mod sender;
 pub mod settings;

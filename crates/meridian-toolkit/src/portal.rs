@@ -63,14 +63,33 @@ pub(crate) fn over(export: impl Fn() -> Option<Exported> + 'static) {
 pub(crate) async fn request<B: Serialize + DynamicType>(
     interface: &str,
     method: &str,
+    options: Options,
+    body: impl FnOnce(String, Options) -> B,
+) -> Result<(Answer, Results), PortalError> {
+    let bus = meridian_loop::bus::session()
+        .await
+        .map_err(PortalError::Bus)?;
+    request_on(&bus, interface, method, options, true, body).await
+}
+
+/// Calls `method` of the portal's `interface` on an explicit `bus` connection,
+/// optionally exporting the parent window handle, and waits for its `Response`.
+///
+/// Drops `asked` as soon as the D-Bus call returns so any owned file
+/// descriptors passed in the request body close before awaiting `Response`.
+///
+/// # Errors
+/// When the portal cannot be reached or asked, goes away, or fails.
+pub(crate) async fn request_on<B: Serialize + DynamicType>(
+    bus: &zbus::Connection,
+    interface: &str,
+    method: &str,
     mut options: Options,
+    include_parent: bool,
     body: impl FnOnce(String, Options) -> B,
 ) -> Result<(Answer, Results), PortalError> {
     // Its own among the program's requests; the path holds the caller's.
     static ASKED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let bus = meridian_loop::bus::session()
-        .await
-        .map_err(PortalError::Bus)?;
     let token = format!(
         "meridian_toolkit_{}",
         ASKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
@@ -81,7 +100,7 @@ pub(crate) async fn request<B: Serialize + DynamicType>(
         .unwrap_or_default();
     let request = format!("{PORTAL_PATH}/request/{sender}/{token}");
     // Only the portal answers: answers from anyone else are not taken.
-    let portal = DBusProxy::new(&bus)
+    let portal = DBusProxy::new(bus)
         .await
         .map_err(PortalError::Bus)?
         .get_name_owner(PORTAL.try_into().expect("the portal's name"))
@@ -96,12 +115,14 @@ pub(crate) async fn request<B: Serialize + DynamicType>(
         .map_err(PortalError::Bus)?
         .build();
     // Listened for before asking, as the answer can come at once.
-    let mut answers = MessageStream::for_match_rule(rule, &bus, None)
+    let mut answers = MessageStream::for_match_rule(rule, bus, None)
         .await
         .map_err(PortalError::Bus)?;
     options.insert("handle_token", Value::from(token));
     // Kept until the portal answers, as its handle is valid only so long.
-    let parent = PARENT.with_borrow(|export| export.as_ref().and_then(|export| export()));
+    let parent = include_parent
+        .then(|| PARENT.with_borrow(|export| export.as_ref().and_then(|export| export())))
+        .flatten();
     let parent_window = parent
         .as_ref()
         .map(|parent| format!("wayland:{}", parent.handle()))
@@ -112,6 +133,7 @@ pub(crate) async fn request<B: Serialize + DynamicType>(
     meridian_loop::bus::draining(asking, &mut answers, |said| early.push(said))
         .await
         .map_err(PortalError::Unasked)?;
+    drop(asked);
     let mut answers = futures_util::stream::iter(early).chain(answers);
     let (response, results) = loop {
         let Some(said) = answers.next().await else {

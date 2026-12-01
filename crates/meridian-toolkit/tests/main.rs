@@ -10,6 +10,7 @@ mod looping;
 mod navigation;
 mod notifications;
 mod program;
+mod secrets;
 mod surface;
 mod table;
 mod wallpaper;
