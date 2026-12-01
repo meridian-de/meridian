@@ -139,25 +139,77 @@ impl Channel for Device {
     }
 }
 
+/// Opens every accessible I²C device in `paths`, preserving the last open error
+/// if none can be opened.
+pub fn open_devices(paths: &[PathBuf]) -> io::Result<Vec<(PathBuf, Device)>> {
+    let mut opened = Vec::with_capacity(paths.len());
+    let mut last = io::Error::new(io::ErrorKind::NotFound, "no I2C bus");
+    for path in paths {
+        match Device::open(path) {
+            Ok(device) => opened.push((path.clone(), device)),
+            Err(error) => {
+                last = io::Error::new(error.kind(), format!("{}: {error}", path.display()));
+            }
+        }
+    }
+    if opened.is_empty() {
+        return Err(last);
+    }
+    Ok(opened)
+}
+
 /// The brightness a display has, and the most it can have.
 pub fn brightness(channel: &mut impl Channel) -> io::Result<(u16, u16)> {
-    tried(|| {
-        channel.send(&request(&[GET_VCP, LUMINANCE]))?;
-        thread::sleep(REPLY_WAIT);
-        let mut reply = [0; 11];
-        channel.receive(&mut reply)?;
-        read_reply(&reply)
-    })
+    tried(|| brightness_once(channel))
+}
+
+/// Single-attempt brightness read without retries.
+pub fn brightness_once(channel: &mut impl Channel) -> io::Result<(u16, u16)> {
+    channel.send(&request(&[GET_VCP, LUMINANCE]))?;
+    thread::sleep(REPLY_WAIT);
+    let mut reply = [0; 11];
+    channel.receive(&mut reply)?;
+    read_reply(&reply)
 }
 
 /// Sets a display's brightness, out of the most it said it can have.
 pub fn set_brightness(channel: &mut impl Channel, value: u16) -> io::Result<()> {
+    tried(|| set_brightness_once(channel, value))
+}
+
+/// Single-attempt brightness write without retries.
+pub fn set_brightness_once(channel: &mut impl Channel, value: u16) -> io::Result<()> {
     let [high, low] = value.to_be_bytes();
-    tried(|| {
-        channel.send(&request(&[SET_VCP, LUMINANCE, high, low]))?;
-        thread::sleep(SET_WAIT);
-        Ok(())
-    })
+    channel.send(&request(&[SET_VCP, LUMINANCE, high, low]))?;
+    thread::sleep(SET_WAIT);
+    Ok(())
+}
+
+/// Runs a single-attempt `exchange` round-robin across `channels` so a dead
+/// candidate bus fails once instead of exhausting all retries before a working
+/// bus is tried, returning the winning channel and its answer.
+pub fn try_channels<C, T>(
+    mut channels: Vec<C>,
+    mut exchange: impl FnMut(&mut C) -> io::Result<T>,
+) -> io::Result<(C, T)> {
+    if channels.is_empty() {
+        return Err(io::Error::new(io::ErrorKind::NotFound, "no I2C bus"));
+    }
+    let mut last = None;
+    for attempt in 0..TRIES {
+        if attempt > 0 {
+            thread::sleep(RETRY_WAIT);
+        }
+        for index in 0..channels.len() {
+            match exchange(&mut channels[index]) {
+                Ok(answer) => return Ok((channels.swap_remove(index), answer)),
+                // A display that has no brightness to give says so each time.
+                Err(error) if error.kind() == io::ErrorKind::Unsupported => return Err(error),
+                Err(error) => last = Some(error),
+            }
+        }
+    }
+    Err(last.unwrap_or_else(|| io::Error::other("no tries")))
 }
 
 fn tried<T>(mut exchange: impl FnMut() -> io::Result<T>) -> io::Result<T> {
@@ -223,7 +275,10 @@ pub(crate) mod tests {
         path::{Path, PathBuf},
     };
 
-    use super::{Channel, Found, HOST_READ, brightness, checksum, find, request, set_brightness};
+    use super::{
+        Channel, Found, HOST_READ, brightness, brightness_once, checksum, find, request,
+        set_brightness, set_brightness_once, try_channels,
+    };
 
     pub(crate) struct Display {
         pub(crate) brightness: u16,
@@ -374,5 +429,87 @@ pub(crate) mod tests {
                 },
             ]
         );
+    }
+
+    struct DeadBus(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+    impl Channel for DeadBus {
+        fn send(&mut self, _bytes: &[u8]) -> io::Result<()> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Err(io::Error::other("no device at 0x37"))
+        }
+
+        fn receive(&mut self, _bytes: &mut [u8]) -> io::Result<()> {
+            Err(io::Error::other("no device at 0x37"))
+        }
+    }
+
+    enum MockBus {
+        Dead(DeadBus),
+        Display(Display),
+    }
+
+    impl Channel for MockBus {
+        fn send(&mut self, bytes: &[u8]) -> io::Result<()> {
+            match self {
+                Self::Dead(bus) => bus.send(bytes),
+                Self::Display(display) => display.send(bytes),
+            }
+        }
+
+        fn receive(&mut self, bytes: &mut [u8]) -> io::Result<()> {
+            match self {
+                Self::Dead(bus) => bus.receive(bytes),
+                Self::Display(display) => display.receive(bytes),
+            }
+        }
+    }
+
+    #[test]
+    fn try_channels_moves_past_dead_bus_after_one_attempt() {
+        let attempts = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let channels = vec![
+            MockBus::Dead(DeadBus(std::sync::Arc::clone(&attempts))),
+            MockBus::Display(Display::new(65)),
+        ];
+        let (winner, value) = try_channels(channels, brightness_once).unwrap();
+        assert_eq!(value, (65, 100));
+        assert_eq!(attempts.load(std::sync::atomic::Ordering::Relaxed), 1);
+        assert!(matches!(winner, MockBus::Display(_)));
+
+        attempts.store(0, std::sync::atomic::Ordering::Relaxed);
+        let channels = vec![
+            MockBus::Dead(DeadBus(std::sync::Arc::clone(&attempts))),
+            MockBus::Display(Display::new(65)),
+        ];
+        let (mut winner, ()) = try_channels(channels, |bus| set_brightness_once(bus, 80)).unwrap();
+        assert_eq!(attempts.load(std::sync::atomic::Ordering::Relaxed), 1);
+        assert_eq!(brightness(&mut winner).unwrap(), (80, 100));
+    }
+
+    #[test]
+    fn try_channels_retries_when_working_bus_is_briefly_busy() {
+        let mut display = Display::new(50);
+        display.busy = 1;
+        let channels = vec![
+            MockBus::Dead(DeadBus(std::sync::Arc::new(
+                std::sync::atomic::AtomicUsize::new(0),
+            ))),
+            MockBus::Display(display),
+        ];
+        let (_, value) = try_channels(channels, brightness_once).unwrap();
+        assert_eq!(value, (50, 100));
+    }
+
+    #[test]
+    fn try_channels_stops_immediately_on_unsupported() {
+        let mut unsupported = Display::new(40);
+        unsupported.unsupported = true;
+        let channels = vec![
+            MockBus::Display(unsupported),
+            MockBus::Display(Display::new(80)),
+        ];
+        let error = try_channels(channels, brightness_once).err().unwrap();
+        assert_eq!(error.kind(), io::ErrorKind::Unsupported);
     }
 }
