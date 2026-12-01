@@ -41,9 +41,30 @@ pub struct HelperClient {
 
 impl HelperClient {
     fn new(connector: String) -> Self {
-        Self {
-            connector,
-            socket: ddc_protocol::socket_path(),
+        Self::at(connector, ddc_protocol::socket_path())
+    }
+
+    fn at(connector: String, socket: PathBuf) -> Self {
+        Self { connector, socket }
+    }
+
+    fn probe_brightness(&mut self) -> io::Result<Option<(u16, u16)>> {
+        let response = match ddc_protocol::exchange(
+            &self.socket,
+            &ddc_protocol::Request::Get {
+                connector: self.connector.clone(),
+            },
+        ) {
+            Ok(response) => response,
+            Err(error) if error.is_unavailable() => return Ok(None),
+            Err(error) => return Err(error.into_io_error()),
+        };
+        if response.ok
+            && let (Some(current), Some(max)) = (response.current, response.max)
+        {
+            Ok(Some((current, max)))
+        } else {
+            Err(response.into_io_error())
         }
     }
 }
@@ -55,7 +76,8 @@ impl BrightnessIo for HelperClient {
             &ddc_protocol::Request::Get {
                 connector: self.connector.clone(),
             },
-        )?;
+        )
+        .map_err(ddc_protocol::ExchangeError::into_io_error)?;
         if response.ok
             && let (Some(current), Some(max)) = (response.current, response.max)
         {
@@ -72,7 +94,8 @@ impl BrightnessIo for HelperClient {
                 connector: self.connector.clone(),
                 value,
             },
-        )?;
+        )
+        .map_err(ddc_protocol::ExchangeError::into_io_error)?;
         if response.ok {
             Ok(())
         } else {
@@ -133,10 +156,8 @@ impl External {
         let connector = found.connector.clone();
         let (device, value, most) = meridian_loop::off_thread(move || {
             let mut helper = HelperClient::new(found.connector.clone());
-            match helper.brightness() {
-                Ok((value, most)) => return Ok((Transport::Helper(helper), value, most)),
-                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-                Err(_) => {}
+            if let Some((value, most)) = helper.probe_brightness()? {
+                return Ok((Transport::Helper(helper), value, most));
             }
             let mut last = io::Error::new(io::ErrorKind::NotFound, "no bus");
             for path in &found.devices {
@@ -464,5 +485,32 @@ mod tests {
             assert!(close(external.level(), 0.7));
             settle(&mut || display.brightness() == 70);
         });
+    }
+
+    #[test]
+    fn helper_not_found_response_does_not_signal_unavailable_fallback() {
+        use super::{HelperClient, ddc_protocol};
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let missing = dir.path().join("absent.sock");
+        let mut absent = HelperClient::at("DP-1".to_owned(), missing);
+        assert_eq!(absent.probe_brightness().expect("absent socket"), None);
+
+        let socket = dir.path().join("ddc.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).expect("bind mock helper");
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let _ = ddc_protocol::read_bounded_line(&mut stream).expect("request");
+            let error = io::Error::new(io::ErrorKind::NotFound, "no external display DP-1");
+            ddc_protocol::write_line(&mut stream, &ddc_protocol::Response::err(&error))
+                .expect("write response");
+        });
+
+        let mut client = HelperClient::at("DP-1".to_owned(), socket);
+        let err = client
+            .probe_brightness()
+            .expect_err("helper NotFound must surface as error, not None fallback");
+        assert_eq!(err.kind(), io::ErrorKind::NotFound);
+        server.join().expect("server thread");
     }
 }

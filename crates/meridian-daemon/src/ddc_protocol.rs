@@ -141,15 +141,48 @@ pub fn write_line(writer: &mut impl Write, payload: &impl Serialize) -> io::Resu
     writer.flush()
 }
 
+/// Error communicating with `meridian-ddc-helper` over its Unix socket.
+#[derive(Debug)]
+pub enum ExchangeError {
+    /// Connecting to the helper socket failed.
+    Connect(io::Error),
+    /// Talking to a connected helper failed.
+    Io(io::Error),
+}
+
+impl ExchangeError {
+    /// Whether the helper socket itself was absent or not accepting connections.
+    #[must_use]
+    pub fn is_unavailable(&self) -> bool {
+        matches!(
+            self,
+            Self::Connect(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+                )
+        )
+    }
+
+    #[must_use]
+    pub fn into_io_error(self) -> io::Error {
+        match self {
+            Self::Connect(error) | Self::Io(error) => error,
+        }
+    }
+}
+
 /// Connects to `socket`, sends `request`, and reads the helper's response.
 ///
 /// # Errors
-/// Returns an error if connecting, writing, reading or decoding fails.
-pub fn exchange(socket: &std::path::Path, request: &Request) -> io::Result<Response> {
-    let mut stream = UnixStream::connect(socket)?;
+/// Returns [`ExchangeError::Connect`] if connecting to `socket` fails, or
+/// [`ExchangeError::Io`] if writing, reading, or decoding fails.
+pub fn exchange(socket: &std::path::Path, request: &Request) -> Result<Response, ExchangeError> {
+    let mut stream = UnixStream::connect(socket).map_err(ExchangeError::Connect)?;
     let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
     let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
-    write_line(&mut stream, request)?;
-    let line = read_bounded_line(&mut stream)?;
-    serde_json::from_str(&line).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+    write_line(&mut stream, request).map_err(ExchangeError::Io)?;
+    let line = read_bounded_line(&mut stream).map_err(ExchangeError::Io)?;
+    serde_json::from_str(&line)
+        .map_err(|error| ExchangeError::Io(io::Error::new(io::ErrorKind::InvalidData, error)))
 }
