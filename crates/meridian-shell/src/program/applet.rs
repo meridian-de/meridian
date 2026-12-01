@@ -556,7 +556,7 @@ impl<M: Clone + 'static> Applet<M> {
             icon(text(button, "icon"), TITLE_BUTTON_ICON).align(Align::Center, Align::Center)
         ]
         .min_size(TITLE_BUTTON, TITLE_BUTTON)
-        .radius(TITLE_BUTTON / 2.0)
+        .radius(meridian_toolkit::style::control_radius(TITLE_BUTTON))
         .flat_control()
         .align(Align::Center, Align::Center)
         .on_press(self.pressed(button, Event::Pressed(text(button, "id").to_owned())));
@@ -659,7 +659,11 @@ pub fn applet_card<M: 'static>(content: impl IntoView<M>) -> View<M> {
 /// the signal it names, else in the color of the text, over a dim track.
 pub fn gauge<M: 'static>(gauge: super::Gauge, width: f32, height: f32) -> View<M> {
     let paint = gauge.level.map_or(Paint::Foreground(1.0), Level::text);
-    let bar = |share: f32| empty().min_size(width * share, height).radius(height / 2.0);
+    let bar = |share: f32| {
+        empty()
+            .min_size(width * share, height)
+            .radius(meridian_toolkit::style::control_radius(height))
+    };
     overlay![
         bar(1.0).background(Paint::Foreground(GAUGE_TRACK)),
         bar(gauge.share)
@@ -679,7 +683,7 @@ fn button<M: 'static>(words: &str, pressed: M) -> View<M> {
             .margin(BUTTON_PADDING)
     ]
     .min_size(0.0, BUTTON)
-    .radius(BUTTON / 2.0)
+    .radius(meridian_toolkit::style::control_radius(BUTTON))
     .control(true)
     .on_press(pressed)
     .into()

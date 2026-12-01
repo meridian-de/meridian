@@ -71,7 +71,7 @@ Meridian's widgets are drawn with, so the two never differ.
 | `tooltip-wait` | 500 ms | How long the pointer rests before a tooltip shows |
 | `toggle` | 34 px | How tall and wide a toggle of a toggle group is at least |
 | `toggle-room` | 3 px | Room inside a toggle group round its toggles |
-| `toggle-radius` | 17 px | How round a toggle group is |
+| `toggle-radius` | 9 px | How round a toggle group is |
 | `window-button` | 14 px | A window's own button |
 | `window-button-spacing` | 9 px | Room between a window's own buttons |
 | `sheet-radius` | 18 px | How round a dialog is |
@@ -99,7 +99,7 @@ Meridian's widgets are drawn with, so the two never differ.
 | `pill-bottom` | 30 px | How far the pill of actions is from a window's bottom |
 | `pill-sides` | 14 px | How far the pill of actions keeps from a window's sides |
 | `pill-most` | 420 px | How wide the pill of actions grows at most |
-| `pill-room` | 10 px | How far the pill's actions are inside its ends |
+| `pill-room` | 3 px | How far the pill's actions are inside its ends |
 | `pill-symbol` | 18 px | An action's symbol on the pill |
 | `tooltip-sides` | 10 px | How far a tooltip's words are inside its ends |
 | `spin-field` | 48 px | How wide a spin row's field is |

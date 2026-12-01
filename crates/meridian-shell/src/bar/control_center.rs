@@ -977,7 +977,7 @@ impl Bars {
                 left: BATTERY_SIDES,
             })]
             .min_size(0.0, TOP_BUTTON)
-            .radius(TOP_BUTTON / 2.0)
+            .radius(meridian_toolkit::style::control_radius(TOP_BUTTON))
             .background(paint::GLASS_CONTROL)
             .inset()
             .into(),

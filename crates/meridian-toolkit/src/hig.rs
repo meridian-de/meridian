@@ -279,20 +279,14 @@ fn roundness(cited: &mut Cited) {
         ("An alert", dialog::ALERT_RADIUS),
         ("A sheet along a window's bottom", dialog::BOTTOM_RADIUS),
         ("A card list", control::LIST_RADIUS),
-        (
-            "A large button rounded short of its ends",
-            button::LARGE_RADIUS,
-        ),
-        (
-            "A regular button rounded short of its ends",
-            button::REGULAR_RADIUS,
-        ),
-        (
-            "A small button rounded short of its ends",
-            button::SMALL_RADIUS,
-        ),
+        ("A large button", button::LARGE_RADIUS),
+        ("A regular button", button::REGULAR_RADIUS),
+        ("A small button", button::SMALL_RADIUS),
         ("A toggle group", rows::TOGGLE_RADIUS),
-        ("A toggle in it", rows::TOGGLE_RADIUS - rows::TOGGLE_PADDING),
+        (
+            "A toggle in it",
+            rows::TOGGLE_RADIUS - rows::TOGGLE_PADDING / meridian_style::CONTINUOUS,
+        ),
         ("A spin button", rows::SPIN_BUTTON_RADIUS),
         ("A page's row in the sidebar", page::SIDEBAR_ITEM_RADIUS),
         ("A card of choices", menu::RADIUS),
@@ -303,7 +297,7 @@ fn roundness(cited: &mut Cited) {
         ("A menu", menu::RADIUS),
         (
             "A capsule, or a pill on the toolbar",
-            navigation::CAPSULE / 2.0,
+            navigation::CAPSULE_RADIUS,
         ),
     ];
     let rows: Vec<Vec<String>> = rows
@@ -378,7 +372,7 @@ fn controls(cited: &mut Cited) {
     use crate::{button, controls as control, rows};
     cited.table(
         "buttons",
-        &["Button", "Height", "Corners, when not round"],
+        &["Button", "Height", "Corners"],
         &[
             vec![
                 "Small".to_owned(),

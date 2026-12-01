@@ -319,7 +319,7 @@ impl Card {
             content.push(
                 swatch(shade)
                     .min_size(DOT, DOT)
-                    .radius(DOT / 2.0)
+                    .radius(meridian_toolkit::style::control_radius(DOT))
                     .align(Align::Center, Align::Center)
                     .margin(Insets {
                         left: DOT_GAP,

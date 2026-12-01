@@ -439,7 +439,7 @@ impl Component for Pill {
             ),
         };
         let pill = overlay![content.min_size(LEAST, height)]
-            .radius(height / 2.0)
+            .radius(meridian_toolkit::style::control_radius(height))
             .clip()
             .part(Tier::Bar)
             .margin(MARGIN);

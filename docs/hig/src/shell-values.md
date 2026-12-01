@@ -15,8 +15,8 @@ defaults, so the two never differ.
 | `card-radius` | 18.5 px | How round the Control Center's card is |
 | `card-columns` | 4 | How many columns the Control Center's tiles are laid on |
 | `card-tile` | 52 px | How tall a tile on the card is |
-| `tile-radius` | 9.928572 px | How round a tile wider than its height is, and a level |
-| `card-circle` | 34 px | How large a tile's round icon is on the card |
+| `tile-radius` | 9.928572 px | How round a tile on the card is, and a level |
+| `card-circle` | 34 px | How large a tile's icon badge is on the card |
 | `card-rows` | 4, from 2 to 6 | How many rows of tiles a page holds, and how many it can be set to |
 | `reset-armed` | 3 s | How long Reset waits for its second press |
 | `notice-radius` | 10 px | How round a notification is in the Control Center or a menu |

@@ -410,7 +410,7 @@ impl Card {
             left: FIELD_SIDES,
         })]
         .min_size(0.0, FIELD_HEIGHT)
-        .radius(FIELD_HEIGHT / 2.0)
+        .radius(meridian_toolkit::style::control_radius(FIELD_HEIGHT))
         .held_control(true, false)
         .focus_within()
         .margin(Insets {

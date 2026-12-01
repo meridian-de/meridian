@@ -30,6 +30,7 @@ pub(crate) const EMPTY_STATE_SPACING: f32 = 12.0;
 pub(crate) const EMPTY_STATE_WIDTH: f32 = 360.0;
 pub(crate) const CAPSULE_ROOM: f32 = 3.0;
 pub(crate) const CAPSULE: f32 = crate::button::SMALL + 2.0 * CAPSULE_ROOM;
+pub(crate) const CAPSULE_RADIUS: f32 = crate::button::REGULAR_RADIUS;
 pub(crate) const TAB_HEIGHT: f32 = crate::button::SMALL;
 pub(crate) const TAB_LEAST: f32 = 120.0;
 pub(crate) const TAB_MOST: f32 = 220.0;
@@ -46,7 +47,7 @@ pub(crate) const PILL: f32 = 60.0;
 pub(crate) const PILL_SIDES: f32 = 14.0;
 pub(crate) const PILL_BOTTOM: f32 = 30.0;
 pub(crate) const PILL_MOST: f32 = 420.0;
-pub(crate) const PILL_ROOM: f32 = 10.0;
+pub(crate) const PILL_ROOM: f32 = CAPSULE_ROOM;
 pub(crate) const PILL_SYMBOL: f32 = 18.0;
 const PILL_FONT: Font = Font::SMALL.weight(Weight::SEMI_BOLD);
 
@@ -276,11 +277,9 @@ pub fn capsule<M>(buttons: impl IntoIterator<Item = impl IntoView<M>>) -> View<M
 /// and never narrower than a circle.
 #[track_caller]
 pub fn pill<M>(content: impl IntoView<M>, room: Insets) -> View<M> {
-    let mut view = over_page(crate::overlay![content.into().margin(room)])
+    over_page(crate::overlay![content.into().margin(room)])
         .min_size(CAPSULE, CAPSULE)
-        .radius(CAPSULE / 2.0);
-    view.look.scale_circle = true;
-    view
+        .radius(CAPSULE_RADIUS)
 }
 
 /// An action on what is chosen in a list, on its [`action_pill`].
@@ -328,9 +327,10 @@ pub fn action_pill<M>(actions: impl IntoIterator<Item = PillAction<M>>) -> View<
         ]
         .spacing(3.0)
         .align(Align::Fill, Align::Center);
+        let pill_radius = meridian_style::control_radius(PILL);
         let item = crate::overlay![shown]
-            .min_size(0.0, PILL - 2.0 * CAPSULE_ROOM)
-            .radius(PILL / 2.0 - CAPSULE_ROOM)
+            .min_size(0.0, PILL - 2.0 * PILL_ROOM)
+            .radius_within(pill_radius, PILL_ROOM)
             .expand_width()
             .role(Role::Button)
             .accessible_name(action.name)
@@ -360,7 +360,7 @@ pub fn action_pill<M>(actions: impl IntoIterator<Item = PillAction<M>>) -> View<
             })
     ])
     .min_size(0.0, PILL)
-    .radius(PILL / 2.0)
+    .radius(meridian_style::control_radius(PILL))
     .role(Role::Group)
     .clamp(PILL_MOST, PILL_MOST)
     .align(Align::Fill, Align::End)
@@ -406,8 +406,27 @@ pub fn view_switcher<M: 'static>(
         })
         .collect();
     // Its tabs are buttons at the regular size.
+    switcher_capsule(tabs)
+}
+
+pub(crate) fn switcher_capsule<M: 'static>(tabs: Vec<View<M>>) -> View<M> {
     capsule(tabs)
-        .radius(crate::button::REGULAR / 2.0 + CAPSULE_ROOM)
+        .styled(|look, style| {
+            let radius = if style.corner_scale <= 0.0 {
+                0.0
+            } else {
+                let gap = if style.simple_corners {
+                    CAPSULE_ROOM
+                } else {
+                    CAPSULE_ROOM / meridian_style::CONTINUOUS
+                };
+                crate::button::REGULAR_RADIUS * style.corner_scale + gap
+            };
+            look.radii = [radius; 4];
+            look.corner_scale = Some(crate::view::CornerScaling::Concentric {
+                simple: style.simple_corners,
+            });
+        })
         .role(Role::TabList)
 }
 
@@ -787,7 +806,7 @@ fn tab_face<M: Clone + 'static>(
     let tab = crate::overlay![tab]
         .min_size(TAB_LEAST, TAB_HEIGHT)
         .max_width(TAB_MOST)
-        .radius(TAB_HEIGHT / 2.0);
+        .radius(crate::button::SMALL_RADIUS);
     if chosen {
         tab.background(Paint::Foreground(0.1)).into()
     } else {
@@ -1246,6 +1265,102 @@ mod tests {
         assert!(
             !any_focusable(&node),
             "TabBar::focusable(false) must exclude tabs, close buttons, and new-tab button"
+        );
+    }
+
+    #[test]
+    fn view_switcher_keeps_concentric_outer_corners_across_corner_sizes() {
+        use crate::view::{Align, WidgetLayout};
+        use meridian_style::{CONTINUOUS, Choices, Style};
+
+        let radii = |corner_scale, simple_corners| {
+            let style = Style::new(Choices {
+                corner_scale,
+                simple_corners,
+                ..Choices::default()
+            });
+            let view = super::view_switcher(["One", "Two"], 0, |i| i)
+                .align(Align::Center, Align::Center)
+                .styled_in(&style);
+            let node = crate::draw::drawn(view, 300.0, 60.0);
+            node.look.drawn_radii(node.place.width, node.place.height)[0]
+        };
+
+        let outer_half = crate::button::REGULAR / 2.0 + super::CAPSULE_ROOM;
+        assert!(radii(0.0, false).abs() < 1e-6);
+        assert!(
+            (radii(0.5, false)
+                - (crate::button::REGULAR_RADIUS * 0.5 + super::CAPSULE_ROOM / CONTINUOUS))
+                .abs()
+                < 1e-4
+        );
+        assert!(
+            (radii(1.0, false)
+                - (crate::button::REGULAR_RADIUS + super::CAPSULE_ROOM / CONTINUOUS))
+                .abs()
+                < 1e-4
+        );
+        assert!(
+            (radii(1.0, true) - (crate::button::REGULAR_RADIUS + super::CAPSULE_ROOM)).abs() < 1e-4
+        );
+        assert!((radii(2.0, false) - outer_half / CONTINUOUS).abs() < 1e-4);
+        assert!((radii(2.0, true) - outer_half).abs() < 1e-4);
+    }
+
+    #[test]
+    fn action_pill_insets_outer_actions_evenly_for_concentric_corners() {
+        use meridian_style::{CONTINUOUS, Choices, Style};
+
+        fn collect<'a, M>(
+            node: &'a crate::tree::Node<M>,
+            ox: f32,
+            oy: f32,
+            out: &mut Vec<(f32, f32, &'a crate::tree::Node<M>)>,
+        ) {
+            if node.handlers.pressable() {
+                out.push((ox, oy, node));
+            }
+            for child in &node.children {
+                collect(child, ox + child.place.x, oy + child.place.y, out);
+            }
+        }
+
+        let style = Style::new(Choices {
+            corner_scale: 1.0,
+            simple_corners: false,
+            ..Choices::default()
+        });
+        let pill = super::action_pill([
+            super::PillAction::new("document-send-symbolic", "Share", Some(0)),
+            super::PillAction::new("user-trash-symbolic", "Delete", Some(1)),
+        ])
+        .styled_in(&style);
+        let root = crate::draw::drawn(pill, 460.0, 200.0);
+
+        let mut actions = Vec::new();
+        collect(&root, 0.0, 0.0, &mut actions);
+        assert_eq!(actions.len(), 2);
+
+        let (first_x, first_y, first_node) = actions[0];
+        let (last_x, last_y, last_node) = actions[1];
+        let left = first_x;
+        let top = first_y;
+        let right = root.place.width - (last_x + last_node.place.width);
+        let bottom = root.place.height - (last_y + last_node.place.height);
+        assert!((left - top).abs() < 0.01, "left={left} top={top}");
+        assert!(
+            (right - bottom).abs() < 0.01,
+            "right={right} bottom={bottom}"
+        );
+        assert!((top - super::CAPSULE_ROOM).abs() < 0.01);
+
+        let outer_r = root.look.drawn_radii(root.place.width, root.place.height)[0];
+        let inner_r = first_node
+            .look
+            .drawn_radii(first_node.place.width, first_node.place.height)[0];
+        assert!(
+            ((outer_r - inner_r) - top / CONTINUOUS).abs() < 1e-4,
+            "outer_r={outer_r} inner_r={inner_r} gap={top}"
         );
     }
 }

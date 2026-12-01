@@ -28,7 +28,7 @@ enum Kind {
 }
 
 /// A button, from [`button`] or [`icon_button`]: plain, at the regular
-/// size and with round ends until told otherwise.
+/// size and with continuous squircle corners until told otherwise.
 #[must_use]
 pub struct Button<M> {
     view: View<M>,
@@ -36,7 +36,6 @@ pub struct Button<M> {
     on_glass: bool,
     large: bool,
     small: bool,
-    rounded: bool,
     square: bool,
     text: Option<String>,
     icon_name: Option<String>,
@@ -103,7 +102,6 @@ impl<M> Button<M> {
             on_glass: false,
             large: false,
             small: false,
-            rounded: false,
             square,
             text,
             icon_name,
@@ -194,16 +192,6 @@ impl<M> Button<M> {
         .shaped()
     }
 
-    /// Its corners rounded short of its ends, as a rounded rectangle or,
-    /// showing a symbol, a rounded square.
-    pub fn rounded(self) -> Self {
-        Self {
-            rounded: true,
-            ..self
-        }
-        .shaped()
-    }
-
     /// As one on a toolbar: small, flat unless it is suggested or
     /// destructive, and keeping its full label width so overflow moves it
     /// into the window menu before its text clips.
@@ -228,11 +216,9 @@ impl<M> Button<M> {
         } else {
             (REGULAR, REGULAR_RADIUS)
         };
-        let radius = if self.rounded { radius } else { height / 2.0 };
         let square = self.square;
         let width = if square { height } else { 0.0 };
-        let mut shaped = self.min_size(width, height).radius(radius);
-        shaped.view.look.scale_circle = true;
+        let shaped = self.min_size(width, height).radius(radius);
         // A symbol's stays as wide as it is tall where it is given more room.
         if square {
             shaped.align(Align::Center, Align::Center)
@@ -345,15 +331,16 @@ mod tests {
     }
 
     #[test]
-    fn a_button_has_round_ends_unless_rounded_short_of_them() {
+    fn a_button_uses_squircle_corners_at_every_size() {
+        let small = View::from(button::<()>("Find").small());
+        assert_eq!(small.layout.least[1], 28.0);
+        assert_eq!(small.look.radii, [7.0; 4]);
         let large = View::from(button::<()>("Call").large());
         assert_eq!(large.layout.least[1], 44.0);
-        assert_eq!(large.look.radii, [22.0; 4]);
+        assert_eq!(large.look.radii, [12.0; 4]);
         let symbol = View::from(icon_button::<()>("edit-symbolic", "Edit"));
         assert_eq!(symbol.layout.least, [34.0, 34.0]);
-        assert_eq!(symbol.look.radii, [17.0; 4]);
-        let rounded = View::from(icon_button::<()>("edit-symbolic", "Edit").rounded());
-        assert_eq!(rounded.look.radii, [9.0; 4]);
+        assert_eq!(symbol.look.radii, [9.0; 4]);
     }
 
     #[test]

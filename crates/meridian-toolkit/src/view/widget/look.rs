@@ -114,7 +114,9 @@ pub trait WidgetLook: Widget {
                     gap / meridian_style::CONTINUOUS
                 };
                 look.radii = [(outer * style.corner_scale - gap).max(0.0); 4];
-                look.corner_scale = Some(1.0);
+                look.corner_scale = Some(crate::view::CornerScaling::Concentric {
+                    simple: style.simple_corners,
+                });
             })
         })
     }

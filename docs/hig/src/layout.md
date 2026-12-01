@@ -59,14 +59,16 @@ Corners are continuous: the curve eases into the straight sides rather
 than meeting them as a quarter circle does, bending over
 {{#include values.txt:corner-span}} the radius along each side, which cuts
 about as deep as a round corner of that radius. Where the corners would
-bend past half the shorter side, all four shrink together. A part rounded
-all the way along its ends, a pill or a circle, keeps round ends.
-
-Buttons, switches, checks and radios, tooltips, toasts, banners, the pill of
-actions, avatars and a window's own buttons are round all the way along
-their ends. A group holding round things is as round as they are and the
-room round them, so the gap between the two edges stays even: a toggle group
-round its toggles, a tab's capsule round the tab.
+bend past half the shorter side, all four shrink together. Controls,
+buttons, fields, switches, checks, slider knobs, tooltips, toasts, banners,
+avatars, swatches, and floating panels all use continuous squircle corners
+scaled by the configured corner size, capping at full squircle span rather
+than snapping to circular ends (Simple Corners reaches circular ends at
+Largest). Only semantic circles (radios, a window's own buttons, and small
+indicator dots) stay circular at every corner size. A group holding rounded
+parts keeps its corners concentric with them so the gap between the two
+edges stays even: a toggle group round its toggles, a capsule round its
+buttons, a switch track round its thumb.
 
 ## The toolbar
 

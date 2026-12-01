@@ -188,7 +188,7 @@ pub(crate) fn inline_icon_button<M>(icon_name: &str, name: impl Into<String>) ->
             .align(Align::Center, Align::Center)
     ]
     .min_size(28.0, 28.0)
-    .radius(14.0)
+    .radius(crate::button::SMALL_RADIUS)
     .hover_background(Paint::Foreground(0.07))
     .pressed_background(Paint::Foreground(0.16))
     .color_transition(Spring::QUICK)

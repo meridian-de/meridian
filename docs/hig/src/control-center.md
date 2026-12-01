@@ -17,14 +17,15 @@ control whose service is missing leaves no hole.
 
 On the card a tile is {{#include shell-values.txt:card-tile}} tall and
 {{#include shell-values.txt:tile-radius}} round, its corners bending over as
-far as the card's less the room around the tiles, with a round icon
+far as the card's less the room around the tiles, with an icon badge
 {{#include shell-values.txt:card-circle}} across. A name too long for its
 tile is cut short; names are kept short instead of the card growing to fit
 them.
 
-- A tile that is on is tinted and its circle lit with the accent. A small
-  tile is a pill across its column, lit whole while on.
-- Pressing the circle switches the control. Pressing the rest of a tile
+- A tile that is on is tinted and its icon lit with the accent. A small
+  tile spans one column with the same concentric corners as wide tiles,
+  lit whole while on.
+- Pressing the icon switches the control. Pressing the rest of a tile
   with a title opens its page in place, with a way back.
 - A long press or a right-click on a tile opens its page in Settings.
 - Brightness and volume are the only sliders, each a level slider: the tile

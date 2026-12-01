@@ -528,8 +528,7 @@ pub(crate) struct Look {
     pub(crate) ringless: bool,
     pub(crate) touched_only: bool,
     pub(crate) radii: [f32; 4],
-    pub(crate) corner_scale: Option<f32>,
-    pub(crate) scale_circle: bool,
+    pub(crate) corner_scale: Option<CornerScaling>,
     pub(crate) border: Option<(f32, Paint)>,
     pub(crate) opacity: f32,
     pub(crate) glass: Option<Glass>,
@@ -582,7 +581,6 @@ impl Default for Look {
             touched_only: false,
             radii: [0.0; 4],
             corner_scale: None,
-            scale_circle: false,
             border: None,
             opacity: 1.0,
             glass: None,
@@ -894,6 +892,19 @@ impl<M: 'static> Making<M> for InStyle<M> {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum CornerScaling {
+    Scaled {
+        scale: f32,
+        simple: bool,
+    },
+    /// Radii are already scaled concentrically against a parent or child, so
+    /// they never snap into the semantic-circle path.
+    Concentric {
+        simple: bool,
+    },
+}
+
 impl Look {
     fn in_style(&mut self, style: &Style) {
         self.foreground = self.foreground.map(|paint| paint.in_style(style));
@@ -909,28 +920,45 @@ impl Look {
         self.border = self
             .border
             .map(|(width, paint)| (width, paint.in_style(style)));
-        self.corner_scale.get_or_insert(style.corner_scale);
+        self.corner_scale.get_or_insert(CornerScaling::Scaled {
+            scale: style.corner_scale,
+            simple: style.simple_corners,
+        });
     }
 }
 
 impl Look {
     pub(crate) fn drawn_radii(&self, width: f32, height: f32) -> [f32; 4] {
-        let Some(scale) = self.corner_scale else {
+        let Some(scaling) = self.corner_scale else {
             return self.radii;
         };
         let half = width.min(height) / 2.0;
-        let circle = (width - height).abs() < 0.5 && !self.scale_circle;
-        self.radii.map(|radius| {
-            if half > 0.0 && radius >= half - 0.01 {
-                if circle {
-                    radius
-                } else {
-                    half * scale.min(1.0)
-                }
+        let cap = |radius: f32, simple: bool| {
+            if half <= 0.0 {
+                radius
+            } else if simple {
+                radius.min(half)
             } else {
-                radius * scale
+                radius.min(half / meridian_style::CONTINUOUS)
             }
-        })
+        };
+        match scaling {
+            CornerScaling::Concentric { simple } => self.radii.map(|radius| cap(radius, simple)),
+            CornerScaling::Scaled { scale, simple } => {
+                let circle = (width - height).abs() < 0.5;
+                self.radii.map(|radius| {
+                    if half > 0.0 && radius >= half - 0.01 {
+                        if circle {
+                            radius
+                        } else {
+                            half * scale.min(1.0)
+                        }
+                    } else {
+                        cap(radius * scale, simple)
+                    }
+                })
+            }
+        }
     }
 }
 

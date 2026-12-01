@@ -615,7 +615,7 @@ fn slider_button(name: &str, tooltip: String, pressed: Event) -> View<Message> {
     };
     overlay![symbol(name, size).align(Align::Center, Align::Center)]
         .min_size(SLIDER_ICON, SLIDER_ICON)
-        .radius(SLIDER_ICON / 2.0)
+        .radius(meridian_toolkit::style::control_radius(SLIDER_ICON))
         .item_control(true)
         .tooltip(tooltip)
         .on_press(Message::Center(pressed))

@@ -537,35 +537,38 @@ fn heading_row<M>(text: String, widest: Option<f32>) -> View<M> {
         .into()
 }
 
-/// Outer corner radius of a menu or popover card in `style`, capped so it
-/// stays concentric with full-pill menu rows inside `PADDING`.
-pub(crate) fn card_radius(style: &meridian_style::Style) -> f32 {
-    let gap = if style.simple_corners {
-        PADDING
+fn corner_divisor(style: &meridian_style::Style) -> f32 {
+    if style.simple_corners {
+        1.0
     } else {
-        PADDING / meridian_style::CONTINUOUS
-    };
-    let max_outer = item_height() / 2.0 + gap;
+        meridian_style::CONTINUOUS
+    }
+}
+
+/// Outer corner radius of a menu or popover card in `style`, capped so rows
+/// stay concentric continuous squircles inside `PADDING` without snapping
+/// to circular pill ends.
+pub(crate) fn card_radius(style: &meridian_style::Style) -> f32 {
+    let max_outer = (item_height() / 2.0 + PADDING) / corner_divisor(style);
     (RADIUS * style.corner_scale).min(max_outer)
 }
 
 pub(crate) fn item_radius(style: &meridian_style::Style) -> f32 {
-    let gap = if style.simple_corners {
-        PADDING
-    } else {
-        PADDING / meridian_style::CONTINUOUS
-    };
-    (card_radius(style) - gap).max(0.0)
+    (card_radius(style) - PADDING / corner_divisor(style)).max(0.0)
 }
 
 pub(crate) fn card_corners(look: &mut crate::view::Look, style: &meridian_style::Style) {
     look.radii = [card_radius(style); 4];
-    look.corner_scale = Some(1.0);
+    look.corner_scale = Some(crate::view::CornerScaling::Concentric {
+        simple: style.simple_corners,
+    });
 }
 
 pub(crate) fn item_corners(look: &mut crate::view::Look, style: &meridian_style::Style) {
     look.radii = [item_radius(style); 4];
-    look.corner_scale = Some(1.0);
+    look.corner_scale = Some(crate::view::CornerScaling::Concentric {
+        simple: style.simple_corners,
+    });
 }
 
 /// `content` on a card of the menu's tier, as menus are, for what opens
@@ -626,7 +629,7 @@ fn swatch_view<M>(color: Option<Color>) -> View<M> {
             .min_size(SWATCH, SWATCH)
             .max_width(SWATCH)
             .max_height(SWATCH)
-            .radius(SWATCH / 2.0)
+            .radius(meridian_style::control_radius(SWATCH))
             .align(Align::Center, Align::Center),
         None => empty()
             .min_size(SWATCH, SWATCH)
@@ -994,5 +997,34 @@ mod tests {
         let column = &node.children[0].children[0];
         assert!(!column.children[1].handlers.autofocus());
         assert!(column.children[2].handlers.autofocus());
+    }
+
+    #[test]
+    fn menu_item_hover_stays_squircle_and_concentric_at_large_and_largest() {
+        use meridian_style::{CONTINUOUS, Choices, Style};
+
+        let radii = |corner_scale, simple_corners| {
+            let style = Style::new(Choices {
+                corner_scale,
+                simple_corners,
+                ..Choices::default()
+            });
+            (super::card_radius(&style), super::item_radius(&style))
+        };
+
+        let half = super::ITEM / 2.0;
+        for scale in [1.5, 2.0] {
+            let (card, item) = radii(scale, false);
+            assert!(
+                item < half - 0.01,
+                "at scale {scale}, item radius {item} must stay below circular threshold {half}"
+            );
+            assert!((item * CONTINUOUS - half).abs() < 1e-4);
+            assert!((card * CONTINUOUS - (item * CONTINUOUS + PADDING)).abs() < 1e-4);
+        }
+
+        let (simple_card, simple_item) = radii(2.0, true);
+        assert!((simple_item - half).abs() < 1e-4);
+        assert!((simple_card - (half + PADDING)).abs() < 1e-4);
     }
 }

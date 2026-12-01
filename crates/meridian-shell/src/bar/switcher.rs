@@ -185,7 +185,7 @@ impl Bars {
         let width = capsule_width(residents.len()).max(least);
         let capsule = overlay![content]
             .min_size(width, CAPSULE_HEIGHT)
-            .radius(CAPSULE_HEIGHT / 2.0)
+            .radius(meridian_toolkit::style::control_radius(CAPSULE_HEIGHT))
             .clip()
             .animate(SPRING);
         if workspace.active {

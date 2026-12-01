@@ -203,7 +203,7 @@ impl Bars {
                     .align(Align::Center, Align::Center)
             ]
             .min_size(CONTROL, CONTROL)
-            .radius(CONTROL / 2.0)
+            .radius(meridian_toolkit::style::control_radius(CONTROL))
             .control(true)
             .focusable(false)
             .on_press(pressed)
@@ -369,7 +369,7 @@ fn day(number: i8, is: DayIs, index: i32) -> View<Message> {
     ];
     let day = overlay(content)
         .min_size(DAY, DAY)
-        .radius(DAY / 2.0)
+        .radius(meridian_toolkit::style::control_radius(DAY))
         .focusable(false)
         .on_press(Message::Choose(index))
         .margin(Insets::all(DAY_MARGIN));

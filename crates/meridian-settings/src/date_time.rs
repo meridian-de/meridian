@@ -441,7 +441,7 @@ fn time_dialog(chosen: &Chosen) -> View<Shown> {
         let picked = day == chosen.day;
         let cell = overlay![label(day.to_string()).align(Align::Center, Align::Center)]
             .min_size(DAY, DAY)
-            .radius(DAY / 2.0)
+            .radius(meridian_toolkit::style::control_radius(DAY))
             .hover_background(Paint::Foreground(0.07))
             .pressed_background(Paint::Foreground(0.16))
             .on_press(Shown::DateTime(Message::Day(day)))

@@ -44,7 +44,7 @@ pub(super) const PAINT_BAR_SIZE: (i32, i32) = {
 fn bar(buttons: Vec<View<Message>>, spacing: f32) -> View<Message> {
     let shadow = BAR_SHADOW as f32;
     overlay![row(buttons).spacing(spacing).margin(Insets::all(PADDING))]
-        .radius(HEIGHT / 2.0)
+        .radius(meridian_toolkit::style::control_radius(HEIGHT))
         .part(Tier::Bar)
         .align(Align::Center, Align::Start)
         .margin(Insets {
@@ -68,7 +68,7 @@ fn button(content: View<Message>, sides: f32, checked: bool, pressed: Message) -
             .align(Align::Center, Align::Center)
     ]
     .min_size(BUTTON, BUTTON)
-    .radius(BUTTON / 2.0)
+    .radius_within(meridian_toolkit::style::control_radius(HEIGHT), PADDING)
     .bar_control(true, checked)
     .focusable(false)
     .on_press(pressed)
@@ -153,7 +153,7 @@ pub(super) fn tool_bar(style: &Style, tool: &Tool) -> View<Message> {
     buttons.push(
         overlay![icon(name, SYMBOL).align(Align::Center, Align::Center)]
             .min_size(BUTTON, BUTTON)
-            .radius(BUTTON / 2.0)
+            .radius_within(meridian_toolkit::style::control_radius(HEIGHT), PADDING)
             .background(if ready {
                 background
             } else {
@@ -207,7 +207,7 @@ pub(super) fn paint_bar(style: &Style, tool: &Tool) -> View<Message> {
     for (index, (name, color)) in marks::COLORS.into_iter().enumerate() {
         let swatch = empty()
             .min_size(SWATCH, SWATCH)
-            .radius(SWATCH / 2.0)
+            .radius(meridian_toolkit::style::control_radius(SWATCH))
             .background(color)
             .border(1.0, [foreground[0], foreground[1], foreground[2], 0.3]);
         buttons.push(

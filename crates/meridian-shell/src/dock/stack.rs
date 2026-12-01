@@ -274,7 +274,7 @@ impl Row {
                 .align(Align::Center, Align::Center)
         ]
         .min_size(0.0, OPEN_BUTTON)
-        .radius(OPEN_BUTTON / 2.0)
+        .radius(meridian_toolkit::style::control_radius(OPEN_BUTTON))
         .control(true)
         .on_press(Message::Chose(item.key.clone(), Choice::Open))
         .margin(Insets {

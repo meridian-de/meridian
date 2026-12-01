@@ -149,7 +149,7 @@ impl Media {
             overlay![icon(name, 16.0).align(Align::Center, Align::Center)]
                 .min_size(BUTTON, BUTTON)
                 .accessible_name(said)
-                .radius(BUTTON / 2.0)
+                .radius(meridian_toolkit::style::control_radius(BUTTON))
                 .flat_control()
                 .on_press(wrap(MediaEvent::Call(method)))
                 // The typing stays with the password.

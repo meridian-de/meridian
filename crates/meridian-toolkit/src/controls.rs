@@ -89,7 +89,7 @@ pub fn badge<M>(text: impl Into<String>, kind: BadgeKind) -> View<M> {
         .align(Align::Center, Align::Center)
         .margin(Insets::xy(8.0, 2.0))])
     .min_size(0.0, 20.0)
-    .radius(10.0)
+    .radius(meridian_style::control_radius(20.0))
     .background(bg)
     .align(Align::Center, Align::Center)
     .into()
@@ -114,7 +114,7 @@ pub fn count_badge<M>(count: u32) -> Option<View<M>> {
             .align(Align::Center, Align::Center)
             .margin(Insets::x(6.0))])
         .min_size(20.0, 20.0)
-        .radius(10.0)
+        .radius(meridian_style::control_radius(20.0))
         .background(paint::ACCENT)
         .align(Align::Center, Align::Center)
         .into(),
@@ -139,7 +139,7 @@ pub struct LevelBar<M> {
 /// changes to.
 #[track_caller]
 pub fn level_bar<M>(level: f32, top: f32) -> LevelBar<M> {
-    let round = LEVEL / 2.0;
+    let round = meridian_style::control_radius(LEVEL);
     LevelBar {
         bar: overlay(Vec::<View<M>>::new())
             .min_size(0.0, LEVEL)
@@ -179,7 +179,7 @@ impl<M> From<LevelBar<M>> for View<M> {
             danger_at,
         } = level_bar;
         let share = |part: f32| part / top.max(f32::EPSILON);
-        let round = LEVEL / 2.0;
+        let round = meridian_style::control_radius(LEVEL);
         let mut parts = Vec::new();
         if warn_at.is_some() || danger_at.is_some() {
             let fill = if danger_at.is_some_and(|at| level >= at) {
@@ -360,7 +360,7 @@ pub fn battery<M>(charge: &Charge, height: f32) -> View<M> {
 /// in `fill`, as the accent's or a signal's background, up to there.
 #[track_caller]
 pub fn progress<M>(fill: impl Into<Paint>, fraction: f32) -> View<M> {
-    let round = PROGRESS / 2.0;
+    let round = meridian_style::control_radius(PROGRESS);
     let fraction = fraction.clamp(0.0, 1.0);
     crate::overlay![
         empty()
@@ -418,7 +418,7 @@ pub fn check<M>(checked: bool) -> View<M> {
     let disc = crate::overlay![tick]
         .min_size(RADIO, RADIO)
         .align(Align::Center, Align::Center)
-        .radius(RADIO / 2.0)
+        .radius(meridian_style::control_radius(RADIO))
         .color_transition(Spring::QUICK)
         .role(Role::CheckBox)
         .toggled(checked);
@@ -447,7 +447,7 @@ pub(crate) fn tooltip<M>(text: &str) -> View<M> {
             .align(Align::Fill, Align::Center)
     ]
     .min_size(0.0, TOOLTIP)
-    .radius(TOOLTIP / 2.0)
+    .radius(meridian_style::control_radius(TOOLTIP))
     .part(Tier::Menu)
     .into()
 }
@@ -681,6 +681,7 @@ fn track_and_knob<M: 'static>(
             (track, knob_size),
         ));
     }
+    let track_round = meridian_style::control_radius(track);
     // The light tells the sound heard, not where the knob is: it runs
     // from the track's start, nothing of it showing in silence.
     if let Some(level) = level {
@@ -688,21 +689,21 @@ fn track_and_knob<M: 'static>(
             empty()
                 .width_fraction(level.clamp(0.0, 1.0))
                 .align(Align::Start, Align::Fill)
-                .radius(track / 2.0)
+                .radius(track_round)
                 .background(Paint::Color(LEVEL_LIGHT))
                 .animate(Spring::QUICK),
         );
     }
     let track = overlay(filled)
         .min_size(0.0, track)
-        .radius(track / 2.0)
+        .radius(track_round)
         .background(Paint::Foreground(TRACK_SHARE))
         .hover_background(Paint::Foreground(TRACK_HOVERED))
         .color_transition(Spring::QUICK)
         .align(Align::Fill, Align::Center);
     let mut knob = empty()
         .min_size(knob_size, knob_size)
-        .radius(knob_size / 2.0)
+        .radius(meridian_style::control_radius(knob_size))
         .background(paint::KNOB)
         .hover_background(Paint::Color(WHITE))
         .color_transition(Spring::QUICK)
@@ -751,7 +752,7 @@ const KNOB_RING: (f32, f32) = (0.2, 0.35);
 fn fill_to<M>(share: f32, paint: Paint, (track, knob): (f32, f32)) -> [View<M>; 2] {
     // The knob's middle travels between these from either end.
     let ends = knob / 2.0;
-    let round = track / 2.0;
+    let round = meridian_style::control_radius(track);
     let start = empty()
         .min_size(ends, 0.0)
         .align(Align::Start, Align::Fill)
@@ -814,27 +815,29 @@ pub(crate) const LIST_RADIUS: f32 = 12.0;
 pub fn switch<M>(on: bool) -> View<M> {
     let touch = density::touch();
     let (width, height) = if touch { SWITCH_TOUCH } else { SWITCH };
-    let size = match (on, touch) {
-        (true, false) => SWITCH_KNOB_ON,
-        (false, false) => SWITCH_KNOB_OFF,
-        (true, true) => SWITCH_KNOB_ON_TOUCH,
-        (false, true) => SWITCH_KNOB_OFF_TOUCH,
+    let (off_size, on_size) = if touch {
+        (SWITCH_KNOB_OFF_TOUCH, SWITCH_KNOB_ON_TOUCH)
+    } else {
+        (SWITCH_KNOB_OFF, SWITCH_KNOB_ON)
     };
-    // Its bounds glide between the two sizes and its corners do not, so
-    // they stay round enough for the larger: a circle at every size.
+    let track_radius = meridian_style::control_radius(height);
+    let inset = (height - on_size) / 2.0;
+    // Scaling the full-size knob keeps its squircle corner ratio proportional
+    // through the spring transition instead of snapping radii mid-flight.
     let knob = empty()
-        .min_size(size, size)
-        .radius(height / 2.0)
+        .min_size(on_size, on_size)
+        .radius_within(track_radius, inset)
+        .scale(if on { 1.0 } else { off_size / on_size })
         .background(if on {
             Paint::Color(WHITE)
         } else {
             Paint::Foreground(SWITCH_KNOB_SHARE)
         })
-        .margin(Insets::all((height - size) / 2.0))
+        .margin(Insets::all(inset))
         .align(if on { Align::End } else { Align::Start }, Align::Center)
         .animate(Spring::SWIFT);
     let track: View<M> = crate::overlay![knob]
-        .radius(height / 2.0)
+        .radius(track_radius)
         .min_size(width, height)
         .align(Align::Center, Align::Center)
         .color_transition(Spring::SWIFT)
@@ -1253,7 +1256,7 @@ mod tests {
         };
         let continuous_gap = 12.0 / meridian_style::CONTINUOUS;
         assert!((within(1.0, false) - (18.5 - continuous_gap)).abs() < 1e-4);
-        assert!((within(2.0, false) - (37.0 - continuous_gap)).abs() < 1e-4);
+        assert!((within(2.0, false) - 30.0 / meridian_style::CONTINUOUS).abs() < 1e-4);
         assert!((within(2.0, true) - 25.0).abs() < 1e-4);
         assert!(within(0.5, false) > 0.0);
         assert_eq!(within(0.0, false), 0.0);
@@ -1603,17 +1606,40 @@ mod tests {
     }
 
     #[test]
-    fn a_check_box_is_as_round_as_a_radio_and_a_faint_ring_unchecked() {
+    fn a_check_box_uses_squircle_corners_and_a_radio_stays_round() {
         let dark = style(false);
-        let first = |checked| {
-            let edits = drawn_edits(super::check::<()>(checked).styled_in(&dark), 20.0, 20.0);
+        let first_check = |checked, corner_scale, simple_corners| {
+            let styled = Style::new(Choices {
+                scheme: Scheme::Dark,
+                glass: false,
+                corner_scale,
+                simple_corners,
+                ..Choices::default()
+            });
+            let edits = drawn_edits(super::check::<()>(checked).styled_in(&styled), 20.0, 20.0);
             rectangles(&edits)[0]
         };
-        assert_eq!(first(true).radii, [10.0; 4]);
-        assert_eq!(first(true).color, dark.accent.background);
-        let ring = first(false);
-        assert_eq!(ring.radii, [10.0; 4]);
+        let expected = meridian_style::control_radius(super::RADIO);
+        assert_eq!(first_check(true, 1.0, false).radii, [expected; 4]);
+        assert_eq!(first_check(true, 1.0, false).color, dark.accent.background);
+        let ring = first_check(false, 1.0, false);
+        assert_eq!(ring.radii, [expected; 4]);
         assert_eq!(ring.border.expect("a ring").width, 1.5);
+        assert_eq!(first_check(true, 0.0, false).radii, [0.0; 4]);
+        let max_squircle = (super::RADIO / 2.0) / meridian_style::CONTINUOUS;
+        assert!((first_check(true, 2.0, false).radii[0] - max_squircle).abs() < 1e-4);
+        assert!((first_check(true, 2.0, true).radii[0] - super::RADIO / 2.0).abs() < 1e-4);
+
+        let square = Style::new(Choices {
+            corner_scale: 0.0,
+            ..Choices::default()
+        });
+        let radio_rect = rectangles(&drawn_edits(
+            super::radio::<()>(true).styled_in(&square),
+            20.0,
+            20.0,
+        ))[0];
+        assert_eq!(radio_rect.radii, [super::RADIO / 2.0; 4]);
     }
 
     #[test]
@@ -1633,16 +1659,17 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
         };
+        let expected = meridian_style::control_radius(super::LEVEL);
         let normal = rectangles(0.5, 1.0);
         assert_eq!(normal.len(), 2);
         assert_eq!(normal[0].color[3], 0.15);
         assert_eq!(normal[1].rect.width, 50.0);
-        assert_eq!(normal[1].radii, [3.0; 4]);
+        assert_eq!(normal[1].radii, [expected; 4]);
         let louder = rectangles(1.5, 2.0);
         assert_eq!(louder[1].color, dark.destructive.background);
         assert_eq!(louder[1].rect.width, 75.0);
         assert_eq!(louder[2].rect.width, 50.0);
-        assert_eq!(louder[2].radii, [3.0, 0.0, 0.0, 3.0]);
+        assert_eq!(louder[2].radii, [expected, 0.0, 0.0, expected]);
     }
 
     #[test]
@@ -1722,49 +1749,109 @@ mod tests {
     #[test]
     fn a_switch_grows_its_knob_on_and_rings_its_track_off() {
         let dark = style(false);
-        let drawn = |on| {
-            rectangles(&drawn_edits(
-                super::switch::<()>(on).styled_in(&dark),
-                40.0,
-                24.0,
-            ))
+        let drawn = |on, corner_scale, simple_corners| {
+            let styled = Style::new(Choices {
+                scheme: Scheme::Dark,
+                glass: false,
+                corner_scale,
+                simple_corners,
+                ..Choices::default()
+            });
+            drawn_edits(super::switch::<()>(on).styled_in(&styled), 40.0, 24.0)
         };
-        let knob_at = |on| {
-            nodes(&drawn_edits(
-                super::switch::<()>(on).styled_in(&dark),
-                40.0,
-                24.0,
-            ))
-            .into_iter()
-            .filter_map(|node| match node {
-                NodeData::Group(group) => Some(group.translation.x),
-                _ => None,
-            })
-            .fold(0.0, f32::max)
+        let knob_group = |edits: &[Edit]| {
+            nodes(edits)
+                .into_iter()
+                .filter_map(|node| match node {
+                    NodeData::Group(group) => Some((group.translation.x, group.scale)),
+                    _ => None,
+                })
+                .next_back()
+                .expect("the knob's group")
         };
-        let on = drawn(true);
+        let on_edits = drawn(true, 1.0, false);
+        let on = rectangles(&on_edits);
         assert_eq!(on[0].color, dark.accent.background);
         assert_eq!(on[1].color, [1.0; 4]);
-        assert_eq!(on[1].rect.width, 18.0);
-        assert_eq!(knob_at(true), 19.0);
-        let off = drawn(false);
+        assert_eq!(on[1].rect.width, super::SWITCH_KNOB_ON);
+        let (on_x, on_scale) = knob_group(&on_edits);
+        assert_eq!(on_x, 19.0);
+        assert_eq!((on_scale.x, on_scale.y), (1.0, 1.0));
+
+        let off_edits = drawn(false, 1.0, false);
+        let off = rectangles(&off_edits);
         let ring = off[0].border.expect("a ring round the track");
         assert_eq!(ring.width, 1.5);
-        assert_eq!(off[1].rect.width, 10.0);
+        assert_eq!(off[1].rect.width, super::SWITCH_KNOB_ON);
         assert_eq!(off[1].color[3], 0.55, "a dim knob");
-        assert_eq!(knob_at(false), 7.0);
-        // Its corners do not glide with its size, so either way they are
-        // round enough for the larger knob, which leaves a circle at every
-        // size between.
-        for knob in [on[1], off[1]] {
-            assert!(
-                knob.radii
-                    .iter()
-                    .all(|&radius| radius >= super::SWITCH_KNOB_ON / 2.0),
-                "{:?}",
-                knob.radii
+        let (off_x, off_scale) = knob_group(&off_edits);
+        assert_eq!(off_x, 7.0);
+        let expected_scale = super::SWITCH_KNOB_OFF / super::SWITCH_KNOB_ON;
+        assert!((off_scale.x - expected_scale).abs() < 1e-4);
+
+        let track_base = meridian_style::control_radius(super::SWITCH.1);
+        let expected_knob = track_base - 3.0 / meridian_style::CONTINUOUS;
+        assert!((on[0].radii[0] - track_base).abs() < 1e-4);
+        assert!((on[1].radii[0] - expected_knob).abs() < 1e-4);
+        assert_eq!(on[1].radii, off[1].radii);
+
+        let square = rectangles(&drawn(true, 0.0, false));
+        assert_eq!(square[0].radii, [0.0; 4]);
+        assert_eq!(square[1].radii, [0.0; 4]);
+        let largest = rectangles(&drawn(true, 2.0, false));
+        assert!(
+            (largest[0].radii[0] - (super::SWITCH.1 / 2.0) / meridian_style::CONTINUOUS).abs()
+                < 1e-4
+        );
+        assert!(
+            (largest[1].radii[0] - (super::SWITCH_KNOB_ON / 2.0) / meridian_style::CONTINUOUS)
+                .abs()
+                < 1e-4
+        );
+        let simple_largest = rectangles(&drawn(true, 2.0, true));
+        assert!((simple_largest[0].radii[0] - super::SWITCH.1 / 2.0).abs() < 1e-4);
+        assert!((simple_largest[1].radii[0] - super::SWITCH_KNOB_ON / 2.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn slider_knob_scales_with_corner_size_while_window_buttons_stay_circular() {
+        let knob_radius = |corner_scale, simple_corners| {
+            let styled = Style::new(Choices {
+                corner_scale,
+                simple_corners,
+                ..Choices::default()
+            });
+            let edits = drawn_edits(
+                super::slider(0.5, |_, _| ()).styled_in(&styled),
+                200.0,
+                super::SLIDER,
             );
-        }
+            rectangles(&edits)
+                .into_iter()
+                .find(|rect| (rect.rect.width - super::SLIDER_KNOB).abs() < 0.5)
+                .expect("slider knob")
+                .radii[0]
+        };
+        let base = meridian_style::control_radius(super::SLIDER_KNOB);
+        let max_squircle = (super::SLIDER_KNOB / 2.0) / meridian_style::CONTINUOUS;
+        assert_eq!(knob_radius(0.0, false), 0.0);
+        assert!((knob_radius(0.5, false) - base * 0.5).abs() < 1e-4);
+        assert!((knob_radius(1.0, false) - base).abs() < 1e-4);
+        assert!((knob_radius(1.5, false) - max_squircle).abs() < 1e-4);
+        assert!((knob_radius(2.0, false) - max_squircle).abs() < 1e-4);
+        assert!((knob_radius(2.0, true) - super::SLIDER_KNOB / 2.0).abs() < 1e-4);
+
+        let square = Style::new(Choices {
+            corner_scale: 0.0,
+            ..Choices::default()
+        });
+        let close = crate::window_buttons::window_buttons(
+            &[crate::WindowButton::Close],
+            crate::WindowState::default(),
+            &(),
+        );
+        let close_rect = rectangles(&drawn_edits(close.styled_in(&square), 40.0, 28.0))[0];
+        assert_eq!(close_rect.radii, [crate::window_buttons::CIRCLE / 2.0; 4]);
     }
 
     #[test]

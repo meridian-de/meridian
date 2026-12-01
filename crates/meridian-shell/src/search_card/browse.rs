@@ -111,7 +111,7 @@ impl Card {
                 });
             let chip = overlay![title]
                 .min_size(0.0, CHIP)
-                .radius(CHIP / 2.0)
+                .radius(meridian_toolkit::style::control_radius(CHIP))
                 .focusable(false)
                 .on_press(Message::Chip(pressed));
             if chosen {

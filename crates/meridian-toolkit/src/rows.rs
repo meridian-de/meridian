@@ -45,7 +45,7 @@ const ENTRY_ROW_SPACING: f32 = 6.0;
 /// A toggle group: how wide and tall a toggle is at least, how round the
 /// group, and how far its toggles are inside it.
 pub(crate) const TOGGLE: f32 = 34.0;
-pub(crate) const TOGGLE_RADIUS: f32 = TOGGLE / 2.0;
+pub(crate) const TOGGLE_RADIUS: f32 = crate::button::REGULAR_RADIUS;
 pub(crate) const TOGGLE_PADDING: f32 = 3.0;
 /// Either side of what a toggle shows: a 16 px icon fills the least
 /// width, and text gets as much room.
@@ -277,13 +277,11 @@ fn form_line<M>(title: String, subtitle: String, control: impl IntoView<M>) -> V
 #[track_caller]
 pub fn suffix<M>(content: impl IntoView<M>) -> View<M> {
     let content = content.into();
-    let mut box_view: View<M> = crate::overlay![content.align(Align::Center, Align::Center)]
+    crate::overlay![content.align(Align::Center, Align::Center)]
         .min_size(SUFFIX, SUFFIX)
-        .radius(SUFFIX / 2.0)
+        .radius(crate::button::SMALL_RADIUS)
         .align(Align::Center, Align::Center)
-        .into();
-    box_view.look.scale_circle = true;
-    box_view
+        .into()
 }
 
 /// A row with a field, from [`entry_row`]: its title, the field beside it
@@ -354,9 +352,7 @@ fn compact_inline<M>(mut view: View<M>) -> View<M> {
     let [w, h] = view.layout.least;
     if (28.0..=44.0).contains(&w) && (28.0..=44.0).contains(&h) && (w - h).abs() <= 4.0 {
         view.layout.least = [SUFFIX, SUFFIX];
-        if view.look.radii.iter().all(|&r| r >= h / 2.0 - 0.5) {
-            view.look.radii = [SUFFIX / 2.0; 4];
-        }
+        view.look.radii = view.look.radii.map(|r| r.min(crate::button::SMALL_RADIUS));
     }
     view.align(Align::Center, Align::Center)
 }
@@ -710,7 +706,7 @@ impl<M: 'static> From<Dropdown<M>> for View<M> {
         access.shows.get_or_insert(shown);
         let mut view = button
             .min_size(0.0, height)
-            .radius(height / 2.0)
+            .radius(meridian_style::control_radius(height))
             .hover_background(paint::ROW_HOVER)
             .pressed_background(paint::LIST_ROW_PRESSED)
             .color_transition(Spring::QUICK)
@@ -1209,24 +1205,22 @@ impl<M: 'static> From<SpinRow<M>> for View<M> {
                 .margin(Insets::x(8.0))
         ]
         .min_size(SPIN_FIELD, SPIN_BUTTON)
-        .radius(SPIN_BUTTON / 2.0)
+        .radius(crate::button::SMALL_RADIUS)
         .background(Paint::Foreground(0.1))
         .focus_within()
         .align(Align::End, Align::Center)
         .key("field");
         let step = |name: &str, by: f64| {
-            let mut btn = number
+            number
                 .step(name, by)
                 .min_size(SPIN_BUTTON, SPIN_BUTTON)
-                .radius(SPIN_BUTTON / 2.0)
+                .radius(crate::button::SMALL_RADIUS)
                 .align(Align::Center, Align::Center)
                 .background(Paint::Foreground(0.1))
                 .hover_background(Paint::Foreground(0.15))
                 .pressed_background(Paint::Foreground(0.3))
                 .color_transition(Spring::QUICK)
-                .press_scale();
-            btn.look.scale_circle = true;
-            btn
+                .press_scale()
         };
         let control = crate::row![
             field,
@@ -1260,7 +1254,7 @@ fn step_name(icon: &str) -> String {
 }
 
 pub(crate) const SPIN_BUTTON_HEIGHT: f32 = 34.0;
-pub(crate) const SPIN_BUTTON_RADIUS: f32 = SPIN_BUTTON_HEIGHT / 2.0;
+pub(crate) const SPIN_BUTTON_RADIUS: f32 = crate::button::REGULAR_RADIUS;
 pub(crate) const SPIN_BUTTON_STEP: f32 = 32.0;
 pub(crate) const SPIN_BUTTON_TEXT: f32 = 14.0;
 
@@ -2035,7 +2029,7 @@ pub fn toggle_group<M: Clone>(
             });
             let toggle = crate::overlay![content.align(Align::Center, Align::Center)]
                 .min_size(TOGGLE, TOGGLE - 2.0 * TOGGLE_PADDING)
-                .radius(TOGGLE_RADIUS - TOGGLE_PADDING)
+                .radius_within(TOGGLE_RADIUS, TOGGLE_PADDING)
                 .color_transition(Spring::QUICK)
                 .on_press(pressed)
                 .role(Role::RadioButton)
@@ -2324,5 +2318,28 @@ mod tests {
         assert_eq!(combo.1.label(), Some("Date"));
         assert_eq!(combo.1.value(), Some("Date"));
         assert!(node.closed_popover.is_some());
+    }
+
+    #[test]
+    fn compact_inline_caps_each_corner_without_rounding_square_ones() {
+        use crate::{Widget, WidgetLayout, WidgetLook, empty};
+
+        let suffix = empty::<()>()
+            .min_size(34.0, 34.0)
+            .radii([9.0, 0.0, 0.0, 9.0])
+            .key("custom-suffix");
+        let row = super::entry_row("Name", crate::entry("Ada")).suffix(suffix);
+        let node = drawn(row, 400.0, 60.0);
+        let found = keyed(&node, Key::of("custom-suffix")).expect("inline suffix");
+        assert_eq!(
+            found.look.radii.map(f32::to_bits),
+            [
+                crate::button::SMALL_RADIUS,
+                0.0,
+                0.0,
+                crate::button::SMALL_RADIUS,
+            ]
+            .map(f32::to_bits)
+        );
     }
 }

@@ -42,12 +42,12 @@ fn control_center(cited: &mut Cited) {
     );
     cited.value(
         "tile-radius",
-        "How round a tile wider than its height is, and a level",
+        "How round a tile on the card is, and a level",
         px(TILE_RADIUS),
     );
     cited.value(
         "card-circle",
-        "How large a tile's round icon is on the card",
+        "How large a tile's icon badge is on the card",
         px(controls::CARD_TILES.icon),
     );
     cited.value(

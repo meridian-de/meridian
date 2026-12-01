@@ -27,10 +27,12 @@ the accent: violet is told as purple and amber as yellow.
 Corner size, on the Appearance page, rounds every corner more or less: windows,
 the sidebars, cards, menus and rows in them, and the panel, the dock and the
 Control Center. Its five steps go from None, square everywhere, through Small,
-Default and Large to Largest, twice as round as the default. Buttons, fields and
-switches round with it down to square ends at None, and from Default up they
-stay fully round; round things such as radio buttons, avatars and knobs stay
-round at every step. **Simple Corners** draws each corner as a plain circular
+Default and Large to Largest, twice as round as the default. Controls, buttons,
+fields, switches, checks, slider knobs, avatars, swatches and floating panels
+scale from square at None through continuous squircles up to full squircle span
+at Large and Largest (reaching circular ends under Simple Corners); semantic
+circles such as radio buttons, window buttons and small indicator dots stay
+circular at every step. **Simple Corners** draws each corner as a plain circular
 arc in place of the curve that eases into its sides.
 
 Both are kept in `appearance.toml`, which apps made with Meridian's toolkit

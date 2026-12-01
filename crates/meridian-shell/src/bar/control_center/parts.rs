@@ -36,7 +36,7 @@ const CHOSEN: Spring = Spring::SWIFT;
 pub(super) fn circle<M: Clone + 'static>(name: &str, tooltip: String, pressed: M) -> View<M> {
     overlay![icon(name, CIRCLE_SYMBOL).align(Align::Center, Align::Center)]
         .min_size(CIRCLE, CIRCLE)
-        .radius(CIRCLE / 2.0)
+        .radius(meridian_toolkit::style::control_radius(CIRCLE))
         .control(true)
         .tooltip(tooltip)
         .on_press(pressed)
@@ -61,7 +61,7 @@ pub(super) fn top_face<M: Clone + 'static>(
 ) -> View<M> {
     let button = overlay![face.align(Align::Center, Align::Center)]
         .min_size(TOP_BUTTON, TOP_BUTTON)
-        .radius(TOP_BUTTON / 2.0);
+        .radius(meridian_toolkit::style::control_radius(TOP_BUTTON));
     if backed {
         button.control(true)
     } else {
@@ -139,7 +139,7 @@ pub(super) fn choice<M: Clone + 'static>(
         left: CHOICE_SIDES,
     })]
     .min_size(0.0, CHOICE)
-    .radius(CHOICE / 2.0);
+    .radius(meridian_toolkit::style::control_radius(CHOICE));
     if checked && style.glass {
         choice.tile_on()
     } else if checked {

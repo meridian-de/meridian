@@ -563,7 +563,7 @@ impl Face {
                     .align(Align::Center, Align::Center)
             ]
             .min_size(LAYOUT, LAYOUT)
-            .radius(LAYOUT / 2.0)
+            .radius(meridian_toolkit::style::control_radius(LAYOUT))
             .background(if open == Some(Menu::Layouts) {
                 checked
             } else {
@@ -659,7 +659,7 @@ impl Face {
                     })
             ]
             .min_size(0.0, SWITCH)
-            .radius(SWITCH / 2.0)
+            .radius(meridian_toolkit::style::control_radius(SWITCH))
             .flat_control()
             .on_press(wrap(Said::SwitchEntry))
             .focusable(false)
@@ -672,7 +672,7 @@ impl Face {
         let key = |view: View<M>, pressed: Said, name: String| {
             overlay![view.align(Align::Center, Align::Center)]
                 .min_size(DIGIT, DIGIT)
-                .radius(DIGIT / 2.0)
+                .radius(meridian_toolkit::style::control_radius(DIGIT))
                 .background(white(0.1))
                 .hover_background(white(0.18))
                 .pressed_background(white(0.26))
@@ -805,7 +805,7 @@ impl Face {
     }
 
     fn pill<M: Clone + 'static>(&self, inside: View<M>) -> View<M> {
-        let radius = ENTRY[1] / 2.0;
+        let radius = meridian_toolkit::style::control_radius(ENTRY[1]);
         overlay![look::highlight(radius, 0.2), inside]
             .min_size(ENTRY[0], ENTRY[1])
             .radius(radius)
@@ -907,7 +907,7 @@ impl Face {
                 })
             ]
             .min_size(0.0, 32.0)
-            .radius(16.0)
+            .radius(meridian_toolkit::style::control_radius(32.0))
             .flat_control()
             .on_press(toggle(Menu::Desktops))
             .focusable(false)
@@ -993,7 +993,7 @@ impl Face {
 fn round<M>(name: &str) -> View<M> {
     overlay![icon(name, ICON).align(Align::Center, Align::Center)]
         .min_size(ROUND, ROUND)
-        .radius(ROUND / 2.0)
+        .radius(meridian_toolkit::style::control_radius(ROUND))
         .flat_control()
         .focusable(false)
         .align(Align::Start, Align::Center)

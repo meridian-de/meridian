@@ -236,23 +236,23 @@ ANCHOR: radii
 | An alert | 18 px |
 | A sheet along a window's bottom | 20 px |
 | A card list | 12 px |
-| A large button rounded short of its ends | 12 px |
-| A regular button rounded short of its ends | 9 px |
-| A small button rounded short of its ends | 7 px |
-| A toggle group | 17 px |
-| A toggle in it | 14 px |
-| A spin button | 17 px |
+| A large button | 12 px |
+| A regular button | 9 px |
+| A small button | 7 px |
+| A toggle group | 9 px |
+| A toggle in it | 6.86 px |
+| A spin button | 9 px |
 | A page's row in the sidebar | 8 px |
 | A card of choices | 14.5 px |
 | A choice on it | 10.93 px |
 | A menu | 14.5 px |
-| A capsule, or a pill on the toolbar | 17 px |
+| A capsule, or a pill on the toolbar | 9 px |
 ANCHOR_END: radii
 ANCHOR: corner-span
 1.4 times
 ANCHOR_END: corner-span
 ANCHOR: buttons
-| Button | Height | Corners, when not round |
+| Button | Height | Corners |
 | --- | --- | --- |
 | Small | 28 px | 7 px |
 | Regular | 34 px | 9 px |
@@ -328,7 +328,7 @@ ANCHOR: toggle-room
 3 px
 ANCHOR_END: toggle-room
 ANCHOR: toggle-radius
-17 px
+9 px
 ANCHOR_END: toggle-radius
 ANCHOR: window-button
 14 px
@@ -412,7 +412,7 @@ ANCHOR: pill-most
 420 px
 ANCHOR_END: pill-most
 ANCHOR: pill-room
-10 px
+3 px
 ANCHOR_END: pill-room
 ANCHOR: pill-symbol
 18 px

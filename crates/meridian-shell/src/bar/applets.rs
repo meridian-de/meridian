@@ -637,7 +637,9 @@ impl Bars {
         }
         Some(
             overlay![row(icons).spacing(PRIVACY_SPACING).margin(PRIVACY_PADDING)]
-                .radius(f32::from(u8::MAX))
+                .radius(meridian_toolkit::style::control_radius(
+                    PRIVACY_ICON + PRIVACY_PADDING.top + PRIVACY_PADDING.bottom,
+                ))
                 .background(paint::WARNING)
                 .foreground(paint::ON_WARNING)
                 .focusable(false)
@@ -901,7 +903,7 @@ fn bar_pill(content: View<Message>, sides: f32, tall: f32) -> View<Message> {
             .align(Align::Center, Align::Center)
     ]
     .min_size(0.0, tall)
-    .radius(tall / 2.0)
+    .radius(meridian_toolkit::style::control_radius(tall))
     .into()
 }
 

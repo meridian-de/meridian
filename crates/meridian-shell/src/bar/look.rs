@@ -55,7 +55,9 @@ impl Bars {
     pub(super) fn island(style: &Style, run: View<Message>) -> View<Message> {
         let height = Self::height();
         let run = run.margin(sides(ISLAND_SIDES));
-        let island = overlay![run].min_size(0.0, height).radius(height / 2.0);
+        let island = overlay![run]
+            .min_size(0.0, height)
+            .radius(meridian_toolkit::style::control_radius(height));
         edge::plain_or_glass(style, island.into())
     }
 
@@ -174,7 +176,8 @@ impl Bars {
                 .input_region(),
             Look::FloatingBar => {
                 let lanes = overlay![laid().margin(sides(ISLAND_SIDES))];
-                let bar = aimed(lanes.into(), width, height).radius(height / 2.0);
+                let bar = aimed(lanes.into(), width, height)
+                    .radius(meridian_toolkit::style::control_radius(height));
                 let bar = edge::plain_or_glass(style, bar).input_region();
                 overlay![bar]
                     .margin(Insets {

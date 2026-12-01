@@ -685,7 +685,7 @@ fn alert_answer_button<M: Clone>(
         button
             .on_glass()
             .min_size(0.0, BOTTOM_ANSWER)
-            .radius(BOTTOM_ANSWER / 2.0)
+            .radius(meridian_style::control_radius(BOTTOM_ANSWER))
     } else {
         button
     }
@@ -809,7 +809,7 @@ pub(crate) fn toast_sink<M>(text: impl Into<String>, dismissed: Sink<M>) -> Toas
     Toast {
         bar: overlay(Vec::<View<M>>::new())
             .min_size(0.0, TOAST)
-            .radius(TOAST / 2.0)
+            .radius(meridian_style::control_radius(TOAST))
             .part(Tier::Menu)
             .align(Align::Center, Align::End)
             .margin(Insets {
@@ -877,7 +877,7 @@ impl<M: Clone> From<Toast<M>> for View<M> {
                         })
                 ]
                 .min_size(0.0, 28.0)
-                .radius(14.0)
+                .radius(crate::button::SMALL_RADIUS)
                 .hover_background(Paint::Foreground(0.15))
                 .pressed_background(Paint::Foreground(0.3))
                 .color_transition(Spring::QUICK)
@@ -971,7 +971,7 @@ pub fn color_chooser<M: Clone + 'static>(
             });
             overlay(tick)
                 .min_size(SWATCH, SWATCH)
-                .radius(SWATCH / 2.0)
+                .radius(meridian_style::control_radius(SWATCH))
                 .background(color_of(color))
                 .border(1.0, Paint::Foreground(0.15))
                 .press_scale()
@@ -992,14 +992,14 @@ pub fn color_chooser<M: Clone + 'static>(
             .margin(Insets::x(crate::rows::SPIN_BUTTON_TEXT))
     ]
     .min_size(0.0, 34.0)
-    .radius(17.0)
+    .radius(crate::button::REGULAR_RADIUS)
     .background(Paint::Foreground(0.1))
     .focus_within()
     .expand_width()
     .key("field");
     let preview = empty()
         .min_size(34.0, 34.0)
-        .radius(17.0)
+        .radius(crate::button::REGULAR_RADIUS)
         .background(typed.map_or([0.0; 4], color_of))
         .border(1.0, Paint::Foreground(0.15))
         .color_transition(Spring::QUICK)
@@ -1047,7 +1047,7 @@ pub fn banner<M>(text: impl Into<String>) -> Banner<M> {
     Banner {
         bar: overlay(Vec::<View<M>>::new())
             .min_size(0.0, BANNER_HEIGHT)
-            .radius(BANNER_HEIGHT / 2.0)
+            .radius(meridian_style::control_radius(BANNER_HEIGHT))
             .background(crate::paint::ACCENT.opacity(0.2))
             .clip()
             .animate(Spring::SWIFT)
@@ -1118,17 +1118,18 @@ mod tests {
 
     use crate::{draw::drawn_edits, view::View};
 
+    fn keyed<M>(
+        node: &crate::tree::Node<M>,
+        key: crate::view::Key,
+    ) -> Option<&crate::tree::Node<M>> {
+        if node.key == Some(key) {
+            return Some(node);
+        }
+        node.children.iter().find_map(|child| keyed(child, key))
+    }
+
     #[test]
     fn a_dialog_casts_a_dialog_s_shadow_its_header_moving_the_window_its_title_centred() {
-        fn keyed(
-            node: &crate::tree::Node<()>,
-            key: crate::view::Key,
-        ) -> Option<&crate::tree::Node<()>> {
-            if node.key == Some(key) {
-                return Some(node);
-            }
-            node.children.iter().find_map(|child| keyed(child, key))
-        }
         let style = Style::new(Choices {
             scheme: Scheme::Dark,
             glass: false,
@@ -1330,5 +1331,37 @@ mod tests {
             send_escape(destructive_only).is_empty(),
             "Escape must not fire a destructive answer"
         );
+    }
+
+    #[test]
+    fn bottom_alert_answers_scale_proportionally_and_stay_squircles_at_largest() {
+        let answer_radius = |corner_scale, simple_corners| {
+            let style = Style::new(Choices {
+                corner_scale,
+                simple_corners,
+                ..Choices::default()
+            });
+            let view: View<u8> = super::alert("Delete?")
+                .answer("Cancel", super::Answer::Plain, 1)
+                .into();
+            let node = crate::draw::drawn(view.styled_in(&style), 360.0, 600.0);
+            let answer = keyed(&node, crate::view::Key::of(("answer", 0usize)))
+                .expect("bottom answer button");
+            answer
+                .look
+                .drawn_radii(answer.place.width, answer.place.height)[0]
+        };
+
+        assert!(
+            (answer_radius(1.0, false) - meridian_style::control_radius(super::BOTTOM_ANSWER))
+                .abs()
+                < 1e-4
+        );
+        assert!(
+            (answer_radius(2.0, false) - (super::BOTTOM_ANSWER / 2.0) / meridian_style::CONTINUOUS)
+                .abs()
+                < 1e-4
+        );
+        assert!((answer_radius(2.0, true) - super::BOTTOM_ANSWER / 2.0).abs() < 1e-4);
     }
 }

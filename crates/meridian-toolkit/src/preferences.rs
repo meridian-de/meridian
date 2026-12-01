@@ -505,9 +505,7 @@ fn owned_tab_switcher<M: 'static>(names: &[String], active: usize) -> View<M> {
             view
         })
         .collect();
-    crate::capsule(tabs)
-        .radius(crate::button::REGULAR / 2.0 + crate::navigation::CAPSULE_ROOM)
-        .role(Role::TabList)
+    crate::navigation::switcher_capsule(tabs)
 }
 
 impl<M: Clone + 'static> From<SettingsDialog<M>> for View<M> {

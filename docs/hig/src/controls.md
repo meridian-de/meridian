@@ -22,15 +22,13 @@ Buttons come in three heights:
 
 {{#include values.txt:buttons}}
 
-Their ends follow the configured corner size: at Default and above, a
-button with words is a capsule and one with a symbol a circle; at Small
-they are half-rounded and at None square-cornered. Semantic circles
-(checks, radios, slider and switch knobs, swatches, avatars, and window
-buttons) stay circular at every corner size. Rounded short of its ends, a
-button becomes a rounded rectangle, or a rounded square with a symbol, with
-the corners in the table. Words keep {{#include values.txt:button-sides}}
-clear at each side, and a symbol is {{#include values.txt:button-symbol}}
-across.
+Their corners use the continuous curve in the table and scale with the
+configured corner size: square at None, tighter at Small, the table values
+at Default, and full squircle span at Large and Largest (reaching full
+circular ends under Simple Corners). Semantic circles (radios, window
+buttons, tiny indicator dots, and spinners) stay circular at every corner
+size. Words keep {{#include values.txt:button-sides}} clear at each side,
+and a symbol is {{#include values.txt:button-symbol}} across.
 
 On a toolbar, buttons are small, and a plain one is flat; a suggested or
 destructive one keeps its fill. A button set into a part of the shell's
@@ -64,9 +62,10 @@ target.
 
 A check is one of a few things that may each be chosen; a radio is one choice
 among others, of which only one can be chosen. Both are
-{{#include values.txt:check}} across: a faint ring
-{{#include values.txt:check-ring}} wide while not chosen, and a disc in the
-accent with a tick or a dot in it while chosen.
+{{#include values.txt:check}} across: a faint outline
+{{#include values.txt:check-ring}} wide while not chosen, and filled in the
+accent with a tick or a dot in it while chosen. Checks use continuous
+corners that follow the configured corner size, while radios stay circular.
 
 Use a switch for one setting that takes effect at once, checks for a list of
 things to include, and radios for a choice of two to five that are all worth
@@ -75,7 +74,7 @@ seeing at once. A longer choice goes into a combo row.
 ## Sliders
 
 A slider sets something along a range: a volume, a brightness, a size. It is
-a faint track {{#include values.txt:slider-track}} thick with a round knob
+a faint track {{#include values.txt:slider-track}} thick with a knob
 on it, {{#include values.txt:slider-knob}} across and ringed so that it
 shows on a light page, in a slider {{#include values.txt:slider}} tall. The
 accent fills the track from its start to the knob, whose edge reaches the
@@ -165,7 +164,7 @@ warning and danger thresholds as a resource nears capacity.
 
 A number with steps, such as a count of minutes, is a spin row: a field
 {{#include values.txt:spin-field}} wide with a button down and a button up
-after it, round and {{#include values.txt:spin-button}} across, each
+after it, {{#include values.txt:spin-button}} across, each
 {{#include values.txt:spin-spacing}} from the next. What is typed is read when
 Enter is struck or the field is left, and kept within its steps.
 

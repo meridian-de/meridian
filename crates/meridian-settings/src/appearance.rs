@@ -584,7 +584,7 @@ impl Appearance {
             .map(|&(accent, title, color)| {
                 overlay![tick(!from_wallpaper && appearance.accent == accent, white)]
                     .min_size(SWATCH, SWATCH)
-                    .radius(SWATCH / 2.0)
+                    .radius(meridian_toolkit::style::control_radius(SWATCH))
                     .background(color_of(color))
                     .tooltip(tr!(title))
                     .on_press(Shown::Appearance(Message::Accent(accent)))
@@ -618,7 +618,7 @@ impl Appearance {
             swatches.push(
                 overlay![inside, marked]
                     .min_size(SWATCH, SWATCH)
-                    .radius(SWATCH / 2.0)
+                    .radius(meridian_toolkit::style::control_radius(SWATCH))
                     .border(1.0, Paint::Foreground(0.15))
                     .clip()
                     .tooltip(tr!("from-wallpaper"))
@@ -688,7 +688,7 @@ impl Appearance {
                 layers.push(
                     overlay![icon("user-trash-symbolic", 16.0).align(Align::Center, Align::Center)]
                         .min_size(34.0, 34.0)
-                        .radius(17.0)
+                        .radius(meridian_toolkit::style::control_radius(34.0))
                         .background([0.0, 0.0, 0.0, 0.65])
                         .foreground([1.0, 1.0, 1.0, 1.0])
                         .hover_background([0.0, 0.0, 0.0, 0.75])
@@ -785,8 +785,8 @@ impl Appearance {
         };
         let color = parse_hex(&wallpaper.color);
         let swatch = empty()
-            .min_size(24.0, 24.0)
-            .radius(12.0)
+            .min_size(SWATCH, SWATCH)
+            .radius(meridian_toolkit::style::control_radius(SWATCH))
             .background(color.map_or([0.0; 4], color_of))
             .border(1.0, Paint::Foreground(0.15))
             .align(Align::Center, Align::Center);
@@ -1323,8 +1323,8 @@ fn gradient_row(borders: &groups::WindowBorders, others: bool, title: String) ->
     let groups::BorderGradient { start, end, angle } = gradient(&mut borders, others).clone();
     let swatch = |text: &str, end: bool| {
         empty()
-            .min_size(24.0, 24.0)
-            .radius(12.0)
+            .min_size(SWATCH, SWATCH)
+            .radius(meridian_toolkit::style::control_radius(SWATCH))
             .background(parse_hex(text).map_or([0.0; 4], color_of))
             .border(1.0, Paint::Foreground(0.15))
             .accessible_name(if end {

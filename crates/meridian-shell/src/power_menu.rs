@@ -110,7 +110,7 @@ impl Menu {
     fn button(choice: Choice) -> View<Message> {
         let round = overlay![symbol(choice.icon(), SYMBOL).align(Align::Center, Align::Center)]
             .min_size(BUTTON, BUTTON)
-            .radius(BUTTON / 2.0)
+            .radius(meridian_toolkit::style::control_radius(BUTTON))
             .control(true)
             .on_press(Message::Chosen(choice));
         column![

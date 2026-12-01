@@ -274,7 +274,7 @@ pub fn view<M: 'static>(
 fn close<M: 'static>(tooltip: String, pressed: M) -> View<M> {
     overlay![icon("window-close-symbolic", SYMBOL).align(Align::Center, Align::Center)]
         .min_size(DISMISS, DISMISS)
-        .radius(DISMISS / 2.0)
+        .radius(meridian_toolkit::style::control_radius(DISMISS))
         .item_control(false)
         .tooltip(tooltip)
         .on_press(pressed)
@@ -379,7 +379,7 @@ pub fn pill<M: 'static>(text: &str, height: f32, pressed: M) -> View<M> {
             .align(Align::Center, Align::Center)
     ]
     .min_size(0.0, height)
-    .radius(height / 2.0)
+    .radius(meridian_toolkit::style::control_radius(height))
     .control(true)
     .on_press(pressed)
     .into()

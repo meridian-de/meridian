@@ -725,7 +725,7 @@ fn small_tile(tiles: Tiles, icon: &str, on: bool, waiting: bool) -> View<Message
             .align(Align::Center, Align::Center)
     ]
     .min_size(tiles.height, tiles.height)
-    .radius(tiles.height / 2.0);
+    .radius_within(CARD_RADIUS, CARD_PADDING.left);
     if on { small.lit() } else { small.control(true) }
         .press_scale()
         .into()
@@ -738,7 +738,7 @@ fn round_icon(tiles: Tiles, icon: &str, on: bool, waiting: bool) -> View<Message
             .align(Align::Center, Align::Center)
     ]
     .min_size(tiles.icon, tiles.icon)
-    .radius(tiles.icon / 2.0);
+    .radius(meridian_toolkit::style::control_radius(tiles.icon));
     if on { round.lit() } else { round.control(true) }
         .animate(TILE_TURN)
         .into()

@@ -42,7 +42,7 @@ pub fn avatar<M>(size: impl Into<Length>, name: impl Into<String>) -> Avatar<M> 
         circle: overlay(Vec::<View<M>>::new())
             .min_size(size, size)
             .align(Align::Center, Align::Center)
-            .radius(size / 2.0)
+            .radius(meridian_style::control_radius(size))
             .clip()
             .into(),
         size,
@@ -176,7 +176,7 @@ mod tests {
         });
         let filled = filled.expect("its fill");
         assert_eq!((filled.rect.width, filled.rect.height), (108.0, 108.0));
-        assert_eq!(filled.radii, [54.0; 4]);
+        assert_eq!(filled.radii, [meridian_style::control_radius(108.0); 4]);
         assert_eq!(
             (filled.color, filled.bottom),
             (colors.top, Some(colors.bottom))
@@ -219,11 +219,10 @@ mod tests {
         let bytes: std::sync::Arc<[u8]> = std::sync::Arc::from(&b"fake-png-bytes"[..]);
         let edits = drawn_edits::<()>(avatar(64.0, "Ada").picture_bytes(Some(bytes)), 64.0, 64.0);
         let bytes_nodes = self::nodes(&edits);
-        assert!(
-            bytes_nodes
-                .iter()
-                .any(|node| matches!(node, NodeData::Image(img) if img.radii == [32.0; 4]))
-        );
+        assert!(bytes_nodes.iter().any(|node| matches!(
+            node,
+            NodeData::Image(img) if img.radii == [meridian_style::control_radius(64.0); 4]
+        )));
         assert!(
             !bytes_nodes
                 .iter()

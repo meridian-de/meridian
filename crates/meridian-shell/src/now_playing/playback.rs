@@ -32,6 +32,7 @@ const BUTTON: f32 = 36.0;
 const PLAY_BUTTON: f32 = 48.0;
 const BUTTON_ICON: f32 = 16.0;
 const BUTTONS_SPACING: f32 = 12.0;
+const PLAYER_HEIGHT: f32 = 28.0;
 const PLAYER_PADDING: Insets = Insets {
     top: 4.0,
     right: 12.0,
@@ -39,7 +40,6 @@ const PLAYER_PADDING: Insets = Insets {
     left: 12.0,
 };
 const PLAYERS_SPACING: f32 = 6.0;
-const PLAYER_RADIUS: f32 = 99.0;
 /// How often the open card asks the player where in the song it is, in
 /// seconds gone by.
 const ASK_EVERY: u32 = 5;
@@ -449,7 +449,7 @@ impl<M: Clone + 'static> Playback<M> {
         };
         let cover_size = (height - inset).max(0.0);
         let rounding = |side: f32| match size {
-            Size::Bar => side / 2.0,
+            Size::Bar => meridian_toolkit::style::control_radius(side),
             Size::Dock => side * 0.22,
         };
         let cover = self.cover_view(cover_size, rounding(cover_size), cover_size / 2.0);
@@ -563,7 +563,7 @@ impl<M: Clone + 'static> Playback<M> {
         let button = |name: &str, said: String, size: f32, action: Action| {
             overlay![symbol(name, BUTTON_ICON).align(Align::Center, Align::Center)]
                 .min_size(size, size)
-                .radius(size / 2.0)
+                .radius(meridian_toolkit::style::control_radius(size))
                 .tooltip(said)
                 .on_press(self.act_on(action))
         };
@@ -639,9 +639,14 @@ impl<M: Clone + 'static> Playback<M> {
 
     fn choices(&self) -> View<M> {
         let chip = |name: &str| -> View<M> {
-            overlay![label(name).margin(PLAYER_PADDING)]
-                .radius(PLAYER_RADIUS)
-                .into()
+            overlay![
+                label(name)
+                    .align(Align::Center, Align::Center)
+                    .margin(PLAYER_PADDING)
+            ]
+            .min_size(0.0, PLAYER_HEIGHT)
+            .radius(meridian_toolkit::style::control_radius(PLAYER_HEIGHT))
+            .into()
         };
         let chips: Vec<View<M>> = if self.listed.is_empty() {
             vec![chip(" ").opacity(0.0)]

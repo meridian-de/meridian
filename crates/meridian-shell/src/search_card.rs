@@ -892,7 +892,7 @@ impl Card {
             icon("system-shutdown-symbolic", POWER_SYMBOL).align(Align::Center, Align::Center)
         ]
         .min_size(POWER, POWER)
-        .radius(POWER / 2.0)
+        .radius(meridian_toolkit::style::control_radius(POWER))
         .flat_control()
         .focusable(false)
         .tooltip(tr!("power"))

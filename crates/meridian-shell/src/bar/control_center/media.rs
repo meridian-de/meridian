@@ -48,7 +48,11 @@ impl Bars {
         let cover = if tall {
             playback.cover_view(COVER, COVER_RADIUS, NO_COVER)
         } else {
-            playback.cover_view(short_cover, short_cover / 2.0, SHORT_NO_COVER)
+            playback.cover_view(
+                short_cover,
+                meridian_toolkit::style::control_radius(short_cover),
+                SHORT_NO_COVER,
+            )
         }
         .inset()
         .align(Align::Start, Align::Center);
@@ -63,7 +67,7 @@ impl Bars {
         };
         let button = |((name, tooltip), action, can): ((&str, String), Action, bool)| {
             let button = overlay![symbol(name, tiles.symbol).align(Align::Center, Align::Center)]
-                .radius(BUTTON / 2.0)
+                .radius(meridian_toolkit::style::control_radius(BUTTON))
                 .item_control(true)
                 .tooltip(tooltip)
                 .on_press(Message::NowPlaying(crate::now_playing::Event::Act(action)))

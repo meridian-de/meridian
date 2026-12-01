@@ -220,7 +220,7 @@ impl Bars {
         };
         let filled = |pill: View<Message>| {
             pill.min_size(0.0, PILL)
-                .radius(PILL / 2.0)
+                .radius(meridian_toolkit::style::control_radius(PILL))
                 .press_scale()
                 .enabled(editing)
                 .animate(ARMING)
@@ -595,7 +595,7 @@ fn size_badge(id: &str, shown: bool) -> View<Message> {
 fn badged(name: &str, tooltip: String, pressed: Event, shown: bool) -> View<Message> {
     let badge = overlay![symbol(name, SYMBOL).align(Align::Center, Align::Center)]
         .min_size(BADGE, BADGE)
-        .radius(BADGE / 2.0)
+        .radius(meridian_toolkit::style::control_radius(BADGE))
         .background(paint::GLASS_CONTROL_HOVER)
         .inset()
         .tooltip(tooltip)

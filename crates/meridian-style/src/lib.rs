@@ -252,6 +252,13 @@ pub const CONTINUOUS: f32 = 1.4;
 /// How round a window's corners are, in logical pixels.
 pub const WINDOW_RADIUS: f32 = 15.0;
 
+/// Default corner radius of a control `side` logical pixels across its
+/// shorter side: a continuous squircle at Default that reaches full squircle
+/// span at Large and Largest (or half the shorter side under Simple Corners).
+pub const fn control_radius(side: f32) -> f32 {
+    side * 0.265
+}
+
 /// A window's shadow: two blurred copies of its rounded shape, and a sharp
 /// line one pixel wide round it that keeps its edge clear on a light
 /// background. Meridian casts it round the windows it frames, and an app
