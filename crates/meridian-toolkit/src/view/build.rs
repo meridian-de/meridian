@@ -477,6 +477,40 @@ pub fn image<M>(image: &Image) -> View<M> {
         image: image.clone(),
         part: None,
         blocks: 0,
+        fitted: false,
+    }))
+}
+
+/// `image` drawn whole, keeping its proportions, centered inside the room
+/// it is given and clipped to its rounded corners.
+#[track_caller]
+pub fn fitted_image<M>(image: &Image) -> View<M> {
+    view(Kind::Picture(Pictured::Held {
+        image: image.clone(),
+        part: None,
+        blocks: 0,
+        fitted: true,
+    }))
+}
+
+/// Encoded image bytes (`PNG`, `JPEG`, `WebP`, `SVG`, …) decoded off-thread
+/// through the sandboxed loader without writing a temporary file, covering
+/// the room given.
+#[track_caller]
+pub fn picture_bytes<M>(bytes: impl Into<std::sync::Arc<[u8]>>) -> View<M> {
+    view(Kind::Picture(Pictured::Bytes {
+        bytes: bytes.into(),
+        fitted: false,
+    }))
+}
+
+/// Encoded image bytes decoded off-thread without writing to disk, drawn
+/// whole in their proportions centered inside the room given.
+#[track_caller]
+pub fn fitted_picture_bytes<M>(bytes: impl Into<std::sync::Arc<[u8]>>) -> View<M> {
+    view(Kind::Picture(Pictured::Bytes {
+        bytes: bytes.into(),
+        fitted: true,
     }))
 }
 
@@ -489,6 +523,7 @@ pub fn image_part<M>(image: &Image, part: (f32, f32, f32, f32), blocks: u8) -> V
         image: image.clone(),
         part: Some(part),
         blocks: blocks.min(meridian_canvas::limits::BLOCKS),
+        fitted: false,
     }))
 }
 

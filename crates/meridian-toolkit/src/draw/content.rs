@@ -63,6 +63,26 @@ impl Drawing<'_> {
                         .pictures
                         .thumbnail(path, *max_side)
                         .map(|(image, size)| (image, covered(size, place), whole, 0)),
+                    Pictured::Bytes {
+                        bytes,
+                        fitted: fit_whole,
+                    } => self
+                        .pictures
+                        .picture_bytes(bytes, room, !*fit_whole)
+                        .filter(|&(_, (width, height))| width > 0 && height > 0)
+                        .map(|(image, size)| {
+                            if *fit_whole {
+                                let source = Rect {
+                                    x: 0.0,
+                                    y: 0.0,
+                                    width: size.0 as f32,
+                                    height: size.1 as f32,
+                                };
+                                (image, source, fitted(source, place), 0)
+                            } else {
+                                (image, covered(size, place), whole, 0)
+                            }
+                        }),
                     Pictured::Live { sink, fit } => {
                         if let Some(surface) = &self.surface {
                             sink.attach_surface(surface.clone());
@@ -92,20 +112,36 @@ impl Drawing<'_> {
                         image,
                         part,
                         blocks,
-                    } => Some((
-                        image.id(),
-                        part.map_or_else(
-                            || covered(image.size(), place),
-                            |(x, y, width, height)| Rect {
-                                x,
-                                y,
-                                width,
-                                height,
-                            },
-                        ),
-                        whole,
-                        *blocks,
-                    )),
+                        fitted: fit_whole,
+                    } => {
+                        let size = image.size();
+                        if *fit_whole && part.is_none() {
+                            (size.0 > 0 && size.1 > 0).then(|| {
+                                let source = Rect {
+                                    x: 0.0,
+                                    y: 0.0,
+                                    width: size.0 as f32,
+                                    height: size.1 as f32,
+                                };
+                                (image.id(), source, fitted(source, place), *blocks)
+                            })
+                        } else {
+                            Some((
+                                image.id(),
+                                part.map_or_else(
+                                    || covered(size, place),
+                                    |(x, y, width, height)| Rect {
+                                        x,
+                                        y,
+                                        width,
+                                        height,
+                                    },
+                                ),
+                                whole,
+                                *blocks,
+                            ))
+                        }
+                    }
                 }
                 .filter(|_| place.width > 0.0 && place.height > 0.0)
                 .map(|(image, source, rect, blocks)| {

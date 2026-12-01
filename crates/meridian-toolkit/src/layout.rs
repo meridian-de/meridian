@@ -2370,4 +2370,56 @@ mod tests {
         assert!(!lazy.built.contains(&0));
         assert!(lazy.built.len() < 20);
     }
+
+    #[test]
+    fn scroll_bounds_reports_initial_state_end_detection_and_content_growth() {
+        let make_scroll = |content_height: f32| {
+            scroll(Axis::Down, empty().min_size(100.0, content_height))
+                .on_scrolled_bounds(|bounds| bounds)
+        };
+        let mut node = Node::new(make_scroll(500.0).into());
+        let mut typesetter = Typesetter::default();
+        node.allocate_root(
+            Place {
+                x: 0.0,
+                y: 0.0,
+                width: 100.0,
+                height: 200.0,
+            },
+            &mut typesetter,
+        );
+        let mut told = Vec::new();
+        node.tell_laid_out(&mut told);
+        assert_eq!(told.len(), 1);
+        assert_eq!(told[0].offset, 0.0);
+        assert_eq!(told[0].viewport, 200.0);
+        assert_eq!(told[0].content, 500.0);
+        assert_eq!(told[0].max_offset, 300.0);
+        assert!(!told[0].at_end);
+
+        // No duplicate message when nothing changed.
+        told.clear();
+        node.tell_laid_out(&mut told);
+        assert!(told.is_empty());
+
+        // Scrolling to the end reports at_end = true.
+        if let crate::tree::Shown::Scroll(scrolled) = &mut node.shown {
+            scrolled.offset = 300.0;
+        }
+        node.allocate_root(node.place, &mut typesetter);
+        node.tell_laid_out(&mut told);
+        assert_eq!(told.len(), 1);
+        assert!(told[0].at_end);
+        assert_eq!(told[0].offset, 300.0);
+
+        // Growing content leaves offset at 300 while max_offset grows to 500 (at_end becomes false).
+        node.update(make_scroll(700.0).into(), &mut Vec::new());
+        node.allocate_root(node.place, &mut typesetter);
+        told.clear();
+        node.tell_laid_out(&mut told);
+        assert_eq!(told.len(), 1);
+        assert_eq!(told[0].content, 700.0);
+        assert_eq!(told[0].max_offset, 500.0);
+        assert!(!told[0].at_end);
+    }
 }

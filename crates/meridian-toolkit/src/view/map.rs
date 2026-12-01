@@ -274,6 +274,9 @@ fn handlers<M: 'static, N: 'static>(handlers: Handlers<M>, told: &Told<M, N>) ->
         take_focus: handlers.take_focus,
         focus: handlers.focus.map(|focus| owned(focus, told)),
         scrolled: handlers.scrolled.map(|scrolled| owned(scrolled, told)),
+        scrolled_bounds: handlers
+            .scrolled_bounds
+            .map(|scrolled| owned(scrolled, told)),
         pulled: handlers.pulled.map(|pulled| {
             let (at, pulled) = *pulled;
             Box::new((at, told(pulled)))

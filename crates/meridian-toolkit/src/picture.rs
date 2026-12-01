@@ -9,10 +9,21 @@ use std::{
     os::fd::AsFd,
     path::{Path, PathBuf},
     rc::{Rc, Weak},
+    sync::Arc,
 };
 
 const MAX_IN_FLIGHT_THUMBNAILS: usize = 4;
 const MAX_CACHED_THUMBNAILS: usize = 128;
+/// Maximum number of in-memory picture decoders running concurrently.
+const MAX_IN_FLIGHT_BYTES_PICTURES: usize = 4;
+/// Maximum number of unshown decoded in-memory pictures kept warm in LRU cache.
+const MAX_CACHED_BYTES_PICTURES: usize = 64;
+/// Maximum decoded pixel bytes kept warm across unshown in-memory pictures.
+const MAX_CACHED_BYTES_MEMORY: usize = 64 * 1024 * 1024;
+/// Maximum cached `Arc` pointer-to-digest entries before pruning dead weak refs.
+const MAX_PTR_DIGEST_CACHE: usize = 256;
+
+pub(crate) type BytesKey = (u64, usize);
 
 use meridian_canvas::ImageId;
 use rustix::fs::MemfdFlags;
@@ -48,6 +59,36 @@ pub(crate) struct Pictures {
     thumb_queue: VecDeque<(PathBuf, u32)>,
     thumb_in_flight: usize,
     thumb_lru: VecDeque<(PathBuf, u32)>,
+    bytes_kept: HashMap<BytesKey, KeptBytes>,
+    /// Fast pointer-to-digest cache avoiding repeated hashing of the same `Arc<[u8]>`.
+    bytes_ptr_ids: HashMap<usize, (std::sync::Weak<[u8]>, BytesKey)>,
+    bytes_queue: VecDeque<QueuedBytes>,
+    bytes_in_flight: usize,
+    bytes_lru: VecDeque<BytesKey>,
+    bytes_lru_memory: usize,
+}
+
+type QueuedBytes = (BytesKey, Arc<[u8]>, Option<u32>, bool);
+type DecodedPicture = (ImageId, (u32, u32));
+
+struct KeptBytes {
+    shown: usize,
+    drawing: bool,
+    side: Option<u32>,
+    again: Option<meridian_loop::Task>,
+    state: BytesState,
+}
+
+enum BytesState {
+    Queued,
+    Reading(#[expect(dead_code, reason = "held for cancellation on drop")] meridian_loop::Task),
+    Read {
+        id: ImageId,
+        size: (u32, u32),
+        memory: usize,
+        object: Handed,
+    },
+    Unreadable,
 }
 
 struct KeptThumb {
@@ -122,6 +163,12 @@ impl Pictures {
             thumb_queue: VecDeque::new(),
             thumb_in_flight: 0,
             thumb_lru: VecDeque::new(),
+            bytes_kept: HashMap::new(),
+            bytes_ptr_ids: HashMap::new(),
+            bytes_queue: VecDeque::new(),
+            bytes_in_flight: 0,
+            bytes_lru: VecDeque::new(),
+            bytes_lru_memory: 0,
         }
     }
 
@@ -332,6 +379,258 @@ impl Pictures {
             ThumbState::Read { id, size, .. } => Some((id, size)),
             ThumbState::Queued | ThumbState::Reading(_) | ThumbState::Unreadable => None,
         }
+    }
+
+    fn bytes_key(&mut self, bytes: &Arc<[u8]>) -> BytesKey {
+        let ptr = Arc::as_ptr(bytes).cast::<()>() as usize;
+        if let Some((weak, key)) = self.bytes_ptr_ids.get(&ptr)
+            && weak.upgrade().is_some_and(|live| Arc::ptr_eq(&live, bytes))
+        {
+            return *key;
+        }
+        if self.bytes_ptr_ids.len() >= MAX_PTR_DIGEST_CACHE {
+            self.bytes_ptr_ids
+                .retain(|_, (weak, _)| weak.strong_count() > 0);
+        }
+        let key = (bytes_digest(bytes), bytes.len());
+        self.bytes_ptr_ids.insert(ptr, (Arc::downgrade(bytes), key));
+        key
+    }
+
+    fn shown_bytes(&mut self, before: &HashSet<BytesKey>, now: &HashSet<BytesKey>) {
+        for &key in now {
+            if !before.contains(&key)
+                && let Some(kept) = self.bytes_kept.get_mut(&key)
+            {
+                let was_unshown = kept.shown == 0;
+                kept.shown += 1;
+                if was_unshown {
+                    let prev_len = self.bytes_lru.len();
+                    self.bytes_lru.retain(|&cached| cached != key);
+                    if self.bytes_lru.len() < prev_len
+                        && let BytesState::Read { memory, .. } = kept.state
+                    {
+                        self.bytes_lru_memory = self.bytes_lru_memory.saturating_sub(memory);
+                    }
+                }
+            }
+        }
+        for &key in before {
+            if !now.contains(&key) {
+                self.let_go_bytes(key);
+            }
+        }
+    }
+
+    fn let_go_bytes(&mut self, key: BytesKey) {
+        let Some(kept) = self.bytes_kept.get_mut(&key) else {
+            return;
+        };
+        kept.shown = kept.shown.saturating_sub(1);
+        if kept.shown > 0 {
+            return;
+        }
+        match kept.state {
+            BytesState::Read { memory, .. } => {
+                kept.again = None;
+                let prev_len = self.bytes_lru.len();
+                self.bytes_lru.retain(|&cached| cached != key);
+                if self.bytes_lru.len() == prev_len {
+                    self.bytes_lru_memory = self.bytes_lru_memory.saturating_add(memory);
+                }
+                self.bytes_lru.push_back(key);
+                self.evict_bytes();
+            }
+            BytesState::Queued => {
+                self.bytes_queue.retain(|(queued, ..)| *queued != key);
+                self.bytes_kept.remove(&key);
+            }
+            BytesState::Reading(_) => {
+                self.bytes_kept.remove(&key);
+                self.bytes_in_flight = self.bytes_in_flight.saturating_sub(1);
+                self.pump_bytes_queue();
+            }
+            BytesState::Unreadable => {
+                self.bytes_kept.remove(&key);
+            }
+        }
+    }
+
+    fn evict_bytes(&mut self) {
+        while self.bytes_lru.len() > MAX_CACHED_BYTES_PICTURES
+            || self.bytes_lru_memory > MAX_CACHED_BYTES_MEMORY
+        {
+            let Some(oldest) = self.bytes_lru.pop_front() else {
+                self.bytes_lru_memory = 0;
+                break;
+            };
+            if self
+                .bytes_kept
+                .get(&oldest)
+                .is_some_and(|kept| kept.shown == 0)
+                && let Some(kept) = self.bytes_kept.remove(&oldest)
+                && let BytesState::Read { memory, object, .. } = kept.state
+            {
+                self.bytes_lru_memory = self.bytes_lru_memory.saturating_sub(memory);
+                object.destroy();
+            }
+        }
+    }
+
+    fn pump_bytes_queue(&mut self) {
+        while self.bytes_in_flight < MAX_IN_FLIGHT_BYTES_PICTURES {
+            let Some((key, bytes, side, again)) = self.bytes_queue.pop_front() else {
+                break;
+            };
+            let should_start = self.bytes_kept.get(&key).is_some_and(|kept| {
+                if again {
+                    matches!(kept.state, BytesState::Read { .. })
+                } else {
+                    matches!(kept.state, BytesState::Queued)
+                }
+            });
+            if !should_start {
+                continue;
+            }
+            self.bytes_in_flight += 1;
+            let task = self.read_bytes(key, bytes, side, again);
+            if let Some(kept) = self.bytes_kept.get_mut(&key) {
+                if again {
+                    kept.again = Some(task);
+                } else {
+                    kept.state = BytesState::Reading(task);
+                }
+            }
+        }
+    }
+
+    fn read_bytes(
+        &self,
+        key: BytesKey,
+        bytes: Arc<[u8]>,
+        side: Option<u32>,
+        again: bool,
+    ) -> meridian_loop::Task {
+        let (shared, largest) = (self.shared.clone(), self.largest);
+        meridian_loop::Task::start(async move {
+            let decoded = decode_bytes(bytes, largest, side).await;
+            let Some(shared) = shared.upgrade() else {
+                return;
+            };
+            {
+                let mut pictures = shared.pictures.borrow_mut();
+                pictures.bytes_in_flight = pictures.bytes_in_flight.saturating_sub(1);
+                pictures.finish_bytes_decode(key, decoded, again);
+                pictures.pump_bytes_queue();
+            }
+            shared.heard.borrow_mut().changed = true;
+            let display = Display(shared);
+            display.flush();
+            display.tell();
+        })
+    }
+
+    fn finish_bytes_decode(
+        &mut self,
+        key: BytesKey,
+        decoded: Result<Pixels, meridian_picture::LoadError>,
+        again: bool,
+    ) {
+        if !self.bytes_kept.contains_key(&key) {
+            return;
+        }
+        let drawing = decoded.as_ref().is_ok_and(|pixels| pixels.drawing);
+        let label = PathBuf::from(format!("memory:{:016x}", key.0));
+        let next = match decoded {
+            Ok(pixels) => {
+                let memory = pixels.bytes.len();
+                match self.hand_over(&label, &pixels) {
+                    Ok(Picture::Read { id, size, object }) => BytesState::Read {
+                        id,
+                        size,
+                        memory,
+                        object,
+                    },
+                    Ok(_) => BytesState::Unreadable,
+                    Err(error) => {
+                        tracing::warn!("cannot hand memory image {:016x} over: {error}", key.0);
+                        BytesState::Unreadable
+                    }
+                }
+            }
+            Err(error) => {
+                tracing::warn!("cannot decode memory image {:016x}: {error}", key.0);
+                BytesState::Unreadable
+            }
+        };
+        let Some(kept) = self.bytes_kept.get_mut(&key) else {
+            if let BytesState::Read { object, .. } = next {
+                object.destroy();
+            }
+            return;
+        };
+        if again {
+            kept.again = None;
+            if !matches!(next, BytesState::Read { .. }) {
+                return;
+            }
+        }
+        if matches!(next, BytesState::Read { .. }) {
+            kept.drawing = drawing;
+        }
+        let old = std::mem::replace(&mut kept.state, next);
+        if let BytesState::Read { object, .. } = old {
+            object.destroy();
+        }
+    }
+
+    fn request_bytes(
+        &mut self,
+        bytes: &Arc<[u8]>,
+        room: (f32, f32),
+        covering: bool,
+    ) -> (BytesKey, Option<DecodedPicture>) {
+        let key = self.bytes_key(bytes);
+        if !self.bytes_kept.contains_key(&key) {
+            if self.shm.is_none() && matches!(self.canvases, Canvases::Compositor(_)) {
+                return (key, None);
+            }
+            let side = drawn_side(None, room, covering);
+            self.bytes_kept.insert(
+                key,
+                KeptBytes {
+                    shown: 0,
+                    drawing: false,
+                    side,
+                    again: None,
+                    state: BytesState::Queued,
+                },
+            );
+            self.bytes_queue
+                .push_back((key, Arc::clone(bytes), side, false));
+            self.pump_bytes_queue();
+        }
+        let Some(kept) = self.bytes_kept.get_mut(&key) else {
+            return (key, None);
+        };
+        let (id, size) = match kept.state {
+            BytesState::Read { id, size, .. } => (id, size),
+            BytesState::Queued | BytesState::Reading(_) | BytesState::Unreadable => {
+                return (key, None);
+            }
+        };
+        let asked = kept.side.unwrap_or(size.0.max(size.1));
+        if kept.drawing
+            && kept.again.is_none()
+            && let Some(wanted) =
+                drawn_side(Some(size), room, covering).filter(|&wanted| wanted > asked)
+        {
+            kept.side = Some(wanted);
+            self.bytes_queue
+                .push_back((key, Arc::clone(bytes), Some(wanted), true));
+            self.pump_bytes_queue();
+        }
+        (key, Some((id, size)))
     }
 
     fn changed(&mut self, path: &Path) {
@@ -602,6 +901,24 @@ impl draw::Pictures for Pictures {
     fn thumbnail(&mut self, path: &Path, max_side: u32) -> Option<(ImageId, (u32, u32))> {
         self.request_thumbnail(path, max_side)
     }
+
+    fn picture_bytes(
+        &mut self,
+        bytes: &Arc<[u8]>,
+        room: (f32, f32),
+        covering: bool,
+    ) -> Option<(ImageId, (u32, u32))> {
+        self.request_bytes(bytes, room, covering).1
+    }
+}
+
+fn bytes_digest(bytes: &[u8]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for &byte in bytes {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
 }
 
 fn drawn_side(size: Option<(u32, u32)>, room: (f32, f32), covering: bool) -> Option<u32> {
@@ -700,6 +1017,21 @@ async fn decode(
     side: Option<u32>,
 ) -> Result<Pixels, meridian_picture::LoadError> {
     let picture = meridian_picture::load_drawn(path, largest, side).await?;
+    convert_decoded(picture).await
+}
+
+async fn decode_bytes(
+    bytes: Arc<[u8]>,
+    largest: Option<u32>,
+    side: Option<u32>,
+) -> Result<Pixels, meridian_picture::LoadError> {
+    let picture = meridian_picture::load_bytes(bytes, largest, side).await?;
+    convert_decoded(picture).await
+}
+
+async fn convert_decoded(
+    picture: meridian_picture::Picture,
+) -> Result<Pixels, meridian_picture::LoadError> {
     meridian_loop::off_thread(move || in_shared_memory_order(picture))
         .await
         .map_err(|_| {
@@ -733,6 +1065,7 @@ fn in_shared_memory_order(mut picture: meridian_picture::Picture) -> Pixels {
 pub(crate) struct Shown {
     paths: HashMap<PathBuf, u64>,
     thumbnails: HashSet<(PathBuf, u32)>,
+    bytes: HashSet<BytesKey>,
     shared: Weak<Shared>,
 }
 
@@ -740,6 +1073,7 @@ pub(crate) struct Asking<'a> {
     pub(crate) pictures: &'a mut Pictures,
     pub(crate) asked: HashMap<PathBuf, u64>,
     pub(crate) asked_thumbnails: HashSet<(PathBuf, u32)>,
+    pub(crate) asked_bytes: HashSet<BytesKey>,
 }
 
 impl draw::Pictures for Asking<'_> {
@@ -767,6 +1101,17 @@ impl draw::Pictures for Asking<'_> {
         self.asked_thumbnails.insert((path.to_owned(), side));
         picture
     }
+
+    fn picture_bytes(
+        &mut self,
+        bytes: &Arc<[u8]>,
+        room: (f32, f32),
+        covering: bool,
+    ) -> Option<(ImageId, (u32, u32))> {
+        let (key, picture) = self.pictures.request_bytes(bytes, room, covering);
+        self.asked_bytes.insert(key);
+        picture
+    }
 }
 
 impl Shown {
@@ -775,6 +1120,8 @@ impl Shown {
             && asking.asked.is_empty()
             && self.thumbnails.is_empty()
             && asking.asked_thumbnails.is_empty()
+            && self.bytes.is_empty()
+            && asking.asked_bytes.is_empty()
         {
             return;
         }
@@ -782,8 +1129,12 @@ impl Shown {
         asking
             .pictures
             .shown_thumbnails(&self.thumbnails, &asking.asked_thumbnails);
+        asking
+            .pictures
+            .shown_bytes(&self.bytes, &asking.asked_bytes);
         self.paths = asking.asked;
         self.thumbnails = asking.asked_thumbnails;
+        self.bytes = asking.asked_bytes;
         self.shared = Rc::downgrade(&display.0);
     }
 }
@@ -803,7 +1154,13 @@ impl Shown {
                 Some(ThumbState::Queued | ThumbState::Reading(_))
             )
         });
-        full && thumbs
+        let bytes = self.bytes.iter().all(|key| {
+            !matches!(
+                pictures.bytes_kept.get(key).map(|kept| &kept.state),
+                Some(BytesState::Queued | BytesState::Reading(_))
+            )
+        });
+        full && thumbs && bytes
     }
 }
 
@@ -813,6 +1170,7 @@ impl Drop for Shown {
             let mut pictures = shared.pictures.borrow_mut();
             pictures.shown(&self.paths, &HashMap::new());
             pictures.shown_thumbnails(&self.thumbnails, &HashSet::new());
+            pictures.shown_bytes(&self.bytes, &HashSet::new());
         }
     }
 }
@@ -870,6 +1228,34 @@ mod tests {
         assert!(matches!(
             zbus::block_on(decode(&pipe, Some(32), None)),
             Err(meridian_picture::LoadError::NotFile)
+        ));
+    }
+
+    #[test]
+    fn picture_bytes_decodes_in_memory_without_disk_file_and_enforces_limit() {
+        let mut png_bytes = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut png_bytes, 40, 20);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            encoder
+                .write_header()
+                .and_then(|mut writer| {
+                    writer.write_image_data(&[0xFF, 0x00, 0x80, 0xFF].repeat(800))
+                })
+                .unwrap();
+        }
+        let pixels = zbus::block_on(decode_bytes(Arc::from(png_bytes), Some(20), None)).unwrap();
+        assert_eq!((pixels.width, pixels.height, pixels.stride), (20, 10, 80));
+
+        // Corrupt bytes return an error without panicking.
+        assert!(zbus::block_on(decode_bytes(Arc::from(&b"not an image"[..]), None, None)).is_err());
+
+        // Oversized input is rejected before invoking the loader.
+        let oversized: Arc<[u8]> = vec![0_u8; 64 * 1024 * 1024 + 1].into();
+        assert!(matches!(
+            zbus::block_on(decode_bytes(oversized, None, None)),
+            Err(meridian_picture::LoadError::Refused(_))
         ));
     }
 }

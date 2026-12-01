@@ -716,6 +716,7 @@ impl Drawn {
                 pictures: &mut pictures,
                 asked: HashMap::new(),
                 asked_thumbnails: std::collections::HashSet::new(),
+                asked_bytes: std::collections::HashSet::new(),
             };
             let scheme_changed = self.style.is_some_and(|was| was.scheme != style.scheme);
             let mut drawing = Drawing {

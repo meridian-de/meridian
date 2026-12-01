@@ -10,9 +10,10 @@ mod widget;
 pub(crate) use build::{NARROW, WIDE, form, form_row, owned_stack, owned_tabs_stack};
 pub use build::{
     carousel, centered_row, column, columns, desktop_icon, empty, entry, first_fitting,
-    fitted_picture, frame_sink, frame_sink_exact, grid, icon, image, image_part, label, lazy_grid,
-    lazy_list, marquee, memo, overlay, password_entry, path, picture, responsive, row, scroll,
-    spinner, stack, themed_icon, thumbnail, with_style, wrap_box,
+    fitted_image, fitted_picture, fitted_picture_bytes, frame_sink, frame_sink_exact, grid, icon,
+    image, image_part, label, lazy_grid, lazy_list, marquee, memo, overlay, password_entry, path,
+    picture, picture_bytes, responsive, row, scroll, spinner, stack, themed_icon, thumbnail,
+    with_style, wrap_box,
 };
 pub(crate) use events::Carry;
 pub use events::{
@@ -1089,7 +1090,7 @@ pub(crate) struct Path {
     pub(crate) trace: Trace,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub(crate) enum Pictured {
     File(PathBuf),
     Whole(PathBuf),
@@ -1098,15 +1099,76 @@ pub(crate) enum Pictured {
         path: PathBuf,
         max_side: u32,
     },
+    Bytes {
+        bytes: std::sync::Arc<[u8]>,
+        fitted: bool,
+    },
     Held {
         image: Image,
         part: Option<(f32, f32, f32, f32)>,
         blocks: u8,
+        fitted: bool,
     },
     Live {
         sink: FrameSink,
         fit: FrameFit,
     },
+}
+
+impl PartialEq for Pictured {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::File(a), Self::File(b)) | (Self::Whole(a), Self::Whole(b)) => a == b,
+            (
+                Self::Thumbnail {
+                    path: a,
+                    max_side: sa,
+                },
+                Self::Thumbnail {
+                    path: b,
+                    max_side: sb,
+                },
+            ) => a == b && sa == sb,
+            (
+                Self::Bytes {
+                    bytes: a,
+                    fitted: fa,
+                },
+                Self::Bytes {
+                    bytes: b,
+                    fitted: fb,
+                },
+            ) => fa == fb && (std::sync::Arc::ptr_eq(a, b) || a == b),
+            (
+                Self::Held {
+                    image: a,
+                    part: pa,
+                    blocks: ba,
+                    fitted: fa,
+                },
+                Self::Held {
+                    image: b,
+                    part: pb,
+                    blocks: bb,
+                    fitted: fb,
+                },
+            ) => a == b && pa == pb && ba == bb && fa == fb,
+            (Self::Live { sink: a, fit: fa }, Self::Live { sink: b, fit: fb }) => {
+                a == b && fa == fb
+            }
+            _ => false,
+        }
+    }
+}
+
+/// Viewport, content length, and offset of a scroll view along its axis.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScrollBounds {
+    pub offset: f32,
+    pub viewport: f32,
+    pub content: f32,
+    pub max_offset: f32,
+    pub at_end: bool,
 }
 
 /// How a [`FrameSink`] maps its buffer onto the widget bounds.
@@ -1357,6 +1419,7 @@ pub(crate) struct Handlers<M> {
     pub(crate) take_focus: bool,
     pub(crate) focus: Option<Focused<M>>,
     pub(crate) scrolled: Option<Rc<dyn Fn(f32) -> M>>,
+    pub(crate) scrolled_bounds: Option<Rc<dyn Fn(ScrollBounds) -> M>>,
     pub(crate) pulled: Option<Box<(f32, M)>>,
     pub(crate) turned: Option<Rc<dyn Fn(usize) -> M>>,
     pub(crate) sized: Option<Rc<dyn Fn(f32, f32) -> M>>,
@@ -1439,6 +1502,7 @@ impl<M> Default for Handlers<M> {
             take_focus: false,
             focus: None,
             scrolled: None,
+            scrolled_bounds: None,
             pulled: None,
             turned: None,
             sized: None,
@@ -1958,6 +2022,15 @@ impl<M> View<M> {
     #[must_use]
     pub(crate) fn on_scrolled(mut self, scrolled: impl Fn(f32) -> M + 'static) -> Self {
         self.handlers_mut().scrolled = Some(Rc::new(scrolled));
+        self
+    }
+
+    #[must_use]
+    pub(crate) fn on_scrolled_bounds(
+        mut self,
+        scrolled: impl Fn(ScrollBounds) -> M + 'static,
+    ) -> Self {
+        self.handlers_mut().scrolled_bounds = Some(Rc::new(scrolled));
         self
     }
 

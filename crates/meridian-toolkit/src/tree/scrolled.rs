@@ -27,6 +27,7 @@ impl Scrolled {
             glide: None,
             grows,
             told: None,
+            told_bounds: None,
             paged: paged.map(|asked| Paged {
                 asked,
                 turning: true,

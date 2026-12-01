@@ -424,6 +424,16 @@ impl<M> Scroll<M> {
         Self(self.0.on_scrolled(scrolled))
     }
 
+    /// Tells the component the scroll offset, viewport length, content length,
+    /// maximum offset, and whether it rests at the end whenever any of them
+    /// change.
+    pub fn on_scrolled_bounds(
+        self,
+        scrolled: impl Fn(crate::view::ScrollBounds) -> M + 'static,
+    ) -> Self {
+        Self(self.0.on_scrolled_bounds(scrolled))
+    }
+
     /// Has the component told `pulled` as a finger drags its content on
     /// past its start by `at`, once a drag: a list pulled down past its
     /// top.

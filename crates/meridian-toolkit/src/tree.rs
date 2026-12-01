@@ -240,6 +240,7 @@ pub(crate) struct Scrolled {
     pub(crate) glide: Option<Glide>,
     pub(crate) grows: Option<f32>,
     pub(crate) told: Option<f32>,
+    pub(crate) told_bounds: Option<(u32, u32, u32)>,
     pub(crate) paged: Option<Paged>,
     pub(crate) bar: Bar,
     pub(crate) bar_ends: (f32, f32),
@@ -757,6 +758,25 @@ impl<M> Node<M> {
             {
                 scrolled.told = Some(scrolled.offset);
                 told.push(scrolled_to(scrolled.offset));
+            }
+            if let (Shown::Scroll(scrolled), Some(bounds_cb)) =
+                (&mut self.shown, &handlers.scrolled_bounds)
+            {
+                let key = (
+                    scrolled.offset.to_bits(),
+                    scrolled.shown.to_bits(),
+                    scrolled.most.to_bits(),
+                );
+                if scrolled.told_bounds != Some(key) {
+                    scrolled.told_bounds = Some(key);
+                    told.push(bounds_cb(crate::view::ScrollBounds {
+                        offset: scrolled.offset,
+                        viewport: scrolled.shown,
+                        content: scrolled.shown + scrolled.most,
+                        max_offset: scrolled.most,
+                        at_end: scrolled.offset >= scrolled.most - 0.5,
+                    }));
+                }
             }
             if let (
                 Shown::Scroll(Scrolled {

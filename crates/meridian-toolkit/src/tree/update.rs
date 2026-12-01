@@ -156,6 +156,7 @@ impl<M> Node<M> {
                     || h.sized.is_some()
                     || h.left_out.is_some()
                     || h.scrolled.is_some()
+                    || h.scrolled_bounds.is_some()
                     || h.turned.is_some()
             })
             || run.is_some_and(|r| r.placed.is_some() || r.sized.is_some() || r.left_out.is_some());

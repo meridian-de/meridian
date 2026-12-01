@@ -44,6 +44,15 @@ pub(crate) trait Pictures {
     fn thumbnail(&mut self, _path: &Path, _max_side: u32) -> Option<(ImageId, (u32, u32))> {
         None
     }
+
+    fn picture_bytes(
+        &mut self,
+        _bytes: &std::sync::Arc<[u8]>,
+        _room: (f32, f32),
+        _covering: bool,
+    ) -> Option<(ImageId, (u32, u32))> {
+        None
+    }
 }
 
 #[derive(Debug, Default)]
@@ -1612,6 +1621,15 @@ struct Framed;
 
 impl Pictures for Framed {
     fn picture(&mut self, _: &Path, _: (f32, f32), _: bool) -> Option<(ImageId, (u32, u32))> {
+        Some((ImageId(5), (400, 200)))
+    }
+
+    fn picture_bytes(
+        &mut self,
+        _: &std::sync::Arc<[u8]>,
+        _: (f32, f32),
+        _: bool,
+    ) -> Option<(ImageId, (u32, u32))> {
         Some((ImageId(5), (400, 200)))
     }
 }
@@ -4409,5 +4427,26 @@ mod tests {
             "blurred entry should rest back at x=0, got {}",
             text.origin.x
         );
+    }
+
+    #[test]
+    fn fitted_picture_bytes_preserves_aspect_ratio_inside_room() {
+        let bytes: std::sync::Arc<[u8]> = std::sync::Arc::from(&b"image-bytes"[..]);
+        let edits = super::drawn_edits::<()>(crate::fitted_picture_bytes(bytes), 200.0, 200.0);
+        let image = edits
+            .iter()
+            .find_map(|edit| match edit {
+                Edit::Node {
+                    node: NodeData::Image(image),
+                    ..
+                } => Some(image),
+                _ => None,
+            })
+            .expect("fitted bytes image node");
+        // Framed mock returns 400x200 -> centered 200x100 inside 200x200.
+        assert_eq!(image.rect.width, 200.0);
+        assert_eq!(image.rect.height, 100.0);
+        assert_eq!(image.rect.x, 0.0);
+        assert_eq!(image.rect.y, 50.0);
     }
 }

@@ -5,14 +5,19 @@
 
 use std::{
     fs::File,
-    io::{self, Read, Seek},
+    io::{self, Read, Seek, Write},
     num::NonZero,
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     process::ExitStatus,
-    sync::OnceLock,
+    sync::{Arc, OnceLock},
     time::Duration,
 };
+
+/// Upper bound on encoded in-memory image bytes accepted by [`load_bytes`].
+/// Keeps one caller from copying unbounded data into a memfd before the
+/// sandboxed loader rejects it.
+const MAX_ENCODED_BYTES: usize = 64 * 1024 * 1024;
 
 const LIBEXECDIR: &str = match option_env!("LIBEXECDIR") {
     Some(directory) => directory,
@@ -150,6 +155,45 @@ pub async fn load_frames(path: &Path, cover: Option<(u32, u32)>) -> Result<Frame
     frames_taken(&written(path, &arguments).await?)
 }
 
+/// Decodes an encoded picture from `bytes` in memory through the sandboxed
+/// loader without writing a file to disk, within `largest` pixels a side
+/// when given, and drawing an SVG at `drawn` pixels on its longest side.
+///
+/// # Errors
+///
+/// `bytes` exceeds the input limit, the memfd cannot be created, the loader
+/// cannot start, or the loader rejects the data.
+pub async fn load_bytes(
+    bytes: Arc<[u8]>,
+    largest: Option<u32>,
+    drawn: Option<u32>,
+) -> Result<Picture, LoadError> {
+    if bytes.len() > MAX_ENCODED_BYTES {
+        return Err(LoadError::Refused(format!(
+            "encoded picture exceeds {MAX_ENCODED_BYTES} bytes"
+        )));
+    }
+    let mut arguments = Vec::new();
+    if let Some(largest) = largest {
+        arguments.extend(["--largest".to_owned(), largest.to_string()]);
+    }
+    if let Some(drawn) = drawn {
+        arguments.extend(["--drawn".to_owned(), drawn.to_string()]);
+    }
+    let input = meridian_loop::off_thread(move || {
+        let mut memfd = rustix::fs::memfd_create("picture-input", rustix::fs::MemfdFlags::CLOEXEC)
+            .map(File::from)?;
+        memfd.write_all(&bytes)?;
+        memfd.rewind()?;
+        io::Result::Ok(memfd)
+    })
+    .await
+    .map_err(|_| io::Error::other("picture writer panicked"))
+    .and_then(|res| res)
+    .map_err(LoadError::Handover)?;
+    taken(written_from_file(input, &arguments).await?)
+}
+
 async fn loaded(path: &Path, arguments: &[String]) -> Result<Picture, LoadError> {
     taken(written(path, arguments).await?)
 }
@@ -164,6 +208,10 @@ async fn written(path: &Path, arguments: &[String]) -> Result<Vec<u8>, LoadError
     if !file.metadata()?.is_file() {
         return Err(LoadError::NotFile);
     }
+    written_from_file(file, arguments).await
+}
+
+async fn written_from_file(file: File, arguments: &[String]) -> Result<Vec<u8>, LoadError> {
     // The pixels are written to memory and read once the loader is done:
     // through a pipe, a wallpaper's many megabytes take a wake of this
     // loop for every few kilobytes.
@@ -380,5 +428,22 @@ mod tests {
         };
         picture.premultiply();
         assert_eq!(picture.pixels, [128, 64, 0, 128, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn load_bytes_refuses_input_over_limit() {
+        use std::{
+            future::Future,
+            pin::pin,
+            sync::Arc,
+            task::{Context, Poll, Waker},
+        };
+
+        let oversized: Arc<[u8]> = vec![0_u8; super::MAX_ENCODED_BYTES + 1].into();
+        let mut fut = pin!(super::load_bytes(oversized, None, None));
+        let mut cx = Context::from_waker(Waker::noop());
+        let Poll::Ready(Err(LoadError::Refused(_))) = fut.as_mut().poll(&mut cx) else {
+            panic!("expected immediate LoadError::Refused for oversized input");
+        };
     }
 }

@@ -1,19 +1,27 @@
 //! Who someone is, as a round picture: theirs, or the initials of their
 //! name on colors the name picks.
 
-use meridian_text::Font;
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 use icu_normalizer::ComposingNormalizerBorrowed;
 use meridian_style::AVATARS;
+use meridian_text::Font;
 
-use crate::IntoView;
-use crate::view::{
-    Align, Fill, Kind, Length, View, Widget, WidgetLayout, WidgetLook, icon, label, overlay,
-    picture,
+use crate::{
+    Image, IntoView,
+    view::{
+        Align, Fill, Kind, Length, View, Widget, WidgetLayout, WidgetLook, icon, image, label,
+        overlay, picture, picture_bytes,
+    },
 };
 
 const INITIALS_FONT: Font = Font::HEADING.size(10.0);
+
+enum AvatarSource {
+    File(PathBuf),
+    Image(Image),
+    Bytes(Arc<[u8]>),
+}
 
 /// Someone as a round picture, from [`avatar`]: theirs, or the initials
 /// of their name on colors the name picks.
@@ -22,7 +30,7 @@ pub struct Avatar<M> {
     circle: View<M>,
     size: f32,
     name: String,
-    picture: Option<PathBuf>,
+    source: Option<AvatarSource>,
 }
 
 /// Someone `size` across: the initials of `name`, or a figure without
@@ -39,7 +47,7 @@ pub fn avatar<M>(size: impl Into<Length>, name: impl Into<String>) -> Avatar<M> 
             .into(),
         size,
         name: name.into(),
-        picture: None,
+        source: None,
     }
 }
 
@@ -47,7 +55,21 @@ impl<M> Avatar<M> {
     /// Their picture in the file at `picture` in place of the initials,
     /// when they have one.
     pub fn picture(mut self, picture: Option<impl Into<PathBuf>>) -> Self {
-        self.picture = picture.map(Into::into);
+        self.source = picture.map(|path| AvatarSource::File(path.into()));
+        self
+    }
+
+    /// Their picture from an already-uploaded in-memory [`Image`] in place of
+    /// the initials.
+    pub fn image(mut self, image: Option<Image>) -> Self {
+        self.source = image.map(AvatarSource::Image);
+        self
+    }
+
+    /// Their picture from encoded image bytes decoded in memory without
+    /// writing a temporary file.
+    pub fn picture_bytes(mut self, bytes: Option<impl Into<Arc<[u8]>>>) -> Self {
+        self.source = bytes.map(|data| AvatarSource::Bytes(data.into()));
         self
     }
 }
@@ -58,10 +80,14 @@ impl<M> From<Avatar<M>> for View<M> {
             mut circle,
             size,
             name,
-            picture: picture_at,
+            source,
         } = avatar;
-        if let Some(path) = picture_at {
-            circle.kind = picture::<M>(path).kind;
+        if let Some(source) = source {
+            circle.kind = match source {
+                AvatarSource::File(path) => picture::<M>(path).kind,
+                AvatarSource::Image(held) => image::<M>(&held).kind,
+                AvatarSource::Bytes(bytes) => picture_bytes::<M>(bytes).kind,
+            };
             return circle;
         }
         let colors = AVATARS[colored(&name)];
@@ -186,6 +212,20 @@ mod tests {
         assert!(nodes.iter().any(|node| matches!(node, NodeData::Image(_))));
         assert!(
             !nodes
+                .iter()
+                .any(|node| matches!(node, NodeData::Rectangle(_) | NodeData::Text(_)))
+        );
+
+        let bytes: std::sync::Arc<[u8]> = std::sync::Arc::from(&b"fake-png-bytes"[..]);
+        let edits = drawn_edits::<()>(avatar(64.0, "Ada").picture_bytes(Some(bytes)), 64.0, 64.0);
+        let bytes_nodes = self::nodes(&edits);
+        assert!(
+            bytes_nodes
+                .iter()
+                .any(|node| matches!(node, NodeData::Image(img) if img.radii == [32.0; 4]))
+        );
+        assert!(
+            !bytes_nodes
                 .iter()
                 .any(|node| matches!(node, NodeData::Rectangle(_) | NodeData::Text(_)))
         );
