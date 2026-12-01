@@ -466,8 +466,8 @@ impl Shots {
         let Some(mut tool) = self.tool.take() else {
             return;
         };
-        if self.screenshots.upgrade().is_some() {
-            tool.keep_selection();
+        if let Some(screenshots) = self.screenshots.upgrade() {
+            tool.keep_selection(&screenshots);
         }
         if let Some(alone) = tool.chosen.take().and_then(|chosen| chosen.alone) {
             alone.written.discard();
@@ -698,8 +698,8 @@ impl Tool {
         let mut tool = Self {
             main,
             displays,
-            mode: Screenshots::mode(),
-            video: Screenshots::video(),
+            mode: screenshots.mode(),
+            video: screenshots.video(),
             pointer: Screenshots::shows_pointer(),
             system_sound: config::get::<groups::Screenshots>().recording_system_sound,
             microphone: config::get::<groups::Screenshots>().recording_microphone,
@@ -721,7 +721,7 @@ impl Tool {
             take_when_pictured: None,
         };
         if tool.mode == Mode::Selection {
-            tool.restore_selection(main);
+            tool.restore_selection(main, screenshots);
         }
         tool
     }
@@ -1156,9 +1156,9 @@ impl Tool {
         !self.undone.is_empty()
     }
 
-    fn restore_selection(&mut self, index: usize) {
+    fn restore_selection(&mut self, index: usize, screenshots: &Screenshots) {
         let display = &self.displays[index];
-        let kept = Screenshots::selections().remove(&display.output.name);
+        let kept = screenshots.selections().remove(&display.output.name);
         if let Some((x, y, width, height)) = kept {
             let (display_width, display_height) = display.size();
             let area = Area::new(
@@ -1172,7 +1172,7 @@ impl Tool {
         }
     }
 
-    fn keep_selection(&self) {
+    fn keep_selection(&self, screenshots: &Screenshots) {
         let Some(chosen) = self
             .chosen
             .as_ref()
@@ -1181,7 +1181,7 @@ impl Tool {
             return;
         };
         let area = chosen.area;
-        let mut selections = Screenshots::selections();
+        let mut selections = screenshots.selections();
         selections.insert(
             self.displays[chosen.display].output.name.clone(),
             (
@@ -1191,7 +1191,7 @@ impl Tool {
                 area.height.round() as i32,
             ),
         );
-        Screenshots::keep_selections(&selections);
+        screenshots.keep_selections(&selections);
     }
 
     fn switch_video(&mut self, video: bool, screenshots: Option<&Rc<Screenshots>>) {
@@ -1205,8 +1205,8 @@ impl Tool {
         self.take_when_pictured = None;
         self.clear_marks();
         self.brush = None;
-        if screenshots.is_some() {
-            Screenshots::keep_video(video);
+        if let Some(screenshots) = screenshots {
+            screenshots.keep_video(video);
         }
     }
 
@@ -1224,12 +1224,12 @@ impl Tool {
         self.hovered = None;
         self.take_when_pictured = None;
         self.clear_marks();
-        if screenshots.is_none() {
+        let Some(screenshots) = screenshots else {
             return;
-        }
-        Screenshots::keep_mode(mode);
+        };
+        screenshots.keep_mode(mode);
         if mode == Mode::Selection {
-            self.restore_selection(display.unwrap_or(0));
+            self.restore_selection(display.unwrap_or(0), screenshots);
         }
     }
 

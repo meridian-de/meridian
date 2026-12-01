@@ -6,7 +6,7 @@ use meridian_i18n::{tr, tr_noop};
 use std::{cmp::Reverse, collections::HashMap};
 
 use meridian_desktop::DesktopEntry;
-use serde_json::json;
+use serde::{Deserialize, Serialize};
 
 use crate::state;
 
@@ -108,54 +108,45 @@ impl Searchable {
 
 const LAUNCHES: &str = "launches.json";
 
-pub(crate) fn remember_started(app: &DesktopEntry) {
-    let id = app.id();
-    let mut usage = Usage::read();
-    usage.recent.retain(|kept| *kept != id);
-    usage.recent.insert(0, id.to_string());
-    usage.recent.truncate(RECENT_COUNT);
-    let starts = &mut usage.starts;
-    *starts.entry(id.to_string()).or_default() += 1;
-    if starts.len() > USAGE_KEPT {
-        let mut counts: Vec<u32> = starts.values().copied().collect();
-        counts.sort_unstable();
-        let lowest_kept = counts[counts.len() - USAGE_KEPT];
-        starts.retain(|kept, count| *count >= lowest_kept || *kept == id);
-    }
-    usage.write();
-}
-
-#[derive(Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub(crate) struct Usage {
+    #[serde(default)]
     starts: HashMap<String, u32>,
+    #[serde(default)]
     recent: Vec<String>,
 }
 
 impl Usage {
-    pub(crate) fn read() -> Self {
-        let kept = state::read(LAUNCHES);
-        let starts = kept["starts"]
-            .as_object()
-            .map_or_else(HashMap::new, |starts| {
-                starts
-                    .iter()
-                    .filter_map(|(id, count)| {
-                        Some((id.clone(), u32::try_from(count.as_u64()?).ok()?))
-                    })
-                    .collect()
-            });
-        let recent = kept["recent"].as_array().map_or_else(Vec::new, |recent| {
-            recent
-                .iter()
-                .filter_map(|id| Some(id.as_str()?.to_owned()))
-                .collect()
-        });
-        Self { starts, recent }
+    pub(crate) async fn read() -> Self {
+        state::read(LAUNCHES).await
     }
 
-    fn write(&self) {
-        let kept = json!({ "starts": self.starts, "recent": self.recent });
-        state::write(LAUNCHES, &kept);
+    pub(crate) fn merge_loaded(&mut self, loaded: Self) {
+        for (id, count) in loaded.starts {
+            *self.starts.entry(id).or_default() += count;
+        }
+        for id in loaded.recent {
+            if !self.recent.contains(&id) {
+                self.recent.push(id);
+            }
+        }
+        self.recent.truncate(RECENT_COUNT);
+    }
+
+    pub(crate) fn remember_started(&mut self, app: &DesktopEntry) {
+        let id = app.id();
+        self.recent.retain(|kept| *kept != id);
+        self.recent.insert(0, id.to_string());
+        self.recent.truncate(RECENT_COUNT);
+        let starts = &mut self.starts;
+        *starts.entry(id.to_string()).or_default() += 1;
+        if starts.len() > USAGE_KEPT {
+            let mut counts: Vec<u32> = starts.values().copied().collect();
+            counts.sort_unstable();
+            let lowest_kept = counts[counts.len() - USAGE_KEPT];
+            starts.retain(|kept, count| *count >= lowest_kept || *kept == id);
+        }
+        state::write(LAUNCHES, self);
     }
 
     #[cfg(test)]

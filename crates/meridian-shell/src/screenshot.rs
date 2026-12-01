@@ -30,7 +30,7 @@ use futures_util::StreamExt;
 use meridian_config::groups;
 use meridian_files::user;
 use meridian_toolkit::{Output, Pixels, Running, Sender};
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
 use zbus::zvariant;
 
 pub use self::recording::Following;
@@ -71,6 +71,23 @@ impl Keep {
 
 type Selections = HashMap<String, (i32, i32, i32, i32)>;
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct LastLeft {
+    #[serde(default)]
+    video: bool,
+    #[serde(default)]
+    mode: Option<String>,
+    #[serde(default)]
+    selections: HashMap<String, [i32; 4]>,
+}
+
+#[derive(Debug, Deserialize)]
+struct WindowShotReply {
+    ok: bool,
+    error: Option<String>,
+    frame: Option<[i32; 4]>,
+}
+
 pub struct Screenshots {
     wayland: Rc<Wayland>,
     application: crate::actions::Actions,
@@ -84,6 +101,8 @@ pub struct Screenshots {
     next_follower: Cell<u64>,
     dock_reach: RefCell<Option<(String, i32)>>,
     bars: RefCell<HashMap<String, i32>>,
+    last_left: RefCell<LastLeft>,
+    last_left_dirty: Cell<bool>,
 }
 
 type Follower = Rc<dyn Fn(bool)>;
@@ -133,6 +152,17 @@ impl Screenshots {
             next_follower: Cell::new(0),
             dock_reach: RefCell::default(),
             bars: RefCell::default(),
+            last_left: RefCell::default(),
+            last_left_dirty: Cell::new(false),
+        });
+        let weak = Rc::downgrade(&screenshots);
+        meridian_loop::spawn(async move {
+            let loaded: LastLeft = state::read(LAST_LEFT).await;
+            if let Some(screenshots) = weak.upgrade()
+                && !screenshots.last_left_dirty.get()
+            {
+                screenshots.last_left.replace(loaded);
+            }
         });
         let weak = Rc::downgrade(&screenshots);
         let shots = Running::new(display, |sender| Shots::new(weak, display, sender));
@@ -221,21 +251,22 @@ impl Screenshots {
         }
     }
 
-    fn keep_left(key: &str, value: Value) {
-        let mut left = state::read(LAST_LEFT);
-        if !left.is_object() {
-            left = json!({});
-        }
-        left[key] = value;
-        state::write(LAST_LEFT, &left);
+    fn persist_left(&self, update: impl FnOnce(&mut LastLeft)) {
+        self.last_left_dirty.set(true);
+        let snapshot = {
+            let mut left = self.last_left.borrow_mut();
+            update(&mut left);
+            left.clone()
+        };
+        state::write(LAST_LEFT, &snapshot);
     }
 
-    fn video() -> bool {
-        state::read(LAST_LEFT)["video"].as_bool().unwrap_or(false)
+    fn video(&self) -> bool {
+        self.last_left.borrow().video
     }
 
-    fn keep_video(video: bool) {
-        Self::keep_left("video", video.into());
+    fn keep_video(&self, video: bool) {
+        self.persist_left(|left| left.video = video);
     }
 
     fn shows_pointer() -> bool {
@@ -253,41 +284,33 @@ impl Screenshots {
         });
     }
 
-    fn mode() -> Mode {
-        state::read(LAST_LEFT)["mode"]
-            .as_str()
+    fn mode(&self) -> Mode {
+        self.last_left
+            .borrow()
+            .mode
+            .as_deref()
             .map_or(Mode::Selection, Mode::named)
     }
 
-    fn keep_mode(mode: Mode) {
-        Self::keep_left("mode", mode.name().into());
+    fn keep_mode(&self, mode: Mode) {
+        self.persist_left(|left| left.mode = Some(mode.name().to_owned()));
     }
 
-    fn selections() -> Selections {
-        let left = state::read(LAST_LEFT);
-        let Some(kept) = left["selections"].as_object() else {
-            return Selections::new();
-        };
-        kept.iter()
-            .filter_map(|(connector, selection)| {
-                let corners: Vec<i32> = (selection.as_array()?.iter())
-                    .filter_map(|number| i32::try_from(number.as_i64()?).ok())
-                    .collect();
-                let &[x, y, width, height] = corners.as_slice() else {
-                    return None;
-                };
-                Some((connector.clone(), (x, y, width, height)))
-            })
+    fn selections(&self) -> Selections {
+        self.last_left
+            .borrow()
+            .selections
+            .iter()
+            .map(|(connector, &[x, y, width, height])| (connector.clone(), (x, y, width, height)))
             .collect()
     }
 
-    fn keep_selections(selections: &Selections) {
-        let kept: serde_json::Map<String, Value> = (selections.iter())
-            .map(|(connector, &(x, y, width, height))| {
-                (connector.clone(), json!([x, y, width, height]))
-            })
+    fn keep_selections(&self, selections: &Selections) {
+        let kept = selections
+            .iter()
+            .map(|(connector, &(x, y, width, height))| (connector.clone(), [x, y, width, height]))
             .collect();
-        Self::keep_left("selections", kept.into());
+        self.persist_left(|left| left.selections = kept);
     }
 
     /// Opens the tool over every display, its bar on the one with
@@ -559,12 +582,16 @@ async fn picture_window(
     if small {
         words.insert(1, "--small");
     }
-    let told: serde_json::Value = meridian_control::ask_json(&words).await?;
-    if told["ok"] != true {
-        let refused = told["error"].as_str().unwrap_or("no picture of the window");
-        return Err(ShotError::Refused(refused.to_owned()));
+    let reply: WindowShotReply = meridian_control::ask_json(&words).await?;
+    if !reply.ok {
+        let refused = reply
+            .error
+            .unwrap_or_else(|| "no picture of the window".to_owned());
+        return Err(ShotError::Refused(refused));
     }
-    let frame = serde_json::from_value::<[i32; 4]>(told["frame"].clone()).unwrap_or_default();
+    let frame = reply
+        .frame
+        .ok_or_else(|| ShotError::Refused("missing window frame in screenshot reply".to_owned()))?;
     let read = part.clone();
     let png = meridian_loop::off_thread(move || std::fs::read(&read))
         .await

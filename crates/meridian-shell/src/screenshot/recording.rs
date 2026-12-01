@@ -96,7 +96,7 @@ impl Screenshots {
 
     /// Opens the tool set to record, as a click to record asks.
     pub fn open_to_record(self: &Rc<Self>) {
-        Self::keep_video(true);
+        self.keep_video(true);
         self.open(None);
     }
 

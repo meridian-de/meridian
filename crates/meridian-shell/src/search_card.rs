@@ -42,7 +42,7 @@ use crate::{
     apps::{self, AppChoice, Face},
     calculator, config,
     edge::Edge,
-    search::{SESSION_ACTIONS, Searchable, Usage, find_apps, remember_started},
+    search::{SESSION_ACTIONS, Searchable, Usage, find_apps},
     session,
 };
 
@@ -188,6 +188,7 @@ impl SearchCard {
                 shell: Rc::clone(shell),
                 application: application.clone(),
                 apps: Vec::new(),
+                usage: Usage::default(),
                 stale: true,
                 outputs,
                 reports: Rc::default(),
@@ -212,6 +213,10 @@ impl SearchCard {
                 over_dock: false,
                 shown_listener: told,
             }),
+        });
+        let sender = search.app.sender();
+        meridian_loop::spawn(async move {
+            sender.send(Message::UsageLoaded(Usage::read().await));
         });
         let sender = search.app.sender();
         shell
@@ -369,6 +374,7 @@ enum Message {
     Power,
     PowerClosed,
     Session(&'static str),
+    UsageLoaded(Usage),
 }
 
 struct Card {
@@ -376,6 +382,7 @@ struct Card {
     shell: Rc<Shell>,
     application: crate::actions::Actions,
     apps: Vec<(String, DesktopEntry, Searchable)>,
+    usage: Usage,
     stale: bool,
     outputs: Vec<Output>,
     reports: Rc<Reports>,
@@ -501,7 +508,7 @@ impl Card {
     fn start_app(&mut self, id: &str) {
         self.tile_menu = None;
         if let Some(app) = self.app_by_id(id) {
-            Self::start(&app);
+            self.start(&app);
             self.done();
         }
     }
@@ -534,9 +541,9 @@ impl Card {
         self.application.activate(action, None);
     }
 
-    fn start(app: &DesktopEntry) {
+    fn start(&mut self, app: &DesktopEntry) {
         apps::launch(app, false);
-        remember_started(app);
+        self.usage.remember_started(app);
     }
 
     fn show(&mut self) {
@@ -648,7 +655,7 @@ impl Card {
                 .iter()
                 .map(|(id, _, searchable)| (id.as_str(), searchable)),
             &text,
-            &Usage::read(),
+            &self.usage,
         );
         hits.extend(
             found
@@ -740,7 +747,7 @@ impl Card {
     fn choose(&mut self, index: usize) {
         if !self.finding() {
             if let Some(app) = self.chosen_app().filter(|_| self.browsing) {
-                Self::start(&app);
+                self.start(&app);
                 self.done();
             }
             return;
@@ -748,14 +755,27 @@ impl Card {
         let Some(hit) = self.hits.get(index) else {
             return;
         };
-        match &hit.opens {
-            Opens::App(app) => Self::start(app),
-            Opens::Sum(result) => self.shell.wayland.copy(result),
-            Opens::Window(id) => self.shell.wayland.activate(*id),
-            Opens::Page(page) => apps::open_settings_page(page),
+        let launched = match &hit.opens {
+            Opens::App(app) => Some(app.clone()),
+            Opens::Sum(result) => {
+                self.shell.wayland.copy(result);
+                None
+            }
+            Opens::Window(id) => {
+                self.shell.wayland.activate(*id);
+                None
+            }
+            Opens::Page(page) => {
+                apps::open_settings_page(page);
+                None
+            }
             Opens::Action(action) => {
                 self.application.activate(action, None);
+                None
             }
+        };
+        if let Some(app) = launched {
+            self.start(&app);
         }
         self.done();
     }
@@ -784,7 +804,7 @@ impl Card {
             }
         };
         if started {
-            remember_started(&app);
+            self.usage.remember_started(&app);
             self.done();
         }
     }
@@ -1106,6 +1126,12 @@ impl Component for Card {
             }
             Message::PowerClosed => self.power = false,
             Message::Session(action) => self.session_action(action),
+            Message::UsageLoaded(loaded) => {
+                self.usage.merge_loaded(loaded);
+                if self.finding() {
+                    self.find();
+                }
+            }
         }
     }
 
