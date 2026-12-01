@@ -377,10 +377,6 @@ impl Encoder {
     ///
     /// # Errors
     /// When the GPU or CPU encoder fails.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "GPU and CPU readback encode paths sharing conversion and fence setup"
-    )]
     pub fn encode(
         &mut self,
         index: usize,
@@ -396,10 +392,7 @@ impl Encoder {
         let kept = fence
             .as_ref()
             .and_then(|fence| fence.as_fd().try_clone_to_owned().ok());
-        let waited = fence
-            .map(|fence| self.fence.take(fence))
-            .transpose()?
-            .flatten();
+        let waited = fence.map(|fence| self.fence.take(fence)).transpose()?;
         let waits: Vec<_> = waited.into_iter().collect();
         match &mut self.backend {
             Backend::Gpu {

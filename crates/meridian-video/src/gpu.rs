@@ -23,6 +23,8 @@ pub enum GpuError {
     Call(&'static str, vk::Result),
     #[error("the GPU has no memory for {0}")]
     NoMemory(&'static str),
+    #[error("the GPU lacks shaderStorageImageExtendedFormats")]
+    NoExtendedStorageFormats,
     #[error("the GPU encodes nothing Vulkan Video offers")]
     NoEncoder,
     #[error("the GPU encodes nothing as large as {0:?}")]
@@ -109,10 +111,13 @@ impl Gpu {
     /// Video queues and memory helpers backed by an existing `meridian_vulkan::Device`.
     ///
     /// # Errors
-    /// When `shared` is a software device without dmabuf support.
-    pub fn from_device(shared: Arc<Device>) -> Result<Rc<Self>, GpuError> {
+    /// When `shared` lacks dmabuf support or `shaderStorageImageExtendedFormats`.
+    fn from_device(shared: Arc<Device>) -> Result<Rc<Self>, GpuError> {
         if !shared.dmabufs {
             return Err(GpuError::NoDevice(0));
+        }
+        if !shared.shader_storage_image_extended_formats {
+            return Err(GpuError::NoExtendedStorageFormats);
         }
         let encoding = shared.video_encode.map(|enc| Encoding {
             family: enc.queue.family,
@@ -654,8 +659,7 @@ impl Commands {
         Ok(self.buffer)
     }
 
-    /// Runs what was recorded on `queue`, after `wait` and before
-    /// `signal`, and waits for it when `wait_done`.
+    /// Runs what was recorded on `queue`, after `wait` and before `signal`.
     ///
     /// # Errors
     /// When the GPU fails.
@@ -676,7 +680,7 @@ impl Commands {
             device
                 .end_command_buffer(self.buffer)
                 .called("recording commands")?;
-            let _guard = (queue == self.gpu.queue).then(|| self.gpu.shared.lock_queue());
+            let _guard = self.gpu.shared.lock_queue_for(queue);
             device
                 .queue_submit2(queue, std::slice::from_ref(&submit), self.fence)
                 .called("running commands")?;
@@ -726,7 +730,7 @@ impl Drop for Commands {
 }
 
 /// A semaphore taking on what a sync file waits for, for a run to wait on it
-/// on the GPU; where the driver takes no sync files, the CPU waits instead.
+/// on the GPU.
 pub struct SyncFile {
     gpu: Rc<Gpu>,
     semaphore: vk::Semaphore,
@@ -746,16 +750,12 @@ impl SyncFile {
         })
     }
 
-    /// What a run waits on for `file`, or `None` when the driver takes no sync
-    /// files and the CPU waited on it instead. The last run waiting on it has
-    /// to be waited for first.
+    /// Imports `file` into this semaphore and returns the submit wait info for
+    /// the next run. The previous run waiting on it must finish first.
     ///
     /// # Errors
-    /// When the GPU does not take it.
-    pub fn take(
-        &self,
-        file: OwnedFd,
-    ) -> Result<Option<vk::SemaphoreSubmitInfo<'static>>, GpuError> {
+    /// When the GPU does not take the sync file.
+    pub fn take(&self, file: OwnedFd) -> Result<vk::SemaphoreSubmitInfo<'static>, GpuError> {
         let info = vk::ImportSemaphoreFdInfoKHR::default()
             .semaphore(self.semaphore)
             .flags(vk::SemaphoreImportFlags::TEMPORARY)
@@ -766,11 +766,9 @@ impl SyncFile {
         unsafe { self.gpu.semaphore_fd.import_semaphore_fd(&info) }
             .called("taking in a sync file")?;
         let _ = file.into_raw_fd();
-        Ok(Some(
-            vk::SemaphoreSubmitInfo::default()
-                .semaphore(self.semaphore)
-                .stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS),
-        ))
+        Ok(vk::SemaphoreSubmitInfo::default()
+            .semaphore(self.semaphore)
+            .stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS))
     }
 }
 

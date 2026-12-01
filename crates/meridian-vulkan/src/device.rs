@@ -109,6 +109,9 @@ pub struct Device {
     pub dmabufs: bool,
     /// Whether it reads YUV images through a conversion.
     pub ycbcr: bool,
+    /// Whether storage images support extended formats without a format
+    /// qualifier in shaders.
+    pub shader_storage_image_extended_formats: bool,
     /// Its render node, as the kernel numbers it (`st_rdev`); none for
     /// the software device.
     pub render_node: Option<u64>,
@@ -119,7 +122,7 @@ pub struct Device {
     pub memory_fd: khr::external_memory_fd::Device,
     pub semaphore_fd: khr::external_semaphore_fd::Device,
     pub(crate) spare_semaphores: Mutex<Vec<vk::Semaphore>>,
-    queue_lock: Mutex<()>,
+    queue_locks: Vec<(vk::Queue, Mutex<()>)>,
     validation: Option<Validation>,
 }
 
@@ -132,6 +135,7 @@ struct Opened {
     prioritized: bool,
     dmabufs: bool,
     ycbcr: bool,
+    shader_storage_image_extended_formats: bool,
 }
 
 const VALIDATION_LAYER: &CStr = c"VK_LAYER_KHRONOS_validation";
@@ -330,6 +334,7 @@ impl Device {
             prioritized,
             dmabufs,
             ycbcr,
+            shader_storage_image_extended_formats,
         } = opened;
         // SAFETY: the device comes from this instance.
         let memory = unsafe { instance.get_physical_device_memory_properties(physical) };
@@ -349,6 +354,16 @@ impl Device {
         } else {
             None
         };
+        let mut queue_locks = vec![(graphics.queue, Mutex::default())];
+        for queue in video_encode
+            .map(|enc| enc.queue.queue)
+            .into_iter()
+            .chain(video_decode.map(|dec| dec.queue.queue))
+        {
+            if !queue_locks.iter().any(|(existing, _)| *existing == queue) {
+                queue_locks.push((queue, Mutex::default()));
+            }
+        }
         Arc::new(Self {
             entry,
             instance,
@@ -360,13 +375,14 @@ impl Device {
             prioritized,
             dmabufs,
             ycbcr,
+            shader_storage_image_extended_formats,
             render_node,
             timestamp_period: (timed && period > 0.0).then_some(period),
             memory,
             memory_fd,
             semaphore_fd,
             spare_semaphores: Mutex::default(),
-            queue_lock: Mutex::default(),
+            queue_locks,
             validation,
         })
     }
@@ -389,11 +405,21 @@ impl Device {
             .map_or(0, |validation| validation.errors.load(Ordering::Relaxed))
     }
 
-    /// Serializes queue submissions across threads sharing this device.
+    /// Serializes graphics queue submissions across threads sharing this device.
     pub fn lock_queue(&self) -> MutexGuard<'_, ()> {
-        self.queue_lock
+        self.queue_locks[0]
+            .1
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Serializes submissions on `queue`, sharing one lock whenever two
+    /// logical queue roles map to the same `vk::Queue` handle.
+    pub fn lock_queue_for(&self, queue: vk::Queue) -> Option<MutexGuard<'_, ()>> {
+        self.queue_locks
+            .iter()
+            .find(|(existing, _)| *existing == queue)
+            .map(|(_, lock)| lock.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     #[expect(
@@ -634,6 +660,7 @@ impl Device {
             prioritized,
             dmabufs,
             ycbcr,
+            shader_storage_image_extended_formats: extended_storage,
         })
     }
 
