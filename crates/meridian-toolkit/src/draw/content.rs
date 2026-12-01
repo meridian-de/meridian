@@ -85,7 +85,7 @@ impl Drawing<'_> {
                         }),
                     Pictured::Live { sink, fit } => {
                         if let Some(surface) = &self.surface {
-                            sink.attach_surface(surface.clone());
+                            sink.attach_surface(surface);
                         }
                         sink.current().map(|(image, size)| match fit {
                             view::FrameFit::Cover => (image, covered(size, place), whole, 0),

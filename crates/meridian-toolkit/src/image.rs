@@ -6,10 +6,18 @@
 use std::{
     any::Any,
     cell::RefCell,
-    fmt, io,
-    os::fd::{AsFd, BorrowedFd, OwnedFd},
+    fmt,
+    fs::File,
+    io,
+    os::{
+        fd::{AsFd, BorrowedFd, OwnedFd},
+        unix::fs::FileExt,
+    },
     rc::{Rc, Weak},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use meridian_canvas::ImageId;
@@ -20,7 +28,10 @@ use meridian_renderer::{
 use meridian_vulkan::{Fenced, Texture, vk};
 use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle,
-    protocol::wl_buffer::{self, WlBuffer},
+    protocol::{
+        wl_buffer::{self, WlBuffer},
+        wl_shm,
+    },
 };
 use wayland_protocols::wp::linux_dmabuf::zv1::client::{
     zwp_linux_buffer_params_v1::{self, ZwpLinuxBufferParamsV1},
@@ -276,11 +287,59 @@ pub struct FrameSink(Rc<RefCell<LiveFrame>>);
 
 type OwnLive = (ImageId, Weak<OwnDrawing>);
 
+type ReleaseCallback = Box<dyn FnOnce() + Send + 'static>;
+
+const MAX_SHM_STAGING_SLOTS: usize = 2;
+/// Cap on accumulated damage rectangles per idle staging slot before collapsing
+/// to a full-buffer write.
+const MAX_PENDING_DAMAGE_RECTS: usize = 64;
+
+struct ShmSlot {
+    file: File,
+    buffer: WlBuffer,
+    busy: Arc<AtomicBool>,
+    pending_damage: Option<Vec<DamageRect>>,
+}
+
+impl Drop for ShmSlot {
+    fn drop(&mut self) {
+        self.buffer.destroy();
+    }
+}
+
+struct ShmStaging {
+    width: u32,
+    height: u32,
+    stride: u32,
+    slots: Vec<ShmSlot>,
+    /// Most recent `MeridianCanvasImageV1` uploaded for v9 `present_image`,
+    /// kept alive until replaced or dropped.
+    presented_image: Option<MeridianCanvasImageV1>,
+}
+
+impl Drop for ShmStaging {
+    fn drop(&mut self) {
+        if let Some(image) = self.presented_image.take() {
+            image.destroy();
+        }
+    }
+}
+
+struct PendingLegacyWatch {
+    _source: meridian_loop::Source,
+    released: Arc<Mutex<Option<ReleaseCallback>>>,
+}
+
 struct LiveFrame {
     display: Display,
     own: Option<OwnLive>,
     compositor: Option<Image>,
     compositor_slot: Option<(ImageId, MeridianCanvasImageV1)>,
+    pending_v9_source: Option<ImageId>,
+    legacy_present: Option<(ImageId, Option<ReleaseCallback>)>,
+    legacy_generation: u64,
+    pending_legacy_watch: Option<PendingLegacyWatch>,
+    shm_staging: Option<ShmStaging>,
     drm_device: Option<Rc<OwnedFd>>,
     compositor_acquire: Option<CompositorTimeline>,
     surface: Option<wayland_client::backend::ObjectId>,
@@ -297,6 +356,26 @@ impl LiveFrame {
         self.drm_device = Some(Rc::clone(&dev));
         Some(dev)
     }
+
+    fn cancel_legacy(&mut self) -> Vec<ReleaseCallback> {
+        self.legacy_generation = self.legacy_generation.wrapping_add(1);
+        let mut callbacks = Vec::new();
+        if let Some(watch) = self.pending_legacy_watch.take()
+            && let Some(cb) = watch.released.lock().ok().and_then(|mut g| g.take())
+        {
+            callbacks.push(cb);
+        }
+        if let Some((_, Some(cb))) = self.legacy_present.take() {
+            callbacks.push(cb);
+        }
+        callbacks
+    }
+}
+
+fn fire_callbacks(callbacks: Vec<ReleaseCallback>) {
+    for cb in callbacks {
+        cb();
+    }
 }
 
 impl Drop for LiveFrame {
@@ -309,8 +388,11 @@ impl Drop for LiveFrame {
         if let Some((_, object)) = self.compositor_slot.take() {
             object.destroy();
         }
+        let callbacks = self.cancel_legacy();
+        self.shm_staging = None;
         self.compositor_acquire = None;
         self.drm_device = None;
+        fire_callbacks(callbacks);
     }
 }
 
@@ -425,8 +507,18 @@ impl FrameSink {
         Ok(FrameSlot(FrameSlotInner::Own { size, texture }))
     }
 
-    pub(crate) fn attach_surface(&self, surface: wayland_client::backend::ObjectId) {
-        self.0.borrow_mut().surface = Some(surface);
+    pub(crate) fn attach_surface(&self, surface: &wayland_client::backend::ObjectId) {
+        let mut live = self.0.borrow_mut();
+        live.surface = Some(surface.clone());
+        if let Some(source_id) = live.pending_v9_source.take()
+            && let Some((slot_id, _)) = &live.compositor_slot
+            && let Some((_, canvas)) = live
+                .display
+                .canvas_for(surface)
+                .filter(|(_, c)| c.version() >= 9)
+        {
+            canvas.present_image(slot_id.0, source_id.0, None, 0, 0, None, 0, 0);
+        }
     }
 
     /// Presents a pre-imported [`FrameSlot`] with optional partial `damage`
@@ -467,16 +559,29 @@ impl FrameSink {
                     release: slot_release,
                     ..
                 },
-            ) => present_compositor(
-                live,
-                &manager,
-                *source_id,
-                *size,
-                slot_release,
-                damage,
-                acquire_sync_file,
-                released,
-            ),
+            ) => {
+                if manager.version() < 9 {
+                    present_compositor_legacy(
+                        &self.0,
+                        live,
+                        *source_id,
+                        *size,
+                        acquire_sync_file,
+                        released,
+                    );
+                    return Ok(());
+                }
+                present_compositor(
+                    live,
+                    &manager,
+                    *source_id,
+                    *size,
+                    slot_release,
+                    damage,
+                    acquire_sync_file,
+                    released,
+                )
+            }
             _ => Err(FrameError::Unsupported(
                 "frame slot does not match display backend",
             )),
@@ -526,10 +631,14 @@ impl FrameSink {
         if let Some((_, object)) = live.compositor_slot.take() {
             object.destroy();
         }
+        live.pending_v9_source = None;
+        let callbacks = live.cancel_legacy();
+        live.shm_staging = None;
         live.size = Some(image.size());
         live.compositor = Some(image);
         display.0.heard.borrow_mut().changed = true;
         drop(live);
+        fire_callbacks(callbacks);
         display.flush();
         display.tell();
         true
@@ -578,22 +687,7 @@ impl FrameSink {
             display.tell();
             return true;
         }
-        let display = live.display.clone();
-        drop(live);
-        let Some(image) = display.image_from_pixels(width, height, stride, pixels) else {
-            return false;
-        };
-        let mut live = self.0.borrow_mut();
-        if let Some((_, object)) = live.compositor_slot.take() {
-            object.destroy();
-        }
-        live.size = Some(image.size());
-        live.compositor = Some(image);
-        display.0.heard.borrow_mut().changed = true;
-        drop(live);
-        display.flush();
-        display.tell();
-        true
+        update_compositor_pixels_damaged(&self.0, live, width, height, stride, pixels, damage)
     }
 
     /// Clears the current frame so views showing this sink draw nothing until
@@ -609,11 +703,15 @@ impl FrameSink {
         if let Some((_, object)) = live.compositor_slot.take() {
             object.destroy();
         }
+        live.pending_v9_source = None;
+        let callbacks = live.cancel_legacy();
+        live.shm_staging = None;
         live.compositor = None;
         live.size = None;
         let display = live.display.clone();
         display.0.heard.borrow_mut().changed = true;
         drop(live);
+        fire_callbacks(callbacks);
         display.flush();
         display.tell();
     }
@@ -627,8 +725,403 @@ impl FrameSink {
         if let Some((id, _)) = &live.compositor_slot {
             return Some((*id, size));
         }
+        if let Some((id, _)) = &live.legacy_present {
+            return Some((*id, size));
+        }
         live.compositor.as_ref().map(|img| (img.id(), img.size()))
     }
+}
+
+fn copy_damaged_rows(
+    dst: &File,
+    src: &[u8],
+    (width, height, stride): (u32, u32, u32),
+    damage: &[DamageRect],
+) -> io::Result<usize> {
+    let total_len = usize::try_from(u64::from(stride) * u64::from(height))
+        .map_err(|_| io::Error::other("pixel buffer length overflow"))?;
+    let available = src.len().min(total_len);
+    if damage.is_empty() {
+        dst.write_all_at(&src[..available], 0)?;
+        return Ok(available);
+    }
+    let stride_usize = usize::try_from(stride).map_err(|_| io::Error::other("stride overflow"))?;
+    let mut written = 0_usize;
+    for rect in damage {
+        let x0 = rect.x.max(0).min(i32::try_from(width).unwrap_or(i32::MAX)) as u32;
+        let y0 = rect.y.max(0).min(i32::try_from(height).unwrap_or(i32::MAX)) as u32;
+        let x1 = rect
+            .x
+            .saturating_add(rect.width)
+            .max(0)
+            .min(i32::try_from(width).unwrap_or(i32::MAX)) as u32;
+        let y1 = rect
+            .y
+            .saturating_add(rect.height)
+            .max(0)
+            .min(i32::try_from(height).unwrap_or(i32::MAX)) as u32;
+        if x1 <= x0 || y1 <= y0 {
+            continue;
+        }
+        let byte_x0 = (x0 as usize).saturating_mul(4).min(stride_usize);
+        let byte_x1 = (x1 as usize).saturating_mul(4).min(stride_usize);
+        if byte_x1 <= byte_x0 {
+            continue;
+        }
+        for row in y0..y1 {
+            let row_offset = (row as usize).saturating_mul(stride_usize);
+            let start = row_offset + byte_x0;
+            let end = (row_offset + byte_x1).min(available);
+            if start < end {
+                dst.write_all_at(&src[start..end], start as u64)?;
+                written += end - start;
+            }
+        }
+    }
+    Ok(written)
+}
+
+fn validate_shm_geometry(width: u32, height: u32, stride: u32) -> io::Result<(i32, i32, i32, i32)> {
+    if width == 0 || height == 0 || stride == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("empty pixel buffer {width}x{height} stride {stride}"),
+        ));
+    }
+    let min_stride = u64::from(width) * 4;
+    if u64::from(stride) < min_stride {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("stride {stride} smaller than row bytes {min_stride}"),
+        ));
+    }
+    let too_large = || io::Error::other(format!("{width}x{height} is too large"));
+    let length = i32::try_from(u64::from(stride) * u64::from(height)).map_err(|_| too_large())?;
+    let w = i32::try_from(width).map_err(|_| too_large())?;
+    let h = i32::try_from(height).map_err(|_| too_large())?;
+    let row = i32::try_from(stride).map_err(|_| too_large())?;
+    Ok((w, h, row, length))
+}
+
+fn allocate_shm_slot(
+    display: &Display,
+    width: u32,
+    height: u32,
+    stride: u32,
+) -> io::Result<ShmSlot> {
+    let (w, h, row, length) = validate_shm_geometry(width, height, stride)?;
+    let pictures = display.0.pictures.borrow();
+    let shm = pictures
+        .shm
+        .as_ref()
+        .ok_or_else(|| io::Error::other("no wl_shm"))?;
+    let file = File::from(rustix::fs::memfd_create(
+        "frame-sink",
+        rustix::fs::MemfdFlags::CLOEXEC,
+    )?);
+    file.set_len(u64::from(length.unsigned_abs()))?;
+    let busy = Arc::new(AtomicBool::new(false));
+    let pool = shm.create_pool(file.as_fd(), length, &pictures.handle, ());
+    let buffer = pool.create_buffer(
+        0,
+        w,
+        h,
+        row,
+        wl_shm::Format::Argb8888,
+        &pictures.handle,
+        Arc::clone(&busy),
+    );
+    pool.destroy();
+    Ok(ShmSlot {
+        file,
+        buffer,
+        busy,
+        pending_damage: None,
+    })
+}
+
+fn accumulate_slot_damage(slot: &mut ShmSlot, damage: &[DamageRect]) {
+    if damage.is_empty() {
+        slot.pending_damage = None;
+        return;
+    }
+    if let Some(pending) = &mut slot.pending_damage {
+        if pending.len().saturating_add(damage.len()) > MAX_PENDING_DAMAGE_RECTS {
+            slot.pending_damage = None;
+        } else {
+            pending.extend_from_slice(damage);
+        }
+    }
+}
+
+fn pick_and_write_shm_slot(
+    display: &Display,
+    staging: &mut ShmStaging,
+    pixels: &[u8],
+    damage: &[DamageRect],
+) -> io::Result<(usize, bool)> {
+    let geom = (staging.width, staging.height, staging.stride);
+    let free = staging
+        .slots
+        .iter()
+        .position(|slot| !slot.busy.load(Ordering::Acquire));
+    let slot_idx = match free {
+        Some(idx) => idx,
+        None if staging.slots.len() < MAX_SHM_STAGING_SLOTS => {
+            staging
+                .slots
+                .push(allocate_shm_slot(display, geom.0, geom.1, geom.2)?);
+            staging.slots.len() - 1
+        }
+        None => return Ok((usize::MAX, false)),
+    };
+    let slot = &mut staging.slots[slot_idx];
+    let full_copy = slot.pending_damage.is_none() || damage.is_empty();
+    let mut merged = Vec::new();
+    let write_damage: &[DamageRect] = if full_copy {
+        &[]
+    } else if let Some(pending) = &slot.pending_damage
+        && !pending.is_empty()
+    {
+        merged.reserve(pending.len() + damage.len());
+        merged.extend_from_slice(pending);
+        merged.extend_from_slice(damage);
+        &merged
+    } else {
+        damage
+    };
+    copy_damaged_rows(&slot.file, pixels, geom, write_damage)?;
+    slot.pending_damage = Some(Vec::new());
+    slot.busy.store(true, Ordering::Release);
+    for (idx, other) in staging.slots.iter_mut().enumerate() {
+        if idx != slot_idx {
+            accumulate_slot_damage(other, damage);
+        }
+    }
+    Ok((slot_idx, !full_copy))
+}
+
+fn commit_shm_image(
+    mut live: std::cell::RefMut<'_, LiveFrame>,
+    display: &Display,
+    manager: &MeridianCanvasManagerV1,
+    source_id: ImageId,
+    image_object: MeridianCanvasImageV1,
+    size: (u32, u32),
+    damage: &[DamageRect],
+) -> bool {
+    let callbacks = live.cancel_legacy();
+    if manager.version() >= 9 {
+        if let Some(staging) = &mut live.shm_staging
+            && let Some(prev) = staging.presented_image.replace(image_object)
+        {
+            prev.destroy();
+        }
+        let dummy_release = RefCell::new(None);
+        let ok = present_compositor(
+            live,
+            manager,
+            source_id,
+            size,
+            &dummy_release,
+            damage,
+            None,
+            None,
+        )
+        .is_ok();
+        fire_callbacks(callbacks);
+        return ok;
+    }
+    let next_image = Image(Rc::new(Held {
+        id: source_id,
+        size,
+        object: Handed::Compositor(image_object),
+        connection: display.0.connection.clone(),
+    }));
+    if let Some((_, object)) = live.compositor_slot.take() {
+        object.destroy();
+    }
+    live.size = Some(size);
+    live.compositor = Some(next_image);
+    display.0.heard.borrow_mut().changed = true;
+    drop(live);
+    fire_callbacks(callbacks);
+    display.flush();
+    display.tell();
+    true
+}
+
+fn update_compositor_pixels_damaged(
+    cell: &Rc<RefCell<LiveFrame>>,
+    mut live: std::cell::RefMut<'_, LiveFrame>,
+    width: u32,
+    height: u32,
+    stride: u32,
+    pixels: &[u8],
+    damage: &[DamageRect],
+) -> bool {
+    if validate_shm_geometry(width, height, stride).is_err() {
+        return false;
+    }
+    let Canvases::Compositor(manager) = live.display.0.globals.canvases.clone() else {
+        return false;
+    };
+    let display = live.display.clone();
+    let reuse = live
+        .shm_staging
+        .as_ref()
+        .is_some_and(|s| s.width == width && s.height == height && s.stride == stride);
+    if !reuse {
+        live.shm_staging = Some(ShmStaging {
+            width,
+            height,
+            stride,
+            slots: Vec::new(),
+            presented_image: None,
+        });
+    }
+    let Ok((slot_idx, partial)) = pick_and_write_shm_slot(
+        &display,
+        live.shm_staging.as_mut().expect("staging"),
+        pixels,
+        damage,
+    ) else {
+        return false;
+    };
+    let effective_damage = if partial { damage } else { &[] };
+    // Every persistent slot is still in flight; fall back to a one-shot wl_shm
+    // upload to avoid mutating an unreleased buffer.
+    if slot_idx == usize::MAX {
+        drop(live);
+        let Some(image) = display.image_from_pixels(width, height, stride, pixels) else {
+            return false;
+        };
+        let mut live = cell.borrow_mut();
+        let callbacks = live.cancel_legacy();
+        if let Some((_, object)) = live.compositor_slot.take() {
+            object.destroy();
+        }
+        live.size = Some(image.size());
+        live.compositor = Some(image);
+        display.0.heard.borrow_mut().changed = true;
+        drop(live);
+        fire_callbacks(callbacks);
+        display.flush();
+        display.tell();
+        return true;
+    }
+    // Create the compositor image AFTER writing pixels into the memfd so
+    // Meridian's synchronous wl_shm upload reads the updated frame on every call.
+    let (source_id, image_object) = {
+        let staging = live.shm_staging.as_ref().expect("staging");
+        let mut pictures = display.0.pictures.borrow_mut();
+        let Ok(id) = pictures.next_handle() else {
+            return false;
+        };
+        let obj = manager.create_image(
+            id.0,
+            &staging.slots[slot_idx].buffer,
+            &pictures.handle,
+            (width, height),
+        );
+        (id, obj)
+    };
+    commit_shm_image(
+        live,
+        &display,
+        &manager,
+        source_id,
+        image_object,
+        (width, height),
+        effective_damage,
+    )
+}
+
+fn present_compositor_legacy(
+    cell: &Rc<RefCell<LiveFrame>>,
+    mut live: std::cell::RefMut<'_, LiveFrame>,
+    source_id: ImageId,
+    size: (u32, u32),
+    acquire_sync_file: Option<OwnedFd>,
+    released: Option<ReleaseCallback>,
+) {
+    live.legacy_generation = live.legacy_generation.wrapping_add(1);
+    let generation = live.legacy_generation;
+    let cancelled = live
+        .pending_legacy_watch
+        .take()
+        .and_then(|watch| watch.released.lock().ok().and_then(|mut g| g.take()));
+    if let Some(fd) = acquire_sync_file {
+        // Wait for the acquire fence asynchronously on the event loop so
+        // presentation on pre-v9 compositors never blocks the UI thread.
+        let weak = Rc::downgrade(cell);
+        let cb_slot = Arc::new(Mutex::new(released));
+        let watch_cb = Arc::clone(&cb_slot);
+        let source = meridian_loop::readable(fd, move || {
+            let cb = watch_cb.lock().ok().and_then(|mut g| g.take());
+            if let Some(rc) = weak.upgrade() {
+                let mut live = rc.borrow_mut();
+                if live.legacy_generation != generation {
+                    drop(live);
+                    if let Some(cb) = cb {
+                        cb();
+                    }
+                    return false;
+                }
+                live.pending_legacy_watch = None;
+                commit_legacy_present(live, source_id, size, cb);
+            } else if let Some(cb) = cb {
+                cb();
+            }
+            false
+        });
+        if let Ok(source) = source {
+            live.pending_legacy_watch = Some(PendingLegacyWatch {
+                _source: source,
+                released: cb_slot,
+            });
+            drop(live);
+            if let Some(cb) = cancelled {
+                cb();
+            }
+            return;
+        }
+        let cb = cb_slot.lock().ok().and_then(|mut g| g.take());
+        commit_legacy_present(live, source_id, size, cb);
+        if let Some(cb) = cancelled {
+            cb();
+        }
+        return;
+    }
+    commit_legacy_present(live, source_id, size, released);
+    if let Some(cb) = cancelled {
+        cb();
+    }
+}
+
+fn commit_legacy_present(
+    mut live: std::cell::RefMut<'_, LiveFrame>,
+    source_id: ImageId,
+    size: (u32, u32),
+    released: Option<ReleaseCallback>,
+) {
+    if let Some((_, object)) = live.compositor_slot.take() {
+        object.destroy();
+    }
+    let prev_cb = live
+        .legacy_present
+        .replace((source_id, released))
+        .and_then(|(_, cb)| cb);
+    live.compositor = None;
+    live.size = Some(size);
+    let display = live.display.clone();
+    display.0.heard.borrow_mut().changed = true;
+    drop(live);
+    if let Some(prev_cb) = prev_cb {
+        prev_cb();
+    }
+    display.flush();
+    display.tell();
 }
 
 fn present_own(
@@ -704,6 +1197,7 @@ fn present_compositor(
         .or_else(|| live.display.single_canvas())
         .filter(|(_, canvas)| canvas.version() >= 9);
     let Some((surface, canvas)) = target else {
+        live.pending_v9_source = Some(source_id);
         live.size = Some(size);
         live.display.0.heard.borrow_mut().changed = true;
         let display = live.display.clone();
@@ -715,6 +1209,7 @@ fn present_compositor(
         display.tell();
         return Ok(());
     };
+    live.pending_v9_source = None;
     let (acq_tl, acq_pt) = attach_acquire_sync(&mut live, manager, acquire_sync_file)?;
     let (rel_tl, rel_pt) = attach_release_sync(&mut live, manager, slot_release, released)?;
     let split = |pt: u64| ((pt >> 32) as u32, pt as u32);
@@ -980,6 +1475,11 @@ impl Display {
             own: None,
             compositor: None,
             compositor_slot: None,
+            pending_v9_source: None,
+            legacy_present: None,
+            legacy_generation: 0,
+            pending_legacy_watch: None,
+            shm_staging: None,
             drm_device: None,
             compositor_acquire: None,
             surface: None,
@@ -1335,5 +1835,66 @@ mod tests {
         let dst_h = room.1.min(tex_smaller.1 as f32).max(0.0);
         assert_eq!((dst_w, dst_h), (120.0, 80.0));
         assert_eq!((dst_w / scale, dst_h / scale), (60.0, 40.0));
+    }
+
+    #[test]
+    fn copy_damaged_rows_updates_only_clamped_damage_rects() {
+        use std::{fs::File, io::Read, io::Seek};
+
+        let file = File::from(
+            rustix::fs::memfd_create("damage-test", rustix::fs::MemfdFlags::CLOEXEC).unwrap(),
+        );
+        // 4x4 ARGB8888 buffer (stride 16, total 64 bytes), initialized to 0x11.
+        let initial = vec![0x11_u8; 64];
+        let written = super::copy_damaged_rows(&file, &initial, (4, 4, 16), &[]).unwrap();
+        assert_eq!(written, 64);
+
+        // Update only 2x2 rect at (1, 1) with 0xEE, plus an out-of-bounds rect that clamps safely.
+        let updated = vec![0xEE_u8; 64];
+        let damage = [
+            super::DamageRect {
+                x: 1,
+                y: 1,
+                width: 2,
+                height: 2,
+            },
+            super::DamageRect {
+                x: 10,
+                y: 10,
+                width: 4,
+                height: 4,
+            },
+        ];
+        let written = super::copy_damaged_rows(&file, &updated, (4, 4, 16), &damage).unwrap();
+        assert_eq!(written, 2 * 2 * 4);
+
+        let mut reader = file;
+        reader.rewind().unwrap();
+        let mut buf = Vec::new();
+        reader.read_to_end(&mut buf).unwrap();
+        assert_eq!(buf.len(), 64);
+        for y in 0..4 {
+            for x in 0..4 {
+                let off = y * 16 + x * 4;
+                let expected = if (1..3).contains(&x) && (1..3).contains(&y) {
+                    [0xEE; 4]
+                } else {
+                    [0x11; 4]
+                };
+                assert_eq!(&buf[off..off + 4], &expected, "pixel ({x}, {y})");
+            }
+        }
+    }
+
+    #[test]
+    fn validate_shm_geometry_rejects_empty_and_undersized_strides() {
+        assert!(super::validate_shm_geometry(0, 4, 16).is_err());
+        assert!(super::validate_shm_geometry(4, 0, 16).is_err());
+        assert!(super::validate_shm_geometry(4, 4, 0).is_err());
+        assert!(super::validate_shm_geometry(4, 4, 12).is_err());
+        assert_eq!(
+            super::validate_shm_geometry(4, 4, 16).unwrap(),
+            (4, 4, 16, 64)
+        );
     }
 }

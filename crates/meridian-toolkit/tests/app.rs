@@ -7355,3 +7355,74 @@ fn a_window_sized_by_its_view_follows_it_until_sized_by_hand() {
     })
     .unwrap();
 }
+
+struct LivePixels {
+    sink: meridian_toolkit::FrameSink,
+}
+
+impl Component for LivePixels {
+    type Message = ();
+
+    fn update(&mut self, (): ()) {}
+
+    fn view(&self, _: &Context) -> Vec<Surface<()>> {
+        vec![layer(
+            "live-pixels",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                size: (64, 64),
+                namespace: "test".to_owned(),
+                ..LayerOptions::default()
+            },
+            meridian_toolkit::frame_sink_exact(&self.sink).min_size(64.0, 64.0),
+        )]
+    }
+}
+
+#[test]
+fn frame_sink_update_pixels_damaged_renders_subsequent_partial_updates_on_compositor() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    crate::looping::on_loop(|| {
+        let display = Display::from_socket(compositor.connect()).unwrap();
+        let sink = display.frame_sink();
+        let _app = Running::new(&display, |_| LivePixels { sink: sink.clone() });
+
+        // Frame 1: solid red (ARGB8888 little-endian BGRA bytes: [0, 0, 255, 255]).
+        let mut frame = [0x00_u8, 0x00, 0xFF, 0xFF].repeat(64 * 64);
+        assert!(sink.update_pixels_damaged(64, 64, 64 * 4, &frame, &[]));
+        run_until("frame 1 red shown", || {
+            let shot = compositor.screenshot();
+            shot.pixel(10, 10) == [0xFF, 0, 0] && shot.pixel(48, 48) == [0xFF, 0, 0]
+        });
+
+        // Frame 2: green in [32..64, 32..64] via partial damage rect only.
+        for y in 32..64 {
+            for x in 32..64 {
+                let off = (y * 64 + x) * 4;
+                frame[off..off + 4].copy_from_slice(&[0x00, 0xFF, 0x00, 0xFF]);
+            }
+        }
+        assert!(sink.update_pixels_damaged(
+            64,
+            64,
+            64 * 4,
+            &frame,
+            &[meridian_toolkit::DamageRect {
+                x: 32,
+                y: 32,
+                width: 32,
+                height: 32,
+            }],
+        ));
+        run_until("frame 2 partial green damage shown", || {
+            let shot = compositor.screenshot();
+            shot.pixel(10, 10) == [0xFF, 0, 0] && shot.pixel(48, 48) == [0, 0xFF, 0]
+        });
+
+        // Invalid zero-dimension upload fails cleanly without disconnecting.
+        assert!(!sink.update_pixels_damaged(0, 64, 0, &[], &[]));
+    })
+    .unwrap();
+}
