@@ -300,6 +300,7 @@ impl Drawing<'_> {
         reason = "draws highlights, selection, gutter, and clipped text"
     )]
     fn field(&mut self, field: &mut Field, typing: bool, place: Place) -> Vec<NodeData> {
+        field.fit_scroll(place.width, place.height, typing, self.typesetter);
         let marks = field.marks(self.typesetter);
         let color = field
             .color

@@ -370,7 +370,7 @@ impl<M> Node<M> {
             }
             Shown::Entry(field) => {
                 let was = (field.scroll.to_bits(), field.scroll_down.to_bits());
-                field.follow_caret(inner_w, inner_h, typesetter);
+                field.fit_scroll(inner_w, inner_h, self.touched.typing, typesetter);
                 let now = (field.scroll.to_bits(), field.scroll_down.to_bits());
                 return if was == now {
                     Restless::Clean
@@ -565,7 +565,7 @@ impl<M> Node<M> {
                 );
             }
             Shown::Label(text) => text.fit(width, typesetter),
-            Shown::Entry(field) => field.follow_caret(width, height, typesetter),
+            Shown::Entry(field) => field.fit_scroll(width, height, self.touched.typing, typesetter),
             Shown::Overlay | Shown::Stack { .. } => {
                 if let Shown::Stack {
                     shown,

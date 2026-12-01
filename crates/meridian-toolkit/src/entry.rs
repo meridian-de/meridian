@@ -115,6 +115,7 @@ pub(crate) struct Field {
     pub(crate) color: Option<crate::view::Paint>,
     pub(crate) centred: bool,
     pub(crate) lines: bool,
+    pub(crate) submit_on_enter: bool,
     wrap: Option<f32>,
     /// Its text changed since it was last laid out, which can change how
     /// tall its lines are.
@@ -156,6 +157,7 @@ impl Field {
             color: None,
             centred: false,
             lines: false,
+            submit_on_enter: false,
             wrap: None,
             reflowed: false,
             anchor: end,
@@ -282,6 +284,7 @@ impl Field {
             || self.lines != new.lines
             || ((new.lines || new.natural_width) && std::mem::take(&mut self.reflowed));
         self.lines = new.lines;
+        self.submit_on_enter = new.submit_on_enter;
         changed
     }
 
@@ -452,6 +455,34 @@ impl Field {
         let sample: String = std::iter::repeat_n('8', digits as usize).collect();
         let font = self.font.clone().tabular();
         (typesetter.set(&sample, &font, None).width + 18.0).ceil()
+    }
+
+    pub(crate) fn fit_scroll(
+        &mut self,
+        width: f32,
+        height: f32,
+        focused: bool,
+        typesetter: &mut Typesetter,
+    ) {
+        if focused {
+            self.follow_caret(width, height, typesetter);
+            return;
+        }
+        if self.lines {
+            let gutter = self.gutter_width(typesetter);
+            self.wrap_in((width - gutter).max(1.0));
+            self.scroll = 0.0;
+            let max_scroll = (self.line(typesetter).set.height - height).max(0.0);
+            self.scroll_down = self.scroll_down.clamp(0.0, max_scroll);
+            return;
+        }
+        let centred = self.centred;
+        let length = self.line(typesetter).set.width;
+        self.scroll = if centred && length <= width {
+            -((width - length) / 2.0).floor()
+        } else {
+            0.0
+        };
     }
 
     /// Moves the line so that the caret shows in `width`, and so that no
@@ -643,7 +674,11 @@ impl Field {
         let words = held.control;
         match keystroke.keysym {
             Keysym::Return | Keysym::KP_Enter | Keysym::ISO_Enter
-                if self.lines && !self.read_only && !held.control && !held.alt =>
+                if self.lines
+                    && !self.read_only
+                    && !held.control
+                    && !held.alt
+                    && (!self.submit_on_enter || held.shift) =>
             {
                 self.insert("\n");
                 Struck::Changed
@@ -1375,5 +1410,27 @@ mod tests {
             Struck::Passed
         );
         assert_eq!(field.text.as_str(), "meridian toolkit");
+    }
+
+    #[test]
+    fn multiline_submit_on_enter_passes_plain_return_and_inserts_on_shift_return() {
+        let mut typesetter = Typesetter::default();
+        let mut field = field("hello", false);
+        field.lines = true;
+        field.submit_on_enter = true;
+
+        assert_eq!(
+            key(&mut field, Keysym::Return, NONE, &mut typesetter),
+            Struck::Passed,
+            "plain Return passes through to submit"
+        );
+        assert_eq!(field.text.as_str(), "hello");
+
+        assert_eq!(
+            key(&mut field, Keysym::Return, SHIFT, &mut typesetter),
+            Struck::Changed,
+            "Shift+Return inserts a newline"
+        );
+        assert_eq!(field.text.as_str(), "hello\n");
     }
 }

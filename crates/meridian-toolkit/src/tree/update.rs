@@ -814,6 +814,7 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
             field.digits = entry.digits;
             field.centred = entry.centred;
             field.lines = entry.lines;
+            field.submit_on_enter = entry.submit_on_enter;
             field.kept = entry.kept;
             field.completion = entry.completion;
             field.focus_selects = entry.focus_selects;

@@ -581,6 +581,7 @@ impl<M> Label<M> {
                 color: lbl.color,
                 centred: lbl.centred,
                 lines: lbl.wrap,
+                submit_on_enter: false,
                 kept: false,
                 completion: String::new(),
                 focus_selects: None,
@@ -652,6 +653,13 @@ impl<M> Entry<M> {
     /// less room than its lines take, it scrolls to show its caret.
     pub fn multiline(mut self) -> Self {
         self.view = self.view.multiline();
+        self
+    }
+
+    /// On a multiline field, submits on plain Enter and inserts a newline on
+    /// Shift+Enter.
+    pub fn submit_on_enter(mut self) -> Self {
+        self.view = self.view.submit_on_enter();
         self
     }
 

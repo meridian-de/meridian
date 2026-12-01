@@ -1124,6 +1124,7 @@ pub(crate) struct Entry {
     pub(crate) color: Option<Paint>,
     pub(crate) centred: bool,
     pub(crate) lines: bool,
+    pub(crate) submit_on_enter: bool,
     pub(crate) kept: bool,
     pub(crate) completion: String,
     pub(crate) focus_selects: Option<Range<usize>>,
@@ -1856,6 +1857,14 @@ impl<M> View<M> {
     pub(crate) fn multiline(mut self) -> Self {
         if let Kind::Entry(entry) = &mut self.kind {
             entry.lines = true;
+        }
+        self
+    }
+
+    #[must_use]
+    pub(crate) fn submit_on_enter(mut self) -> Self {
+        if let Kind::Entry(entry) = &mut self.kind {
+            entry.submit_on_enter = true;
         }
         self
     }

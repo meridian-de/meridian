@@ -178,6 +178,7 @@ impl TextInput {
 
 impl Told {
     fn of(field: &mut Field, place: Framed, typesetter: &mut Typesetter) -> Self {
+        field.follow_caret(place.width, place.height, typesetter);
         let (x, y, height) = field.caret(typesetter);
         let top = field.top(place.height, typesetter);
         let Frame {

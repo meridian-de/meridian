@@ -4329,4 +4329,63 @@ mod tests {
         );
         assert!(canvas.draw(None).is_empty());
     }
+
+    #[test]
+    fn unfocused_single_line_entry_rests_at_start_until_focused() {
+        let long = "local/share/prefixes/default/drive_c/Program Files/Example/Game.exe";
+        let mut canvas = Canvas::new(crate::entry(long).into());
+        canvas.width = 120.0;
+        let edits = canvas.draw(None);
+        let text = edits
+            .iter()
+            .find_map(|edit| match edit {
+                Edit::Node {
+                    node: NodeData::Text(text),
+                    ..
+                } => Some(text),
+                _ => None,
+            })
+            .expect("entry text node");
+        assert!(
+            text.origin.x.abs() < 0.5,
+            "unfocused entry should start at x=0, got {}",
+            text.origin.x
+        );
+
+        canvas.root.touched.typing = true;
+        let edits = canvas.draw(None);
+        let text = edits
+            .iter()
+            .find_map(|edit| match edit {
+                Edit::Node {
+                    node: NodeData::Text(text),
+                    ..
+                } => Some(text),
+                _ => None,
+            })
+            .expect("focused entry text node");
+        assert!(
+            text.origin.x < -10.0,
+            "focused entry with caret at end should scroll left, got {}",
+            text.origin.x
+        );
+
+        canvas.root.touched.typing = false;
+        let edits = canvas.draw(None);
+        let text = edits
+            .iter()
+            .find_map(|edit| match edit {
+                Edit::Node {
+                    node: NodeData::Text(text),
+                    ..
+                } => Some(text),
+                _ => None,
+            })
+            .expect("blurred entry text node");
+        assert!(
+            text.origin.x.abs() < 0.5,
+            "blurred entry should rest back at x=0, got {}",
+            text.origin.x
+        );
+    }
 }

@@ -1549,9 +1549,15 @@ impl<M> TextArea<M> {
         self
     }
 
-    /// Tells `message` on Ctrl+Enter.
+    /// Tells `message` on Ctrl+Enter (or plain Enter when [`Self::submit_on_enter`] is set).
     pub fn on_submit(mut self, message: M) -> Self {
         self.field = self.field.on_submit(message);
+        self
+    }
+
+    /// Submits on plain Enter and inserts a newline on Shift+Enter.
+    pub fn submit_on_enter(mut self) -> Self {
+        self.field = self.field.submit_on_enter();
         self
     }
 }
