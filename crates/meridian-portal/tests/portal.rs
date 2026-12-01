@@ -971,4 +971,144 @@ mod inhibit {
             watch_state.idle
         });
     }
+
+    type MonitorStates = Rc<RefCell<Vec<(bool, u32)>>>;
+
+    fn subscribe_monitor_states(
+        portal: &Portal,
+        context: &glib::MainContext,
+        expected_path: String,
+    ) -> (MonitorStates, gio::SignalSubscription) {
+        let states = Rc::new(RefCell::new(Vec::<(bool, u32)>::new()));
+        let sink = Rc::clone(&states);
+        let subscription = context
+            .with_thread_default(|| {
+                portal.connection.subscribe_to_signal(
+                    Some(BACKEND),
+                    Some("org.freedesktop.impl.portal.Inhibit"),
+                    Some("StateChanged"),
+                    Some(OBJECT),
+                    None,
+                    DBusSignalFlags::NONE,
+                    move |signal| {
+                        let Some((path, state)) = signal
+                            .parameters
+                            .get::<(ObjectPath, HashMap<String, Variant>)>()
+                        else {
+                            return;
+                        };
+                        if path.as_str() != expected_path {
+                            return;
+                        }
+                        if let (Some(locked), Some(session_state)) = (
+                            state
+                                .get("screensaver-active")
+                                .and_then(Variant::get::<bool>),
+                            state.get("session-state").and_then(Variant::get::<u32>),
+                        ) {
+                            sink.borrow_mut().push((locked, session_state));
+                        }
+                    },
+                )
+            })
+            .expect("the context taken");
+        (states, subscription)
+    }
+
+    #[test]
+    fn create_monitor_reports_live_lock_and_shutdown_state() {
+        const SCREENSAVER_XML: &str = r#"<node><interface name="org.freedesktop.ScreenSaver">
+          <method name="GetActive"><arg type="b" direction="out"/></method>
+          <signal name="ActiveChanged"><arg type="b"/></signal>
+        </interface></node>"#;
+        const LOGIND_SHUTDOWN_XML: &str = r#"<node><interface name="org.freedesktop.login1.Manager">
+          <signal name="PrepareForShutdown"><arg type="b"/></signal>
+        </interface></node>"#;
+
+        let session = Session::builder().system_bus().start();
+        let screensaver = Service::builder("org.freedesktop.ScreenSaver")
+            .object("/org/freedesktop/ScreenSaver", SCREENSAVER_XML, |_call| {
+                Ok(Some((false,).to_variant()))
+            })
+            .start(session.session_bus().address());
+        let logind = Service::builder("org.freedesktop.login1")
+            .object("/org/freedesktop/login1", LOGIND_SHUTDOWN_XML, |_call| {
+                Ok(None)
+            })
+            .start(session.system_bus().address());
+        let portal = Portal::start_in(session);
+
+        let context = glib::MainContext::new();
+        let session_path = format!("{OBJECT}/session/test/inhibit_mon1");
+        let (states, _subscription) =
+            subscribe_monitor_states(&portal, &context, session_path.clone());
+
+        let req_path = format!("{OBJECT}/request/test/inhibit_mon1");
+        let reply = portal
+            .call(
+                "Inhibit",
+                "CreateMonitor",
+                Variant::tuple_from_iter([
+                    ObjectPath::try_from(req_path.as_str())
+                        .unwrap()
+                        .to_variant(),
+                    ObjectPath::try_from(session_path.as_str())
+                        .unwrap()
+                        .to_variant(),
+                    "org.example.App".to_variant(),
+                    "".to_variant(),
+                ]),
+            )
+            .recv_timeout(PATIENCE)
+            .unwrap();
+        assert!(reply.is_ok(), "CreateMonitor failed: {reply:?}");
+
+        wait_until("initial StateChanged arrives", || {
+            while context.iteration(false) {}
+            states.borrow().last().copied() == Some((false, 1))
+        });
+
+        screensaver.emit(
+            "/org/freedesktop/ScreenSaver",
+            "org.freedesktop.ScreenSaver",
+            "ActiveChanged",
+            Some(&(true,).to_variant()),
+        );
+        wait_until("lock state transition arrives", || {
+            while context.iteration(false) {}
+            states.borrow().last().copied() == Some((true, 1))
+        });
+
+        logind.emit(
+            "/org/freedesktop/login1",
+            "org.freedesktop.login1.Manager",
+            "PrepareForShutdown",
+            Some(&(true,).to_variant()),
+        );
+        wait_until("shutdown state transition arrives", || {
+            while context.iteration(false) {}
+            states.borrow().last().copied() == Some((true, 3))
+        });
+
+        let closed = portal
+            .call_at(&session_path, "Session", "Close", None)
+            .recv_timeout(PATIENCE)
+            .unwrap();
+        assert!(closed.is_ok(), "Session.Close failed: {closed:?}");
+
+        let count_after_close = states.borrow().len();
+        screensaver.emit(
+            "/org/freedesktop/ScreenSaver",
+            "org.freedesktop.ScreenSaver",
+            "ActiveChanged",
+            Some(&(false,).to_variant()),
+        );
+        std::thread::sleep(Duration::from_millis(150));
+        while context.iteration(false) {}
+        assert_eq!(
+            states.borrow().len(),
+            count_after_close,
+            "closed monitor must not emit StateChanged"
+        );
+    }
 }

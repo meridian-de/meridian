@@ -1,9 +1,16 @@
 //! `org.freedesktop.impl.portal.Inhibit`: holds compositor idle timers and
 //! logind suspend off while a portal inhibition request stays open.
 
-use std::{cell::RefCell, collections::HashMap, future, os::fd::OwnedFd, pin::pin, rc::Rc};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    future,
+    os::fd::OwnedFd,
+    pin::pin,
+    rc::{Rc, Weak},
+};
 
-use futures_util::{StreamExt as _, future as fut};
+use futures_util::{StreamExt as _, future as fut, stream};
 use meridian_loop::bus;
 use zbus::zvariant::{self, ObjectPath, OwnedObjectPath, OwnedValue};
 
@@ -45,6 +52,7 @@ const INTERFACE: &str = r#"<node>
 const FLAG_SUSPEND: u32 = 4;
 const FLAG_IDLE: u32 = 8;
 const SESSION_RUNNING: u32 = 1;
+const SESSION_ENDING: u32 = 3;
 /// Caps active portal inhibitions so runaway callers cannot exhaust fds or
 /// memory.
 const MAX_INHIBITS: usize = 256;
@@ -54,15 +62,24 @@ const LOGIND_SERVICE: &str = "org.freedesktop.login1";
 const LOGIND_PATH: &str = "/org/freedesktop/login1";
 const LOGIND_MANAGER: &str = "org.freedesktop.login1.Manager";
 
+const SCREENSAVER_SERVICE: &str = "org.freedesktop.ScreenSaver";
+const SCREENSAVER_PATH: &str = "/org/freedesktop/ScreenSaver";
+const SCREENSAVER_INTERFACE: &str = "org.freedesktop.ScreenSaver";
+
 pub struct Inhibit {
     _registration: Registration,
     _state: Rc<State>,
 }
 
+struct Monitor {
+    _registration: Registration,
+    _watch: meridian_loop::Task,
+}
+
 struct State {
     wayland: Option<Rc<Wayland>>,
     holds: RefCell<HashMap<String, meridian_loop::Task>>,
-    monitors: RefCell<HashMap<String, Registration>>,
+    monitors: RefCell<HashMap<String, Monitor>>,
 }
 
 impl Inhibit {
@@ -180,16 +197,171 @@ impl State {
                 return;
             }
         };
-        self.monitors
-            .borrow_mut()
-            .insert(session_path.clone(), registration);
         let bus = call.bus().clone();
+        let sender = call.sender();
+        let watch = meridian_loop::Task::start(monitor_session(
+            bus,
+            session_path.clone(),
+            sender,
+            Rc::downgrade(self),
+        ));
+        self.monitors.borrow_mut().insert(
+            session_path,
+            Monitor {
+                _registration: registration,
+                _watch: watch,
+            },
+        );
         call.reply(Ok(Return::with((0u32,))));
-        if let Ok(path) = ObjectPath::try_from(session_path.as_str()) {
-            let mut state = HashMap::new();
-            state.insert("screensaver-active", portal::owned(false));
-            state.insert("session-state", portal::owned(SESSION_RUNNING));
-            bus.emit(OBJECT_PATH, NAME, "StateChanged", &(path, state));
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum MonitorEvent {
+    ScreensaverActive(bool),
+    ScreensaverPresence(bool),
+    Shutdown(bool),
+}
+
+fn emit_state(bus: &Bus, session_path: &str, screensaver_active: bool, session_state: u32) {
+    if let Ok(path) = ObjectPath::try_from(session_path) {
+        let mut state = HashMap::new();
+        state.insert("screensaver-active", portal::owned(screensaver_active));
+        state.insert("session-state", portal::owned(session_state));
+        bus.emit(OBJECT_PATH, NAME, "StateChanged", &(path, state));
+    }
+}
+
+async fn query_screensaver_active(connection: &zbus::Connection) -> bool {
+    let Ok(reply) = connection
+        .call_method(
+            Some(SCREENSAVER_SERVICE),
+            SCREENSAVER_PATH,
+            Some(SCREENSAVER_INTERFACE),
+            "GetActive",
+            &(),
+        )
+        .await
+    else {
+        return false;
+    };
+    reply.body().deserialize::<bool>().unwrap_or(false)
+}
+
+async fn monitor_session(
+    bus: Bus,
+    session_path: String,
+    sender: Option<String>,
+    state: Weak<State>,
+) {
+    let connection = bus.connection().clone();
+    let caller_gone = Box::pin(wait_caller_gone(&connection, sender.as_deref()));
+    let watch = Box::pin(watch_session_state(bus, session_path.clone()));
+    if let fut::Either::Right(_) = fut::select(watch, caller_gone).await
+        && let Some(state) = state.upgrade()
+    {
+        state.monitors.borrow_mut().remove(&session_path);
+    }
+}
+
+async fn screensaver_signals(
+    connection: &zbus::Connection,
+) -> stream::LocalBoxStream<'static, MonitorEvent> {
+    match bus::signals(
+        connection,
+        (
+            Some(SCREENSAVER_SERVICE),
+            SCREENSAVER_PATH,
+            SCREENSAVER_INTERFACE,
+        ),
+        Some("ActiveChanged"),
+    )
+    .await
+    {
+        Ok(signals) => signals
+            .filter_map(|msg| async move {
+                bus::body::<bool>(&msg).map(MonitorEvent::ScreensaverActive)
+            })
+            .boxed_local(),
+        Err(error) => {
+            tracing::debug!("cannot watch screensaver signals for inhibit monitor: {error}");
+            stream::pending().boxed_local()
+        }
+    }
+}
+
+async fn screensaver_presence(
+    connection: &zbus::Connection,
+) -> stream::LocalBoxStream<'static, MonitorEvent> {
+    match bus::presence(connection, SCREENSAVER_SERVICE).await {
+        Ok(presence) => presence
+            .map(MonitorEvent::ScreensaverPresence)
+            .boxed_local(),
+        Err(error) => {
+            tracing::debug!("cannot watch screensaver presence for inhibit monitor: {error}");
+            stream::pending().boxed_local()
+        }
+    }
+}
+
+async fn shutdown_signals() -> stream::LocalBoxStream<'static, MonitorEvent> {
+    let system = match bus::system().await {
+        Ok(system) => system,
+        Err(error) => {
+            tracing::debug!("no system bus for inhibit monitor: {error}");
+            return stream::pending().boxed_local();
+        }
+    };
+    match bus::signals(
+        &system,
+        (Some(LOGIND_SERVICE), LOGIND_PATH, LOGIND_MANAGER),
+        Some("PrepareForShutdown"),
+    )
+    .await
+    {
+        Ok(signals) => signals
+            .filter_map(|msg| async move { bus::body::<bool>(&msg).map(MonitorEvent::Shutdown) })
+            .boxed_local(),
+        Err(error) => {
+            tracing::debug!("cannot watch logind shutdown for inhibit monitor: {error}");
+            stream::pending().boxed_local()
+        }
+    }
+}
+
+async fn watch_session_state(bus: Bus, session_path: String) {
+    let connection = bus.connection();
+    let active_stream = screensaver_signals(connection).await;
+    let presence_stream = screensaver_presence(connection).await;
+    let shutdown_stream = shutdown_signals().await;
+
+    let mut screensaver_active = query_screensaver_active(connection).await;
+    let mut session_state = SESSION_RUNNING;
+    emit_state(&bus, &session_path, screensaver_active, session_state);
+
+    let mut events = stream::select(
+        stream::select(active_stream, presence_stream),
+        shutdown_stream,
+    );
+    while let Some(event) = events.next().await {
+        let next = match event {
+            MonitorEvent::ScreensaverActive(active) => (active, session_state),
+            MonitorEvent::ScreensaverPresence(false) => (false, session_state),
+            MonitorEvent::ScreensaverPresence(true) => {
+                (query_screensaver_active(connection).await, session_state)
+            }
+            MonitorEvent::Shutdown(starting) => (
+                screensaver_active,
+                if starting {
+                    SESSION_ENDING
+                } else {
+                    SESSION_RUNNING
+                },
+            ),
+        };
+        if next != (screensaver_active, session_state) {
+            (screensaver_active, session_state) = next;
+            emit_state(&bus, &session_path, screensaver_active, session_state);
         }
     }
 }
