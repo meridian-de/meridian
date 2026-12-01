@@ -461,7 +461,10 @@ const PROCESS_GONE: &str = "org.freedesktop.DBus.Error.UnixProcessIdUnknown";
 const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 
 pub(crate) fn put_in_scope(bus: &Connection, id: &str, pid: u32) {
-    let name = format!("app-meridian-{}-{pid}.scope", unit_escape(id));
+    let name = format!(
+        "app-meridian-{}-{pid}.scope",
+        meridian_desktop::system::unit_escape(id)
+    );
     let properties = vec![
         ("PIDs", Value::from(vec![pid])),
         ("Slice", Value::from("app.slice")),
@@ -483,17 +486,6 @@ pub(crate) fn put_in_scope(bus: &Connection, id: &str, pid: u32) {
         }
         Err(error) => warn!("{}.StartTransientUnit failed: {error}", SYSTEMD.interface),
     }
-}
-
-pub(crate) fn unit_escape(name: &str) -> String {
-    name.bytes()
-        .map(|byte| match byte {
-            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b':' | b'_' | b'.' => {
-                char::from(byte).to_string()
-            }
-            _ => format!("\\x{byte:02x}"),
-        })
-        .collect()
 }
 
 fn launch(

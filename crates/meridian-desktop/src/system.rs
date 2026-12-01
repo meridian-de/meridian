@@ -286,6 +286,20 @@ fn unquote_os_release(value: &str) -> String {
     out
 }
 
+/// Escapes `name` for use inside a systemd unit name, encoding characters
+/// outside `[A-Za-z0-9:_.]` as `\xNN`.
+#[must_use]
+pub fn unit_escape(name: &str) -> String {
+    name.bytes()
+        .map(|byte| match byte {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b':' | b'_' | b'.' => {
+                char::from(byte).to_string()
+            }
+            _ => format!("\\x{byte:02x}"),
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -344,5 +358,11 @@ NAME=\"Overridden\"
             assert!(!ip.is_loopback());
             assert!(!ip.is_link_local());
         }
+    }
+
+    #[test]
+    fn unit_escape_encodes_disallowed_bytes() {
+        assert_eq!(unit_escape("org.example.App-1"), "org.example.App\\x2d1");
+        assert_eq!(unit_escape("plain_name:2"), "plain_name:2");
     }
 }

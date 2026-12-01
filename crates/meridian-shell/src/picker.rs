@@ -4,8 +4,9 @@
 //! The card is there at once, and fades out as one with what is on it.
 
 use meridian_toolkit::{
-    Align, Anchor, Insets, KeyboardInteractivity, Keysym, Layer, LayerOptions, Spring, Surface,
-    View, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, layer, overlay, style::Tier,
+    Align, Anchor, Component, Insets, KeyboardInteractivity, Keysym, Layer, LayerOptions, Running,
+    Spring, Surface, View, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, layer, overlay,
+    style::Tier,
 };
 
 use crate::session;
@@ -35,6 +36,25 @@ pub async fn pointer() -> At {
             point,
         },
     )
+}
+
+/// Closes a picker card when open, or fetches the pointer location and opens it.
+pub fn toggle<C: Component + 'static>(
+    app: &Running<C>,
+    is_open: impl FnOnce(&C) -> bool,
+    close: C::Message,
+    open: impl FnOnce(At) -> C::Message + 'static,
+) where
+    C::Message: 'static,
+{
+    if app.with(is_open) {
+        app.sender().send(close);
+        return;
+    }
+    let sender = app.sender();
+    meridian_loop::spawn(async move {
+        sender.send(open(pointer().await));
+    });
 }
 
 /// `content` on a card `width` wide with the room around it for its

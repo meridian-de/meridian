@@ -403,7 +403,10 @@ fn start(app: DesktopEntry, how: Start) {
 /// Moves the process an app started as into a scope named as systemd's
 /// conventions for desktops have it: app-LAUNCHER-APPID-RANDOM.scope.
 pub async fn put_in_scope(id: String, pid: u32) {
-    let name = format!("app-meridian-{}-{pid}.scope", unit_escape(&id));
+    let name = format!(
+        "app-meridian-{}-{pid}.scope",
+        meridian_desktop::system::unit_escape(&id)
+    );
     let properties = vec![
         ("PIDs", Value::from(vec![pid])),
         ("Slice", Value::from("app.slice")),
@@ -425,17 +428,6 @@ pub async fn put_in_scope(id: String, pid: u32) {
     if let Err(error) = started.await {
         tracing::warn!("{id} stays out of a scope: {error}");
     }
-}
-
-fn unit_escape(name: &str) -> String {
-    name.bytes()
-        .map(|byte| match byte {
-            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b':' | b'_' | b'.' => {
-                char::from(byte).to_string()
-            }
-            _ => format!("\\x{byte:02x}"),
-        })
-        .collect()
 }
 
 /// What an app's menu does but open it.

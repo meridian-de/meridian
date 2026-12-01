@@ -232,14 +232,12 @@ impl ClipboardHistory {
     }
 
     fn toggle(self: &Rc<Self>) {
-        if self.app.with(|card| card.open.is_some()) {
-            self.app.sender().send(Message::Close);
-            return;
-        }
-        let sender = self.app.sender();
-        meridian_loop::spawn(async move {
-            sender.send(Message::Open(picker::pointer().await));
-        });
+        picker::toggle(
+            &self.app,
+            |card| card.open.is_some(),
+            Message::Close,
+            Message::Open,
+        );
     }
 }
 

@@ -10,7 +10,10 @@ use std::{
     fs::{self, File},
     io,
     mem::offset_of,
-    os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd},
+    os::{
+        fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd},
+        unix::fs::OpenOptionsExt,
+    },
     path::{Path, PathBuf},
     ptr,
 };
@@ -324,7 +327,7 @@ fn open_decoder(path: &Path, codec: Codec) -> Option<File> {
     let file = File::options()
         .read(true)
         .write(true)
-        .custom_flags_nonblocking()
+        .custom_flags(libc::O_NONBLOCK)
         .open(path)
         .ok()?;
     let mut capability: Capability = zeroed();
@@ -338,16 +341,6 @@ fn open_decoder(path: &Path, codec: Codec) -> Option<File> {
         && lists(&file, OUTPUT, fourcc(codec))
         && lists(&file, CAPTURE, NV12))
     .then_some(file)
-}
-
-trait NonBlocking {
-    fn custom_flags_nonblocking(&mut self) -> &mut Self;
-}
-
-impl NonBlocking for fs::OpenOptions {
-    fn custom_flags_nonblocking(&mut self) -> &mut Self {
-        std::os::unix::fs::OpenOptionsExt::custom_flags(self, libc::O_NONBLOCK)
-    }
 }
 
 struct Mapped {

@@ -6,9 +6,7 @@
 use std::{
     any::Any,
     cell::RefCell,
-    fmt,
-    fs::File,
-    io::{self, Write},
+    fmt, io,
     os::fd::{AsFd, BorrowedFd, OwnedFd},
     rc::{Rc, Weak},
     sync::{Arc, Mutex},
@@ -20,13 +18,9 @@ use meridian_renderer::{
     scene,
 };
 use meridian_vulkan::{Fenced, Texture, vk};
-use rustix::fs::MemfdFlags;
 use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle,
-    protocol::{
-        wl_buffer::{self, WlBuffer},
-        wl_shm,
-    },
+    protocol::wl_buffer::{self, WlBuffer},
 };
 use wayland_protocols::wp::linux_dmabuf::zv1::client::{
     zwp_linux_buffer_params_v1::{self, ZwpLinuxBufferParamsV1},
@@ -962,35 +956,7 @@ impl Display {
             );
         }
         self.hand_over(width, height, |pictures| {
-            let shm = pictures
-                .shm
-                .as_ref()
-                .ok_or_else(|| io::Error::other("no wl_shm"))?;
-            let too_large = || io::Error::other(format!("{width}x{height} is too large"));
-            let length =
-                i32::try_from(u64::from(stride) * u64::from(height)).map_err(|_| too_large())?;
-            let (Ok(shown_width), Ok(shown_height), Ok(row)) = (
-                i32::try_from(width),
-                i32::try_from(height),
-                i32::try_from(stride),
-            ) else {
-                return Err(too_large());
-            };
-            let mut file = File::from(rustix::fs::memfd_create("image", MemfdFlags::CLOEXEC)?);
-            file.set_len(length.unsigned_abs().into())?;
-            // The last row can stop short of the stride.
-            file.write_all(&pixels[..pixels.len().min(length.unsigned_abs() as usize)])?;
-            let pool = shm.create_pool(file.as_fd(), length, &pictures.handle, ());
-            let buffer = pool.create_buffer(
-                0,
-                shown_width,
-                shown_height,
-                row,
-                wl_shm::Format::Argb8888,
-                &pictures.handle,
-                (),
-            );
-            pool.destroy();
+            let buffer = pictures.shm_buffer("image", width, height, stride, pixels)?;
             Ok((buffer, Kept::Copied))
         })
     }

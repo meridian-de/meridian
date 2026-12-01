@@ -350,10 +350,8 @@ impl ColorPainter for Painter<'_> {
     }
 
     fn push_clip_glyph(&mut self, glyph_id: GlyphId) {
-        let mut pen = Pen {
-            outline: Outline::default(),
-            transform: self.transform(),
-        };
+        let transform = self.transform();
+        let mut pen = crate::raster::Pen::new(|x, y| transform.transform(x, y));
         let drawn = self
             .face
             .font()
@@ -372,10 +370,8 @@ impl ColorPainter for Painter<'_> {
     }
 
     fn push_clip_box(&mut self, clip_box: BoundingBox<f32>) {
-        let mut pen = Pen {
-            outline: Outline::default(),
-            transform: self.transform(),
-        };
+        let transform = self.transform();
+        let mut pen = crate::raster::Pen::new(|x, y| transform.transform(x, y));
         pen.move_to(clip_box.x_min, clip_box.y_min);
         pen.line_to(clip_box.x_max, clip_box.y_min);
         pen.line_to(clip_box.x_max, clip_box.y_max);
@@ -531,46 +527,6 @@ pub fn inverted(transform: Transform) -> Option<Transform> {
         dx: -(xx * transform.dx + xy * transform.dy),
         dy: -(yx * transform.dx + yy * transform.dy),
     })
-}
-
-struct Pen {
-    outline: Outline,
-    transform: Transform,
-}
-
-impl Pen {
-    fn at(&self, x: f32, y: f32) -> (f32, f32) {
-        self.transform.transform(x, y)
-    }
-}
-
-impl OutlinePen for Pen {
-    fn move_to(&mut self, x: f32, y: f32) {
-        let (x, y) = self.at(x, y);
-        self.outline.move_to(x, y);
-    }
-
-    fn line_to(&mut self, x: f32, y: f32) {
-        let (x, y) = self.at(x, y);
-        self.outline.line_to(x, y);
-    }
-
-    fn quad_to(&mut self, cx0: f32, cy0: f32, x: f32, y: f32) {
-        let (cx0, cy0) = self.at(cx0, cy0);
-        let (x, y) = self.at(x, y);
-        self.outline.quad_to(cx0, cy0, x, y);
-    }
-
-    fn curve_to(&mut self, cx0: f32, cy0: f32, cx1: f32, cy1: f32, x: f32, y: f32) {
-        let (cx0, cy0) = self.at(cx0, cy0);
-        let (cx1, cy1) = self.at(cx1, cy1);
-        let (x, y) = self.at(x, y);
-        self.outline.cubic_to(cx0, cy0, cx1, cy1, x, y);
-    }
-
-    fn close(&mut self) {
-        self.outline.close();
-    }
 }
 
 const SIDE: i32 = 2048;

@@ -520,6 +520,29 @@ impl Pictures {
                 });
             }
         };
+        let buffer = self.shm_buffer("picture", width, height, stride, &pixels.bytes)?;
+        let id = self.next_handle()?;
+        let object = manager.create_image(id.0, &buffer, &self.handle, path.to_owned());
+        buffer.destroy();
+        Ok(Picture::Read {
+            id,
+            size: (width, height),
+            object: Handed::Compositor(object),
+        })
+    }
+
+    pub(crate) fn shm_buffer(
+        &self,
+        name: &str,
+        width: u32,
+        height: u32,
+        stride: u32,
+        pixels: &[u8],
+    ) -> io::Result<WlBuffer> {
+        let shm = self
+            .shm
+            .as_ref()
+            .ok_or_else(|| io::Error::other("no wl_shm"))?;
         let too_large = || io::Error::other(format!("{width}x{height} is too large"));
         let length =
             i32::try_from(u64::from(stride) * u64::from(height)).map_err(|_| too_large())?;
@@ -530,15 +553,10 @@ impl Pictures {
         ) else {
             return Err(too_large());
         };
-        let shm = self
-            .shm
-            .as_ref()
-            .ok_or_else(|| io::Error::other("no wl_shm"))?;
-        let mut file = File::from(rustix::fs::memfd_create("picture", MemfdFlags::CLOEXEC)?);
+        let mut file = File::from(rustix::fs::memfd_create(name, MemfdFlags::CLOEXEC)?);
         file.set_len(length.unsigned_abs().into())?;
         // The last row can stop short of the stride.
-        let bytes = &pixels.bytes;
-        file.write_all(&bytes[..bytes.len().min(length.unsigned_abs() as usize)])?;
+        file.write_all(&pixels[..pixels.len().min(length.unsigned_abs() as usize)])?;
         let pool = shm.create_pool(file.as_fd(), length, &self.handle, ());
         let buffer = pool.create_buffer(
             0,
@@ -549,15 +567,8 @@ impl Pictures {
             &self.handle,
             (),
         );
-        let id = self.next_handle()?;
-        let object = manager.create_image(id.0, &buffer, &self.handle, path.to_owned());
-        buffer.destroy();
         pool.destroy();
-        Ok(Picture::Read {
-            id,
-            size: (width, height),
-            object: Handed::Compositor(object),
-        })
+        Ok(buffer)
     }
 }
 

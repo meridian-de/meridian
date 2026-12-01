@@ -13,15 +13,13 @@ use meridian_vulkan::{Renderer, Texture, VulkanError};
 use skrifa::{
     GlyphId, MetadataProvider,
     instance::Size as Ppem,
-    outline::{
-        DrawSettings, Engine, HintingInstance, HintingOptions, OutlinePen, SmoothMode, Target,
-    },
+    outline::{DrawSettings, Engine, HintingInstance, HintingOptions, SmoothMode, Target},
 };
 
 use super::{
     OutputElement,
     color_glyphs::{self, Painted},
-    raster::{Outline, Rasterizer, Rule, Shape, extent},
+    raster::{Rasterizer, Rule, Shape, extent},
     shelves::Shelves,
     strikes::{self, Strike},
 };
@@ -453,11 +451,9 @@ impl Atlas {
         let font = face.font();
         let outlines = font.outline_glyphs();
         let glyph = outlines.get(GlyphId::new(key.glyph))?;
-        let mut pen = Pen {
-            outline: Outline::default(),
-            stretch: key.stretch as f32 / 256.0,
-            shift: f32::from(key.step) / SUBPIXELS as f32,
-        };
+        let stretch = key.stretch as f32 / 256.0;
+        let shift = f32::from(key.step) / SUBPIXELS as f32;
+        let mut pen = crate::raster::Pen::new(|x, y| (x * stretch + shift, -y));
         let options = match self.hinting {
             Hinting::None => None,
             Hinting::Slight => Some(HintingOptions {
@@ -586,47 +582,6 @@ impl Atlas {
     }
 }
 
-struct Pen {
-    outline: Outline,
-    stretch: f32,
-    shift: f32,
-}
-
-impl Pen {
-    fn at(&self, x: f32, y: f32) -> (f32, f32) {
-        (x * self.stretch + self.shift, -y)
-    }
-}
-
-impl OutlinePen for Pen {
-    fn move_to(&mut self, x: f32, y: f32) {
-        let (x, y) = self.at(x, y);
-        self.outline.move_to(x, y);
-    }
-
-    fn line_to(&mut self, x: f32, y: f32) {
-        let (x, y) = self.at(x, y);
-        self.outline.line_to(x, y);
-    }
-
-    fn quad_to(&mut self, cx0: f32, cy0: f32, x: f32, y: f32) {
-        let (cx0, cy0) = self.at(cx0, cy0);
-        let (x, y) = self.at(x, y);
-        self.outline.quad_to(cx0, cy0, x, y);
-    }
-
-    fn curve_to(&mut self, cx0: f32, cy0: f32, cx1: f32, cy1: f32, x: f32, y: f32) {
-        let (cx0, cy0) = self.at(cx0, cy0);
-        let (cx1, cy1) = self.at(cx1, cy1);
-        let (x, y) = self.at(x, y);
-        self.outline.cubic_to(cx0, cy0, cx1, cy1, x, y);
-    }
-
-    fn close(&mut self) {
-        self.outline.close();
-    }
-}
-
 /// Glyphs placed, drawn [`RUN`] of a page to an element in `color`,
 /// premultiplied, and color glyphs each as a picture of its own at the
 /// color's opacity, added to `elements`: the `n`th added is the one
@@ -739,6 +694,7 @@ mod tests {
     use super::*;
     use crate::{
         gpu::{self, testing::Gpu},
+        raster::Outline,
         scene,
     };
 

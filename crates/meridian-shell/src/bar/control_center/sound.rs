@@ -223,15 +223,21 @@ impl Bars {
         slider_tile(super::controls::CARD_TILES, rows)
     }
 
-    fn device_name(&self, inputs: bool, fallback: String) -> String {
+    fn audio_devices(&self, inputs: bool) -> (Vec<(String, String)>, String) {
         let audio = self.center.services.audio.as_ref();
         let (listed, chosen) = if inputs {
             ("Inputs", "DefaultInput")
         } else {
             ("Outputs", "DefaultOutput")
         };
-        let devices: Vec<(String, String)> = bus::cached(audio, listed).unwrap_or_default();
-        let chosen: String = bus::cached(audio, chosen).unwrap_or_default();
+        (
+            bus::cached(audio, listed).unwrap_or_default(),
+            bus::cached(audio, chosen).unwrap_or_default(),
+        )
+    }
+
+    fn device_name(&self, inputs: bool, fallback: String) -> String {
+        let (devices, chosen) = self.audio_devices(inputs);
         devices
             .into_iter()
             .find(|(name, description)| *name == chosen && !description.is_empty())
@@ -318,14 +324,12 @@ impl Bars {
     }
 
     pub(super) fn device_choices(&self, style: &Style, inputs: bool) -> Vec<View<Message>> {
-        let audio = self.center.services.audio.as_ref();
-        let (listed, chosen, icon) = if inputs {
-            ("Inputs", "DefaultInput", "audio-input-microphone-symbolic")
+        let icon = if inputs {
+            "audio-input-microphone-symbolic"
         } else {
-            ("Outputs", "DefaultOutput", "audio-speakers-symbolic")
+            "audio-speakers-symbolic"
         };
-        let devices: Vec<(String, String)> = bus::cached(audio, listed).unwrap_or_default();
-        let chosen: String = bus::cached(audio, chosen).unwrap_or_default();
+        let (devices, chosen) = self.audio_devices(inputs);
         devices
             .into_iter()
             .map(|(name, description)| {

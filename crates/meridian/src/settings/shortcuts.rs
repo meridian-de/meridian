@@ -6,9 +6,6 @@ use crate::seat::keyboard::{
     xkb::{self, KEYSYM_CASE_INSENSITIVE},
 };
 
-/// The key above Tab, as accelerators name it.
-pub const ABOVE_TAB: &str = "Above_Tab";
-
 /// The modifiers a shortcut is held with, all of them and no others.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct Modifiers {
@@ -454,28 +451,14 @@ pub struct Shortcut {
 /// Reads an accelerator such as `<Shift><Super>Tab`. `disabled`, an empty
 /// one and one that names no key are none.
 pub fn parse_accelerator(text: &str) -> Option<(Modifiers, Keysym)> {
-    let mut modifiers = Modifiers::default();
-    let mut rest = text.trim();
-    while let Some(tail) = rest.strip_prefix('<') {
-        let (name, after) = tail.split_once('>')?;
-        match name.to_ascii_lowercase().as_str() {
-            "shift" => modifiers.shift = true,
-            "control" | "ctrl" | "primary" => modifiers.ctrl = true,
-            "alt" | "mod1" => modifiers.alt = true,
-            "super" | "mod4" => modifiers.logo = true,
-            _ => return None,
-        }
-        rest = after;
-    }
-    if rest.is_empty() {
-        return None;
-    }
-    // Whatever the key above Tab types, it is looked for as the grave it
-    // types in a US layout.
-    if rest == ABOVE_TAB {
-        return Some((modifiers, Keysym::grave));
-    }
-    let keysym = xkb::keysym_from_name(rest, KEYSYM_CASE_INSENSITIVE);
+    let parsed = meridian_desktop::accelerator::parse(text)?;
+    let modifiers = Modifiers {
+        shift: parsed.shift,
+        ctrl: parsed.control,
+        alt: parsed.alt,
+        logo: parsed.super_key,
+    };
+    let keysym = xkb::keysym_from_name(parsed.key, KEYSYM_CASE_INSENSITIVE);
     (keysym != Keysym::NoSymbol).then(|| (modifiers, lower(keysym)))
 }
 

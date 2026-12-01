@@ -5,6 +5,7 @@
 
 use drm_fourcc::DrmFourcc;
 use meridian_vulkan::{Renderer, Texture, VulkanError};
+use skrifa::outline::OutlinePen;
 
 use super::rounded::unit_space;
 use crate::{
@@ -111,6 +112,49 @@ impl Outline {
     pub fn lines(mut self) -> Vec<[f32; 4]> {
         self.close();
         self.lines
+    }
+}
+
+pub(crate) struct Pen<F> {
+    pub(crate) outline: Outline,
+    map: F,
+}
+
+impl<F: Fn(f32, f32) -> (f32, f32)> Pen<F> {
+    pub(crate) fn new(map: F) -> Self {
+        Self {
+            outline: Outline::default(),
+            map,
+        }
+    }
+}
+
+impl<F: Fn(f32, f32) -> (f32, f32)> OutlinePen for Pen<F> {
+    fn move_to(&mut self, x: f32, y: f32) {
+        let (x, y) = (self.map)(x, y);
+        self.outline.move_to(x, y);
+    }
+
+    fn line_to(&mut self, x: f32, y: f32) {
+        let (x, y) = (self.map)(x, y);
+        self.outline.line_to(x, y);
+    }
+
+    fn quad_to(&mut self, cx0: f32, cy0: f32, x: f32, y: f32) {
+        let (cx0, cy0) = (self.map)(cx0, cy0);
+        let (x, y) = (self.map)(x, y);
+        self.outline.quad_to(cx0, cy0, x, y);
+    }
+
+    fn curve_to(&mut self, cx0: f32, cy0: f32, cx1: f32, cy1: f32, x: f32, y: f32) {
+        let (cx0, cy0) = (self.map)(cx0, cy0);
+        let (cx1, cy1) = (self.map)(cx1, cy1);
+        let (x, y) = (self.map)(x, y);
+        self.outline.cubic_to(cx0, cy0, cx1, cy1, x, y);
+    }
+
+    fn close(&mut self) {
+        self.outline.close();
     }
 }
 

@@ -5,8 +5,6 @@ use xkbcommon::xkb::{self, Keysym};
 
 use crate::view::{Keystroke, Modifiers};
 
-const ABOVE_TAB: &str = "Above_Tab";
-
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 struct Held {
     shift: bool,
@@ -16,24 +14,14 @@ struct Held {
 }
 
 fn parse(text: &str) -> Option<(Held, Keysym)> {
-    let mut held = Held::default();
-    let mut rest = text.trim();
-    while let Some(tail) = rest.strip_prefix('<') {
-        let (name, after) = tail.split_once('>')?;
-        match name.to_ascii_lowercase().as_str() {
-            "shift" => held.shift = true,
-            "control" | "ctrl" | "primary" => held.control = true,
-            "alt" | "mod1" => held.alt = true,
-            "super" | "mod4" => held.super_key = true,
-            _ => return None,
-        }
-        rest = after;
-    }
-    if rest.is_empty() {
-        return None;
-    }
-    let rest = if rest == ABOVE_TAB { "grave" } else { rest };
-    let keysym = xkb::keysym_from_name(rest, xkb::KEYSYM_CASE_INSENSITIVE);
+    let parsed = meridian_desktop::accelerator::parse(text)?;
+    let held = Held {
+        shift: parsed.shift,
+        control: parsed.control,
+        alt: parsed.alt,
+        super_key: parsed.super_key,
+    };
+    let keysym = xkb::keysym_from_name(parsed.key, xkb::KEYSYM_CASE_INSENSITIVE);
     (keysym != Keysym::NoSymbol).then(|| (held, lower(keysym)))
 }
 
