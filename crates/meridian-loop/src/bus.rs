@@ -368,6 +368,44 @@ pub fn peer(member: &str) -> Result<Return, Refusal> {
 ///
 /// # Errors
 /// When they cannot be listened for.
+/// An item from a continuously drained D-Bus signal stream that exposes queue
+/// overflow so callers can reconcile missed signals.
+#[derive(Debug)]
+pub enum SignalEvent {
+    Message(Message),
+    Overflow,
+}
+
+/// The signals of `interface` on `path` from `sender` (any sender when
+/// none), matching `member` when given, exposing queue overflow events.
+///
+/// # Errors
+/// When they cannot be listened for.
+pub async fn signals_with_overflow(
+    bus: &Connection,
+    (sender, path, interface): (Option<&str>, &str, &str),
+    member: Option<&str>,
+) -> zbus::Result<impl Stream<Item = SignalEvent> + use<>> {
+    let mut rule = MatchRule::builder()
+        .msg_type(message::Type::Signal)
+        .path(path)?
+        .interface(interface)?;
+    if let Some(member) = member {
+        rule = rule.member(member)?;
+    }
+    Ok(followed_drained(bus, sender, rule)
+        .await?
+        .map(|item| match item {
+            Drained::Item(message) => SignalEvent::Message(message),
+            Drained::Overflow(_) => SignalEvent::Overflow,
+        }))
+}
+
+/// The signals of `interface` on `path` from `sender` (any sender when
+/// none), matching `member` when given.
+///
+/// # Errors
+/// When they cannot be listened for.
 pub async fn signals(
     bus: &Connection,
     (sender, path, interface): (Option<&str>, &str, &str),
@@ -731,6 +769,65 @@ pub async fn ask_authorized<R: DeserializeOwned + Type>(
         .ok_or_else(|| zbus::Error::Failure(format!("{method} gave no answer")))
 }
 
+type PresenceEvent = (Option<message::Sequence>, bool);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WatchStep {
+    Skip,
+    Emit,
+    Reread,
+}
+
+fn step_presence<T>(
+    present: &mut bool,
+    cut: &Cut,
+    state: &mut T,
+    clear: impl FnOnce(&mut T),
+    (seq, now): PresenceEvent,
+) -> WatchStep {
+    *present = now;
+    if let Some(seq) = seq {
+        cut.advance(seq);
+    }
+    if now {
+        WatchStep::Reread
+    } else {
+        clear(state);
+        WatchStep::Emit
+    }
+}
+
+fn step_signal<T>(
+    present: bool,
+    cut: &Cut,
+    event: Drained<Message>,
+    apply: impl FnOnce(&Message, &mut T) -> Option<bool>,
+    state: &mut T,
+) -> WatchStep {
+    if !present {
+        return WatchStep::Skip;
+    }
+    match event {
+        Drained::Overflow(seq) => {
+            if cut.passes_sequence(seq) {
+                WatchStep::Reread
+            } else {
+                WatchStep::Skip
+            }
+        }
+        Drained::Item(signal) => {
+            if !cut.passes(&signal) {
+                return WatchStep::Skip;
+            }
+            match apply(&signal, state) {
+                Some(true) => WatchStep::Reread,
+                Some(false) => WatchStep::Emit,
+                None => WatchStep::Skip,
+            }
+        }
+    }
+}
+
 /// The properties of `interface` of `service`'s object at `path`: as they
 /// are once this is ready, and again after each change and as the service
 /// comes and goes; none while it is gone. With `start`, the first read
@@ -750,57 +847,59 @@ pub async fn watch_properties(
         .interface(PROPERTIES)?
         .member("PropertiesChanged")?;
     let changed = followed_drained(bus, Some(service), rule).await?;
-    let mut there = Box::pin(presence(bus, service).await?);
-    let running = there.next().await.unwrap_or(false);
+    let mut there = Box::pin(presence_sequenced(bus, service).await?);
+    let (init_seq, running) = there.next().await.unwrap_or((None, false));
+    if let Some(seq) = init_seq {
+        cut.advance(seq);
+    }
     let names = (
         bus.clone(),
         service.to_owned(),
         path.to_owned(),
         interface.to_owned(),
     );
-    let now = if running || start {
-        read_properties(&names, &cut, &mut there).await
+    let (now, present) = if running || start {
+        read_properties(&names, &cut, &mut there, running).await
     } else {
-        Properties::new()
+        (Properties::new(), false)
     };
     let later = futures_util::stream::unfold(
-        (there, changed, now.clone(), names),
-        move |(mut there, mut changed, mut now, names)| {
+        (there, changed, now.clone(), present, names),
+        move |(mut there, mut changed, mut now, mut present, names)| {
             let cut = cut.clone();
             async move {
                 loop {
-                    let reread =
-                        match futures_util::future::select(there.next(), changed.next()).await {
-                            Either::Left((None, _)) | Either::Right((None, _)) => return None,
-                            Either::Left((Some(false), _)) => {
-                                now.clear();
-                                false
-                            }
-                            Either::Left((Some(true), _)) => true,
-                            Either::Right((Some(Drained::Overflow(seq)), _)) => {
-                                if !cut.passes_sequence(seq) {
-                                    continue;
+                    let step = match futures_util::future::select(there.next(), changed.next())
+                        .await
+                    {
+                        Either::Left((None, _)) | Either::Right((None, _)) => return None,
+                        Either::Left((Some(event), _)) => {
+                            step_presence(&mut present, &cut, &mut now, HashMap::clear, event)
+                        }
+                        Either::Right((Some(event), _)) => step_signal(
+                            present,
+                            &cut,
+                            event,
+                            |signal, now| match body::<(String, Properties, Vec<String>)>(signal) {
+                                Some((of, _, _)) if of != names.3 => None,
+                                Some((_, delta, invalidated)) => {
+                                    now.extend(delta);
+                                    Some(!invalidated.is_empty())
                                 }
-                                true
-                            }
-                            Either::Right((Some(Drained::Item(signal)), _)) => {
-                                if !cut.passes(&signal) {
-                                    continue;
-                                }
-                                match body::<(String, Properties, Vec<String>)>(&signal) {
-                                    Some((of, _, _)) if of != names.3 => continue,
-                                    Some((_, changed, invalidated)) => {
-                                        now.extend(changed);
-                                        !invalidated.is_empty()
-                                    }
-                                    None => false,
-                                }
-                            }
-                        };
-                    if reread {
-                        now = read_properties(&names, &cut, &mut there).await;
+                                None => Some(false),
+                            },
+                            &mut now,
+                        ),
+                    };
+                    match step {
+                        WatchStep::Skip => continue,
+                        WatchStep::Emit => {}
+                        WatchStep::Reread => {
+                            (now, present) =
+                                read_properties(&names, &cut, &mut there, present).await;
+                        }
                     }
-                    return Some((now.clone(), (there, changed, now, names)));
+                    return Some((now.clone(), (there, changed, now, present, names)));
                 }
             }
         },
@@ -811,11 +910,14 @@ pub async fn watch_properties(
 async fn read_told(
     call: impl AsyncFn() -> zbus::Result<Message>,
     cut: &Cut,
-    there: &mut (impl Stream<Item = bool> + Unpin),
+    there: &mut (impl Stream<Item = PresenceEvent> + Unpin),
 ) -> Option<zbus::Result<Message>> {
     loop {
         let mut present = None;
-        let answer = draining(call(), there, |now| {
+        let answer = draining(call(), there, |(seq, now)| {
+            if let Some(seq) = seq {
+                cut.advance(seq);
+            }
             present = Some(now);
         })
         .await;
@@ -831,12 +933,16 @@ async fn read_told(
 async fn read_properties(
     (bus, service, path, interface): &(Connection, String, String, String),
     cut: &Cut,
-    there: &mut (impl Stream<Item = bool> + Unpin),
-) -> Properties {
+    there: &mut (impl Stream<Item = PresenceEvent> + Unpin),
+    was_present: bool,
+) -> (Properties, bool) {
     let call = async || get_all(bus, service, path, interface).await;
     match read_told(call, cut, there).await {
-        Some(answer) => properties_in(answer, service, path, interface),
-        None => Properties::new(),
+        Some(answer) => {
+            let present = was_present || answer.is_ok();
+            (properties_in(answer, service, path, interface), present)
+        }
+        None => (Properties::new(), false),
     }
 }
 
@@ -1103,42 +1209,35 @@ pub async fn watch_objects(
         MatchRule::builder().msg_type(message::Type::Signal),
     )
     .await?;
-    let there = Box::pin(presence(bus, service).await?);
+    let there = Box::pin(presence_sequenced(bus, service).await?);
     let names = (bus.clone(), service.to_owned(), root.to_owned());
     Ok(futures_util::stream::unfold(
-        (there, said, Objects::new(), names),
-        move |(mut there, mut said, mut objects, names)| {
+        (there, said, Objects::new(), false, names),
+        move |(mut there, mut said, mut objects, mut present, names)| {
             let cut = cut.clone();
             async move {
                 loop {
-                    let reread = match futures_util::future::select(there.next(), said.next()).await
-                    {
+                    let step = match futures_util::future::select(there.next(), said.next()).await {
                         Either::Left((None, _)) | Either::Right((None, _)) => return None,
-                        Either::Left((Some(false), _)) => {
-                            objects.clear();
-                            false
+                        Either::Left((Some(event), _)) => {
+                            step_presence(&mut present, &cut, &mut objects, HashMap::clear, event)
                         }
-                        Either::Left((Some(true), _)) => true,
-                        Either::Right((Some(Drained::Overflow(seq)), _)) => {
-                            if !cut.passes_sequence(seq) {
-                                continue;
-                            }
-                            true
-                        }
-                        Either::Right((Some(Drained::Item(signal)), _)) => {
-                            if !cut.passes(&signal) {
-                                continue;
-                            }
-                            match merged(&mut objects, &signal, &names.2) {
-                                Some(reread) => reread,
-                                None => continue,
-                            }
-                        }
+                        Either::Right((Some(event), _)) => step_signal(
+                            present,
+                            &cut,
+                            event,
+                            |signal, objects| merged(objects, signal, &names.2),
+                            &mut objects,
+                        ),
                     };
-                    if reread {
-                        objects = managed_objects(&names, &cut, &mut there).await;
+                    match step {
+                        WatchStep::Skip => continue,
+                        WatchStep::Emit => {}
+                        WatchStep::Reread => {
+                            (objects, present) = managed_objects(&names, &cut, &mut there).await;
+                        }
                     }
-                    return Some((objects.clone(), (there, said, objects, names)));
+                    return Some((objects.clone(), (there, said, objects, present, names)));
                 }
             }
         },
@@ -1183,8 +1282,8 @@ fn merged(objects: &mut Objects, signal: &Message, root: &str) -> Option<bool> {
 async fn managed_objects(
     (bus, service, root): &(Connection, String, String),
     cut: &Cut,
-    there: &mut (impl Stream<Item = bool> + Unpin),
-) -> Objects {
+    there: &mut (impl Stream<Item = PresenceEvent> + Unpin),
+) -> (Objects, bool) {
     let call = async || {
         bus.call_method(
             Some(service.as_str()),
@@ -1196,15 +1295,16 @@ async fn managed_objects(
         .await
     };
     let Some(answer) = read_told(call, cut, there).await else {
-        return Objects::new();
+        return (Objects::new(), false);
     };
-    match answer.and_then(|reply| reply.body().deserialize::<(Objects,)>()) {
+    let objects = match answer.and_then(|reply| reply.body().deserialize::<(Objects,)>()) {
         Ok((objects,)) => objects,
         Err(error) => {
             tracing::debug!("the objects of {service} are not read: {error}");
             Objects::new()
         }
-    }
+    };
+    (objects, true)
 }
 
 /// The signals `service` sends while it owns its name, from once this is
@@ -1384,6 +1484,15 @@ pub async fn presence(
     Ok(owners(bus, name).await?.map(|owner| owner.is_some()))
 }
 
+async fn presence_sequenced(
+    bus: &Connection,
+    name: &str,
+) -> zbus::Result<impl Stream<Item = PresenceEvent> + use<>> {
+    Ok(owners_sequenced(bus, name)
+        .await?
+        .map(|(seq, owner)| (seq, owner.is_some())))
+}
+
 /// The unique name owning `name` on the bus, none while nobody does: as
 /// it is once this is ready, then each time it changes.
 ///
@@ -1393,6 +1502,13 @@ pub async fn owners(
     bus: &Connection,
     name: &str,
 ) -> zbus::Result<impl Stream<Item = Option<String>> + use<>> {
+    Ok(owners_sequenced(bus, name).await?.map(|(_, owner)| owner))
+}
+
+async fn owners_sequenced(
+    bus: &Connection,
+    name: &str,
+) -> zbus::Result<impl Stream<Item = (Option<message::Sequence>, Option<String>)> + use<>> {
     let owners = DBusProxy::builder(bus)
         .cache_properties(CacheProperties::No)
         .build()
@@ -1421,12 +1537,16 @@ pub async fn owners(
         )
         .await;
     cut.answered(&answer);
+    let init_seq = match &answer {
+        Ok(reply) | Err(zbus::Error::MethodError(_, _, reply)) => Some(reply.recv_position()),
+        Err(_) => None,
+    };
     let now = answer.ok().and_then(|reply| body::<String>(&reply));
     let changes = changes.filter_map(move |(seq, owner)| {
         let keep = cut.passes_sequence(seq);
-        std::future::ready(keep.then_some(owner))
+        std::future::ready(keep.then_some((Some(seq), owner)))
     });
-    Ok(futures_util::stream::once(std::future::ready(now)).chain(changes))
+    Ok(futures_util::stream::once(std::future::ready((init_seq, now))).chain(changes))
 }
 
 /// Where a stream of a connection's signals goes on from after a call
@@ -1472,10 +1592,15 @@ impl Cut {
         answer
     }
 
+    fn advance(&self, seq: message::Sequence) {
+        let next = self.0.get().map_or(seq, |prev| prev.max(seq));
+        self.0.set(Some(next));
+    }
+
     /// Cuts at `answer`, a refusal too.
     pub fn answered(&self, answer: &zbus::Result<Message>) {
         if let Ok(reply) | Err(zbus::Error::MethodError(_, _, reply)) = answer {
-            self.0.set(Some(reply.recv_position()));
+            self.advance(reply.recv_position());
         }
     }
 }
@@ -1557,5 +1682,94 @@ mod tests {
             Some(HashMap::from([(2, 3)]))
         );
         assert_eq!(get::<u32>(&properties, "Name"), None);
+    }
+
+    fn properties_signal(interface: &str, level: u32) -> Message {
+        let delta = told(vec![("Level", Value::from(level))]);
+        let invalidated: Vec<String> = Vec::new();
+        Message::signal("/org/example/Test", PROPERTIES, "PropertiesChanged")
+            .unwrap()
+            .build(&(interface, delta, invalidated))
+            .unwrap()
+    }
+
+    #[test]
+    fn signal_buffered_before_service_exit_does_not_repopulate_state() {
+        let cut = Cut::default();
+        let mut present = true;
+        let mut now = told(vec![("Level", Value::from(1_u32))]);
+        let stale = properties_signal("org.example.Test", 99);
+
+        let step = step_presence(
+            &mut present,
+            &cut,
+            &mut now,
+            HashMap::clear,
+            (Some(stale.recv_position()), false),
+        );
+        assert_eq!(step, WatchStep::Emit);
+        assert!(!present);
+        assert!(now.is_empty());
+
+        let after_exit = step_signal(
+            present,
+            &cut,
+            Drained::Item(stale),
+            |signal, state| {
+                let (_, delta, invalidated) = body::<(String, Properties, Vec<String>)>(signal)?;
+                state.extend(delta);
+                Some(!invalidated.is_empty())
+            },
+            &mut now,
+        );
+        assert_eq!(after_exit, WatchStep::Skip);
+        assert!(now.is_empty());
+    }
+
+    #[test]
+    fn overflow_buffered_before_service_exit_does_not_trigger_reread() {
+        let cut = Cut::default();
+        let mut present = true;
+        let mut objects: Objects = HashMap::new();
+        let seq = message::Sequence::default();
+
+        let step = step_presence(
+            &mut present,
+            &cut,
+            &mut objects,
+            HashMap::clear,
+            (Some(seq), false),
+        );
+        assert_eq!(step, WatchStep::Emit);
+        assert!(!present);
+
+        let after_exit = step_signal(
+            present,
+            &cut,
+            Drained::Overflow(seq),
+            |signal, state| merged(state, signal, "/"),
+            &mut objects,
+        );
+        assert_eq!(after_exit, WatchStep::Skip);
+        assert!(objects.is_empty());
+
+        // Even after a service reappears at the same or later sequence, the
+        // older overflow sequence remains cut out.
+        let restart = step_presence(
+            &mut present,
+            &cut,
+            &mut objects,
+            HashMap::clear,
+            (Some(seq), true),
+        );
+        assert_eq!(restart, WatchStep::Reread);
+        let stale_overflow = step_signal(
+            present,
+            &cut,
+            Drained::Overflow(seq),
+            |signal, state| merged(state, signal, "/"),
+            &mut objects,
+        );
+        assert_eq!(stale_overflow, WatchStep::Skip);
     }
 }
