@@ -137,7 +137,7 @@ impl Deltas {
     }
 }
 
-fn compute_pipeline(
+pub(crate) fn compute_pipeline(
     gpu: &Gpu,
     spv: &[u8],
     bindings: &[vk::DescriptorType],
@@ -159,8 +159,8 @@ fn compute_pipeline(
     let push = [vk::PushConstantRange::default()
         .stage_flags(vk::ShaderStageFlags::COMPUTE)
         .size(push)];
-    // SAFETY: every info lives through its call; what was made before a
-    // failure is let go of with the device.
+    // SAFETY: every info lives through its call, and handles created before
+    // any error are destroyed immediately so the device does not leak them.
     unsafe {
         let set_layout = device
             .create_descriptor_set_layout(
@@ -168,22 +168,37 @@ fn compute_pipeline(
                 None,
             )
             .called("making the shader's layout")?;
-        let pipeline_layout = device
+        let pipeline_layout = match device
             .create_pipeline_layout(
                 &vk::PipelineLayoutCreateInfo::default()
                     .set_layouts(std::slice::from_ref(&set_layout))
                     .push_constant_ranges(&push),
                 None,
             )
-            .called("making the shader's layout")?;
-        let module = device
+            .called("making the shader's layout")
+        {
+            Ok(layout) => layout,
+            Err(error) => {
+                device.destroy_descriptor_set_layout(set_layout, None);
+                return Err(error);
+            }
+        };
+        let module = match device
             .create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&code), None)
-            .called("making the shader")?;
+            .called("making the shader")
+        {
+            Ok(module) => module,
+            Err(error) => {
+                device.destroy_pipeline_layout(pipeline_layout, None);
+                device.destroy_descriptor_set_layout(set_layout, None);
+                return Err(error);
+            }
+        };
         let stage = vk::PipelineShaderStageCreateInfo::default()
             .stage(vk::ShaderStageFlags::COMPUTE)
             .module(module)
             .name(c"main");
-        let pipeline = device
+        let pipelines = device
             .create_compute_pipelines(
                 vk::PipelineCache::null(),
                 &[vk::ComputePipelineCreateInfo::default()
@@ -192,8 +207,16 @@ fn compute_pipeline(
                 None,
             )
             .map_err(|(_, error)| error)
-            .called("making the shader")?[0];
+            .called("making the shader");
         device.destroy_shader_module(module, None);
+        let pipeline = match pipelines {
+            Ok(pipelines) => pipelines[0],
+            Err(error) => {
+                device.destroy_pipeline_layout(pipeline_layout, None);
+                device.destroy_descriptor_set_layout(set_layout, None);
+                return Err(error);
+            }
+        };
         Ok((set_layout, pipeline_layout, pipeline))
     }
 }

@@ -1,11 +1,12 @@
 //! Decoded pictures turned from NV12 into XRGB by a compute shader, for a
 //! compositor that does not take NV12.
 
-use std::{io::Cursor, rc::Rc};
+use std::rc::Rc;
 
 use ash::vk;
 
 use crate::{
+    convert::compute_pipeline,
     gpu::{Called, Gpu, GpuError},
     h265::Signal,
 };
@@ -58,10 +59,6 @@ impl ToRgb {
     ///
     /// # Errors
     /// When the GPU cannot make the pipeline.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the pipeline's parts, each made before what needs it"
-    )]
     pub fn new(
         gpu: &Rc<Gpu>,
         nv12: vk::Buffer,
@@ -71,74 +68,57 @@ impl ToRgb {
         signal: Signal,
     ) -> Result<Self, GpuError> {
         let device = &gpu.device;
-        let code = ash::util::read_spv(&mut Cursor::new(SHADER)).map_err(|_| {
-            GpuError::Call("reading the shader", vk::Result::ERROR_INVALID_SHADER_NV)
-        })?;
-        let bindings = [0, 1].map(|binding| {
-            vk::DescriptorSetLayoutBinding::default()
-                .binding(binding)
-                .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
-                .descriptor_count(1)
-                .stage_flags(vk::ShaderStageFlags::COMPUTE)
-        });
-        let push_range = [vk::PushConstantRange::default()
-            .stage_flags(vk::ShaderStageFlags::COMPUTE)
-            .size(std::mem::size_of::<Push>() as u32)];
+        let (set_layout, pipeline_layout, pipeline) = compute_pipeline(
+            gpu,
+            SHADER,
+            &[
+                vk::DescriptorType::STORAGE_BUFFER,
+                vk::DescriptorType::STORAGE_BUFFER,
+            ],
+            std::mem::size_of::<Push>() as u32,
+        )?;
         let count = outputs.len() as u32;
         let sizes = [vk::DescriptorPoolSize::default()
             .ty(vk::DescriptorType::STORAGE_BUFFER)
             .descriptor_count(2 * count)];
-        // SAFETY: every info lives through its call; what was made before a
-        // failure is let go of with the device.
+        // SAFETY: every info lives through its call, and handles created before
+        // any error are destroyed immediately so the device does not leak them.
         unsafe {
-            let set_layout = device
-                .create_descriptor_set_layout(
-                    &vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings),
-                    None,
-                )
-                .called("making the shader's layout")?;
-            let pipeline_layout = device
-                .create_pipeline_layout(
-                    &vk::PipelineLayoutCreateInfo::default()
-                        .set_layouts(std::slice::from_ref(&set_layout))
-                        .push_constant_ranges(&push_range),
-                    None,
-                )
-                .called("making the shader's layout")?;
-            let module = device
-                .create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&code), None)
-                .called("making the shader")?;
-            let stage = vk::PipelineShaderStageCreateInfo::default()
-                .stage(vk::ShaderStageFlags::COMPUTE)
-                .module(module)
-                .name(c"main");
-            let pipeline = device
-                .create_compute_pipelines(
-                    vk::PipelineCache::null(),
-                    &[vk::ComputePipelineCreateInfo::default()
-                        .stage(stage)
-                        .layout(pipeline_layout)],
-                    None,
-                )
-                .map_err(|(_, error)| error)
-                .called("making the shader")?[0];
-            device.destroy_shader_module(module, None);
-            let pool = device
+            let pool = match device
                 .create_descriptor_pool(
                     &vk::DescriptorPoolCreateInfo::default()
                         .max_sets(count)
                         .pool_sizes(&sizes),
                     None,
                 )
-                .called("making descriptors")?;
+                .called("making descriptors")
+            {
+                Ok(pool) => pool,
+                Err(error) => {
+                    device.destroy_pipeline(pipeline, None);
+                    device.destroy_pipeline_layout(pipeline_layout, None);
+                    device.destroy_descriptor_set_layout(set_layout, None);
+                    return Err(error);
+                }
+            };
             let layouts = vec![set_layout; outputs.len()];
-            let sets = device
+            let sets = match device
                 .allocate_descriptor_sets(
                     &vk::DescriptorSetAllocateInfo::default()
                         .descriptor_pool(pool)
                         .set_layouts(&layouts),
                 )
-                .called("making descriptors")?;
+                .called("making descriptors")
+            {
+                Ok(sets) => sets,
+                Err(error) => {
+                    device.destroy_descriptor_pool(pool, None);
+                    device.destroy_pipeline(pipeline, None);
+                    device.destroy_pipeline_layout(pipeline_layout, None);
+                    device.destroy_descriptor_set_layout(set_layout, None);
+                    return Err(error);
+                }
+            };
             for (set, output) in sets.iter().zip(outputs) {
                 let from = [vk::DescriptorBufferInfo::default()
                     .buffer(nv12)
