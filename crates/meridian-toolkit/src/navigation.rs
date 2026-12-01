@@ -495,6 +495,7 @@ pub fn tab_bar_items<M: Clone + 'static>(
         new_tab: None,
         new_tab_menu: None,
         wheel: None,
+        focusable: true,
         moving: None,
         detach: None,
     }
@@ -510,6 +511,7 @@ pub struct TabBar<M> {
     new_tab: Option<M>,
     new_tab_menu: Option<Rc<dyn Fn(f32, f32) -> M>>,
     wheel: Option<Rc<dyn Fn(f32, f32) -> M>>,
+    focusable: bool,
     moving: Option<Moving<M>>,
     detach: Option<Rc<dyn Fn(usize) -> M>>,
 }
@@ -545,6 +547,13 @@ impl<M: Clone + 'static> TabBar<M> {
     /// Attaches a scroll-wheel handler on the tab bar, receiving discrete wheel notches.
     pub fn on_wheel(mut self, wheel: impl Fn(f32, f32) -> M + 'static) -> Self {
         self.wheel = Some(Rc::new(wheel));
+        self
+    }
+
+    /// Controls whether tabs, close buttons, and the new-tab button take
+    /// keyboard focus on press or Tab navigation (default `true`).
+    pub fn focusable(mut self, focusable: bool) -> Self {
+        self.focusable = focusable;
         self
     }
 
@@ -585,6 +594,7 @@ impl<M: Clone + 'static> TabBar<M> {
             closable,
             closable.then_some(close.clone()),
             chosen,
+            self.focusable,
         )
         .hover_background(Paint::Foreground(0.06))
         .pressed_background(Paint::Foreground(0.12))
@@ -593,6 +603,11 @@ impl<M: Clone + 'static> TabBar<M> {
         .role(Role::Tab)
         .selected(chosen)
         .accessible_name(title.clone());
+        let tab = if self.focusable {
+            tab
+        } else {
+            tab.focusable(false)
+        };
         let tab = if closable {
             tab.on_middle_press(close)
         } else {
@@ -622,7 +637,7 @@ impl<M: Clone + 'static> TabBar<M> {
         let tab = tab
             .draggable_internal(TAB, move |_| {
                 pill(
-                    tab_face::<M>(&title, None, item.accent, closable, None, chosen),
+                    tab_face::<M>(&title, None, item.accent, closable, None, chosen, false),
                     Insets::all(CAPSULE_ROOM),
                 )
             })
@@ -674,8 +689,16 @@ impl<M: Clone + 'static> From<TabBar<M>> for View<M> {
                 room.left - half,
             ))],
         )
+        .max_content_size(f32::INFINITY)
         .role(Role::TabList)
         .expand_width();
+        let tabs = match &bar.wheel {
+            Some(wheel) => {
+                let wheel = Rc::clone(wheel);
+                tabs.on_wheel(move |dx, dy| wheel(dx, dy))
+            }
+            None => tabs,
+        };
         let tabs = match &bar.moving {
             Some(moving) => {
                 let over = Rc::clone(&moving.over);
@@ -688,6 +711,9 @@ impl<M: Clone + 'static> From<TabBar<M>> for View<M> {
                 .flat()
                 .small()
                 .on_press(add);
+            if !bar.focusable {
+                btn = btn.focusable(false);
+            }
             if let Some(menu) = bar.new_tab_menu.take() {
                 btn = btn.on_secondary_press(move |x, y| menu(x, y));
             }
@@ -717,6 +743,7 @@ fn tab_face<M: Clone + 'static>(
     closable: bool,
     close: Option<M>,
     chosen: bool,
+    focusable: bool,
 ) -> View<M> {
     let accent = accent.map(|color| {
         controls::swatch(color)
@@ -729,8 +756,11 @@ fn tab_face<M: Clone + 'static>(
     let leading = leading.map(|view| view.align(Align::Center, Align::Center));
     let closing: Option<View<M>> = if closable {
         Some(match close {
-            Some(close) => crate::window_buttons::close_button_sink(crate::view::Sink::Tell(close))
-                .align(Align::End, Align::Center),
+            Some(close) => {
+                let btn = crate::window_buttons::close_button_sink(crate::view::Sink::Tell(close))
+                    .align(Align::End, Align::Center);
+                if focusable { btn } else { btn.focusable(false) }
+            }
             None => crate::overlay![icon("window-close-symbolic", 12.0)]
                 .min_size(TAB_CLOSE, TAB_CLOSE)
                 .align(Align::End, Align::Center)
@@ -1148,5 +1178,74 @@ mod tests {
         .into();
         let node = Node::new(bar);
         assert!(node.handlers.get().is_some_and(|h| h.wheel.is_some()));
+    }
+
+    #[test]
+    fn tab_bar_measures_natural_width_fires_wheel_over_tabs_and_respects_focusable_false() {
+        use super::{TabItem, tab_bar_items};
+        use crate::{draw::drawn, input::Fingers, seat::Input, view::Axis};
+
+        fn any_focusable<M>(node: &Node<M>) -> bool {
+            node.focusable() || node.children.iter().any(any_focusable)
+        }
+
+        let make_bar = || -> View<i32> {
+            tab_bar_items(
+                [TabItem::new("One"), TabItem::new("Two")],
+                0,
+                |i| i32::try_from(i).unwrap_or(0),
+                |i| 10 + i32::try_from(i).unwrap_or(0),
+            )
+            .new_tab(99)
+            .on_wheel(|_, dy| if dy > 0.0 { 1 } else { -1 })
+            .focusable(false)
+            .into()
+        };
+
+        let mut measured = Node::new(make_bar());
+        let mut typesetter = Typesetter::default();
+        let (_, natural_w) = measured.measure(Axis::Across, None, &mut typesetter);
+        assert!(
+            natural_w > 200.0,
+            "TabBar must measure wide enough for its tabs in Page::middle, got {natural_w}"
+        );
+
+        let mut node = drawn(make_bar(), 600.0, 60.0);
+        let mut fingers = Fingers::default();
+        let mut told = Vec::new();
+        let mut lifts = Vec::new();
+        let now = std::time::Instant::now();
+        fingers.take(
+            &mut node,
+            &Input::Moved {
+                by: crate::Finger::Pointer,
+                x: 60.0,
+                y: 25.0,
+            },
+            now,
+            now,
+            &mut told,
+            &mut lifts,
+        );
+        fingers.take(
+            &mut node,
+            &Input::Scroll {
+                dx: 0.0,
+                dy: 1.0,
+                notches: true,
+                keys: crate::Modifiers::default(),
+                source: crate::ScrollSource::Wheel,
+            },
+            now,
+            now,
+            &mut told,
+            &mut lifts,
+        );
+        assert_eq!(told, [1], "wheel over tabs should reach TabBar::on_wheel");
+
+        assert!(
+            !any_focusable(&node),
+            "TabBar::focusable(false) must exclude tabs, close buttons, and new-tab button"
+        );
     }
 }
