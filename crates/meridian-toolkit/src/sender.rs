@@ -12,7 +12,11 @@ use std::{
 
 use rustix::time::TimerfdTimerFlags;
 
-use crate::{display::Display, view::Key};
+use crate::{
+    clipboard::{ClipboardFiles, ClipboardImage},
+    display::Display,
+    view::Key,
+};
 
 /// Tells a running component messages, from timers, buses and whatever
 /// else it follows, and asks the toolkit to act now: focus a view, bring
@@ -59,6 +63,10 @@ pub(crate) enum Command {
     Bell,
     Activate(String),
     ActivateWindow(Key, String),
+    CopyText(String),
+    ReadClipboardText(Box<dyn FnOnce(Option<String>)>),
+    ReadClipboardImage(Box<dyn FnOnce(Option<ClipboardImage>)>),
+    ReadClipboardFiles(Box<dyn FnOnce(Option<ClipboardFiles>)>),
 }
 
 pub(crate) trait Wake {
@@ -202,6 +210,47 @@ impl<M> Sender<M> {
     /// `xdg_activation_v1` token.
     pub fn activate_window(&self, key: impl Hash, token: impl Into<String>) {
         self.ask(Command::ActivateWindow(Key::of(key), token.into()));
+    }
+
+    /// Copies `text` to the session clipboard.
+    pub fn copy_text(&self, text: impl Into<String>) {
+        self.ask(Command::CopyText(text.into()));
+    }
+
+    /// Reads plain text from the session clipboard and delivers what `on_read`
+    /// makes of it.
+    pub fn read_clipboard_text(&self, on_read: impl FnOnce(Option<String>) -> M + 'static)
+    where
+        M: 'static,
+    {
+        let deliver = Rc::clone(&self.deliver);
+        self.ask(Command::ReadClipboardText(Box::new(move |text| {
+            deliver(on_read(text));
+        })));
+    }
+
+    /// Reads an image from the session clipboard and delivers what `on_read`
+    /// makes of it.
+    pub fn read_clipboard_image(&self, on_read: impl FnOnce(Option<ClipboardImage>) -> M + 'static)
+    where
+        M: 'static,
+    {
+        let deliver = Rc::clone(&self.deliver);
+        self.ask(Command::ReadClipboardImage(Box::new(move |image| {
+            deliver(on_read(image));
+        })));
+    }
+
+    /// Reads file URIs from the session clipboard and delivers what `on_read`
+    /// makes of it.
+    pub fn read_clipboard_files(&self, on_read: impl FnOnce(Option<ClipboardFiles>) -> M + 'static)
+    where
+        M: 'static,
+    {
+        let deliver = Rc::clone(&self.deliver);
+        self.ask(Command::ReadClipboardFiles(Box::new(move |files| {
+            deliver(on_read(files));
+        })));
     }
 
     /// Shows a brief toast over an app's window for four seconds (paused

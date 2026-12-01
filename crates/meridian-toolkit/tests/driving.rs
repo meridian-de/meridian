@@ -700,3 +700,84 @@ fn extra_window_reopens_under_same_key_omits_window_menu_and_supports_title_and_
     app.send(LifecycleMsg::Quit);
     assert!(app.quit_requested());
 }
+
+#[derive(Clone)]
+enum ClipboardMsg {
+    Copy(String),
+    ReadText,
+    GotText(Option<String>),
+    ReadImage,
+    GotImage(Option<meridian_toolkit::ClipboardImage>),
+    ReadFiles,
+    GotFiles(Option<meridian_toolkit::ClipboardFiles>),
+}
+
+struct ClipboardApp {
+    sender: Sender<ClipboardMsg>,
+    read_texts: Vec<Option<String>>,
+    read_images: Vec<Option<meridian_toolkit::ClipboardImage>>,
+    read_files: Vec<Option<meridian_toolkit::ClipboardFiles>>,
+}
+
+impl App for ClipboardApp {
+    type Message = ClipboardMsg;
+
+    fn update(&mut self, message: ClipboardMsg) {
+        match message {
+            ClipboardMsg::Copy(text) => self.sender.copy_text(text),
+            ClipboardMsg::ReadText => self.sender.read_clipboard_text(ClipboardMsg::GotText),
+            ClipboardMsg::GotText(value) => self.read_texts.push(value),
+            ClipboardMsg::ReadImage => self.sender.read_clipboard_image(ClipboardMsg::GotImage),
+            ClipboardMsg::GotImage(value) => self.read_images.push(value),
+            ClipboardMsg::ReadFiles => self.sender.read_clipboard_files(ClipboardMsg::GotFiles),
+            ClipboardMsg::GotFiles(value) => self.read_files.push(value),
+        }
+    }
+
+    fn body(&self, _: &Context) -> Body<ClipboardMsg> {
+        Body::page(Page::new(label("Clipboard")))
+    }
+}
+
+#[test]
+fn sender_clipboard_copies_and_reads_text_image_and_files() {
+    let mut app = AppDriver::new(|sender| ClipboardApp {
+        sender,
+        read_texts: Vec::new(),
+        read_images: Vec::new(),
+        read_files: Vec::new(),
+    });
+
+    // Reading empty clipboard yields None for every payload type.
+    app.send(ClipboardMsg::ReadText);
+    app.send(ClipboardMsg::ReadImage);
+    app.send(ClipboardMsg::ReadFiles);
+    assert_eq!(app.with(|a| a.read_texts.clone()), vec![None]);
+    assert_eq!(app.with(|a| a.read_images.clone()), vec![None]);
+    assert_eq!(app.with(|a| a.read_files.clone()), vec![None]);
+
+    // copy_text writes to the clipboard and read_clipboard_text reads it back.
+    app.send(ClipboardMsg::Copy("copied secret".to_owned()));
+    assert_eq!(app.clipboard_text(), Some("copied secret"));
+    app.send(ClipboardMsg::ReadText);
+    assert_eq!(
+        app.with(|a| a.read_texts.clone()),
+        vec![None, Some("copied secret".to_owned())]
+    );
+
+    // Seeded image and file payloads round-trip through Sender read callbacks.
+    let image = meridian_toolkit::ClipboardImage {
+        mime: "image/png".to_owned(),
+        bytes: vec![0x89, b'P', b'N', b'G'],
+    };
+    let files = meridian_toolkit::ClipboardFiles {
+        uris: vec!["file:///tmp/photo.png".to_owned()],
+        cut: false,
+    };
+    app.set_clipboard_image(Some(image.clone()));
+    app.set_clipboard_files(Some(files.clone()));
+    app.send(ClipboardMsg::ReadImage);
+    app.send(ClipboardMsg::ReadFiles);
+    assert_eq!(app.with(|a| a.read_images.clone()), vec![None, Some(image)]);
+    assert_eq!(app.with(|a| a.read_files.clone()), vec![None, Some(files)]);
+}

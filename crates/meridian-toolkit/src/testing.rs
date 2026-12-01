@@ -30,6 +30,7 @@ use crate::{
     about::About,
     access::{self, Asked, Role},
     app::{Component, Context},
+    clipboard::{ClipboardFiles, ClipboardImage},
     draw::{Ids, unseen},
     sender::{Command, Sender, Wake},
     subscription::Subscribed,
@@ -62,6 +63,9 @@ pub struct Driver<C: Component> {
     opens_nothing: bool,
     fullscreen: Option<bool>,
     quit_requested: Rc<Cell<bool>>,
+    clipboard_text: Option<String>,
+    clipboard_image: Option<ClipboardImage>,
+    clipboard_files: Option<ClipboardFiles>,
 }
 
 struct Laid<M> {
@@ -116,6 +120,9 @@ impl<C: Component + 'static> Driver<C> {
             fullscreen: None,
             opens_nothing: false,
             quit_requested,
+            clipboard_text: None,
+            clipboard_image: None,
+            clipboard_files: None,
         };
         driver.settle();
         driver
@@ -324,6 +331,27 @@ impl<C: Component + 'static> Driver<C> {
     /// session with no app for it, so that what tells so can be tested.
     pub fn open_nothing(&mut self) {
         self.opens_nothing = true;
+    }
+
+    /// Returns the last text copied via [`Sender::copy_text`] or seeded via
+    /// [`Self::set_clipboard_text`].
+    pub fn clipboard_text(&self) -> Option<&str> {
+        self.clipboard_text.as_deref()
+    }
+
+    /// Seeds plain text on the test clipboard for [`Sender::read_clipboard_text`].
+    pub fn set_clipboard_text(&mut self, text: Option<impl Into<String>>) {
+        self.clipboard_text = text.map(Into::into);
+    }
+
+    /// Seeds an image on the test clipboard for [`Sender::read_clipboard_image`].
+    pub fn set_clipboard_image(&mut self, image: Option<ClipboardImage>) {
+        self.clipboard_image = image;
+    }
+
+    /// Seeds file URIs on the test clipboard for [`Sender::read_clipboard_files`].
+    pub fn set_clipboard_files(&mut self, files: Option<ClipboardFiles>) {
+        self.clipboard_files = files;
     }
 
     /// Opens the node-owned context menu attached to the view called `name`,
@@ -540,6 +568,10 @@ impl<C: Component + 'static> Driver<C> {
                 | Command::Activate(_)
                 | Command::ActivateWindow(_, _) => {}
                 Command::Fullscreen(fullscreen) => self.fullscreen = Some(fullscreen),
+                Command::CopyText(text) => self.clipboard_text = Some(text),
+                Command::ReadClipboardText(done) => done(self.clipboard_text.clone()),
+                Command::ReadClipboardImage(done) => done(self.clipboard_image.clone()),
+                Command::ReadClipboardFiles(done) => done(self.clipboard_files.clone()),
             }
         }
     }
