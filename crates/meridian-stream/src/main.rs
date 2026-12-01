@@ -76,12 +76,20 @@ enum Command {
 pub(crate) struct TurnError(String);
 
 pub(crate) fn turn_from(degrees: &str) -> Result<Transform, TurnError> {
+    degrees
+        .parse::<u16>()
+        .ok()
+        .and_then(turn_from_degrees)
+        .ok_or_else(|| TurnError(degrees.to_owned()))
+}
+
+pub(crate) fn turn_from_degrees(degrees: u16) -> Option<Transform> {
     match degrees {
-        "0" => Ok(Transform::Normal),
-        "90" => Ok(Transform::_90),
-        "180" => Ok(Transform::_180),
-        "270" => Ok(Transform::_270),
-        other => Err(TurnError(other.to_owned())),
+        0 => Some(Transform::Normal),
+        90 => Some(Transform::_90),
+        180 => Some(Transform::_180),
+        270 => Some(Transform::_270),
+        _ => None,
     }
 }
 

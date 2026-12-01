@@ -53,7 +53,7 @@ use crate::{
     play::{self, PlayError},
     serve::clock_us,
     sound::Speakers,
-    turn_from,
+    turn_from_degrees,
     window::{Asked, Presented, Window, WindowError},
 };
 
@@ -556,6 +556,28 @@ impl Signal {
     }
 }
 
+enum SessionEnd {
+    Left,
+    Lost,
+    Bye(String),
+}
+
+struct LoopTimers {
+    last_ping: Option<Instant>,
+    last_loss_said: Instant,
+    last_input_said: Instant,
+}
+
+impl LoopTimers {
+    fn new(now: Instant) -> Self {
+        Self {
+            last_ping: None,
+            last_loss_said: now,
+            last_input_said: now,
+        }
+    }
+}
+
 impl Listening {
     fn send(&mut self, plain: &[u8]) -> Result<(), ConnectError> {
         let mut out = vec![wire::SEALED];
@@ -755,122 +777,165 @@ impl Listening {
 
     fn listen(&mut self) -> ConnectError {
         match self.run() {
-            Ok(never) => never,
+            Ok(SessionEnd::Left) => ConnectError::Left,
+            Ok(SessionEnd::Lost) => ConnectError::Lost,
+            Ok(SessionEnd::Bye(why)) => ConnectError::Bye(why),
             Err(error) => error,
         }
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "main receive loop dispatching each sealed datagram kind"
-    )]
-    fn run(&mut self) -> Result<ConnectError, ConnectError> {
+    fn run(&mut self) -> Result<SessionEnd, ConnectError> {
         let mut datagram = [0; 2048];
         let mut plain = [0; net::DATAGRAM];
         let mut heard = Instant::now();
-        let mut last_ping: Option<Instant> = None;
-        let mut last_loss_said = Instant::now();
-        let mut last_input_said = Instant::now();
+        let mut timers = LoopTimers::new(heard);
         let mut leaving = false;
         loop {
             let now = Instant::now();
-            let due = self.next_due(now, last_ping, last_loss_said, last_input_said, leaving);
-            match self.receive(due.saturating_duration_since(now), &mut datagram) {
-                Ok((length, from, came)) if from == self.way.pc => {
-                    if let [wire::SEALED, sealed @ ..] = &datagram[..length]
-                        && let Some(read) = self.way.channel.open(sealed, &mut plain)
-                    {
-                        heard = Instant::now();
-                        let plain = &plain[..read];
-                        match plain.first() {
-                            Some(&wire::SHARD) => self.take_shard(plain, came)?,
-                            Some(&wire::PONG) => self.heard_pong(plain),
-                            Some(&wire::AUDIO) => {
-                                if let Some(speakers) = &mut self.speakers {
-                                    speakers.heard(plain);
-                                }
-                            }
-                            Some(&wire::RUMBLE) => {
-                                if let (Some(rumbles), Some(rumble)) =
-                                    (&self.kept.rumbles, Rumble::read(plain))
-                                {
-                                    rumbles.tell(rumble);
-                                }
-                            }
-                            Some(&wire::INPUT_HEARD) => {
-                                if let Some((through, applied)) = input::read_heard(plain) {
-                                    self.input_heard(through, applied);
-                                }
-                            }
-                            Some(&wire::CONTROL) => match self.control.heard(plain) {
-                                Some(Message::Bye(why)) => return Ok(ConnectError::Bye(why)),
-                                Some(Message::Accepted(accepted)) => {
-                                    let turn = turn_from(&accepted.turn.to_string())
-                                        .unwrap_or(Transform::Normal);
-                                    let display = match turn {
-                                        Transform::_90 | Transform::_270 => {
-                                            (accepted.height, accepted.width)
-                                        }
-                                        _ => (accepted.width, accepted.height),
-                                    };
-                                    self.kept.told.tell(FromPc::Display(display.0, display.1));
-                                    self.tell_player(FromNetwork::Accepted(
-                                        accepted.width,
-                                        accepted.height,
-                                        codec_from_wire(accepted.codec),
-                                    ));
-                                }
-                                Some(Message::EncodeTook(took)) => {
-                                    self.tell_player(FromNetwork::EncodeTook(took));
-                                }
-                                Some(message) => self.follow_pointer(message),
-                                None => {}
-                            },
-                            _ => {}
-                        }
-                    }
-                }
-                Ok(_) => {}
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        io::ErrorKind::WouldBlock
-                            | io::ErrorKind::TimedOut
-                            | io::ErrorKind::ConnectionRefused
-                    ) => {}
-                Err(error) => return Err(error.into()),
+            let due = self.next_due(
+                now,
+                timers.last_ping,
+                timers.last_loss_said,
+                timers.last_input_said,
+                leaving,
+            );
+            if let Some(ended) = self.receive_step(
+                due.saturating_duration_since(now),
+                &mut datagram,
+                &mut plain,
+                &mut heard,
+            )? {
+                return Ok(ended);
             }
             let now = Instant::now();
             if now.duration_since(heard) > SILENCE {
-                return Ok(ConnectError::Lost);
+                return Ok(SessionEnd::Lost);
             }
-            self.advance(now)?;
-            if self.lost.is_some() && now.duration_since(last_loss_said) >= LOSS_AGAIN_EVERY {
-                last_loss_said = now;
-                self.report()?;
-            }
-            if now.duration_since(last_input_said) >= INPUT_AGAIN_EVERY {
-                last_input_said = now;
-                self.link.say_unheard();
-            }
-            if last_ping.is_none_or(|last| now.duration_since(last) >= PING_EVERY) {
-                last_ping = Some(now);
-                let mut ping = vec![wire::PING];
-                ping.extend_from_slice(&clock_us().to_le_bytes());
-                self.send(&ping)?;
-            }
-            leaving |= self.pass_on_said();
-            if let Some(word) = self.control.due(now) {
-                self.send(&word)?;
-            }
-            let (got, lost) = (self.assembler.got, self.assembler.lost);
-            if let Some(bars) = self.signal.changed(now, got, lost) {
-                self.tell_player(FromNetwork::Signal(bars));
-            }
+            leaving |= self.tick(now, &mut timers)?;
             if leaving && self.control.is_settled() {
-                return Ok(ConnectError::Left);
+                return Ok(SessionEnd::Left);
             }
         }
+    }
+
+    fn receive_step(
+        &mut self,
+        wait: Duration,
+        datagram: &mut [u8],
+        plain: &mut [u8],
+        heard: &mut Instant,
+    ) -> Result<Option<SessionEnd>, ConnectError> {
+        match self.receive(wait, datagram) {
+            Ok((length, from, came)) if from == self.way.pc => {
+                let [wire::SEALED, sealed @ ..] = &datagram[..length] else {
+                    return Ok(None);
+                };
+                let Some(read) = self.way.channel.open(sealed, plain) else {
+                    return Ok(None);
+                };
+                *heard = Instant::now();
+                self.dispatch_plain(&plain[..read], came)
+            }
+            Ok(_) => Ok(None),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::WouldBlock
+                        | io::ErrorKind::TimedOut
+                        | io::ErrorKind::ConnectionRefused
+                ) =>
+            {
+                Ok(None)
+            }
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    fn dispatch_plain(
+        &mut self,
+        plain: &[u8],
+        came: Instant,
+    ) -> Result<Option<SessionEnd>, ConnectError> {
+        match plain.first() {
+            Some(&wire::SHARD) => self.take_shard(plain, came)?,
+            Some(&wire::PONG) => self.heard_pong(plain),
+            Some(&wire::AUDIO) => {
+                if let Some(speakers) = &mut self.speakers {
+                    speakers.heard(plain);
+                }
+            }
+            Some(&wire::RUMBLE) => {
+                if let (Some(rumbles), Some(rumble)) = (&self.kept.rumbles, Rumble::read(plain)) {
+                    rumbles.tell(rumble);
+                }
+            }
+            Some(&wire::INPUT_HEARD) => {
+                if let Some((through, applied)) = input::read_heard(plain) {
+                    self.input_heard(through, applied);
+                }
+            }
+            Some(&wire::CONTROL) => return Ok(self.dispatch_control(plain)),
+            _ => {}
+        }
+        Ok(None)
+    }
+
+    fn dispatch_control(&mut self, plain: &[u8]) -> Option<SessionEnd> {
+        match self.control.heard(plain)? {
+            Message::Bye(why) => Some(SessionEnd::Bye(why)),
+            Message::Accepted(accepted) => {
+                let turn = turn_from_degrees(accepted.turn).unwrap_or(Transform::Normal);
+                let display = match turn {
+                    Transform::_90 | Transform::_270 => (accepted.height, accepted.width),
+                    _ => (accepted.width, accepted.height),
+                };
+                self.kept.told.tell(FromPc::Display(display.0, display.1));
+                self.tell_player(FromNetwork::Accepted(
+                    accepted.width,
+                    accepted.height,
+                    codec_from_wire(accepted.codec),
+                ));
+                None
+            }
+            Message::EncodeTook(took) => {
+                self.tell_player(FromNetwork::EncodeTook(took));
+                None
+            }
+            message => {
+                self.follow_pointer(message);
+                None
+            }
+        }
+    }
+
+    fn tick(&mut self, now: Instant, timers: &mut LoopTimers) -> Result<bool, ConnectError> {
+        self.advance(now)?;
+        if self.lost.is_some() && now.duration_since(timers.last_loss_said) >= LOSS_AGAIN_EVERY {
+            timers.last_loss_said = now;
+            self.report()?;
+        }
+        if now.duration_since(timers.last_input_said) >= INPUT_AGAIN_EVERY {
+            timers.last_input_said = now;
+            self.link.say_unheard();
+        }
+        if timers
+            .last_ping
+            .is_none_or(|last| now.duration_since(last) >= PING_EVERY)
+        {
+            timers.last_ping = Some(now);
+            let mut ping = vec![wire::PING];
+            ping.extend_from_slice(&clock_us().to_le_bytes());
+            self.send(&ping)?;
+        }
+        let leaving = self.pass_on_said();
+        if let Some(word) = self.control.due(now) {
+            self.send(&word)?;
+        }
+        let (got, lost) = (self.assembler.got, self.assembler.lost);
+        if let Some(bars) = self.signal.changed(now, got, lost) {
+            self.tell_player(FromNetwork::Signal(bars));
+        }
+        Ok(leaving)
     }
 
     fn next_due(
@@ -1203,7 +1268,7 @@ impl Reaching<'_> {
                 tracing::warn!("what {} offers is not kept: {error}", machine.name);
             }
         }
-        if turn_from(&accepted.turn.to_string()) != Ok(asking.turn) {
+        if turn_from_degrees(accepted.turn) != Some(asking.turn) {
             tracing::info!("the PC codes pictures in its display's rows: they are turned here");
         }
         tracing::info!(
@@ -1293,7 +1358,7 @@ fn connect(cli: &ConnectArgs) -> Result<(), ConnectError> {
         };
         reached = player.connect_again(&reaching, &wake, lost_reason.as_deref())?;
         player.link.renew(reached.way.clone());
-        let turn = turn_from(&reached.accepted.turn.to_string()).unwrap_or(Transform::Normal);
+        let turn = turn_from_degrees(reached.accepted.turn).unwrap_or(Transform::Normal);
         let display = match turn {
             Transform::_90 | Transform::_270 => (reached.accepted.height, reached.accepted.width),
             _ => (reached.accepted.width, reached.accepted.height),
@@ -1328,7 +1393,7 @@ impl Player {
             turn,
             ..
         } = reached.accepted;
-        let turn = turn_from(&turn.to_string()).unwrap_or(Transform::Normal);
+        let turn = turn_from_degrees(turn).unwrap_or(Transform::Normal);
         let window = Window::open(turn, false, cli.on.as_deref(), Some(&reached.machine.name))?;
         window.set_end_question(
             tr!("disconnect-from-pc", pc = reached.machine.name.as_str()),

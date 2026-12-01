@@ -99,8 +99,13 @@ fn main() -> ExitCode {
 }
 
 fn serve_pad(mut stream: UnixStream) {
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+    if let Err(error) = stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .and_then(|()| stream.set_write_timeout(Some(Duration::from_secs(5))))
+    {
+        tracing::warn!("uinput helper could not set socket timeouts: {error}");
+        return;
+    }
     let Ok(cred) = sockopt::socket_peercred(stream.as_fd()) else {
         let _ = write_reply(&mut stream, Err("cannot identify peer"));
         return;
@@ -185,30 +190,11 @@ impl PadSession {
     }
 
     fn run(&mut self, stream: &mut UnixStream, pid: u32, uid: u32) {
-        let mut tail = [0u8; EVENT_BYTES];
-        let mut tail_len = 0usize;
-        let mut buf = [0u8; 512];
+        let mut frames = FrameBuffer::default();
         let mut last_seat_check = Instant::now();
         loop {
-            let tick = if self.ff.is_playing() {
-                RUMBLE_TICK
-            } else {
-                SEAT_CHECK_TICK
-            };
-            let timeout = Timespec {
-                tv_sec: tick.as_secs().cast_signed(),
-                tv_nsec: tick.subsec_nanos().into(),
-            };
-            let (stream_ready, uinput_ready) = {
-                let mut fds = [
-                    PollFd::new(stream, PollFlags::IN),
-                    PollFd::new(&self.device, PollFlags::IN),
-                ];
-                match poll(&mut fds, Some(&timeout)) {
-                    Ok(_) => (!fds[0].revents().is_empty(), !fds[1].revents().is_empty()),
-                    Err(rustix::io::Errno::INTR) => continue,
-                    Err(_) => return,
-                }
+            let Some((stream_ready, uinput_ready)) = self.poll_ready(stream) else {
+                return;
             };
             if last_seat_check.elapsed() >= SEAT_CHECK_TICK {
                 last_seat_check = Instant::now();
@@ -216,64 +202,96 @@ impl PadSession {
                     return;
                 }
             }
-            if stream_ready {
-                for _ in 0..MAX_READS_PER_TICK {
-                    match stream.read(&mut buf) {
-                        Ok(0) => return,
-                        Ok(n) => {
-                            let mut slice = &buf[..n];
-                            if tail_len > 0 {
-                                let need = EVENT_BYTES - tail_len;
-                                let take = need.min(slice.len());
-                                tail[tail_len..tail_len + take].copy_from_slice(&slice[..take]);
-                                tail_len += take;
-                                slice = &slice[take..];
-                                if tail_len == EVENT_BYTES {
-                                    let (kind, code, value) = decode_event(tail);
-                                    self.apply_event(kind, code, value);
-                                    tail_len = 0;
-                                }
-                            }
-                            let chunks = slice.chunks_exact(EVENT_BYTES);
-                            let rem = chunks.remainder();
-                            for chunk in chunks {
-                                let packet: [u8; EVENT_BYTES] =
-                                    chunk.try_into().expect("8-byte chunk");
-                                let (kind, code, value) = decode_event(packet);
-                                self.apply_event(kind, code, value);
-                            }
-                            if !rem.is_empty() {
-                                tail[..rem.len()].copy_from_slice(rem);
-                                tail_len = rem.len();
-                            }
-                        }
-                        Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
-                        Err(_) => return,
-                    }
-                }
+            if stream_ready && !self.drain_stream(stream, &mut frames) {
+                return;
             }
             let now = Instant::now();
             if uinput_ready && self.ff.handle(&mut self.device, now).is_err() {
                 return;
             }
-            let rumble = self.ff.rumble_now(now);
-            if rumble != self.last_rumble {
-                let packet = encode_rumble(rumble.0, rumble.1);
-                match stream.write(&packet) {
-                    Ok(n) if n == packet.len() => self.last_rumble = rumble,
-                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
-                    Ok(_) | Err(_) => return,
+            if !self.send_rumble(stream, now) {
+                return;
+            }
+        }
+    }
+
+    fn poll_ready(&self, stream: &UnixStream) -> Option<(bool, bool)> {
+        let tick = if self.ff.is_playing() {
+            RUMBLE_TICK
+        } else {
+            SEAT_CHECK_TICK
+        };
+        let timeout = Timespec {
+            tv_sec: tick.as_secs().cast_signed(),
+            tv_nsec: tick.subsec_nanos().into(),
+        };
+        loop {
+            let mut fds = [
+                PollFd::new(stream, PollFlags::IN),
+                PollFd::new(&self.device, PollFlags::IN),
+            ];
+            match poll(&mut fds, Some(&timeout)) {
+                Ok(_) => return Some((!fds[0].revents().is_empty(), !fds[1].revents().is_empty())),
+                Err(rustix::io::Errno::INTR) => {}
+                Err(error) => {
+                    tracing::warn!("uinput helper session poll failed: {error}");
+                    return None;
                 }
             }
         }
     }
 
-    fn apply_event(&mut self, kind: u16, code: u16, value: i32) {
+    fn drain_stream(&mut self, stream: &mut UnixStream, frames: &mut FrameBuffer) -> bool {
+        let mut buf = [0u8; 512];
+        for _ in 0..MAX_READS_PER_TICK {
+            match stream.read(&mut buf) {
+                Ok(0) => return false,
+                Ok(n) => {
+                    if !frames.push(&buf[..n], |kind, code, value| {
+                        self.apply_event(kind, code, value)
+                    }) {
+                        return false;
+                    }
+                }
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => return true,
+                Err(error) => {
+                    tracing::debug!("uinput helper client read failed: {error}");
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    fn send_rumble(&mut self, stream: &mut UnixStream, now: Instant) -> bool {
+        let rumble = self.ff.rumble_now(now);
+        if rumble == self.last_rumble {
+            return true;
+        }
+        let packet = encode_rumble(rumble.0, rumble.1);
+        match stream.write(&packet) {
+            Ok(n) if n == packet.len() => {
+                self.last_rumble = rumble;
+                true
+            }
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => true,
+            Ok(_) => false,
+            Err(error) => {
+                tracing::debug!("uinput helper rumble write failed: {error}");
+                false
+            }
+        }
+    }
+
+    fn apply_event(&mut self, kind: u16, code: u16, value: i32) -> bool {
         match kind {
             SYNCHRONIZE if code == 0 => {
                 let batch = std::mem::take(&mut self.waiting);
-                if !batch.is_empty() {
-                    let _ = self.device.emit(&batch);
+                if !batch.is_empty()
+                    && let Err(error) = self.device.emit(&batch)
+                {
+                    tracing::warn!("uinput device emit failed: {error}");
+                    return false;
                 }
             }
             _ if self.waiting.len() >= MAX_WAITING => {}
@@ -291,6 +309,7 @@ impl PadSession {
             }
             _ => {}
         }
+        true
     }
 
     fn release_all(&mut self) {
@@ -303,8 +322,48 @@ impl PadSession {
             self.waiting.push(InputEvent::new(AXIS, code, resting));
         }
         let batch = std::mem::take(&mut self.waiting);
-        if !batch.is_empty() {
-            let _ = self.device.emit(&batch);
+        if !batch.is_empty()
+            && let Err(error) = self.device.emit(&batch)
+        {
+            tracing::warn!("uinput device release failed: {error}");
         }
+    }
+}
+
+#[derive(Default)]
+struct FrameBuffer {
+    tail: [u8; EVENT_BYTES],
+    len: usize,
+}
+
+impl FrameBuffer {
+    fn push(&mut self, mut slice: &[u8], mut on_event: impl FnMut(u16, u16, i32) -> bool) -> bool {
+        if self.len > 0 {
+            let take = (EVENT_BYTES - self.len).min(slice.len());
+            self.tail[self.len..self.len + take].copy_from_slice(&slice[..take]);
+            self.len += take;
+            slice = &slice[take..];
+            if self.len == EVENT_BYTES {
+                self.len = 0;
+                let (kind, code, value) = decode_event(self.tail);
+                if !on_event(kind, code, value) {
+                    return false;
+                }
+            }
+        }
+        let chunks = slice.chunks_exact(EVENT_BYTES);
+        let rem = chunks.remainder();
+        for chunk in chunks {
+            let packet: [u8; EVENT_BYTES] = chunk.try_into().expect("8-byte chunk");
+            let (kind, code, value) = decode_event(packet);
+            if !on_event(kind, code, value) {
+                return false;
+            }
+        }
+        if !rem.is_empty() {
+            self.tail[..rem.len()].copy_from_slice(rem);
+            self.len = rem.len();
+        }
+        true
     }
 }
