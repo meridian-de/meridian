@@ -5,7 +5,10 @@
 //! differs from what the code holds; run it with `MERIDIAN_HIG_WRITE=1` to
 //! write them again.
 
+use meridian_config::groups::ControlCenter;
 use meridian_testing::hig::{self, Cited};
+
+use crate::bar::control_center::{CARD_ACROSS, CARD_RADIUS, TILE_RADIUS, controls, editing};
 
 fn px(value: f32) -> String {
     format!("{value} px")
@@ -17,8 +20,6 @@ fn ranged(default: u32, range: std::ops::RangeInclusive<u32>, unit: &str) -> Str
 }
 
 fn control_center(cited: &mut Cited) {
-    use crate::bar::control_center::{CARD_ACROSS, CARD_RADIUS, TILE_RADIUS, controls, editing};
-    use meridian_config::groups::ControlCenter;
     cited.value(
         "card-width",
         "How wide the Control Center's card is",

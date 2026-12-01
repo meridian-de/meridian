@@ -704,10 +704,6 @@ fn drags<M>(root: &Node<M>, node: &Node<M>, from: (f32, f32), to: (f32, f32)) ->
         })
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "press completion across gesture kinds"
-)]
 fn ended<M: Clone>(
     root: &mut Node<M>,
     press: &Press,
@@ -757,59 +753,7 @@ fn ended<M: Clone>(
         }
         Held::Gesture { dragging: true, .. } => dragged(node, press, DragPhase::Ended, told),
         Held::Gesture { done: false, .. } if !cancelled && frame.covers(node, press.at) => {
-            if let Some(handlers) = node.handlers.get() {
-                let telling = told.len();
-                let mut ran = false;
-                let near = f32::hypot(press.at.0 - press.from.0, press.at.1 - press.from.1) <= NEAR;
-                told.extend(handlers.tap.as_ref().filter(|_| near).cloned());
-                let by_finger = handlers
-                    .finger_press
-                    .as_ref()
-                    .filter(|_| matches!(press.by, Finger::Touch(_)));
-                let with_keys = handlers.press_with.as_ref().filter(|_| by_finger.is_none());
-                let run = handlers.run.as_deref();
-                match (
-                    &handlers.link,
-                    run.and_then(|r| r.link.as_ref()),
-                    link_under(node, frame, press.at),
-                ) {
-                    (Some(pressed), _, Some(link)) => told.push(pressed(link)),
-                    (None, Some(pressed), Some(link)) => {
-                        pressed(link);
-                        ran = true;
-                    }
-                    _ => match with_keys {
-                        Some(pressed) => told.push(pressed(press.keys)),
-                        None => {
-                            if let Some(pressed) = by_finger.or(handlers.press.as_ref()) {
-                                told.push(pressed.clone());
-                            } else if let Some(pressed) = run.and_then(|r| r.press.as_ref()) {
-                                pressed();
-                                ran = true;
-                            }
-                        }
-                    },
-                }
-                if handlers.opens_popover {
-                    pressed.opened.push(press.target);
-                }
-                if let Some(page) = handlers.switch_page {
-                    pressed.switches.push((press.target, page));
-                }
-                if handlers.toggle_reveal {
-                    pressed.toggles_reveal.push(press.target);
-                }
-                if handlers.toggle_expand {
-                    pressed.toggles_expand.push(press.target);
-                }
-                if told.len() > telling || ran {
-                    felt.extend(handlers.feel);
-                    if !handlers.keeps_popover {
-                        pressed.picked = true;
-                        picked_within(root, press.target, told);
-                    }
-                }
-            }
+            activate_gesture_release(root, node, frame, press, told, felt, &mut pressed);
         }
         Held::Gesture { .. }
         | Held::Lifted(_)
@@ -818,6 +762,81 @@ fn ended<M: Clone>(
         | Held::Thumb { .. } => {}
     }
     pressed
+}
+
+fn activate_gesture_release<M: Clone>(
+    root: &Node<M>,
+    node: &Node<M>,
+    frame: Frame,
+    press: &Press,
+    told: &mut Vec<M>,
+    felt: &mut Vec<Haptic>,
+    pressed: &mut Pressed,
+) {
+    let Some(handlers) = node.handlers.get() else {
+        return;
+    };
+    let telling = told.len();
+    let near = f32::hypot(press.at.0 - press.from.0, press.at.1 - press.from.1) <= NEAR;
+    told.extend(handlers.tap.as_ref().filter(|_| near).cloned());
+    let ran = fire_gesture_action(node, frame, press, handlers, told);
+    if handlers.opens_popover {
+        pressed.opened.push(press.target);
+    }
+    if let Some(page) = handlers.switch_page {
+        pressed.switches.push((press.target, page));
+    }
+    if handlers.toggle_reveal {
+        pressed.toggles_reveal.push(press.target);
+    }
+    if handlers.toggle_expand {
+        pressed.toggles_expand.push(press.target);
+    }
+    if told.len() > telling || ran {
+        felt.extend(handlers.feel);
+        if !handlers.keeps_popover {
+            pressed.picked = true;
+            picked_within(root, press.target, told);
+        }
+    }
+}
+
+fn fire_gesture_action<M: Clone>(
+    node: &Node<M>,
+    frame: Frame,
+    press: &Press,
+    handlers: &crate::view::Handlers<M>,
+    told: &mut Vec<M>,
+) -> bool {
+    let by_finger = handlers
+        .finger_press
+        .as_ref()
+        .filter(|_| matches!(press.by, Finger::Touch(_)));
+    let with_keys = handlers.press_with.as_ref().filter(|_| by_finger.is_none());
+    let run = handlers.run.as_deref();
+    if let Some(link) = link_under(node, frame, press.at) {
+        if let Some(pressed) = &handlers.link {
+            told.push(pressed(link));
+            return false;
+        }
+        if let Some(pressed) = run.and_then(|r| r.link.as_ref()) {
+            pressed(link);
+            return true;
+        }
+    }
+    if let Some(pressed) = with_keys {
+        told.push(pressed(press.keys));
+        return false;
+    }
+    if let Some(pressed) = by_finger.or(handlers.press.as_ref()) {
+        told.push(pressed.clone());
+        return false;
+    }
+    if let Some(pressed) = run.and_then(|r| r.press.as_ref()) {
+        pressed();
+        return true;
+    }
+    false
 }
 
 fn picked_within<M: Clone>(node: &Node<M>, target: NodeId, told: &mut Vec<M>) -> bool {

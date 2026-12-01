@@ -54,7 +54,7 @@ pub enum Message {
     Lock,
     /// Ends the lock without a password, for the session manager.
     Unlock,
-    Told(Locking),
+    LockEvent(Locking),
     /// The wallpaper in this file was read, or could not be.
     Read(PathBuf, bool),
     /// The wallpaper was waited for long enough.
@@ -75,11 +75,11 @@ pub enum Message {
     Waiting(Vec<App>),
 }
 
-/// What the fingerprint reader told.
+/// Events from the fingerprint reader.
 #[derive(Clone)]
 pub enum Fingers {
     Ready(Scan),
-    Told(String),
+    Status(String),
     Matched,
     Done,
 }
@@ -207,7 +207,11 @@ impl Screen {
         if !self.active || self.lock.is_some() {
             return;
         }
-        self.lock = Some(SessionLock::new(&self.display, &self.sender, Message::Told));
+        self.lock = Some(SessionLock::new(
+            &self.display,
+            &self.sender,
+            Message::LockEvent,
+        ));
         let sender = self.sender.clone();
         let told = move |fingers| sender.send(Message::Fingers(fingers));
         let (ready, said, matched, done) = (told.clone(), told.clone(), told.clone(), told);
@@ -215,7 +219,7 @@ impl Screen {
             &self.user,
             fingerprint::Handlers {
                 ready: Box::new(move |scan| ready(Fingers::Ready(scan))),
-                told: Box::new(move |text| said(Fingers::Told(text.to_owned()))),
+                told: Box::new(move |text| said(Fingers::Status(text.to_owned()))),
                 matched: Box::new(move || matched(Fingers::Matched)),
                 done: Box::new(move || done(Fingers::Done)),
             },
@@ -513,9 +517,9 @@ impl Screen {
         match fingers {
             Fingers::Ready(Scan::Press) => face.hint = tr!("or-touch-the-fingerprint-reader"),
             Fingers::Ready(Scan::Swipe) => face.hint = tr!("or-swipe-a-finger-on-the"),
-            Fingers::Told(text) if !self.checking => face.line = Line::Status(text),
+            Fingers::Status(text) if !self.checking => face.line = Line::Status(text),
             Fingers::Done => face.hint.clear(),
-            Fingers::Told(_) | Fingers::Matched => {}
+            Fingers::Status(_) | Fingers::Matched => {}
         }
     }
 
@@ -542,7 +546,7 @@ impl Component for Screen {
         match message {
             Message::Lock => self.lock(),
             Message::Unlock => self.unlock(),
-            Message::Told(locking) => self.told(locking),
+            Message::LockEvent(locking) => self.told(locking),
             Message::Read(path, done) => self.read(&path, done),
             Message::Raise => self.raise(),
             Message::WallpaperChanged => {

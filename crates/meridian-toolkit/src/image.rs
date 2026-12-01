@@ -440,10 +440,6 @@ impl FrameSink {
     /// # Errors
     /// Returns [`FrameError`] if the slot belongs to another backend or the
     /// compositor canvas protocol does not support image slots.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "handles OwnDrawing and compositor canvas v9 presentation paths"
-    )]
     pub fn present(
         &self,
         slot: &FrameSlot,
@@ -451,47 +447,18 @@ impl FrameSink {
         acquire_sync_file: Option<OwnedFd>,
         released: Option<Box<dyn FnOnce() + Send + 'static>>,
     ) -> Result<(), FrameError> {
-        let mut live = self.0.borrow_mut();
-        match (&live.display.0.globals.canvases, &slot.0) {
-            (Canvases::Own(drawing), FrameSlotInner::Own { size, texture }) => {
-                let drawing = Rc::clone(drawing);
-                let first_or_resized = live.own.is_none() || live.size != Some(*size);
-                let id = if let Some((id, _)) = &live.own {
-                    *id
-                } else {
-                    let id = live
-                        .display
-                        .0
-                        .pictures
-                        .borrow_mut()
-                        .next_handle()
-                        .map_err(io::Error::other)?;
-                    drawing.create_image_slot(id.0);
-                    id
-                };
-                if let Some(acquire) = acquire_sync_file {
-                    drawing.wait_on_canvas(live.surface.as_ref(), acquire);
-                }
-                let held = released.map(|cb| scene::Held::new(OwnRelease::new(cb)));
-                let buf_damage = damage
-                    .iter()
-                    .filter(|r| r.width > 0 && r.height > 0)
-                    .map(|r| {
-                        Rectangle::<i32, Buffer>::new((r.x, r.y).into(), (r.width, r.height).into())
-                    })
-                    .collect();
-                drawing.update_slot_texture(id.0, texture.clone(), held, buf_damage);
-                live.own = Some((id, Rc::downgrade(&drawing)));
-                live.size = Some(*size);
-                drawing.mark_due(live.surface.as_ref());
-                if first_or_resized {
-                    live.display.0.heard.borrow_mut().changed = true;
-                }
-                let display = live.display.clone();
-                drop(live);
-                display.tell();
-                Ok(())
-            }
+        let live = self.0.borrow_mut();
+        let backend = live.display.0.globals.canvases.clone();
+        match (backend, &slot.0) {
+            (Canvases::Own(drawing), FrameSlotInner::Own { size, texture }) => present_own(
+                live,
+                &drawing,
+                *size,
+                texture,
+                damage,
+                acquire_sync_file,
+                released,
+            ),
             (
                 Canvases::Compositor(manager),
                 FrameSlotInner::Compositor {
@@ -500,134 +467,16 @@ impl FrameSink {
                     release: slot_release,
                     ..
                 },
-            ) => {
-                if manager.version() < 9 {
-                    return Err(FrameError::Unsupported(
-                        "compositor canvas protocol version < 9",
-                    ));
-                }
-                let manager = manager.clone();
-                let source_id = *source_id;
-                let size = *size;
-                let first_or_resized = live.compositor_slot.is_none() || live.size != Some(size);
-                let slot_id = if let Some((id, _)) = &live.compositor_slot {
-                    *id
-                } else {
-                    let (id, object) = {
-                        let mut pictures = live.display.0.pictures.borrow_mut();
-                        let id = pictures.next_handle().map_err(io::Error::other)?;
-                        let object = manager.create_image_slot(id.0, &pictures.handle, (0, 0));
-                        (id, object)
-                    };
-                    live.compositor_slot = Some((id, object));
-                    id
-                };
-                let target = live
-                    .surface
-                    .as_ref()
-                    .and_then(|id| live.display.canvas_for(id))
-                    .or_else(|| live.display.single_canvas())
-                    .filter(|(_, canvas)| canvas.version() >= 9);
-                let Some((surface, canvas)) = target else {
-                    live.size = Some(size);
-                    live.display.0.heard.borrow_mut().changed = true;
-                    let display = live.display.clone();
-                    drop(live);
-                    if let Some(cb) = released {
-                        cb();
-                    }
-                    display.flush();
-                    display.tell();
-                    return Ok(());
-                };
-                let (acq_tl, acq_pt) = if let Some(fd) = acquire_sync_file {
-                    if live.compositor_acquire.is_none()
-                        && let Some(dev) = live.drm_device()
-                    {
-                        live.compositor_acquire =
-                            CompositorTimeline::new(&dev, &manager, &live.display.0.handle);
-                    }
-                    if let Some(acq) = live.compositor_acquire.as_mut() {
-                        acq.next_point += 1;
-                        let pt = acq.next_point;
-                        acq.syncobj.signal_after(pt, fd.as_fd())?;
-                        (Some(acq.proxy.clone()), pt)
-                    } else {
-                        (None, 0)
-                    }
-                } else {
-                    (None, 0)
-                };
-                let (rel_tl, rel_pt) = if let Some(cb) = released {
-                    let mut rel_guard = slot_release.borrow_mut();
-                    if rel_guard.is_none()
-                        && let Some(dev) = live.drm_device()
-                    {
-                        *rel_guard =
-                            CompositorTimeline::new(&dev, &manager, &live.display.0.handle);
-                    }
-                    if let Some(rel) = rel_guard.as_mut() {
-                        rel.next_point += 1;
-                        let pt = rel.next_point;
-                        let evfd = rel.syncobj.eventfd(pt)?;
-                        let cb_slot = Arc::new(Mutex::new(Some(cb)));
-                        let watch_slot = Arc::clone(&cb_slot);
-                        if let Ok(source) = meridian_loop::readable(evfd, move || {
-                            if let Ok(mut guard) = watch_slot.lock()
-                                && let Some(cb) = guard.take()
-                            {
-                                cb();
-                            }
-                            false
-                        }) {
-                            source.keep();
-                            (Some(rel.proxy.clone()), pt)
-                        } else {
-                            if let Ok(mut guard) = cb_slot.lock()
-                                && let Some(cb) = guard.take()
-                            {
-                                cb();
-                            }
-                            (None, 0)
-                        }
-                    } else {
-                        cb();
-                        (None, 0)
-                    }
-                } else {
-                    (None, 0)
-                };
-                let split = |pt: u64| ((pt >> 32) as u32, pt as u32);
-                let (acq_hi, acq_lo) = split(acq_pt);
-                let (rel_hi, rel_lo) = split(rel_pt);
-                for rect in damage {
-                    if rect.width > 0 && rect.height > 0 {
-                        canvas.damage_image(slot_id.0, rect.x, rect.y, rect.width, rect.height);
-                    }
-                }
-                canvas.present_image(
-                    slot_id.0,
-                    source_id.0,
-                    acq_tl.as_ref(),
-                    acq_hi,
-                    acq_lo,
-                    rel_tl.as_ref(),
-                    rel_hi,
-                    rel_lo,
-                );
-                surface.commit();
-                live.size = Some(size);
-                if first_or_resized {
-                    live.display.0.heard.borrow_mut().changed = true;
-                }
-                let display = live.display.clone();
-                drop(live);
-                display.flush();
-                if first_or_resized {
-                    display.tell();
-                }
-                Ok(())
-            }
+            ) => present_compositor(
+                live,
+                &manager,
+                *source_id,
+                *size,
+                slot_release,
+                damage,
+                acquire_sync_file,
+                released,
+            ),
             _ => Err(FrameError::Unsupported(
                 "frame slot does not match display backend",
             )),
@@ -779,6 +628,207 @@ impl FrameSink {
             return Some((*id, size));
         }
         live.compositor.as_ref().map(|img| (img.id(), img.size()))
+    }
+}
+
+fn present_own(
+    mut live: std::cell::RefMut<'_, LiveFrame>,
+    drawing: &Rc<OwnDrawing>,
+    size: (u32, u32),
+    texture: &Texture,
+    damage: &[DamageRect],
+    acquire_sync_file: Option<OwnedFd>,
+    released: Option<Box<dyn FnOnce() + Send + 'static>>,
+) -> Result<(), FrameError> {
+    let first_or_resized = live.own.is_none() || live.size != Some(size);
+    let id = if let Some((id, _)) = &live.own {
+        *id
+    } else {
+        let id = live
+            .display
+            .0
+            .pictures
+            .borrow_mut()
+            .next_handle()
+            .map_err(io::Error::other)?;
+        drawing.create_image_slot(id.0);
+        id
+    };
+    if let Some(acquire) = acquire_sync_file {
+        drawing.wait_on_canvas(live.surface.as_ref(), acquire);
+    }
+    let held = released.map(|cb| scene::Held::new(OwnRelease::new(cb)));
+    let buf_damage = damage
+        .iter()
+        .filter(|r| r.width > 0 && r.height > 0)
+        .map(|r| Rectangle::<i32, Buffer>::new((r.x, r.y).into(), (r.width, r.height).into()))
+        .collect();
+    drawing.update_slot_texture(id.0, texture.clone(), held, buf_damage);
+    live.own = Some((id, Rc::downgrade(drawing)));
+    live.size = Some(size);
+    drawing.mark_due(live.surface.as_ref());
+    if first_or_resized {
+        live.display.0.heard.borrow_mut().changed = true;
+    }
+    let display = live.display.clone();
+    drop(live);
+    display.tell();
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "passes live frame, slot metadata, damage, and explicit sync handles"
+)]
+fn present_compositor(
+    mut live: std::cell::RefMut<'_, LiveFrame>,
+    manager: &MeridianCanvasManagerV1,
+    source_id: ImageId,
+    size: (u32, u32),
+    slot_release: &RefCell<Option<CompositorTimeline>>,
+    damage: &[DamageRect],
+    acquire_sync_file: Option<OwnedFd>,
+    released: Option<Box<dyn FnOnce() + Send + 'static>>,
+) -> Result<(), FrameError> {
+    if manager.version() < 9 {
+        return Err(FrameError::Unsupported(
+            "compositor canvas protocol version < 9",
+        ));
+    }
+    let first_or_resized = live.compositor_slot.is_none() || live.size != Some(size);
+    let slot_id = ensure_compositor_slot(&mut live, manager)?;
+    let target = live
+        .surface
+        .as_ref()
+        .and_then(|id| live.display.canvas_for(id))
+        .or_else(|| live.display.single_canvas())
+        .filter(|(_, canvas)| canvas.version() >= 9);
+    let Some((surface, canvas)) = target else {
+        live.size = Some(size);
+        live.display.0.heard.borrow_mut().changed = true;
+        let display = live.display.clone();
+        drop(live);
+        if let Some(cb) = released {
+            cb();
+        }
+        display.flush();
+        display.tell();
+        return Ok(());
+    };
+    let (acq_tl, acq_pt) = attach_acquire_sync(&mut live, manager, acquire_sync_file)?;
+    let (rel_tl, rel_pt) = attach_release_sync(&mut live, manager, slot_release, released)?;
+    let split = |pt: u64| ((pt >> 32) as u32, pt as u32);
+    let (acq_hi, acq_lo) = split(acq_pt);
+    let (rel_hi, rel_lo) = split(rel_pt);
+    for rect in damage {
+        if rect.width > 0 && rect.height > 0 {
+            canvas.damage_image(slot_id.0, rect.x, rect.y, rect.width, rect.height);
+        }
+    }
+    canvas.present_image(
+        slot_id.0,
+        source_id.0,
+        acq_tl.as_ref(),
+        acq_hi,
+        acq_lo,
+        rel_tl.as_ref(),
+        rel_hi,
+        rel_lo,
+    );
+    surface.commit();
+    live.size = Some(size);
+    if first_or_resized {
+        live.display.0.heard.borrow_mut().changed = true;
+    }
+    let display = live.display.clone();
+    drop(live);
+    display.flush();
+    if first_or_resized {
+        display.tell();
+    }
+    Ok(())
+}
+
+fn ensure_compositor_slot(
+    live: &mut LiveFrame,
+    manager: &MeridianCanvasManagerV1,
+) -> Result<ImageId, FrameError> {
+    if let Some((id, _)) = &live.compositor_slot {
+        return Ok(*id);
+    }
+    let (id, object) = {
+        let mut pictures = live.display.0.pictures.borrow_mut();
+        let id = pictures.next_handle().map_err(io::Error::other)?;
+        let object = manager.create_image_slot(id.0, &pictures.handle, (0, 0));
+        (id, object)
+    };
+    live.compositor_slot = Some((id, object));
+    Ok(id)
+}
+
+fn attach_acquire_sync(
+    live: &mut LiveFrame,
+    manager: &MeridianCanvasManagerV1,
+    acquire_sync_file: Option<OwnedFd>,
+) -> Result<(Option<MeridianCanvasTimelineV1>, u64), FrameError> {
+    let Some(fd) = acquire_sync_file else {
+        return Ok((None, 0));
+    };
+    if live.compositor_acquire.is_none()
+        && let Some(dev) = live.drm_device()
+    {
+        live.compositor_acquire = CompositorTimeline::new(&dev, manager, &live.display.0.handle);
+    }
+    let Some(acq) = live.compositor_acquire.as_mut() else {
+        return Ok((None, 0));
+    };
+    acq.next_point += 1;
+    let pt = acq.next_point;
+    acq.syncobj.signal_after(pt, fd.as_fd())?;
+    Ok((Some(acq.proxy.clone()), pt))
+}
+
+fn attach_release_sync(
+    live: &mut LiveFrame,
+    manager: &MeridianCanvasManagerV1,
+    slot_release: &RefCell<Option<CompositorTimeline>>,
+    released: Option<Box<dyn FnOnce() + Send + 'static>>,
+) -> Result<(Option<MeridianCanvasTimelineV1>, u64), FrameError> {
+    let Some(cb) = released else {
+        return Ok((None, 0));
+    };
+    let mut rel_guard = slot_release.borrow_mut();
+    if rel_guard.is_none()
+        && let Some(dev) = live.drm_device()
+    {
+        *rel_guard = CompositorTimeline::new(&dev, manager, &live.display.0.handle);
+    }
+    let Some(rel) = rel_guard.as_mut() else {
+        cb();
+        return Ok((None, 0));
+    };
+    rel.next_point += 1;
+    let pt = rel.next_point;
+    let evfd = rel.syncobj.eventfd(pt)?;
+    let cb_slot = Arc::new(Mutex::new(Some(cb)));
+    let watch_slot = Arc::clone(&cb_slot);
+    if let Ok(source) = meridian_loop::readable(evfd, move || {
+        if let Ok(mut guard) = watch_slot.lock()
+            && let Some(cb) = guard.take()
+        {
+            cb();
+        }
+        false
+    }) {
+        source.keep();
+        Ok((Some(rel.proxy.clone()), pt))
+    } else {
+        if let Ok(mut guard) = cb_slot.lock()
+            && let Some(cb) = guard.take()
+        {
+            cb();
+        }
+        Ok((None, 0))
     }
 }
 

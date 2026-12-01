@@ -14,8 +14,8 @@ pub fn available(display: &Display) -> bool {
     !display.draws_itself()
 }
 
-/// What Meridian tells a layer surface of where it is.
-pub trait LayerTold<M> {
+/// Events Meridian reports to a layer surface about its surroundings.
+pub trait LayerEvents<M> {
     /// Has a layer's component told what `covered` makes of whether a
     /// window in front covers it whole, as a fullscreen one covers the top
     /// layer, each time that changes: it is not covered until told.

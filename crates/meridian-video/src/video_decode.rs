@@ -17,7 +17,10 @@ use std::{
     rc::Rc,
 };
 
-use ash::vk::{self, native};
+use ash::vk::{
+    self,
+    native::{StdVideoDecodeH265PictureInfo, StdVideoDecodeH265ReferenceInfo},
+};
 
 use crate::{
     gpu::{Called, Commands, Decoding, Gpu, GpuError, Image, Planes, Timeline, color_range},
@@ -27,7 +30,7 @@ use crate::{
     video::{component_bits, h265_profile, picture_format, zeroed},
 };
 
-use sets::Told;
+use sets::ParameterSets;
 use to_rgb::ToRgb;
 
 const LINEAR: u64 = 0;
@@ -469,7 +472,7 @@ pub struct VideoDecoder {
     session: vk::VideoSessionKHR,
     memory: Vec<vk::DeviceMemory>,
     parameters: vk::VideoSessionParametersKHR,
-    told: Told,
+    told: ParameterSets,
     references: References,
     log2_max_poc_lsb: u32,
     coded: (u32, u32),
@@ -504,7 +507,7 @@ impl VideoDecoder {
         output: Output,
     ) -> Result<Self, GpuError> {
         let decoding = gpu.decoding.as_ref().ok_or(GpuError::NoDecoder)?;
-        let mut told = Told::default();
+        let mut told = ParameterSets::default();
         for unit in nal::units(first) {
             told.hear(unit)?;
         }
@@ -790,7 +793,6 @@ impl VideoDecoder {
         offsets: &[u32],
         bytes: usize,
     ) -> Result<(), GpuError> {
-        use native::{StdVideoDecodeH265PictureInfo, StdVideoDecodeH265ReferenceInfo};
         let decoding = self.gpu.decoding.as_ref().ok_or(GpuError::NoDecoder)?;
         let device = &self.gpu.device;
         let slot = usize::from(references.slot);

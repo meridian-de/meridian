@@ -141,7 +141,6 @@ impl Focus {
         self.selecting = None;
     }
 
-    #[expect(clippy::too_many_lines, reason = "full keystroke dispatch in order")]
     pub(crate) fn key<M: Clone>(
         &mut self,
         root: &mut Node<M>,
@@ -154,32 +153,10 @@ impl Focus {
         if let Some(id) = self.node {
             holding(root, id, &mut path);
         }
-        let direct_consumed = if path.is_empty() {
-            root.handlers
-                .get()
-                .and_then(|h| h.direct.as_deref())
-                .and_then(|d| d.key.as_ref())
-                .is_some_and(|f| f(keystroke))
-        } else {
-            path.iter().rev().any(|node| {
-                node.handlers
-                    .get()
-                    .and_then(|h| h.direct.as_deref())
-                    .and_then(|d| d.key.as_ref())
-                    .is_some_and(|f| f(keystroke))
-            })
-        };
-        if direct_consumed {
+        if direct_key_consumed(root, &path, keystroke) {
             return None;
         }
-        let read = |node: &Node<M>| {
-            node.handlers
-                .get()?
-                .key
-                .as_ref()
-                .and_then(|struck| struck(keystroke))
-        };
-        if let Some(message) = path.last().copied().and_then(read) {
+        if let Some(message) = path.last().copied().and_then(|n| key_handler(n, keystroke)) {
             told.push(message);
             return None;
         }
@@ -189,43 +166,13 @@ impl Focus {
         {
             return clip;
         }
-        let mut path = Vec::new();
-        if let Some(id) = focused {
-            holding(root, id, &mut path);
-            path.pop();
-        }
-        if path.is_empty() && focused.is_none() {
-            path.push(&*root);
-        }
-        if let Some(message) = path.iter().rev().find_map(|node| read(node)) {
+        if let Some(message) = ancestor_key(root, focused, keystroke) {
             told.push(message);
             return None;
         }
-        if keystroke.pressed
-            && !keystroke.repeat
-            && !keystroke.modifiers.control
-            && !keystroke.modifiers.alt
-            && !keystroke.modifiers.logo
-        {
-            let mut full = Vec::new();
-            if let Some(id) = focused {
-                holding(root, id, &mut full);
-            } else {
-                full.push(&*root);
-            }
-            if let Some((target, page)) = full.iter().rev().find_map(|node| {
-                let page = node
-                    .handlers
-                    .get()?
-                    .key_switch
-                    .iter()
-                    .find(|(sym, _)| *sym == keystroke.keysym)
-                    .map(|(_, page)| *page)?;
-                Some((id_of(node)?, page))
-            }) {
-                self.pressed.switches.push((target, page));
-                return None;
-            }
+        if let Some(switch) = key_switch_target(root, focused, keystroke) {
+            self.pressed.switches.push(switch);
+            return None;
         }
         if let Some(message) = self.stepped(root, keystroke) {
             told.push(message);
@@ -244,37 +191,24 @@ impl Focus {
             told.push(message);
             return None;
         }
-        let pressing = node.and_then(|node| match (&node.shown, node.handlers.get()?) {
-            (Shown::Entry(_), handlers) => handlers.submit.clone().map(crate::view::Sink::Tell),
-            (_, handlers) => handlers
-                .press
-                .clone()
-                .map(crate::view::Sink::Tell)
-                .or_else(|| {
-                    handlers
-                        .run
-                        .as_deref()?
-                        .press
-                        .clone()
-                        .map(crate::view::Sink::Run)
-                }),
-        });
-        let opens = node.is_some_and(|node| node.handlers.opens_popover());
-        let opens_submenu = node.is_some_and(Node::has_submenu_popover);
-        let keeps = node.is_some_and(|node| node.handlers.keeps_popover());
-        let switch = node.and_then(|node| node.handlers.get()?.switch_page);
-        let toggle_reveal =
-            node.is_some_and(|node| node.handlers.get().is_some_and(|h| h.toggle_reveal));
-        let toggle_expand =
-            node.is_some_and(|node| node.handlers.get().is_some_and(|h| h.toggle_expand));
+        let action = FocusedAction::of(node);
+        self.dispatch_navigation_key(root, keystroke, action, told);
+        None
+    }
+
+    fn dispatch_navigation_key<M: Clone>(
+        &mut self,
+        root: &mut Node<M>,
+        keystroke: &Keystroke,
+        action: FocusedAction<M>,
+        told: &mut Vec<M>,
+    ) {
         let keysym = keystroke.keysym;
         let held = keystroke.modifiers;
         // With Alt or Super held, Return and Space are a shortcut's, and
         // with Ctrl but in a field, where Ctrl+Return sends its lines.
-        let field = node.is_some_and(|node| matches!(node.shown, Shown::Entry(_)));
-        let alone = !keystroke.repeat && !held.alt && !held.logo && (field || !held.control);
-        let activates =
-            pressing.is_some() || opens || switch.is_some() || toggle_reveal || toggle_expand;
+        let alone = !keystroke.repeat && !held.alt && !held.logo && (action.field || !held.control);
+        let activates = action.activates();
         match (keysym, keystroke.pressed) {
             (Keysym::Tab | Keysym::ISO_Left_Tab, true) if !held.control && !held.alt => {
                 let back = held.shift || keysym == Keysym::ISO_Left_Tab;
@@ -292,21 +226,14 @@ impl Focus {
                 self.arrow(root, keysym == Keysym::Home, true);
                 self.select_taken(root, before);
             }
-            (Keysym::Right, true) if alone && opens && opens_submenu => {
+            (Keysym::Right, true) if alone && action.opens && action.opens_submenu => {
                 if let Some(id) = self.node {
                     self.pressed.opened.push(id);
                 }
             }
             (Keysym::Return | Keysym::KP_Enter | Keysym::ISO_Enter, true) if alone => {
                 if activates {
-                    self.press(
-                        pressing,
-                        opens,
-                        keeps,
-                        switch,
-                        (toggle_reveal, toggle_expand),
-                        told,
-                    );
+                    self.activate_action(action, told);
                 } else {
                     self.fire_shortcut(root, keystroke, told);
                 }
@@ -327,18 +254,21 @@ impl Focus {
                     .take()
                     .is_some_and(|spaced| Some(spaced) == self.node) =>
             {
-                self.press(
-                    pressing,
-                    opens,
-                    keeps,
-                    switch,
-                    (toggle_reveal, toggle_expand),
-                    told,
-                );
+                self.activate_action(action, told);
             }
             _ => self.fire_shortcut(root, keystroke, told),
         }
-        None
+    }
+
+    fn activate_action<M: Clone>(&mut self, action: FocusedAction<M>, told: &mut Vec<M>) {
+        self.press(
+            action.pressing,
+            action.opens,
+            action.keeps,
+            action.switch,
+            (action.toggle_reveal, action.toggle_expand),
+            told,
+        );
     }
 
     fn menu<M>(&self, root: &Node<M>) -> Option<Secondary<M>> {
@@ -1112,6 +1042,125 @@ fn mark<M>(
         node.sent.subtree_clean = false;
     }
     (shows || inside, dirty)
+}
+
+fn direct_key_consumed<M>(root: &Node<M>, path: &[&Node<M>], keystroke: &Keystroke) -> bool {
+    let fires = |node: &Node<M>| {
+        node.handlers
+            .get()
+            .and_then(|h| h.direct.as_deref())
+            .and_then(|d| d.key.as_ref())
+            .is_some_and(|f| f(keystroke))
+    };
+    if path.is_empty() {
+        fires(root)
+    } else {
+        path.iter().rev().any(|node| fires(node))
+    }
+}
+
+fn key_handler<M>(node: &Node<M>, keystroke: &Keystroke) -> Option<M> {
+    node.handlers
+        .get()?
+        .key
+        .as_ref()
+        .and_then(|struck| struck(keystroke))
+}
+
+fn ancestor_key<M>(root: &Node<M>, focused: Option<NodeId>, keystroke: &Keystroke) -> Option<M> {
+    let mut path = Vec::new();
+    if let Some(id) = focused {
+        holding(root, id, &mut path);
+        path.pop();
+    }
+    if path.is_empty() && focused.is_none() {
+        path.push(root);
+    }
+    path.iter()
+        .rev()
+        .find_map(|node| key_handler(node, keystroke))
+}
+
+fn key_switch_target<M>(
+    root: &Node<M>,
+    focused: Option<NodeId>,
+    keystroke: &Keystroke,
+) -> Option<(NodeId, crate::view::Key)> {
+    if !keystroke.pressed
+        || keystroke.repeat
+        || keystroke.modifiers.control
+        || keystroke.modifiers.alt
+        || keystroke.modifiers.logo
+    {
+        return None;
+    }
+    let mut full = Vec::new();
+    if let Some(id) = focused {
+        holding(root, id, &mut full);
+    } else {
+        full.push(root);
+    }
+    full.iter().rev().find_map(|node| {
+        let page = node
+            .handlers
+            .get()?
+            .key_switch
+            .iter()
+            .find(|(sym, _)| *sym == keystroke.keysym)
+            .map(|(_, page)| *page)?;
+        Some((id_of(node)?, page))
+    })
+}
+
+struct FocusedAction<M> {
+    pressing: Option<crate::view::Sink<M>>,
+    opens: bool,
+    opens_submenu: bool,
+    keeps: bool,
+    switch: Option<crate::view::Key>,
+    toggle_reveal: bool,
+    toggle_expand: bool,
+    field: bool,
+}
+
+impl<M: Clone> FocusedAction<M> {
+    fn of(node: Option<&Node<M>>) -> Self {
+        let pressing = node.and_then(|node| match (&node.shown, node.handlers.get()?) {
+            (Shown::Entry(_), handlers) => handlers.submit.clone().map(crate::view::Sink::Tell),
+            (_, handlers) => handlers
+                .press
+                .clone()
+                .map(crate::view::Sink::Tell)
+                .or_else(|| {
+                    handlers
+                        .run
+                        .as_deref()?
+                        .press
+                        .clone()
+                        .map(crate::view::Sink::Run)
+                }),
+        });
+        Self {
+            pressing,
+            opens: node.is_some_and(|node| node.handlers.opens_popover()),
+            opens_submenu: node.is_some_and(Node::has_submenu_popover),
+            keeps: node.is_some_and(|node| node.handlers.keeps_popover()),
+            switch: node.and_then(|node| node.handlers.get()?.switch_page),
+            toggle_reveal: node
+                .is_some_and(|node| node.handlers.get().is_some_and(|h| h.toggle_reveal)),
+            toggle_expand: node
+                .is_some_and(|node| node.handlers.get().is_some_and(|h| h.toggle_expand)),
+            field: node.is_some_and(|node| matches!(node.shown, Shown::Entry(_))),
+        }
+    }
+
+    fn activates(&self) -> bool {
+        self.pressing.is_some()
+            || self.opens
+            || self.switch.is_some()
+            || self.toggle_reveal
+            || self.toggle_expand
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

@@ -9,7 +9,33 @@
 
 use std::{ptr, rc::Rc, time::Duration};
 
-use ash::vk::{self, native};
+use ash::vk::{
+    self,
+    native::{
+        self, StdVideoEncodeH264PictureInfo, StdVideoEncodeH264ReferenceInfo,
+        StdVideoEncodeH264ReferenceListsInfo, StdVideoEncodeH264SliceHeader,
+        StdVideoEncodeH265PictureInfo, StdVideoEncodeH265ReferenceInfo,
+        StdVideoEncodeH265ReferenceListsInfo, StdVideoEncodeH265SliceSegmentHeader,
+        StdVideoH264LevelIdc_STD_VIDEO_H264_LEVEL_IDC_4_1,
+        StdVideoH264LevelIdc_STD_VIDEO_H264_LEVEL_IDC_5_1,
+        StdVideoH264LevelIdc_STD_VIDEO_H264_LEVEL_IDC_5_2,
+        StdVideoH264LevelIdc_STD_VIDEO_H264_LEVEL_IDC_6_1,
+        StdVideoH264LevelIdc_STD_VIDEO_H264_LEVEL_IDC_6_2,
+        StdVideoH264PictureType_STD_VIDEO_H264_PICTURE_TYPE_IDR,
+        StdVideoH264PictureType_STD_VIDEO_H264_PICTURE_TYPE_P,
+        StdVideoH264SliceType_STD_VIDEO_H264_SLICE_TYPE_I,
+        StdVideoH264SliceType_STD_VIDEO_H264_SLICE_TYPE_P,
+        StdVideoH265LevelIdc_STD_VIDEO_H265_LEVEL_IDC_4_1,
+        StdVideoH265LevelIdc_STD_VIDEO_H265_LEVEL_IDC_5_1,
+        StdVideoH265LevelIdc_STD_VIDEO_H265_LEVEL_IDC_5_2,
+        StdVideoH265LevelIdc_STD_VIDEO_H265_LEVEL_IDC_6_1,
+        StdVideoH265LevelIdc_STD_VIDEO_H265_LEVEL_IDC_6_2,
+        StdVideoH265PictureType_STD_VIDEO_H265_PICTURE_TYPE_IDR,
+        StdVideoH265PictureType_STD_VIDEO_H265_PICTURE_TYPE_P, StdVideoH265ShortTermRefPicSet,
+        StdVideoH265SliceType_STD_VIDEO_H265_SLICE_TYPE_I,
+        StdVideoH265SliceType_STD_VIDEO_H265_SLICE_TYPE_P,
+    },
+};
 
 use crate::{
     Encoded, Quality,
@@ -378,51 +404,37 @@ fn level(codec: Codec, (width, height): (u32, u32), rate: u32, largest: u32) -> 
     let samples = u64::from(width) * u64::from(height);
     let per_second = samples * u64::from(rate);
     let level = match codec {
-        Codec::H265 => {
-            use native::{
+        Codec::H265 => [
+            (
+                2_228_224,
+                133_693_440,
                 StdVideoH265LevelIdc_STD_VIDEO_H265_LEVEL_IDC_4_1,
+            ),
+            (
+                8_912_896,
+                534_773_760,
                 StdVideoH265LevelIdc_STD_VIDEO_H265_LEVEL_IDC_5_1,
+            ),
+            (
+                8_912_896,
+                1_069_547_520,
                 StdVideoH265LevelIdc_STD_VIDEO_H265_LEVEL_IDC_5_2,
+            ),
+            (
+                35_651_584,
+                2_139_095_040,
                 StdVideoH265LevelIdc_STD_VIDEO_H265_LEVEL_IDC_6_1,
-                StdVideoH265LevelIdc_STD_VIDEO_H265_LEVEL_IDC_6_2,
-            };
-            [
-                (
-                    2_228_224,
-                    133_693_440,
-                    StdVideoH265LevelIdc_STD_VIDEO_H265_LEVEL_IDC_4_1,
-                ),
-                (
-                    8_912_896,
-                    534_773_760,
-                    StdVideoH265LevelIdc_STD_VIDEO_H265_LEVEL_IDC_5_1,
-                ),
-                (
-                    8_912_896,
-                    1_069_547_520,
-                    StdVideoH265LevelIdc_STD_VIDEO_H265_LEVEL_IDC_5_2,
-                ),
-                (
-                    35_651_584,
-                    2_139_095_040,
-                    StdVideoH265LevelIdc_STD_VIDEO_H265_LEVEL_IDC_6_1,
-                ),
-            ]
-            .into_iter()
-            .find(|&(most, most_per_second, _)| samples <= most && per_second <= most_per_second)
-            .map_or(
-                StdVideoH265LevelIdc_STD_VIDEO_H265_LEVEL_IDC_6_2,
-                |(_, _, level)| level,
-            )
-        }
+            ),
+        ]
+        .into_iter()
+        .find(|&(max_samples, max_per_second, _)| {
+            samples <= max_samples && per_second <= max_per_second
+        })
+        .map_or(
+            StdVideoH265LevelIdc_STD_VIDEO_H265_LEVEL_IDC_6_2,
+            |(_, _, level)| level,
+        ),
         Codec::H264 => {
-            use native::{
-                StdVideoH264LevelIdc_STD_VIDEO_H264_LEVEL_IDC_4_1,
-                StdVideoH264LevelIdc_STD_VIDEO_H264_LEVEL_IDC_5_1,
-                StdVideoH264LevelIdc_STD_VIDEO_H264_LEVEL_IDC_5_2,
-                StdVideoH264LevelIdc_STD_VIDEO_H264_LEVEL_IDC_6_1,
-                StdVideoH264LevelIdc_STD_VIDEO_H264_LEVEL_IDC_6_2,
-            };
             let blocks = samples / 256;
             [
                 (
@@ -1497,14 +1509,6 @@ impl VideoEncoder {
         slot: usize,
         order: u32,
     ) -> Result<(), GpuError> {
-        use native::{
-            StdVideoEncodeH265PictureInfo, StdVideoEncodeH265ReferenceInfo,
-            StdVideoEncodeH265ReferenceListsInfo, StdVideoEncodeH265SliceSegmentHeader,
-            StdVideoH265PictureType_STD_VIDEO_H265_PICTURE_TYPE_IDR,
-            StdVideoH265PictureType_STD_VIDEO_H265_PICTURE_TYPE_P, StdVideoH265ShortTermRefPicSet,
-            StdVideoH265SliceType_STD_VIDEO_H265_SLICE_TYPE_I,
-            StdVideoH265SliceType_STD_VIDEO_H265_SLICE_TYPE_P,
-        };
         let order = order.cast_signed();
         let picture_type = if reference.is_some() {
             StdVideoH265PictureType_STD_VIDEO_H265_PICTURE_TYPE_P
@@ -1588,14 +1592,6 @@ impl VideoEncoder {
         slot: usize,
         order: u32,
     ) -> Result<(), GpuError> {
-        use native::{
-            StdVideoEncodeH264PictureInfo, StdVideoEncodeH264ReferenceInfo,
-            StdVideoEncodeH264ReferenceListsInfo, StdVideoEncodeH264SliceHeader,
-            StdVideoH264PictureType_STD_VIDEO_H264_PICTURE_TYPE_IDR,
-            StdVideoH264PictureType_STD_VIDEO_H264_PICTURE_TYPE_P,
-            StdVideoH264SliceType_STD_VIDEO_H264_SLICE_TYPE_I,
-            StdVideoH264SliceType_STD_VIDEO_H264_SLICE_TYPE_P,
-        };
         let picture_type = if reference.is_some() {
             StdVideoH264PictureType_STD_VIDEO_H264_PICTURE_TYPE_P
         } else {

@@ -181,91 +181,103 @@ impl Captures {
             return;
         };
         let method = call.member();
-        let answered = match method.as_str() {
-            "CreateSession" => {
-                type Arguments = (OwnedObjectPath, OwnedObjectPath, String, String, Properties);
-                match call.args::<Arguments>() {
-                    Ok((handle, path, app_id, parent_window, options)) => {
-                        let asked = number(&options, "capabilities") & SUPPORTED;
-                        meridian_loop::spawn(async move {
-                            let answer = captures
-                                .create(
-                                    handle.as_str(),
-                                    path.as_str(),
-                                    &app_id,
-                                    &parent_window,
-                                    asked,
-                                )
-                                .await;
-                            call.reply(answer);
-                        });
-                        return;
-                    }
-                    Err(refused) => Err(refused),
-                }
+        match method.as_str() {
+            "CreateSession" => Self::answer_create_session(captures, call),
+            "GetZones" => {
+                let answered = call
+                    .args::<(OwnedObjectPath, OwnedObjectPath, String, Properties)>()
+                    .and_then(|(_, path, _, _)| self.zones(path.as_str()));
+                call.reply(answered);
             }
-            "GetZones" => call
-                .args::<(OwnedObjectPath, OwnedObjectPath, String, Properties)>()
-                .and_then(|(_, path, _, _)| self.zones(path.as_str())),
-            "SetPointerBarriers" => {
-                type Arguments = (
-                    OwnedObjectPath,
-                    OwnedObjectPath,
-                    String,
-                    Properties,
-                    Vec<Properties>,
-                    u32,
-                );
-                match call.args::<Arguments>() {
-                    Ok((_, path, _, _, barriers, zone_set)) => {
-                        meridian_loop::spawn(async move {
-                            let answer = captures
-                                .set_barriers(path.as_str(), &barriers, zone_set)
-                                .await;
-                            call.reply(answer);
-                        });
-                        return;
-                    }
-                    Err(refused) => Err(refused),
-                }
-            }
-            "Enable" | "Disable" | "Release" => call
-                .args::<(OwnedObjectPath, String, Properties)>()
-                .and_then(|(path, _, options)| self.switch(&method, path.as_str(), &options))
-                .map(|()| succeeded([])),
-            "ConnectToEIS" => {
-                match call
+            "SetPointerBarriers" => Self::answer_set_barriers(captures, call),
+            "Enable" | "Disable" | "Release" => {
+                let answered = call
                     .args::<(OwnedObjectPath, String, Properties)>()
-                    .and_then(|(path, _, _)| self.session(path.as_str()))
-                {
-                    Ok(session) => {
-                        let (answer, answered) = oneshot::channel();
-                        session.connecting.borrow_mut().push_back(answer);
-                        session.compositor.connect();
-                        if let Some(wayland) = &self.wayland {
-                            wayland.flush();
-                        }
-                        meridian_loop::spawn(async move {
-                            let answer = answered
-                                .await
-                                .ok()
-                                .flatten()
-                                .map(clipboard::fd_answer)
-                                .ok_or_else(|| {
-                                    portal::failed(
-                                        "the compositor gave no connection to receive input on",
-                                    )
-                                });
-                            call.reply(answer);
-                        });
-                        return;
-                    }
-                    Err(refused) => Err(refused),
-                }
+                    .and_then(|(path, _, options)| self.switch(&method, path.as_str(), &options))
+                    .map(|()| succeeded([]));
+                call.reply(answered);
             }
-            _ => Err(portal::unknown_method(&method)),
+            "ConnectToEIS" => self.answer_connect_to_eis(call),
+            _ => call.reply(Err(portal::unknown_method(&method))),
+        }
+    }
+
+    fn answer_create_session(captures: Rc<Self>, call: Call) {
+        type CreateArgs = (OwnedObjectPath, OwnedObjectPath, String, String, Properties);
+        let (handle, path, app_id, parent_window, options) = match call.args::<CreateArgs>() {
+            Ok(args) => args,
+            Err(refused) => {
+                call.reply(Err(refused));
+                return;
+            }
         };
-        call.reply(answered);
+        let asked = number(&options, "capabilities") & SUPPORTED;
+        meridian_loop::spawn(async move {
+            let answer = captures
+                .create(
+                    handle.as_str(),
+                    path.as_str(),
+                    &app_id,
+                    &parent_window,
+                    asked,
+                )
+                .await;
+            call.reply(answer);
+        });
+    }
+
+    fn answer_set_barriers(captures: Rc<Self>, call: Call) {
+        type BarrierArgs = (
+            OwnedObjectPath,
+            OwnedObjectPath,
+            String,
+            Properties,
+            Vec<Properties>,
+            u32,
+        );
+        let (_, path, _, _, barriers, zone_set) = match call.args::<BarrierArgs>() {
+            Ok(args) => args,
+            Err(refused) => {
+                call.reply(Err(refused));
+                return;
+            }
+        };
+        meridian_loop::spawn(async move {
+            let answer = captures
+                .set_barriers(path.as_str(), &barriers, zone_set)
+                .await;
+            call.reply(answer);
+        });
+    }
+
+    fn answer_connect_to_eis(&self, call: Call) {
+        let session = match call
+            .args::<(OwnedObjectPath, String, Properties)>()
+            .and_then(|(path, _, _)| self.session(path.as_str()))
+        {
+            Ok(session) => session,
+            Err(refused) => {
+                call.reply(Err(refused));
+                return;
+            }
+        };
+        let (answer, answered) = oneshot::channel();
+        session.connecting.borrow_mut().push_back(answer);
+        session.compositor.connect();
+        if let Some(wayland) = &self.wayland {
+            wayland.flush();
+        }
+        meridian_loop::spawn(async move {
+            let answer = answered
+                .await
+                .ok()
+                .flatten()
+                .map(clipboard::fd_answer)
+                .ok_or_else(|| {
+                    portal::failed("the compositor gave no connection to receive input on")
+                });
+            call.reply(answer);
+        });
     }
 
     fn session(&self, path: &str) -> Result<Rc<CaptureSession>, Refusal> {

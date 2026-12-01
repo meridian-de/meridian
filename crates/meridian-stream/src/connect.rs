@@ -31,7 +31,7 @@ use crate::{
     ConnectArgs,
     decode::{DecodeError, Decoder, Fed},
     degrees,
-    hands::{self, FromPc, Link, Told, Way},
+    hands::{self, FromPc, Link, PeerEvents, Way},
     levels::{self, Setter},
     lines::{self, Command},
     net::{
@@ -461,7 +461,7 @@ enum FromNetwork {
 }
 
 struct Kept {
-    told: Told,
+    told: PeerEvents,
     pads: Receiver<Message>,
     rumbles: Option<RumbleTold>,
     levels: Option<Setter>,

@@ -59,7 +59,7 @@ const ASK_AGAIN: Duration = Duration::from_mins(1);
 const SWITCH_LOOKS: u32 = 10;
 
 #[derive(Default)]
-struct Told {
+struct ReportedState {
     available: bool,
     brightness: f64,
     displays: Vec<(String, f64, bool)>,
@@ -68,11 +68,11 @@ struct Told {
 
 struct Served {
     calls: Calls<Shared>,
-    told: Arc<Mutex<Told>>,
+    told: Arc<Mutex<ReportedState>>,
 }
 
 impl Served {
-    fn told<T>(&self, read: impl FnOnce(&Told) -> T) -> T {
+    fn told<T>(&self, read: impl FnOnce(&ReportedState) -> T) -> T {
         read(&self.told.lock().unwrap_or_else(PoisonError::into_inner))
     }
 }
@@ -286,7 +286,7 @@ pub struct Brightness {
 
 struct Shared {
     outbox: Outbox,
-    told: Arc<Mutex<Told>>,
+    told: Arc<Mutex<ReportedState>>,
     system: Option<Connection>,
     sysfs: PathBuf,
     backlight: Option<Backlight>,

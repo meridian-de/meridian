@@ -9,9 +9,9 @@ use crate::{
     video::zeroed,
 };
 
-/// The sets a stream told so far, each by its number.
+/// The parameter sets a stream sent so far, each by its number.
 #[derive(Default)]
-pub struct Told {
+pub struct ParameterSets {
     pub vps: BTreeMap<u8, Vps>,
     pub sps: BTreeMap<u8, Sps>,
     pub pps: BTreeMap<u8, Pps>,
@@ -25,7 +25,7 @@ fn replaced<T: PartialEq>(sets: &mut BTreeMap<u8, T>, id: u8, set: T) -> bool {
     true
 }
 
-impl Told {
+impl ParameterSets {
     /// Takes in a unit of the stream, if it is a set: whether anything changed.
     ///
     /// # Errors
@@ -263,7 +263,7 @@ fn std_pps(read: &Pps, vps_id: u8) -> native::StdVideoH265PictureParameterSet {
 
 /// Runs `then` with every set told, as a session's parameters are made from.
 pub fn with_add_info<R>(
-    told: &Told,
+    told: &ParameterSets,
     then: impl FnOnce(&vk::VideoDecodeH265SessionParametersAddInfoKHR<'_>) -> R,
 ) -> R {
     let vps_tiers: Vec<_> = told

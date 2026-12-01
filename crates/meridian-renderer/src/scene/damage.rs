@@ -492,18 +492,18 @@ fn around_swapped<T>(
     elements: &[Element<T>],
     shown: &[Shown],
 ) -> Option<Rect> {
-    let mut least_after = usize::MAX;
+    let mut min_after = usize::MAX;
     let mut around: Option<Rect> = None;
     for (element, was) in shown.iter().zip(was).rev() {
         let Some(was) = *was else {
             continue;
         };
-        if least_after < was
+        if min_after < was
             && let Some(area) = elements[element.at].area()
         {
             around = Some(around.map_or(area, |around| around.merge(area)));
         }
-        least_after = least_after.min(was);
+        min_after = min_after.min(was);
     }
     around
 }

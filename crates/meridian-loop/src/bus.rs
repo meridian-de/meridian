@@ -828,6 +828,28 @@ fn step_signal<T>(
     }
 }
 
+struct PropertyTarget {
+    bus: Connection,
+    service: String,
+    path: String,
+    interface: String,
+}
+
+fn apply_properties_changed(
+    interface: &str,
+    signal: &Message,
+    now: &mut Properties,
+) -> Option<bool> {
+    match body::<(String, Properties, Vec<String>)>(signal) {
+        Some((of, _, _)) if of != interface => None,
+        Some((_, delta, invalidated)) => {
+            now.extend(delta);
+            Some(!invalidated.is_empty())
+        }
+        None => Some(false),
+    }
+}
+
 /// The properties of `interface` of `service`'s object at `path`: as they
 /// are once this is ready, and again after each change and as the service
 /// comes and goes; none while it is gone. With `start`, the first read
@@ -852,54 +874,41 @@ pub async fn watch_properties(
     if let Some(seq) = init_seq {
         cut.advance(seq);
     }
-    let names = (
-        bus.clone(),
-        service.to_owned(),
-        path.to_owned(),
-        interface.to_owned(),
-    );
+    let target = PropertyTarget {
+        bus: bus.clone(),
+        service: service.to_owned(),
+        path: path.to_owned(),
+        interface: interface.to_owned(),
+    };
     let (now, present) = if running || start {
-        read_properties(&names, &cut, &mut there, running).await
+        read_properties(&target, &cut, &mut there, running).await
     } else {
         (Properties::new(), false)
     };
     let later = futures_util::stream::unfold(
-        (there, changed, now.clone(), present, names),
-        move |(mut there, mut changed, mut now, mut present, names)| {
+        (there, changed, now.clone(), present, target),
+        move |(mut there, mut changed, mut now, mut present, target)| {
             let cut = cut.clone();
             async move {
                 loop {
-                    let step = match futures_util::future::select(there.next(), changed.next())
-                        .await
-                    {
-                        Either::Left((None, _)) | Either::Right((None, _)) => return None,
-                        Either::Left((Some(event), _)) => {
-                            step_presence(&mut present, &cut, &mut now, HashMap::clear, event)
-                        }
-                        Either::Right((Some(event), _)) => step_signal(
-                            present,
-                            &cut,
-                            event,
-                            |signal, now| match body::<(String, Properties, Vec<String>)>(signal) {
-                                Some((of, _, _)) if of != names.3 => None,
-                                Some((_, delta, invalidated)) => {
-                                    now.extend(delta);
-                                    Some(!invalidated.is_empty())
-                                }
-                                None => Some(false),
-                            },
-                            &mut now,
-                        ),
-                    };
+                    let step = next_property_step(
+                        &target,
+                        &cut,
+                        &mut there,
+                        &mut changed,
+                        &mut now,
+                        &mut present,
+                    )
+                    .await?;
                     match step {
                         WatchStep::Skip => continue,
                         WatchStep::Emit => {}
                         WatchStep::Reread => {
                             (now, present) =
-                                read_properties(&names, &cut, &mut there, present).await;
+                                read_properties(&target, &cut, &mut there, present).await;
                         }
                     }
-                    return Some((now.clone(), (there, changed, now, present, names)));
+                    return Some((now.clone(), (there, changed, now, present, target)));
                 }
             }
         },
@@ -907,7 +916,30 @@ pub async fn watch_properties(
     Ok(futures_util::stream::once(std::future::ready(now)).chain(later))
 }
 
-async fn read_told(
+async fn next_property_step(
+    target: &PropertyTarget,
+    cut: &Cut,
+    there: &mut (impl Stream<Item = PresenceEvent> + Unpin),
+    changed: &mut (impl Stream<Item = Drained<Message>> + Unpin),
+    now: &mut Properties,
+    present: &mut bool,
+) -> Option<WatchStep> {
+    match futures_util::future::select(there.next(), changed.next()).await {
+        Either::Left((None, _)) | Either::Right((None, _)) => None,
+        Either::Left((Some(event), _)) => {
+            Some(step_presence(present, cut, now, HashMap::clear, event))
+        }
+        Either::Right((Some(event), _)) => Some(step_signal(
+            *present,
+            cut,
+            event,
+            |signal, props| apply_properties_changed(&target.interface, signal, props),
+            now,
+        )),
+    }
+}
+
+async fn read_state(
     call: impl AsyncFn() -> zbus::Result<Message>,
     cut: &Cut,
     there: &mut (impl Stream<Item = PresenceEvent> + Unpin),
@@ -931,16 +963,27 @@ async fn read_told(
 }
 
 async fn read_properties(
-    (bus, service, path, interface): &(Connection, String, String, String),
+    target: &PropertyTarget,
     cut: &Cut,
     there: &mut (impl Stream<Item = PresenceEvent> + Unpin),
     was_present: bool,
 ) -> (Properties, bool) {
-    let call = async || get_all(bus, service, path, interface).await;
-    match read_told(call, cut, there).await {
+    let call = async || {
+        get_all(
+            &target.bus,
+            &target.service,
+            &target.path,
+            &target.interface,
+        )
+        .await
+    };
+    match read_state(call, cut, there).await {
         Some(answer) => {
             let present = was_present || answer.is_ok();
-            (properties_in(answer, service, path, interface), present)
+            (
+                properties_in(answer, &target.service, &target.path, &target.interface),
+                present,
+            )
         }
         None => (Properties::new(), false),
     }
@@ -1294,7 +1337,7 @@ async fn managed_objects(
         )
         .await
     };
-    let Some(answer) = read_told(call, cut, there).await else {
+    let Some(answer) = read_state(call, cut, there).await else {
         return (Objects::new(), false);
     };
     let objects = match answer.and_then(|reply| reply.body().deserialize::<(Objects,)>()) {

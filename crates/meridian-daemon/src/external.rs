@@ -139,7 +139,7 @@ type Waiting = Vec<Box<dyn FnOnce(bool)>>;
 
 pub struct External<C = Transport> {
     pub connector: String,
-    most: Cell<u16>,
+    max: Cell<u16>,
     value: Cell<u16>,
     device: RefCell<Option<C>>,
     wanted: Cell<Option<u16>>,
@@ -154,16 +154,16 @@ impl External {
     /// to direct I²C access only when the helper socket is absent.
     pub async fn probe(found: Found) -> io::Result<Self> {
         let connector = found.connector.clone();
-        let (device, value, most) = meridian_loop::off_thread(move || {
+        let (device, value, max) = meridian_loop::off_thread(move || {
             let mut helper = HelperClient::new(found.connector.clone());
-            if let Some((value, most)) = helper.probe_brightness()? {
-                return Ok((Transport::Helper(helper), value, most));
+            if let Some((value, max)) = helper.probe_brightness()? {
+                return Ok((Transport::Helper(helper), value, max));
             }
             let mut last = io::Error::new(io::ErrorKind::NotFound, "no bus");
             for path in &found.devices {
                 let asked = Device::open(path).and_then(|mut device| {
-                    let (value, most) = ddc::brightness(&mut device)?;
-                    Ok((Transport::Direct(device), value, most))
+                    let (value, max) = ddc::brightness(&mut device)?;
+                    Ok((Transport::Direct(device), value, max))
                 });
                 match asked {
                     Ok(answer) => return Ok(answer),
@@ -176,16 +176,16 @@ impl External {
         })
         .await
         .map_err(|_| io::Error::other("the probe panicked"))??;
-        Ok(Self::new(connector, device, value, most))
+        Ok(Self::new(connector, device, value, max))
     }
 }
 
 impl<C: BrightnessIo> External<C> {
-    fn new(connector: String, device: C, value: u16, most: u16) -> Self {
+    fn new(connector: String, device: C, value: u16, max: u16) -> Self {
         Self {
             connector,
-            most: Cell::new(most),
-            value: Cell::new(value.min(most)),
+            max: Cell::new(max),
+            value: Cell::new(value.min(max)),
             device: RefCell::new(Some(device)),
             wanted: Cell::default(),
             failures: Cell::default(),
@@ -196,11 +196,11 @@ impl<C: BrightnessIo> External<C> {
     }
 
     pub fn level(&self) -> f64 {
-        f64::from(self.value.get()) / f64::from(self.most.get())
+        f64::from(self.value.get()) / f64::from(self.max.get())
     }
 
     pub fn set(self: &Rc<Self>, level: f64) {
-        let value = (level.clamp(0.0, 1.0) * f64::from(self.most.get())).round() as u16;
+        let value = (level.clamp(0.0, 1.0) * f64::from(self.max.get())).round() as u16;
         self.value.set(value);
         self.wanted.set(Some(value));
         self.set_at.set(Some(Instant::now()));
@@ -255,9 +255,9 @@ impl<C: BrightnessIo> External<C> {
             if let Ok((device, answer)) = asked {
                 display.device.replace(Some(device));
                 match answer {
-                    Ok((value, most)) if display.wanted.get().is_none() => {
-                        display.most.set(most);
-                        display.value.set(value.min(most));
+                    Ok((value, max)) if display.wanted.get().is_none() => {
+                        display.max.set(max);
+                        display.value.set(value.min(max));
                         taken = true;
                     }
                     Ok(_) => {}

@@ -1058,7 +1058,7 @@ struct On<'a> {
     shows: bool,
 }
 
-impl<M> crate::meridian::LayerTold<M> for Surface<M> {
+impl<M> crate::meridian::LayerEvents<M> for Surface<M> {
     fn on_covered(mut self, covered: impl Fn(bool) -> M + 'static) -> Self {
         self.covered = Some(Rc::new(covered));
         self

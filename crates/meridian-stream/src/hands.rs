@@ -183,13 +183,13 @@ impl std::fmt::Debug for FromPc {
     }
 }
 
-/// Tells the hands' thread what the PC said.
-pub struct Told {
+/// Sends events from the PC to the hands thread.
+pub struct PeerEvents {
     sent: Sender<FromPc>,
     wake: OwnedFd,
 }
 
-impl Told {
+impl PeerEvents {
     pub fn tell(&self, said: FromPc) {
         if self.sent.send(said).is_ok() {
             let _ = rustix::io::write(&self.wake, &1_u64.to_ne_bytes());
@@ -503,7 +503,7 @@ pub fn start(
     display: (u32, u32),
     link: Link,
     taken_shared: Arc<AtomicBool>,
-) -> Result<Told, io::Error> {
+) -> Result<PeerEvents, io::Error> {
     let failed = |what: String| io::Error::other(what);
     let (globals, queue) = registry_queue_init::<Hands>(connection)
         .map_err(|error| failed(format!("no globals for the hands: {error}")))?;
@@ -560,7 +560,7 @@ pub fn start(
     };
     let wake = eventfd(0, EventfdFlags::CLOEXEC | EventfdFlags::NONBLOCK)?;
     let (to_hands, from_pc) = mpsc::channel();
-    let told = Told {
+    let peer_events = PeerEvents {
         sent: to_hands,
         wake: wake.try_clone()?,
     };
@@ -577,7 +577,7 @@ pub fn start(
             }
             meridian_realtime::leave(tid);
         })?;
-    Ok(told)
+    Ok(peer_events)
 }
 
 fn run(

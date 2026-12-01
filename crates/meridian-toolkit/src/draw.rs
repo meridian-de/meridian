@@ -1014,10 +1014,6 @@ impl Drawing<'_> {
         }
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "sends glass, shadow, background, wave, and content nodes in paint order"
-    )]
     fn own<M>(&mut self, node: &mut Node<M>, drawn: bool, ids: &mut Vec<NodeId>) -> usize {
         let (look, place) = (&node.look, node.place);
         let spring = look
@@ -1063,118 +1059,157 @@ impl Drawing<'_> {
         if !inset {
             self.send_some(&mut node.sent.shadow, shadow.clone(), spring, ids);
         }
-        let bounds = |slot: &Slot| {
-            slot.as_ref()
-                .and_then(|(_, sent)| sent.channel(Channel::Bounds))
+        let was = node
+            .sent
+            .background
+            .as_ref()
+            .and_then(|(_, sent)| sent.channel(Channel::Bounds));
+        self.send_background(node, whole, background, spring, drawn, ids);
+        self.update_wave(node, was);
+        if inset {
+            self.send_some(&mut node.sent.shadow, shadow, spring, ids);
+        }
+        let before = ids.len();
+        self.send_content(node, spring, ids);
+        self.blink(node, ids);
+        before
+    }
+
+    fn send_background<M>(
+        &mut self,
+        node: &mut Node<M>,
+        whole: Rect,
+        background: Option<NodeData>,
+        spring: Option<Spring>,
+        drawn: bool,
+        ids: &mut Vec<NodeId>,
+    ) {
+        let Some(recolor) = node.look.recolor else {
+            node.sent.background_leaving = None;
+            self.send_some(&mut node.sent.background, background, spring, ids);
+            return;
         };
-        let was = bounds(&node.sent.background);
-        let recolor = look.recolor;
-        match (background, recolor) {
-            (Some(background), Some(recolor)) => {
-                node.sent.background_leaving = None;
-                let slot = &mut node.sent.background;
-                if let NodeData::Rectangle(rect) = &background
-                    && rect.color[3] > 0.0
-                    && rect.bottom.is_none()
-                {
-                    if drawn && slot.is_none() {
-                        let mut clear = *rect;
-                        clear.color[3] = 0.0;
-                        self.send(slot, NodeData::Rectangle(clear));
-                    } else if let Some((_, NodeData::Rectangle(prev))) = slot
-                        && prev.color[3] == 0.0
-                        && prev.color[..3]
-                            .iter()
-                            .zip(&rect.color[..3])
-                            .any(|(a, b)| a.to_bits() != b.to_bits())
-                    {
-                        let mut matched = *prev;
-                        matched.color = [rect.color[0], rect.color[1], rect.color[2], 0.0];
-                        self.send(slot, NodeData::Rectangle(matched));
-                    }
-                }
-                if let Some(move_spring) = spring {
-                    if move_spring == recolor {
-                        ids.push(self.send_moving(slot, background, Some(move_spring)));
-                    } else {
-                        if let Some((id, sent)) = slot.as_mut()
-                            && std::mem::discriminant(sent) == std::mem::discriminant(&background)
-                            && let (Some(was), Some(is)) = (
-                                sent.channel(Channel::Color),
-                                background.channel(Channel::Color),
-                            )
-                            && was.map(f32::to_bits) != is.map(f32::to_bits)
-                        {
-                            self.edits.push(Edit::Animate(Animation {
-                                node: *id,
-                                channel: Channel::Color,
-                                target: is,
-                                velocity: None,
-                                curve: curve(recolor),
-                                cookie: 0,
-                            }));
-                            sent.set_channel(Channel::Color, is);
-                        }
-                        ids.push(self.send_moving(slot, background, Some(move_spring)));
-                    }
-                } else {
-                    ids.push(self.send_gliding(slot, background, Some(recolor), &[Channel::Color]));
-                }
+        let Some(background) = background else {
+            self.fade_out_background(node, whole, recolor, ids);
+            return;
+        };
+        node.sent.background_leaving = None;
+        let slot = &mut node.sent.background;
+        self.prime_background_fade(slot, &background, drawn);
+        if let Some(move_spring) = spring {
+            if move_spring == recolor {
+                ids.push(self.send_moving(slot, background, Some(move_spring)));
+                return;
             }
-            (None, Some(recolor)) => {
-                let slot = &mut node.sent.background;
-                let leaving = node.sent.background_leaving;
-                match slot.as_ref() {
-                    Some((_, NodeData::Rectangle(prev))) if prev.color[3] > 0.0 => {
-                        let cookie = *node
-                            .sent
-                            .background_leaving
-                            .get_or_insert_with(|| self.ids.cookie());
-                        let clear = NodeData::Rectangle(Rectangle {
-                            rect: whole,
-                            radii: look.drawn_radii(whole.width, whole.height),
-                            color: [prev.color[0], prev.color[1], prev.color[2], 0.0],
-                            bottom: None,
-                            border: None,
-                        });
-                        if let Some(target) = clear.channel(Channel::Color) {
-                            self.animate(slot, Channel::Color, target, curve(recolor), cookie);
-                        }
-                        ids.push(self.send(slot, clear));
-                    }
-                    Some((_, NodeData::Rectangle(prev))) if leaving.is_some() => {
-                        let clear = NodeData::Rectangle(Rectangle {
-                            rect: whole,
-                            radii: look.drawn_radii(whole.width, whole.height),
-                            color: prev.color,
-                            bottom: None,
-                            border: None,
-                        });
-                        ids.push(self.send(slot, clear));
-                    }
-                    Some((id, _)) => {
-                        let id = *id;
-                        *slot = None;
-                        node.sent.background_leaving = None;
-                        self.destroy(id);
-                    }
-                    None => {
-                        node.sent.background_leaving = None;
-                    }
-                }
+            if let Some((id, sent)) = slot.as_mut()
+                && std::mem::discriminant(sent) == std::mem::discriminant(&background)
+                && let (Some(was), Some(is)) = (
+                    sent.channel(Channel::Color),
+                    background.channel(Channel::Color),
+                )
+                && was.map(f32::to_bits) != is.map(f32::to_bits)
+            {
+                self.edits.push(Edit::Animate(Animation {
+                    node: *id,
+                    channel: Channel::Color,
+                    target: is,
+                    velocity: None,
+                    curve: curve(recolor),
+                    cookie: 0,
+                }));
+                sent.set_channel(Channel::Color, is);
             }
-            (background, _) => {
+            ids.push(self.send_moving(slot, background, Some(move_spring)));
+        } else {
+            ids.push(self.send_gliding(slot, background, Some(recolor), &[Channel::Color]));
+        }
+    }
+
+    fn prime_background_fade(&mut self, slot: &mut Slot, background: &NodeData, drawn: bool) {
+        let NodeData::Rectangle(rect) = background else {
+            return;
+        };
+        if rect.color[3] <= 0.0 || rect.bottom.is_some() {
+            return;
+        }
+        if drawn && slot.is_none() {
+            let mut clear = *rect;
+            clear.color[3] = 0.0;
+            self.send(slot, NodeData::Rectangle(clear));
+        } else if let Some((_, NodeData::Rectangle(prev))) = slot
+            && prev.color[3] == 0.0
+            && prev.color[..3]
+                .iter()
+                .zip(&rect.color[..3])
+                .any(|(a, b)| a.to_bits() != b.to_bits())
+        {
+            let mut matched = *prev;
+            matched.color = [rect.color[0], rect.color[1], rect.color[2], 0.0];
+            self.send(slot, NodeData::Rectangle(matched));
+        }
+    }
+
+    fn fade_out_background<M>(
+        &mut self,
+        node: &mut Node<M>,
+        whole: Rect,
+        recolor: Spring,
+        ids: &mut Vec<NodeId>,
+    ) {
+        let radii = node.look.drawn_radii(whole.width, whole.height);
+        let slot = &mut node.sent.background;
+        let leaving = node.sent.background_leaving;
+        match slot.as_ref() {
+            Some((_, NodeData::Rectangle(prev))) if prev.color[3] > 0.0 => {
+                let cookie = *node
+                    .sent
+                    .background_leaving
+                    .get_or_insert_with(|| self.ids.cookie());
+                let clear = NodeData::Rectangle(Rectangle {
+                    rect: whole,
+                    radii,
+                    color: [prev.color[0], prev.color[1], prev.color[2], 0.0],
+                    bottom: None,
+                    border: None,
+                });
+                if let Some(target) = clear.channel(Channel::Color) {
+                    self.animate(slot, Channel::Color, target, curve(recolor), cookie);
+                }
+                ids.push(self.send(slot, clear));
+            }
+            Some((_, NodeData::Rectangle(prev))) if leaving.is_some() => {
+                let clear = NodeData::Rectangle(Rectangle {
+                    rect: whole,
+                    radii,
+                    color: prev.color,
+                    bottom: None,
+                    border: None,
+                });
+                ids.push(self.send(slot, clear));
+            }
+            Some((id, _)) => {
+                let id = *id;
+                *slot = None;
                 node.sent.background_leaving = None;
-                self.send_some(&mut node.sent.background, background, spring, ids);
+                self.destroy(id);
+            }
+            None => {
+                node.sent.background_leaving = None;
             }
         }
-        // A wave goes on about where the fill is laid out, which changing
-        // ends.
-        let laid = bounds(&node.sent.background);
-        if (node.sent.wave != look.wave || look.wave.is_some() && was != laid)
+    }
+
+    fn update_wave<M>(&mut self, node: &mut Node<M>, was: Option<[f32; 4]>) {
+        // A wave goes on about where the fill is laid out, which changing ends.
+        let laid = node
+            .sent
+            .background
+            .as_ref()
+            .and_then(|(_, sent)| sent.channel(Channel::Bounds));
+        if (node.sent.wave != node.look.wave || node.look.wave.is_some() && was != laid)
             && let Some(target) = laid
         {
-            match look.wave {
+            match node.look.wave {
                 Some(wave) => {
                     let slot = &mut node.sent.background;
                     self.go_along(slot, Channel::Bounds, target, wave.curve());
@@ -1186,11 +1221,15 @@ impl Drawing<'_> {
                 None => {}
             }
         }
-        node.sent.wave = look.wave;
-        if inset {
-            self.send_some(&mut node.sent.shadow, shadow, spring, ids);
-        }
-        let before = ids.len();
+        node.sent.wave = node.look.wave;
+    }
+
+    fn send_content<M>(
+        &mut self,
+        node: &mut Node<M>,
+        spring: Option<Spring>,
+        ids: &mut Vec<NodeId>,
+    ) {
         let content = self.content(node);
         let mut sent = std::mem::take(&mut node.sent.content).into_iter();
         for data in content {
@@ -1206,8 +1245,6 @@ impl Drawing<'_> {
         for (id, _) in sent {
             self.destroy(id);
         }
-        self.blink(node, ids);
-        before
     }
 
     fn blink<M>(&mut self, node: &mut Node<M>, ids: &mut Vec<NodeId>) {

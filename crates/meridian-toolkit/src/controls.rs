@@ -867,7 +867,7 @@ pub struct CardList<M> {
     unboxed: bool,
     animated: bool,
     radius: f32,
-    most_height: Option<f32>,
+    max_height: Option<f32>,
 }
 
 /// `rows` grouped in a flat, low-contrast rounded block with full-bleed
@@ -883,7 +883,7 @@ pub fn card_list<M>(rows: impl IntoIterator<Item = impl IntoView<M>>) -> CardLis
         unboxed: false,
         animated: false,
         radius: LIST_RADIUS,
-        most_height: None,
+        max_height: None,
     }
 }
 
@@ -919,10 +919,10 @@ impl<M> CardList<M> {
         self
     }
 
-    /// At most `most` tall, its rows scrolling inside its corners past
+    /// At most `max_height` tall, its rows scrolling inside its corners past
     /// that: a row half out of sight is cut as round as the list.
-    pub fn scrolled(mut self, most: impl Into<Length>) -> Self {
-        self.most_height = Some(most.into().0);
+    pub fn scrolled(mut self, max_height: impl Into<Length>) -> Self {
+        self.max_height = Some(max_height.into().0);
         self
     }
 }
@@ -936,7 +936,7 @@ impl<M> From<CardList<M>> for View<M> {
             unboxed,
             animated,
             radius,
-            most_height,
+            max_height,
         } = card_list;
         let boxed = !unboxed;
         let has_rows = !rows.is_empty();
@@ -987,7 +987,7 @@ impl<M> From<CardList<M>> for View<M> {
             lined.push(row.radii([top, top, bottom, bottom]));
         }
         let rows = View::from(crate::column(lined));
-        column.kind = match most_height {
+        column.kind = match max_height {
             Some(most) => {
                 View::from(crate::column([
                     crate::scroll(crate::Axis::Down, rows).max_content_size(most)
