@@ -210,6 +210,13 @@ impl Component for Showing {
     fn update(&mut self, message: Message) {
         match message {
             Message::Told(Banner::Came(id)) => self.came(id),
+            Message::Told(Banner::Updated(id)) => {
+                if let Some(notice) = self.notifications().notice(id)
+                    && let Some(shown) = self.find(id)
+                {
+                    shown.notice = notice;
+                }
+            }
             Message::Told(Banner::Went(id)) => self.slide_out(id, 1.0),
             Message::Told(Banner::Hidden(hidden)) => self.hidden = hidden,
             Message::Row(heard) => self.row_heard(heard),

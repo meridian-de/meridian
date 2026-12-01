@@ -65,7 +65,7 @@ async fn local(url: &str, runs: &Runs, folder: &Path) -> Option<PathBuf> {
         ("data", _) => data(url)?,
         ("file", Runs::Flatpak(app)) => {
             let (app, named) = (app.clone(), meridian_desktop::exec::path_of_uri(url)?);
-            meridian_loop::off_thread(move || exported(&app, &named))
+            meridian_loop::off_thread(move || read_shared_file(&app, &named))
                 .await
                 .ok()?
                 .map_err(|error| tracing::warn!("cover {url} not read: {error}"))
@@ -137,27 +137,34 @@ pub fn shared_folders(app: &str) -> Vec<PathBuf> {
     shared
 }
 
-/// Whether `path` names a regular file inside one of the folders shared with
-/// Flatpak `app`, verified without following links or `..` outside the folder.
-#[must_use]
-pub fn is_shared_file(app: &str, path: &Path) -> bool {
-    shared_folders(app).iter().any(|folder| {
-        let Ok(inside) = path.strip_prefix(folder) else {
-            return false;
-        };
-        open_beneath(folder, inside)
-            .and_then(|file| Ok(file.metadata()?.is_file()))
-            .unwrap_or(false)
-    })
-}
-
-fn exported(app: &str, path: &Path) -> io::Result<Vec<u8>> {
+/// Opens a regular file inside one of the folders shared with Flatpak `app`
+/// without following links or `..` outside that folder, verifying with `fstat`
+/// on the opened descriptor.
+///
+/// # Errors
+/// Returns an error if `path` is outside `app`'s shared folders, cannot be
+/// opened safely beneath the shared root, or is not a regular file.
+pub fn open_shared_file(app: &str, path: &Path) -> io::Result<std::fs::File> {
     let shared = shared_folders(app);
     let (folder, inside) = shared
         .iter()
         .find_map(|folder| Some((folder, path.strip_prefix(folder).ok()?)))
         .ok_or_else(|| io::Error::other(format!("{} is not shared with {app}", path.display())))?;
-    read_beneath(folder, inside)
+    let file = open_beneath(folder, inside)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other("not a file"));
+    }
+    Ok(file)
+}
+
+/// Reads the regular file `path` inside a folder shared with Flatpak `app`,
+/// bounded to at most [`LARGEST`] bytes from the safely opened descriptor.
+///
+/// # Errors
+/// Returns an error if [`open_shared_file`] fails, reading fails, or the file
+/// exceeds [`LARGEST`] bytes.
+pub fn read_shared_file(app: &str, path: &Path) -> io::Result<Vec<u8>> {
+    read_bounded(open_shared_file(app, path)?)
 }
 
 fn open_beneath(folder: &Path, inside: &Path) -> io::Result<std::fs::File> {
@@ -177,17 +184,22 @@ fn open_beneath(folder: &Path, inside: &Path) -> io::Result<std::fs::File> {
     )?))
 }
 
-fn read_beneath(folder: &Path, inside: &Path) -> io::Result<Vec<u8>> {
-    let file = open_beneath(folder, inside)?;
-    if !file.metadata()?.is_file() {
-        return Err(io::Error::other("not a file"));
-    }
+fn read_bounded(file: std::fs::File) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     file.take(LARGEST as u64 + 1).read_to_end(&mut bytes)?;
     if bytes.len() > LARGEST {
         return Err(io::Error::other(format!("more than {LARGEST} bytes")));
     }
     Ok(bytes)
+}
+
+#[cfg(test)]
+fn read_beneath(folder: &Path, inside: &Path) -> io::Result<Vec<u8>> {
+    let file = open_beneath(folder, inside)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other("not a file"));
+    }
+    read_bounded(file)
 }
 
 fn forget_older(fetched: &std::path::Path) -> std::io::Result<()> {

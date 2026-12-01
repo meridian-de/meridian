@@ -17,7 +17,7 @@ use std::{
     collections::{HashMap, HashSet},
     fs,
     ops::Range,
-    path::PathBuf,
+    path::{Path, PathBuf},
     rc::Rc,
     time::Duration,
 };
@@ -136,11 +136,28 @@ impl Poster {
             }
         }
     }
+}
 
-    fn icon(&self, value: String) -> String {
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum IconChoice {
+    Direct(String),
+    /// A file path from a sandboxed sender that must be opened off-thread
+    /// beneath the app's shared folders and staged into our private directory.
+    Shared {
+        app: String,
+        path: PathBuf,
+    },
+    Dropped,
+}
+
+impl Poster {
+    fn icon(&self, value: String) -> IconChoice {
         let Self::App(app_id) = self else {
-            return value;
+            return IconChoice::Direct(value);
         };
+        if value.is_empty() {
+            return IconChoice::Direct(value);
+        }
         let path = if value.starts_with('/') {
             Some(PathBuf::from(&value))
         } else if value
@@ -149,17 +166,16 @@ impl Poster {
         {
             meridian_desktop::exec::path_of_uri(&value)
         } else {
-            return value;
+            return IconChoice::Direct(value);
         };
-        let allowed = match (app_id.as_deref(), path.as_deref()) {
-            (Some(app), Some(path)) => meridian_media::cover::is_shared_file(app, path),
-            _ => false,
-        };
-        if allowed {
-            value
+        if let (Some(app), Some(path)) = (app_id.as_ref(), path) {
+            IconChoice::Shared {
+                app: app.clone(),
+                path,
+            }
         } else {
             tracing::debug!("dropped notification icon path from sandboxed sender: {value}");
-            String::new()
+            IconChoice::Dropped
         }
     }
 }
@@ -252,6 +268,7 @@ pub enum Stay {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Banner {
     Came(u32),
+    Updated(u32),
     Went(u32),
     Hidden(bool),
 }
@@ -313,15 +330,18 @@ type Kept = (
     bool,
 );
 
+fn picture_dir() -> PathBuf {
+    meridian_dirs::runtime_dir()
+        .unwrap_or_else(meridian_dirs::cache_home)
+        .join("meridian")
+        .join("notifications")
+}
+
 /// Writes the image of `notification` down where a list can show it from,
 /// in the runtime directory, as it never outlives the session.
 fn picture_of(notification: &Notification) -> Option<PathBuf> {
     let png = notification.png.as_ref()?;
-    let path = meridian_dirs::runtime_dir()
-        .unwrap_or_else(meridian_dirs::cache_home)
-        .join("meridian")
-        .join("notifications")
-        .join(format!("{}-{}.png", notification.id, notification.time));
+    let path = picture_dir().join(format!("{}-{}.png", notification.id, notification.time));
     let written = path
         .parent()
         .map_or(Ok(()), fs::create_dir_all)
@@ -333,6 +353,49 @@ fn picture_of(notification: &Notification) -> Option<PathBuf> {
             None
         }
     }
+}
+
+fn safe_image_extension(path: &Path) -> &'static str {
+    let Some(ext) = path.extension().and_then(|ext| ext.to_str()) else {
+        return "img";
+    };
+    match ext.to_ascii_lowercase().as_str() {
+        "png" => "png",
+        "jpg" | "jpeg" => "jpg",
+        "webp" => "webp",
+        "svg" => "svg",
+        "gif" => "gif",
+        "bmp" => "bmp",
+        "ico" => "ico",
+        "avif" => "avif",
+        "jxl" => "jxl",
+        _ => "img",
+    }
+}
+
+/// Safely opens and reads a sandboxed sender's icon file beneath its shared
+/// folders off the UI main loop and stages a private copy in the runtime
+/// directory so the UI never opens the untrusted path directly.
+fn stage_shared_icon(app: &str, path: &Path, id: u32, time: i64) -> Option<PathBuf> {
+    let bytes = match meridian_media::cover::read_shared_file(app, path) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            tracing::debug!(
+                "dropped notification icon path from sandboxed sender {app}: {} ({error})",
+                path.display()
+            );
+            return None;
+        }
+    };
+    let ext = safe_image_extension(path);
+    let staged = picture_dir().join(format!("{id}-{time}-icon.{ext}"));
+    if let Err(error) =
+        meridian_files::write_whole(&staged, &bytes, meridian_files::WriteOptions::PRIVATE)
+    {
+        tracing::warn!("cannot write {}: {error}", staged.display());
+        return None;
+    }
+    Some(staged)
 }
 
 fn forget_picture(notification: &Notification) {
@@ -683,6 +746,15 @@ impl Notifications {
         };
         let flag = |name: &str| get::<bool>(&hints, name).unwrap_or(false);
         let entry = poster.entry(text("desktop-entry", "desktop_entry"), &app);
+        let (chosen_icon, shared_icon) = match poster.icon(text("image-path", "image_path")) {
+            IconChoice::Direct(name) if !name.is_empty() => (name, None),
+            IconChoice::Shared { app, path } => (String::new(), Some((app, path))),
+            _ => match poster.icon(icon) {
+                IconChoice::Direct(name) => (name, None),
+                IconChoice::Shared { app, path } => (String::new(), Some((app, path))),
+                IconChoice::Dropped => (String::new(), None),
+            },
+        };
         let mut notification = Notification {
             id: 0,
             owner: Some(poster.clone()),
@@ -692,7 +764,7 @@ impl Notifications {
             app,
             summary: cut(summary, MAX_SUMMARY_BYTES),
             body: cut(body, MAX_BODY_BYTES),
-            icon: poster.icon(text("image-path", "image_path")),
+            icon: chosen_icon,
             png: None,
             actions: actions_of(actions),
             critical: get::<u8>(&hints, "urgency") == Some(2),
@@ -707,9 +779,6 @@ impl Notifications {
             time: jiff::Timestamp::now().as_microsecond(),
             picture: None,
         };
-        if notification.icon.is_empty() {
-            notification.icon = poster.icon(icon);
-        }
         let allowed = if notification.settings.is_empty() {
             alerts::Allowed::default()
         } else {
@@ -727,6 +796,11 @@ impl Notifications {
             .and_then(png_of);
 
         self.take_in(&mut notification, replaces, poster);
+        if notification.picture.is_none()
+            && let Some((app, path)) = shared_icon
+        {
+            self.load_shared_icon(notification.id, notification.time, app, path);
+        }
         self.keep();
         let quiet = config::get::<groups::Toggles>().do_not_disturb && !notification.critical;
         if !quiet && (allowed.banners || notification.critical) {
@@ -740,6 +814,39 @@ impl Notifications {
         }
         self.changed();
         notification.id
+    }
+
+    fn load_shared_icon(self: &Rc<Self>, id: u32, time: i64, app: String, path: PathBuf) {
+        let weak = Rc::downgrade(self);
+        meridian_loop::spawn(async move {
+            let staged =
+                meridian_loop::off_thread(move || stage_shared_icon(&app, &path, id, time))
+                    .await
+                    .ok()
+                    .flatten();
+            let Some(staged) = staged else {
+                return;
+            };
+            let Some(notifications) = weak.upgrade() else {
+                let _ = fs::remove_file(&staged);
+                return;
+            };
+            let attached = {
+                let mut list = notifications.notifications_mut();
+                list.iter_mut()
+                    .find(|n| n.id == id && n.time == time && n.picture.is_none())
+                    .map(|n| {
+                        n.picture = Some(staged.clone());
+                    })
+                    .is_some()
+            };
+            if attached {
+                notifications.tell(Banner::Updated(id));
+                notifications.changed();
+            } else {
+                let _ = fs::remove_file(&staged);
+            }
+        });
     }
 
     fn buzz(self: &Rc<Self>, notification: &Notification, rings: bool) {
@@ -1119,23 +1226,8 @@ fn markup_of(text: &str) -> (String, Vec<String>) {
     if readable(&unlinked(text)) {
         linked(text)
     } else {
-        linked(&escape_markup(text))
+        linked(&bus::markup_escaped(text))
     }
-}
-
-fn escape_markup(text: &str) -> String {
-    let mut escaped = String::with_capacity(text.len());
-    for ch in text.chars() {
-        match ch {
-            '&' => escaped.push_str("&amp;"),
-            '<' => escaped.push_str("&lt;"),
-            '>' => escaped.push_str("&gt;"),
-            '"' => escaped.push_str("&quot;"),
-            '\'' => escaped.push_str("&#x27;"),
-            _ => escaped.push(ch),
-        }
-    }
-    escaped
 }
 
 fn linked(markup: &str) -> (String, Vec<String>) {
@@ -1689,8 +1781,11 @@ mod tests {
         assert!(app.may_change(&app) && Poster::Session.may_change(&Poster::Session));
         assert!(!app.may_change(&Poster::Session) && !Poster::Session.may_change(&app));
         assert!(!unnamed.may_change(&unnamed));
-        assert_eq!(unnamed.settings("", "org.meridian.Phone"), "");
-        assert_eq!(app.settings("org.example.App", "Phone"), "org-example-app");
+        assert_eq!(unnamed.settings("", "org.meridian.Settings"), "");
+        assert_eq!(
+            app.settings("org.example.App", "Settings"),
+            "org-example-app"
+        );
     }
 
     #[test]
@@ -1980,17 +2075,36 @@ mod tests {
     #[test]
     fn sandboxed_notification_icons_are_restricted_to_shared_folders() {
         let host = Poster::Session;
-        assert_eq!(host.icon("/etc/hostname".to_owned()), "/etc/hostname");
+        assert_eq!(
+            host.icon("/etc/hostname".to_owned()),
+            IconChoice::Direct("/etc/hostname".to_owned())
+        );
 
         let app_id = format!("org.example.NotifyTest{}", std::process::id());
         let boxed = Poster::App(Some(app_id.clone()));
         assert_eq!(
             boxed.icon("mail-unread-symbolic".to_owned()),
-            "mail-unread-symbolic"
+            IconChoice::Direct("mail-unread-symbolic".to_owned())
         );
-        assert_eq!(boxed.icon("/etc/hostname".to_owned()), "");
-        assert_eq!(boxed.icon("file:///etc/hostname".to_owned()), "");
-        assert_eq!(Poster::App(None).icon("/etc/hostname".to_owned()), "");
+        assert_eq!(
+            boxed.icon("/etc/hostname".to_owned()),
+            IconChoice::Shared {
+                app: app_id.clone(),
+                path: PathBuf::from("/etc/hostname"),
+            }
+        );
+        assert_eq!(
+            boxed.icon("file:///etc/hostname".to_owned()),
+            IconChoice::Shared {
+                app: app_id.clone(),
+                path: PathBuf::from("/etc/hostname"),
+            }
+        );
+        assert_eq!(
+            Poster::App(None).icon("/etc/hostname".to_owned()),
+            IconChoice::Dropped
+        );
+        assert!(stage_shared_icon(&app_id, Path::new("/etc/hostname"), 1, 1).is_none());
 
         if let Some(runtime) = meridian_dirs::runtime_dir() {
             let shared = runtime.join("app").join(&app_id);
@@ -2001,11 +2115,12 @@ mod tests {
             let _ = std::fs::remove_file(&escape_link);
             std::os::unix::fs::symlink("/etc/hostname", &escape_link).expect("symlink");
 
-            let ok_str = ok_file.to_string_lossy().into_owned();
-            assert_eq!(boxed.icon(ok_str.clone()), ok_str);
-            let ok_uri = format!("file://{ok_str}");
-            assert_eq!(boxed.icon(ok_uri.clone()), ok_uri);
-            assert_eq!(boxed.icon(escape_link.to_string_lossy().into_owned()), "");
+            let staged = stage_shared_icon(&app_id, &ok_file, 99, 12345)
+                .expect("shared file stages into private runtime dir");
+            assert_ne!(staged, ok_file);
+            assert_eq!(std::fs::read(&staged).expect("staged bytes"), b"png");
+            let _ = std::fs::remove_file(&staged);
+            assert!(stage_shared_icon(&app_id, &escape_link, 99, 12346).is_none());
 
             let _ = std::fs::remove_dir_all(&shared);
         }

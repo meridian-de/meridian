@@ -4184,7 +4184,7 @@ fn a_ringing_call_buzzes_on_until_it_is_answered() {
     let mut felt = Vec::new();
     wait_felt(&center, &mut felt, |felt| felt.len() > 3);
     assert!(felt.iter().all(|feel| feel == "urgent"), "{felt:?}");
-    // Answered, the phone takes its notification away.
+    // Answered, the calling app takes its notification away.
     center
         .session
         .session_bus()
