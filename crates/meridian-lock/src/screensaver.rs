@@ -90,6 +90,18 @@ impl State {
         self.entries.retain(|_, owner| owner != sender);
         was_non_empty && self.entries.is_empty()
     }
+
+    fn tracked_senders(&self) -> Vec<String> {
+        self.per_sender.keys().cloned().collect()
+    }
+
+    fn prune_senders(&mut self, gone: &[String]) -> bool {
+        let mut ended = false;
+        for sender in gone {
+            ended |= self.remove_sender(sender);
+        }
+        ended
+    }
 }
 
 struct Shared {
@@ -170,10 +182,17 @@ impl ScreenSaverIface {
         reason = "zbus interface methods require a receiver"
     )]
     fn simulate_user_activity(&self) {}
+
+    #[zbus(signal)]
+    async fn active_changed(
+        emitter: &zbus::object_server::SignalEmitter<'_>,
+        active: bool,
+    ) -> zbus::Result<()>;
 }
 
 /// Active `org.freedesktop.ScreenSaver` service on the session bus.
 pub struct ScreenSaver {
+    bus: Connection,
     locked: Arc<AtomicBool>,
     _watch: meridian_loop::Task,
     _dispatch: meridian_loop::Task,
@@ -188,13 +207,14 @@ impl ScreenSaver {
             locked: Arc::clone(&locked),
             events: events_tx,
         });
-        let watch = meridian_loop::Task::start(serve_and_watch(bus, Arc::clone(&shared)));
+        let watch = meridian_loop::Task::start(serve_and_watch(bus.clone(), Arc::clone(&shared)));
         let dispatch = meridian_loop::Task::start(async move {
             while let Ok(event) = events_rx.recv().await {
                 on_event(event);
             }
         });
         Self {
+            bus,
             locked,
             _watch: watch,
             _dispatch: dispatch,
@@ -202,12 +222,69 @@ impl ScreenSaver {
     }
 
     pub fn set_locked(&self, locked: bool) {
-        self.locked.store(locked, Ordering::Relaxed);
+        if self.locked.swap(locked, Ordering::Relaxed) == locked {
+            return;
+        }
+        let bus = self.bus.clone();
+        meridian_loop::spawn(async move {
+            for path in [PRIMARY_PATH, SHORT_PATH] {
+                if let Ok(iface) = bus
+                    .object_server()
+                    .interface::<_, ScreenSaverIface>(path)
+                    .await
+                {
+                    let _ = ScreenSaverIface::active_changed(iface.signal_emitter(), locked).await;
+                }
+            }
+        });
+    }
+}
+
+fn disconnected_sender<'a>(name: &str, old: &'a str, new: &str) -> Option<&'a str> {
+    (name.starts_with(':') && new.is_empty() && !old.is_empty()).then_some(old)
+}
+
+async fn reconcile_senders(bus: &Connection, shared: &Arc<Shared>) {
+    let tracked = shared
+        .state
+        .lock()
+        .expect("screen saver state")
+        .tracked_senders();
+    if tracked.is_empty() {
+        return;
+    }
+    let Ok(dbus) = fdo::DBusProxy::builder(bus)
+        .cache_properties(zbus::proxy::CacheProperties::No)
+        .build()
+        .await
+    else {
+        return;
+    };
+    let mut gone = Vec::new();
+    for sender in tracked {
+        let Ok(name) = zbus::names::BusName::try_from(sender.as_str()) else {
+            gone.push(sender);
+            continue;
+        };
+        if let Ok(false) = dbus.name_has_owner(name).await {
+            gone.push(sender);
+        }
+    }
+    if gone.is_empty() {
+        return;
+    }
+    let ended = shared
+        .state
+        .lock()
+        .expect("screen saver state")
+        .prune_senders(&gone);
+    if ended {
+        let _ = shared.events.try_send(Event::Inhibited(false));
     }
 }
 
 async fn serve_and_watch(bus: Connection, shared: Arc<Shared>) {
-    let owners = match bus::signals(
+    let owners = match bus::signals_with_overflow(
         &bus,
         (None, "/org/freedesktop/DBus", "org.freedesktop.DBus"),
         Some("NameOwnerChanged"),
@@ -235,25 +312,33 @@ async fn serve_and_watch(bus: Connection, shared: Arc<Shared>) {
         return;
     }
     let mut owners = pin!(owners);
-    while let Some(signal) = owners.next().await {
-        if signal
-            .header()
-            .sender()
-            .is_none_or(|sender| sender.as_str() != "org.freedesktop.DBus")
-        {
-            continue;
-        }
-        let Ok((_name, old, new)) = signal.body().deserialize::<(String, String, String)>() else {
-            continue;
-        };
-        if new.is_empty() && !old.is_empty() {
-            let ended = shared
-                .state
-                .lock()
-                .expect("screen saver state")
-                .remove_sender(&old);
-            if ended {
-                let _ = shared.events.try_send(Event::Inhibited(false));
+    while let Some(event) = owners.next().await {
+        match event {
+            bus::SignalEvent::Overflow => {
+                reconcile_senders(&bus, &shared).await;
+            }
+            bus::SignalEvent::Message(signal) => {
+                if signal
+                    .header()
+                    .sender()
+                    .is_none_or(|sender| sender.as_str() != "org.freedesktop.DBus")
+                {
+                    continue;
+                }
+                let Ok((name, old, new)) = signal.body().deserialize::<(String, String, String)>()
+                else {
+                    continue;
+                };
+                if let Some(departed) = disconnected_sender(&name, &old, &new) {
+                    let ended = shared
+                        .state
+                        .lock()
+                        .expect("screen saver state")
+                        .remove_sender(departed);
+                    if ended {
+                        let _ = shared.events.try_send(Event::Inhibited(false));
+                    }
+                }
             }
         }
     }
@@ -261,7 +346,7 @@ async fn serve_and_watch(bus: Connection, shared: Arc<Shared>) {
 
 #[cfg(test)]
 mod tests {
-    use super::State;
+    use super::{State, disconnected_sender};
 
     #[test]
     fn cookies_track_ownership_and_sender_exit() {
@@ -275,5 +360,41 @@ mod tests {
         assert!(!state.remove(first, ":1.10").unwrap());
         assert!(state.remove_sender(":1.10"));
         assert!(!state.remove_sender(":1.10"));
+    }
+
+    #[test]
+    fn releasing_well_known_name_keeps_unique_sender_inhibitions() {
+        let mut state = State::default();
+        let (cookie, started) = state.add(":1.42".to_owned()).unwrap();
+        assert!(started);
+
+        assert_eq!(
+            disconnected_sender("org.mpris.MediaPlayer2.player", ":1.42", ""),
+            None
+        );
+        assert_eq!(disconnected_sender(":1.42", ":1.42", ""), Some(":1.42"));
+        assert_eq!(disconnected_sender(":1.42", ":1.42", ":1.99"), None);
+
+        // Cookie remains intact after well-known name release and is dropped on disconnect.
+        assert!(state.remove(cookie, ":1.99").is_err());
+        assert!(state.remove_sender(":1.42"));
+    }
+
+    #[test]
+    fn overflow_reconciliation_prunes_only_disconnected_senders() {
+        let mut state = State::default();
+        let _ = state.add(":1.10".to_owned()).unwrap();
+        let _ = state.add(":1.20".to_owned()).unwrap();
+
+        let tracked = state.tracked_senders();
+        let gone: Vec<String> = tracked
+            .into_iter()
+            .filter(|sender| sender == ":1.10")
+            .collect();
+        assert!(!state.prune_senders(&gone));
+        assert_eq!(state.tracked_senders(), vec![":1.20".to_owned()]);
+
+        assert!(state.prune_senders(&[":1.20".to_owned()]));
+        assert!(state.tracked_senders().is_empty());
     }
 }
