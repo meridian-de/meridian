@@ -136,15 +136,6 @@ impl Painted {
         painted
     }
 
-    /// Has the compositor take its layer shut with the finger last down
-    /// on it.
-    pub fn pull_shut(&mut self) {
-        let serial = self.told.touched.expect("a finger down");
-        let seat = self.seat.as_ref().expect("a seat");
-        self.canvas.pull_shut(seat, serial);
-        self.roundtrip();
-    }
-
     /// Has what is behind `rect` of it measured from the next commit on.
     pub fn gauge(&mut self, rect: (f64, f64, f64, f64)) {
         self.canvas.gauge(rect.0, rect.1, rect.2, rect.3);

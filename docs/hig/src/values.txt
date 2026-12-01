@@ -123,7 +123,6 @@ ANCHOR: fonts
 | Body text | Regular 11 |
 | Headings, a section's title, a page's on the toolbar | Bold 11 |
 | A card's, an alert's or an empty page's title | ExtraBold 15 |
-| A root page's large title | ExtraBold 26 |
 | Captions, a row's subtitle | Regular 9 |
 ANCHOR_END: fonts
 ANCHOR: springs

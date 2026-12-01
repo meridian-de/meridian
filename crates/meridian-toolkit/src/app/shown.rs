@@ -6,7 +6,6 @@ use meridian_text::Typesetter;
 use super::{
     On, Popup, Role, Shell, Shown, Surface,
     describe::{chosen, least, sized},
-    drawn::measured,
 };
 use crate::{
     access,
@@ -68,11 +67,7 @@ impl<M: 'static> Shown<M> {
         let Shell::Layer { surface, .. } = &self.surface else {
             return None;
         };
-        let wanted = self
-            .told_behind
-            .as_ref()
-            .and_then(|_| surface.size())
-            .map(|size| measured(size, self.told_measured));
+        let wanted = self.told_behind.as_ref().and_then(|_| surface.size());
         if wanted != self.gauged {
             surface.gauge(wanted);
             self.gauged = wanted;
@@ -95,7 +90,7 @@ impl<M: 'static> Shown<M> {
             return None;
         };
         let wanted = self.told_tint.as_ref().and_then(|&(below, _)| {
-            let (width, height) = measured(surface.size()?, self.told_measured);
+            let (width, height) = surface.size()?;
             Some((width, height, below))
         });
         if wanted != self.tinting {
@@ -185,19 +180,6 @@ impl<M: 'static> Shown<M> {
 
     pub(super) fn ask_window(&mut self, display: &Display) {
         let asks = std::mem::take(&mut self.drawn.fingers.asks);
-        if let Shell::Layer { surface, .. } = &self.surface {
-            for ask in asks {
-                let Some((seat, serial)) = display.pressed() else {
-                    continue;
-                };
-                match ask {
-                    WindowAsk::PullShut => surface.pull_shut(&seat, serial),
-                    _ => continue,
-                }
-                display.flush();
-            }
-            return;
-        }
         let Shell::Window { surface, .. } = &self.surface else {
             return;
         };
@@ -206,7 +188,6 @@ impl<M: 'static> Shown<M> {
         }
         for ask in asks {
             match ask {
-                WindowAsk::PullShut => {}
                 WindowAsk::Move => {
                     if let Some((seat, serial)) = display.pressed() {
                         surface.start_move(&seat, serial);
@@ -251,7 +232,6 @@ impl<M: 'static> Shown<M> {
         self.told_covered = described.covered;
         self.told_behind = described.behind;
         self.told_tint = described.tint;
-        self.told_measured = described.measured_over;
         self.told_close = described.close;
         self.told_state = described.state;
         self.told_shortcuts = described.shortcuts;

@@ -259,16 +259,6 @@ pub fn list_section<M: 'static>(
         .into()
 }
 
-/// A page's title, large, at the top of its first page.
-#[track_caller]
-pub fn large_title<M>(title: impl Into<String>) -> View<M> {
-    label(title)
-        .font(Font::LARGE_TITLE)
-        .ellipsize()
-        .align(Align::Start, Align::Center)
-        .into()
-}
-
 /// Small buttons together on a capsule floating over a page, as on a
 /// window's toolbar: as tall as a button at the regular size, its room
 /// round them between them too, so one lit under the pointer stays clear

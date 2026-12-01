@@ -101,8 +101,8 @@ pub use meridian_style as style;
 pub use meridian_text::{Font, Weight};
 pub use navigation::{
     Crumb, EmptyState, PillAction, TabBar, TabItem, action_pill, capsule, empty_state, index_bar,
-    large_title, list_section, navigation, path_bar, path_bar_with, path_bar_with_menu, pill,
-    tab_bar, tab_bar_items, view_switcher,
+    list_section, navigation, path_bar, path_bar_with, path_bar_with_menu, pill, tab_bar,
+    tab_bar_items, view_switcher,
 };
 pub use outputs::Output;
 pub use picture::KeptPicture;
@@ -131,7 +131,7 @@ pub use view::{
     Align, Axis, Band, BoxShadow, Cursor, CursorHandle, Drag, DragData, DragPhase, DragPreview,
     DropAction, DropData, DropEvent, DropPhase, Fellow, Fill, Finger, FrameFit, Glass, ImeEvent,
     ImeHandle, Insets, IntoView, Key, Keystroke, Keysym, Length, Modifiers, Paint, Phase, Pinch,
-    Placed, PointerButton, PointerEvent, ScrollDelta, ScrollSource, Secret, Segment, Side, Swipe,
+    Placed, PointerButton, PointerEvent, ScrollDelta, ScrollSource, Secret, Segment, Side,
     TextPurpose, TextSpan, Touch, Trace, View, Widget, WidgetAccess, WidgetInput, WidgetLayout,
     WidgetLook, WidgetMaterial, WidgetMotion, WindowControl, carousel, centered_row, column,
     columns, desktop_icon, empty, entry, first_fitting, fitted_picture, frame_sink,

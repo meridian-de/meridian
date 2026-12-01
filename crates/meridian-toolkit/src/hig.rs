@@ -981,7 +981,6 @@ fn type_and_motion(cited: &mut Cited) {
             Font::HEADING,
         ),
         ("A card's, an alert's or an empty page's title", Font::TITLE),
-        ("A root page's large title", Font::LARGE_TITLE),
         ("Captions, a row's subtitle", Font::SMALL),
     ];
     let fonts: Vec<Vec<String>> = fonts

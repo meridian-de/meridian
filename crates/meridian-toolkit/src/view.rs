@@ -146,13 +146,6 @@ pub enum Axis {
     Down,
 }
 
-/// Which way a finger goes to take a layer shut or open.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Swipe {
-    Down,
-    Up,
-}
-
 impl Axis {
     pub(crate) fn other(self) -> Self {
         match self {
@@ -1377,7 +1370,6 @@ pub(crate) struct Handlers<M> {
     pub(crate) moves_window: bool,
     pub(crate) backdrop: bool,
     pub(crate) reach: Insets,
-    pub(crate) shut_by: Option<Swipe>,
     pub(crate) window: Option<WindowControl>,
     pub(crate) access: Option<Box<Access<M>>>,
     pub(crate) run: Option<Box<RunHandlers>>,
@@ -1460,7 +1452,6 @@ impl<M> Default for Handlers<M> {
             moves_window: false,
             backdrop: false,
             reach: Insets::default(),
-            shut_by: None,
             window: None,
             access: None,
             run: None,
@@ -1489,7 +1480,6 @@ impl<M> Handlers<M> {
             || self.run.as_deref().is_some_and(|r| r.drag.is_some())
             || self.carries.is_some()
             || self.moves_window
-            || self.shut_by.is_some()
             || self.window.is_some()
     }
 }

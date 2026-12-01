@@ -203,7 +203,6 @@ pub struct Surface<M> {
     covered: Option<OnCovered<M>>,
     behind: Option<OnBehind<M>>,
     tint: Option<(u32, OnTint<M>)>,
-    measured_over: Option<u32>,
     made: Option<OnMade<M>>,
     copied: Option<OnCopied<M>>,
     close: Option<M>,
@@ -400,7 +399,6 @@ pub fn layer<M>(key: impl Hash, options: LayerOptions, root: impl IntoView<M>) -
         covered: None,
         behind: None,
         tint: None,
-        measured_over: None,
         made: None,
         copied: None,
         close: None,
@@ -437,7 +435,6 @@ pub fn copy<M>(
         covered: None,
         behind: None,
         tint: None,
-        measured_over: None,
         made: None,
         copied: Some(Rc::new(copied)),
         close: None,
@@ -494,7 +491,6 @@ pub fn window<M>(key: impl Hash, options: WindowOptions, root: impl IntoView<M>)
         covered: None,
         behind: None,
         tint: None,
-        measured_over: None,
         made: None,
         copied: None,
         close: None,
@@ -527,7 +523,6 @@ pub fn lock_surface<M>(
         covered: None,
         behind: None,
         tint: None,
-        measured_over: None,
         made: None,
         copied: None,
         close: None,
@@ -711,8 +706,6 @@ struct Shown<M> {
     behind: Option<u32>,
     told_tint: Option<(u32, OnTint<M>)>,
     tint: Option<Tint>,
-    /// How far down from its top a layer is measured over, if not whole.
-    told_measured: Option<u32>,
     tinting: Option<(u32, u32, u32)>,
     gauged: Option<(u32, u32)>,
     told_close: Option<M>,
@@ -1082,11 +1075,6 @@ impl<M> crate::meridian::LayerTold<M> for Surface<M> {
         tint: impl Fn(Option<meridian_style::Color>) -> M + 'static,
     ) -> Self {
         self.tint = Some((below, Rc::new(tint)));
-        self
-    }
-
-    fn measured_over(mut self, height: u32) -> Self {
-        self.measured_over = Some(height);
         self
     }
 }

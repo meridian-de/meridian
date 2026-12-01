@@ -100,7 +100,6 @@ pub(super) fn describe<M: 'static>(
             behind: None,
             told_tint: described.tint,
             tint: None,
-            told_measured: described.measured_over,
             tinting: None,
             gauged: None,
             told_close: described.close,

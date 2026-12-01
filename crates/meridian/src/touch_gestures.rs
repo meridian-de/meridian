@@ -97,10 +97,6 @@ pub(crate) enum TouchGesture {
         output: Output,
         height: f64,
     },
-    Pulling {
-        finger: u32,
-        start: Point<f64, Logical>,
-    },
     Spent {
         finger: u32,
     },
@@ -129,7 +125,6 @@ impl TouchGesture {
             Self::Resting { finger, .. }
             | Self::Rising { finger, .. }
             | Self::Lowering { finger, .. }
-            | Self::Pulling { finger, .. }
             | Self::Keys { finger, .. }
             | Self::Spent { finger }
             | Self::Standing { finger, .. } => *finger == id,
@@ -195,7 +190,6 @@ impl State {
             Some(
                 TouchGesture::Rising { .. }
                 | TouchGesture::Lowering { .. }
-                | TouchGesture::Pulling { .. }
                 | TouchGesture::Keys { .. }
                 | TouchGesture::Spent { .. }
                 | TouchGesture::Standing { .. },
@@ -445,10 +439,6 @@ impl State {
                 let start = *start;
                 self.edge_followed(start, at, time);
             }
-            Some(TouchGesture::Pulling { start, .. }) => {
-                let down = at.y - start.y;
-                self.layer_pull_follow(down, time.instant());
-            }
             Some(TouchGesture::Keys { output, .. }) => {
                 let x = at.x - f64::from(output_area(output).loc.x);
                 self.keys_pull_follow(x);
@@ -602,7 +592,6 @@ impl State {
                 self.shell_actions.activate("reveal-dock");
             }
             Some(TouchGesture::Lowering { .. }) => self.let_go_of_bar(),
-            Some(TouchGesture::Pulling { .. }) => self.layer_pull_let_go(false, time.instant()),
             Some(TouchGesture::Keys { .. }) => self.keys_pull_let_go(false),
             Some(TouchGesture::Standing { .. }) => {
                 if !self.swipe_home(time.instant()) {
@@ -630,7 +619,6 @@ impl State {
                 self.shell_actions.activate("reveal-dock");
             }
             Some(TouchGesture::Lowering { .. }) => self.let_go_of_bar(),
-            Some(TouchGesture::Pulling { .. }) => self.layer_pull_let_go(true, Instant::now()),
             Some(TouchGesture::Keys { .. }) => self.keys_pull_let_go(true),
             Some(TouchGesture::Standing { .. }) => {
                 self.gesture(Gesture::SwipeEnd { cancelled: true }, InputTime::now());

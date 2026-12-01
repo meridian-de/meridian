@@ -1,12 +1,11 @@
 //! What only Meridian's canvas global serves, for the desktop's own parts:
 //! a layer told when a window covers it, how light what is behind it is
-//! and the color of the window below it; a finger pulling a layer of the
-//! shell open or shut; and pictures of what outputs show. Where there is
-//! no canvas global, on another compositor or sandboxed on Meridian, the
-//! app draws itself and none of this happens: a layer is never told, a
-//! pull drags nothing, and an output pictured comes back as none.
+//! and the color of the window below it; and pictures of what outputs show.
+//! Where there is no canvas global, on another compositor or sandboxed on
+//! Meridian, the app draws itself and none of this happens: a layer is never
+//! told and an output pictured comes back as none.
 
-use crate::{Display, Image, Swipe};
+use crate::{Display, Image};
 
 /// Whether Meridian draws `display`'s canvases, through the global all of
 /// this needs.
@@ -41,22 +40,6 @@ pub trait LayerTold<M> {
         below: u32,
         tint: impl Fn(Option<meridian_style::Color>) -> M + 'static,
     ) -> Self;
-
-    /// Has what the compositor measures behind and below a layer taken
-    /// over its top `height` logical pixels alone, for a bar whose surface
-    /// reaches further down than its plate.
-    #[must_use]
-    fn measured_over(self, height: u32) -> Self;
-}
-
-/// A view a finger pulls one of the shell's layers open or shut by.
-pub trait Pulls {
-    /// Has a finger dragged over it the way `swipe` goes hand its layer to
-    /// the compositor, which takes it shut with the finger as an edge pull
-    /// does: on what drags no other way, and where no list under the
-    /// finger scrolls that way any more.
-    #[must_use]
-    fn shut_by(self, swipe: Swipe) -> Self;
 }
 
 /// Pictures of what outputs show.

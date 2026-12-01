@@ -177,7 +177,6 @@ impl Fingers {
                     match moved(root, press, at, now, told, &mut self.felt) {
                         Some(Away::Lift(lift)) => lifts.push(lift),
                         Some(Away::Window) => self.asks.push(WindowAsk::Move),
-                        Some(Away::Layer) => self.asks.push(WindowAsk::PullShut),
                         None => {}
                     }
                 }

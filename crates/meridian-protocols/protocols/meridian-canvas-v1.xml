@@ -188,19 +188,6 @@
       <arg name="radius" type="uint"/>
     </request>
 
-    <request name="pull_shut" since="5">
-      <description summary="have a finger take the surface's layer shut">
-        The touch the serial came with, still down on this canvas's
-        surface, takes the layer the surface is shut from here on, as a
-        finger from an edge of the screen takes it: the client's touches are
-        cancelled, and the compositor moves the layer with the finger and
-        tells the shell where it is let go. Nothing happens for a surface
-        that is no layer the compositor pulls, or a serial of no such touch.
-      </description>
-      <arg name="seat" type="object" interface="wl_seat"/>
-      <arg name="serial" type="uint"/>
-    </request>
-
     <request name="gauge" since="6">
       <description summary="measure how light what is behind part of it is">
         From the next commit on, the compositor measures how light what it

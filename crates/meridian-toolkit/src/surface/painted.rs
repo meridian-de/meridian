@@ -6,10 +6,7 @@ use std::{
 };
 
 use meridian_canvas::Edit;
-use wayland_client::{
-    Proxy,
-    protocol::{wl_output::WlOutput, wl_seat::WlSeat},
-};
+use wayland_client::{Proxy, protocol::wl_output::WlOutput};
 
 use super::{CHUNK, Canvas, Painted, Seen, Shared, Told};
 use crate::{
@@ -92,12 +89,6 @@ impl Painted {
     pub(super) fn round(&self, radius: u32) {
         if let Some(canvas) = self.compositor(3) {
             canvas.round(radius);
-        }
-    }
-
-    pub(super) fn pull_shut(&self, seat: &WlSeat, serial: u32) {
-        if let Some(canvas) = self.compositor(5) {
-            canvas.pull_shut(seat, serial);
         }
     }
 

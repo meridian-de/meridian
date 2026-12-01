@@ -6,10 +6,7 @@ use std::{
 };
 
 use meridian_canvas::Edit;
-use wayland_client::{
-    Connection, Dispatch, Proxy, QueueHandle,
-    protocol::{wl_output::WlOutput, wl_seat::WlSeat},
-};
+use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, protocol::wl_output::WlOutput};
 use wayland_protocols_wlr::layer_shell::v1::client::{
     zwlr_layer_surface_v1, zwlr_layer_surface_v1::ZwlrLayerSurfaceV1,
 };
@@ -26,10 +23,6 @@ impl LayerRole {
 }
 
 impl LayerSurface {
-    pub(crate) fn pull_shut(&self, seat: &WlSeat, serial: u32) {
-        self.painted.pull_shut(seat, serial);
-    }
-
     /// Whether something in front covers it whole, as a fullscreen window
     /// covers the top layer, so that it is not shown.
     pub(crate) fn covered(&self) -> bool {

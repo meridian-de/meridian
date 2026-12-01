@@ -9,11 +9,8 @@ use meridian::{
     settings::WorkspaceCount,
 };
 
-use meridian_canvas::{Edit, Group, NodeData, NodeId};
 use support::{
-    Heard, Session, Solid,
-    canvas::Painted,
-    close_to,
+    Heard, Session, Solid, close_to,
     heard::{Pointing, Touching},
     solid::{Layered, Running},
     wait_until,
@@ -782,45 +779,6 @@ fn layer_shown(session: &Session, namespace: &str, layer: zwlr_layer_shell_v1::L
 }
 
 const BAR: u32 = 0x202020;
-
-#[test]
-fn a_finger_handed_over_by_the_apps_takes_them_shut() {
-    let with = WithShell::start();
-    let probe = &with.probe;
-    let shot = probe.session.screenshot();
-    let mut apps = Painted::over_all(
-        probe.session.connect(),
-        "apps",
-        zwlr_layer_shell_v1::Layer::Overlay,
-    );
-    let root = NodeId(std::num::NonZeroU32::new(1).expect("not zero"));
-    apps.edit(&[
-        Edit::Size {
-            width: shot.width,
-            height: shot.height,
-        },
-        Edit::Node {
-            id: root,
-            node: NodeData::Group(Group::default()),
-        },
-        Edit::Root(Some(root)),
-    ]);
-    probe.session.settle();
-    probe.down(1, (480.0, 100.0));
-    wait_until(
-        || apps.told().touched.is_some(),
-        "the finger down on the apps",
-    );
-    apps.pull_shut();
-    probe.slide(&HashMap::from([(1, (480.0, 100.0))]), (0.0, 500.0));
-    probe.up(1);
-    wait_until(
-        || with.apps_told().last().is_some_and(|told| told == "shut"),
-        "the apps taken shut",
-    );
-    assert!(with.apps_told()[0].starts_with("open "));
-    assert!(apps.told().cancelled, "the shell still has the finger");
-}
 
 #[test]
 fn over_a_fullscreen_window_a_finger_from_the_top_brings_the_bar_in_first() {

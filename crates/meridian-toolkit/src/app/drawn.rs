@@ -963,12 +963,6 @@ fn in_safe_triangle(
     !(has_neg && has_pos)
 }
 
-/// What of a layer `size` large is measured, down to `over` from its top
-/// where that is given.
-pub(super) fn measured((width, height): (u32, u32), over: Option<u32>) -> (u32, u32) {
-    (width, over.map_or(height, |over| over.min(height)))
-}
-
 fn shadow_room<M>(node: &Node<M>) -> Room {
     let Some(shadow) = node.look.box_shadow.filter(|shadow| !shadow.inset) else {
         return Room::default();

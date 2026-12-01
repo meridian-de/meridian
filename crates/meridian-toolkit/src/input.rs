@@ -20,9 +20,7 @@ pub(crate) use self::hit::{
     pressed_within, secondary, solid, submenu_anchor, unlaid,
 };
 use self::{
-    hit::{
-        dragger, handle_under, handled, link_under, pressable, scroll_at_edge, scrolled, scroller,
-    },
+    hit::{dragger, handle_under, handled, link_under, pressable, scroll_at_edge, scrolled},
     scroll::{fling, rest, scroll_with, scrolls, speed},
 };
 use crate::{
@@ -30,7 +28,7 @@ use crate::{
     tree::{BAR_REST, Node, Rest, Shown},
     view::{
         Axis, Band, Carry, Drag, DragData, DragPhase, DragPreview, DropData, Fellow, Finger,
-        MakesIcon, Modifiers, Phase, PointerButton, Swipe, Touch, WindowControl,
+        MakesIcon, Modifiers, Phase, PointerButton, Touch, WindowControl,
     },
 };
 
@@ -57,7 +55,6 @@ pub(crate) enum WindowAsk {
     Move,
     Control(WindowControl),
     Menu(f32, f32),
-    PullShut,
 }
 
 /// How fast a flung scroll view slows, per second.
@@ -298,7 +295,6 @@ impl Frame {
 enum Away<M> {
     Lift(Lift<M>),
     Window,
-    Layer,
 }
 
 enum Hit {
@@ -579,7 +575,6 @@ fn moved<M: Clone>(
     {
         press.target = outer;
     }
-    let shuts = far && shuts(root, press);
     let (node, frame) = find(root, press.target, Frame::SURFACE)?;
     let Held::Gesture {
         dragging,
@@ -605,10 +600,6 @@ fn moved<M: Clone>(
         dragged(node, press, DragPhase::Moved, told);
     } else if far {
         *long = None;
-        if shuts && !draggable {
-            press.held = Held::Lifted(Rc::new(Cell::new(false)));
-            return Some(Away::Layer);
-        }
         if draggable
             && handlers.is_none_or(|h| {
                 h.drag.is_none() && h.run.as_deref().is_none_or(|r| r.drag.is_none())
@@ -696,40 +687,6 @@ fn list_moves_window<M>(root: &Node<M>, node: &Node<M>, by: Finger, from: (f32, 
         && root.handlers.backdrop()
         && matches!(node.shown, Shown::Scroll(_))
         && pressable(root, from).is_none()
-}
-
-fn shuts<M>(root: &Node<M>, press: &Press) -> bool {
-    let beginning = matches!(
-        press.held,
-        Held::Gesture {
-            dragging: false,
-            ..
-        }
-    );
-    if !beginning || press.by == Finger::Pointer {
-        return false;
-    }
-    let Some(swipe) = deepest(root, Frame::SURFACE, press.from, &|node| {
-        node.handlers.get().is_some_and(|h| h.shut_by.is_some())
-    })
-    .and_then(|id| find(root, id, Frame::SURFACE))
-    .and_then(|(node, _)| node.handlers.get()?.shut_by) else {
-        return false;
-    };
-    let (dx, dy) = (press.at.0 - press.from.0, press.at.1 - press.from.1);
-    let along = if swipe == Swipe::Down { dy } else { -dy };
-    if along <= dx.abs() {
-        return false;
-    }
-    let scrolls_on = scroller(root, press.target)
-        .filter(|&(_, axis)| axis == Axis::Down)
-        .and_then(|(scroll, _)| find(root, scroll, Frame::SURFACE))
-        .is_some_and(|(node, _)| match &node.shown {
-            Shown::Scroll(scrolled) if swipe == Swipe::Down => scrolled.offset > 0.0,
-            Shown::Scroll(scrolled) => scrolled.offset < scrolled.most,
-            _ => false,
-        });
-    !scrolls_on
 }
 
 fn drags<M>(root: &Node<M>, node: &Node<M>, from: (f32, f32), to: (f32, f32)) -> bool {
@@ -1172,20 +1129,18 @@ mod tests {
 
     use meridian_motion::SPRING_LOADING;
 
-    use super::{BAR_REST, Fingers, LONG_PRESS, TOOLTIP_WAIT, WindowAsk};
+    use super::{BAR_REST, Fingers, LONG_PRESS, TOOLTIP_WAIT};
     use crate::view::Modifiers;
     use crate::{
         WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMotion,
         draw::drawn,
-        meridian::Pulls,
         seat::Input,
         tree::Node,
         tree::Shown,
         view::{
             Align, Axis, Band, Carry, Cursor, CursorHandle, Drag, DragData, DragPhase, DropAction,
             DropPhase, Fellow, Finger, Insets, Phase, Pinch, Placed, PointerButton, PointerEvent,
-            ScrollDelta, ScrollSource, Swipe, Touch, View, carousel, empty, label, lazy_grid, row,
-            scroll,
+            ScrollDelta, ScrollSource, Touch, View, carousel, empty, label, lazy_grid, row, scroll,
         },
     };
 
@@ -1756,36 +1711,6 @@ mod tests {
         surface.take(&Input::Up {
             by: Finger::Pointer,
         })
-    }
-
-    #[test]
-    fn a_finger_down_over_a_layer_shut_by_it_is_handed_over_once_its_list_scrolls_no_further() {
-        let mut surface = Surface::new(list().shut_by(Swipe::Down));
-        let drag = |surface: &mut Surface, (x, from): (f32, f32), (to_x, to): (f32, f32)| {
-            surface.take(&down(x, from));
-            surface.take(&moved(f32::midpoint(x, to_x), f32::midpoint(from, to)));
-            surface.take(&moved(to_x, to));
-            surface.take(&UP);
-            std::mem::take(&mut surface.fingers.asks)
-        };
-        assert_eq!(drag(&mut surface, (100.0, 90.0), (100.0, 10.0)), []);
-        assert!(offset(&surface).0 > 0.0, "the list not scrolled down");
-        assert_eq!(
-            drag(&mut surface, (100.0, 10.0), (100.0, 50.0)),
-            [],
-            "handed over off the top of the list"
-        );
-        let mut top = Surface::new(list().shut_by(Swipe::Down));
-        assert_eq!(
-            drag(&mut top, (100.0, 20.0), (190.0, 40.0)),
-            [],
-            "handed over going across"
-        );
-        assert_eq!(
-            drag(&mut top, (100.0, 20.0), (100.0, 80.0)),
-            [WindowAsk::PullShut]
-        );
-        assert!(offset(&top).0.abs() < f32::EPSILON, "the list moved");
     }
 
     #[test]

@@ -43,7 +43,6 @@ use crate::{
     },
     scene,
     security::unsandboxed,
-    serial::Serial,
     settings::Animations,
     state::State,
     syncobj::{
@@ -883,9 +882,6 @@ impl Requests<MeridianCanvasV1> for Object {
             }
             meridian_canvas_v1::Request::Round { radius } => {
                 pending(&surface, |pending| pending.0.push(Step::Round(radius)));
-            }
-            meridian_canvas_v1::Request::PullShut { serial, .. } => {
-                state.pull_shut_asked(&surface, Serial::from(serial));
             }
             meridian_canvas_v1::Request::Gauge {
                 x,
