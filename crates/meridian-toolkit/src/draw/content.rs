@@ -445,20 +445,16 @@ impl Drawing<'_> {
             };
             nodes.extend(self.glyphs(&placeholder, origin, alpha(color, DIMMED)));
         } else {
-            let mut set = field.line(self.typesetter).set.clone();
-            if let Some((min_y, max_y)) = clip_band {
-                for run in &mut set.runs {
-                    run.glyphs
-                        .retain(|glyph| glyph.y >= min_y && glyph.y <= max_y);
-                }
-            }
+            let set = field.line(self.typesetter).runs_in_band(clip_band);
             nodes.extend(self.glyphs(&set, origin, color));
         }
         for &[x0, _, x1, y1] in &marks.composed {
             nodes.push(strip(x0, y1 - CARET, x1 - x0, CARET, color));
         }
         if gutter > 0.0 {
-            let line_tops = field.line(self.typesetter).logical_line_tops();
+            let line_tops = field
+                .line(self.typesetter)
+                .logical_line_tops_in_band(clip_band);
             let num_font = field.font.clone().tabular();
             let num_color = alpha(color, DIMMED);
             let rule_x = (gutter - 7.0).floor();

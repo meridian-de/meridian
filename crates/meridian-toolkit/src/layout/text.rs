@@ -33,8 +33,7 @@ impl Field {
                 let shown = self.shown().into_owned();
                 let natural = typesetter
                     .editable_in(&shown, &self.font, None)
-                    .set
-                    .width
+                    .width()
                     .ceil();
                 let least = if self.lines {
                     typesetter
@@ -52,8 +51,8 @@ impl Field {
                     let gutter = self.gutter_width(typesetter);
                     self.wrap_in((width - gutter).max(1.0));
                 }
-                let line = typesetter.editable("", &self.font).set.height;
-                let height = self.line(typesetter).set.height.max(line);
+                let line = typesetter.editable("", &self.font).height();
+                let height = self.line(typesetter).height().max(line);
                 if self.natural_width {
                     (height, height)
                 } else {
@@ -61,7 +60,7 @@ impl Field {
                 }
             }
             Axis::Down => {
-                let height = self.line(typesetter).set.height;
+                let height = self.line(typesetter).height();
                 (height, height)
             }
         }

@@ -837,20 +837,45 @@ impl Typesetter {
     /// `text` in `font` to be edited, its lines broken where they would be
     /// wider than `width` when it is given, and at each of its newlines.
     pub fn editable_in(&mut self, text: &str, font: &Font, width: Option<f32>) -> Editable {
-        let layout = self.lay_out(text, font, width);
+        let line_height = self.lay_out(" ", font, None).height();
+        let paragraphs: Vec<Paragraph> = text
+            .split('\n')
+            .map(|slice| self.shape_paragraph(slice, font, width, line_height))
+            .collect();
+        let mut editable = Editable {
+            paragraphs,
+            text: text.to_owned(),
+            font: font.clone(),
+            width,
+            line_height,
+            content_width: 0.0,
+            content_height: 0.0,
+        };
+        editable.recompute_layout();
+        editable
+    }
+
+    fn shape_paragraph(
+        &mut self,
+        slice: &str,
+        font: &Font,
+        width: Option<f32>,
+        line_height: f32,
+    ) -> Paragraph {
+        let layout = self.lay_out(slice, font, width);
         let mut set = Set::default();
         set.add(&layout, Kept::Whole, 0);
-        // An empty line is as tall as one with text in it, the one after a
-        // last newline too.
-        let line = self.lay_out(" ", font, None).height();
-        if text.is_empty() {
-            set.height = line;
-        } else if text.ends_with('\n') && layout.len() <= text.matches('\n').count() {
-            set.height += line;
-        }
-        Editable {
+        let height = if slice.is_empty() {
+            line_height
+        } else {
+            set.height.max(line_height)
+        };
+        Paragraph {
+            text: slice.to_owned(),
+            byte_start: 0,
+            y_top: 0.0,
+            height,
             layout,
-            text: text.to_owned(),
             set,
         }
     }
@@ -1136,43 +1161,151 @@ fn line_range(line: &Line<'_, ()>, text: &str) -> Range<usize> {
     range.start.min(text.len())..range.end.min(text.len())
 }
 
-/// A line of text laid out to be edited: its glyphs, and where a caret
-/// stands between its characters. Places are byte indices into its text.
-pub struct Editable {
-    layout: Layout<()>,
+struct Paragraph {
     text: String,
-    pub set: Set,
+    byte_start: usize,
+    y_top: f32,
+    height: f32,
+    layout: Layout<()>,
+    set: Set,
+}
+
+/// Lines of text laid out to be edited: cached per paragraph so edits only
+/// re-shape changed paragraphs and drawing only walks visible paragraphs.
+/// Places are byte indices into its text.
+pub struct Editable {
+    paragraphs: Vec<Paragraph>,
+    text: String,
+    font: Font,
+    width: Option<f32>,
+    line_height: f32,
+    content_width: f32,
+    content_height: f32,
 }
 
 impl Editable {
-    fn cursor(&self, index: usize) -> Cursor {
-        Cursor::from_byte_index(&self.layout, index, Affinity::Downstream)
+    /// Width of the widest shaped line in pixels.
+    #[must_use]
+    pub const fn width(&self) -> f32 {
+        self.content_width
+    }
+
+    /// Total laid-out height across all paragraphs in pixels.
+    #[must_use]
+    pub const fn height(&self) -> f32 {
+        self.content_height
+    }
+    /// Incrementally updates `self` for `text`, `font`, and `width`,
+    /// re-shaping only paragraphs whose text changed when `font` and `width`
+    /// are unchanged. Returns the number of paragraphs shaped.
+    pub fn update(
+        &mut self,
+        typesetter: &mut Typesetter,
+        text: &str,
+        font: &Font,
+        width: Option<f32>,
+    ) -> usize {
+        if self.font != *font || self.width.map(f32::to_bits) != width.map(f32::to_bits) {
+            *self = typesetter.editable_in(text, font, width);
+            return self.paragraphs.len();
+        }
+        if self.text == text {
+            return 0;
+        }
+        let slices: Vec<&str> = text.split('\n').collect();
+        let old_len = self.paragraphs.len();
+        let new_len = slices.len();
+        let prefix = self
+            .paragraphs
+            .iter()
+            .zip(slices.iter())
+            .take_while(|(para, slice)| para.text == **slice)
+            .count();
+        let max_suffix = (old_len - prefix).min(new_len - prefix);
+        let suffix = (0..max_suffix)
+            .take_while(|&i| self.paragraphs[old_len - 1 - i].text == slices[new_len - 1 - i])
+            .count();
+        let changed_slices = &slices[prefix..new_len - suffix];
+        let shaped = changed_slices.len();
+        let replacement: Vec<Paragraph> = changed_slices
+            .iter()
+            .map(|slice| typesetter.shape_paragraph(slice, font, width, self.line_height))
+            .collect();
+        self.paragraphs
+            .splice(prefix..old_len - suffix, replacement);
+        self.text.clear();
+        self.text.push_str(text);
+        self.recompute_layout();
+        shaped
+    }
+
+    fn recompute_layout(&mut self) {
+        let mut byte_start = 0_usize;
+        let mut y_top = 0.0_f32;
+        let mut max_width = 0.0_f32;
+        for para in &mut self.paragraphs {
+            para.byte_start = byte_start;
+            para.y_top = y_top;
+            max_width = max_width.max(para.set.width);
+            y_top += para.height;
+            byte_start += para.text.len() + 1;
+        }
+        self.content_width = max_width;
+        self.content_height = y_top;
+    }
+
+    fn paragraph_for_byte(&self, index: usize) -> usize {
+        let clamped = index.min(self.text.len());
+        self.paragraphs
+            .partition_point(|para| para.byte_start <= clamped)
+            .saturating_sub(1)
+    }
+
+    fn paragraph_for_y(&self, y: f32) -> usize {
+        if y <= 0.0 || self.paragraphs.len() <= 1 {
+            return 0;
+        }
+        let idx = self
+            .paragraphs
+            .partition_point(|para| para.y_top + para.height <= y);
+        idx.min(self.paragraphs.len() - 1)
+    }
+
+    fn cursor_in(para: &Paragraph, index: usize) -> Cursor {
+        let local = index.saturating_sub(para.byte_start).min(para.text.len());
+        Cursor::from_byte_index(&para.layout, local, Affinity::Downstream)
     }
 
     /// How far from the line's start a caret at `index` stands.
     pub fn caret(&self, index: usize) -> f32 {
-        self.cursor(index).geometry(&self.layout, 0.0).x0 as f32
+        self.caret_place(index).0
     }
 
     /// The place nearest `x` from the line's start.
     pub fn index_at(&self, x: f32) -> usize {
-        Cursor::from_point(&self.layout, x, 0.0).index()
+        self.index_at_point(x, 0.0)
     }
 
     /// Where a caret at `index` stands: across from the start of its line,
     /// down from the top of the first, and how tall it is.
     pub fn caret_place(&self, index: usize) -> (f32, f32, f32) {
-        let place = self.cursor(index).geometry(&self.layout, 0.0);
+        let para = &self.paragraphs[self.paragraph_for_byte(index)];
+        if para.text.is_empty() {
+            return (0.0, para.y_top, para.height);
+        }
+        let place = Self::cursor_in(para, index).geometry(&para.layout, 0.0);
         (
             place.x0 as f32,
-            place.y0 as f32,
-            (place.y1 - place.y0) as f32,
+            para.y_top + place.y0 as f32,
+            (place.y1 - place.y0).max(f64::from(self.line_height)) as f32,
         )
     }
 
     /// The place nearest (`x`, `y`) from the top left of its lines.
     pub fn index_at_point(&self, x: f32, y: f32) -> usize {
-        Cursor::from_point(&self.layout, x, y).index()
+        let para = &self.paragraphs[self.paragraph_for_y(y)];
+        let local_y = (y - para.y_top).clamp(0.0, para.height);
+        para.byte_start + Cursor::from_point(&para.layout, x, local_y).index()
     }
 
     /// The place nearest `x` on the line above `index`, or below it when
@@ -1180,42 +1313,85 @@ impl Editable {
     pub fn vertical(&self, index: usize, x: f32, down: bool) -> Option<usize> {
         let (_, top, height) = self.caret_place(index);
         let y = if down { top + height + 1.0 } else { top - 1.0 };
-        (y >= 0.0 && y < self.set.height).then(|| self.index_at_point(x, y))
+        (y >= 0.0 && y < self.content_height).then(|| self.index_at_point(x, y))
     }
 
     /// Where the line `index` is on starts and ends, as Home and End move.
     pub fn line_ends(&self, index: usize) -> (usize, usize) {
-        let selection = Selection::new(self.cursor(index), self.cursor(index));
+        let para = &self.paragraphs[self.paragraph_for_byte(index)];
+        let cursor = Self::cursor_in(para, index);
+        let selection = Selection::new(cursor, cursor);
         (
-            selection.line_start(&self.layout, false).focus().index(),
-            selection.line_end(&self.layout, false).focus().index(),
+            para.byte_start + selection.line_start(&para.layout, false).focus().index(),
+            para.byte_start + selection.line_end(&para.layout, false).focus().index(),
         )
+    }
+
+    /// Collects glyph runs from paragraphs intersecting `band` (`Some((min_y, max_y))`)
+    /// or from all paragraphs when `band` is `None`.
+    pub fn runs_in_band(&self, band: Option<(f32, f32)>) -> Set {
+        let range = self.paragraph_band(band);
+        let mut runs = Vec::new();
+        for para in &self.paragraphs[range] {
+            for run in &para.set.runs {
+                let mut shifted = run.clone();
+                if para.y_top != 0.0 {
+                    for glyph in &mut shifted.glyphs {
+                        glyph.y += para.y_top;
+                    }
+                }
+                if let Some((min_y, max_y)) = band {
+                    shifted
+                        .glyphs
+                        .retain(|glyph| glyph.y >= min_y && glyph.y <= max_y);
+                }
+                if !shifted.glyphs.is_empty() {
+                    runs.push(shifted);
+                }
+            }
+        }
+        Set {
+            width: self.content_width,
+            height: self.content_height,
+            runs,
+            spots: Vec::new(),
+        }
+    }
+
+    fn paragraph_band(&self, band: Option<(f32, f32)>) -> Range<usize> {
+        let Some((min_y, max_y)) = band else {
+            return 0..self.paragraphs.len();
+        };
+        let first = self
+            .paragraphs
+            .partition_point(|para| para.y_top + para.height < min_y);
+        let last = self.paragraphs.partition_point(|para| para.y_top <= max_y);
+        first..last
     }
 
     /// 1-based line number, top, and bottom of the first visual line of each
     /// newline-delimited logical line in the text.
     pub fn logical_line_tops(&self) -> Vec<(usize, f32, f32)> {
-        let mut out = Vec::new();
-        let mut line_no = 1_usize;
-        let mut prev_end_was_newline = true;
-        for line in self.layout.lines() {
-            let range = line_range(&line, &self.text);
-            let metrics = line.metrics();
-            if prev_end_was_newline {
-                let top = metrics.block_max_coord - metrics.line_height;
-                out.push((line_no, top, metrics.block_max_coord));
-                line_no += 1;
-            }
-            prev_end_was_newline = self.text[range].ends_with('\n');
-        }
-        if out.is_empty() {
-            out.push((1, 0.0, self.set.height));
-        } else if self.text.ends_with('\n') && prev_end_was_newline {
-            let line_h = out
-                .last()
-                .map_or(self.set.height, |&(_, top, bot)| bot - top);
-            let top = out.last().map_or(0.0, |&(_, _, bot)| bot);
-            out.push((line_no, top, top + line_h));
+        self.logical_line_tops_in_band(None)
+    }
+
+    /// Same as [`Self::logical_line_tops`], restricted to logical lines
+    /// intersecting `band`.
+    pub fn logical_line_tops_in_band(&self, band: Option<(f32, f32)>) -> Vec<(usize, f32, f32)> {
+        let range = self.paragraph_band(band);
+        let mut out = Vec::with_capacity(range.len());
+        for (offset, para) in self.paragraphs[range.clone()].iter().enumerate() {
+            let line_no = range.start + offset + 1;
+            let first_height = if para.text.is_empty() {
+                para.height
+            } else {
+                para.layout
+                    .get(0)
+                    .map(|line| line.metrics().line_height)
+                    .filter(|&height| height > 0.0)
+                    .unwrap_or(para.height)
+            };
+            out.push((line_no, para.y_top, para.y_top + first_height));
         }
         out
     }
@@ -1223,29 +1399,77 @@ impl Editable {
     /// Where `range` is drawn: each span's left, top, right and bottom from
     /// the top left of its lines.
     pub fn boxes(&self, range: Range<usize>) -> Vec<[f32; 4]> {
-        let selection = Selection::new(self.cursor(range.start), self.cursor(range.end));
-        selection
-            .geometry(&self.layout)
-            .into_iter()
-            .map(|(rect, _)| {
-                [
-                    rect.x0 as f32,
-                    rect.y0 as f32,
-                    rect.x1 as f32,
-                    rect.y1 as f32,
-                ]
-            })
-            .collect()
+        if range.start >= range.end {
+            return Vec::new();
+        }
+        let first = self.paragraph_for_byte(range.start);
+        let last = self.paragraph_for_byte(range.end);
+        let mut out = Vec::new();
+        for para in &self.paragraphs[first..=last] {
+            let para_end = para.byte_start + para.text.len();
+            let local_start = range
+                .start
+                .saturating_sub(para.byte_start)
+                .min(para.text.len());
+            let local_end = range
+                .end
+                .saturating_sub(para.byte_start)
+                .min(para.text.len());
+            if local_start < local_end {
+                let selection = Selection::new(
+                    Cursor::from_byte_index(&para.layout, local_start, Affinity::Downstream),
+                    Cursor::from_byte_index(&para.layout, local_end, Affinity::Downstream),
+                );
+                for (rect, _) in selection.geometry(&para.layout) {
+                    out.push([
+                        rect.x0 as f32,
+                        para.y_top + rect.y0 as f32,
+                        rect.x1 as f32,
+                        para.y_top + rect.y1 as f32,
+                    ]);
+                }
+            } else if para.text.is_empty() && range.start <= para.byte_start && range.end > para_end
+            {
+                out.push([0.0, para.y_top, 4.0, para.y_top + para.height]);
+            }
+        }
+        out
     }
 
     /// The place a character or cluster right of `index`, as the right
     /// arrow moves.
     pub fn right(&self, index: usize) -> usize {
-        self.cursor(index).next_visual(&self.layout).index()
+        let p_idx = self.paragraph_for_byte(index);
+        let para = &self.paragraphs[p_idx];
+        let para_end = para.byte_start + para.text.len();
+        if index >= para_end {
+            return if p_idx + 1 < self.paragraphs.len() {
+                para_end + 1
+            } else {
+                para_end
+            };
+        }
+        para.byte_start
+            + Self::cursor_in(para, index)
+                .next_visual(&para.layout)
+                .index()
     }
 
     pub fn left(&self, index: usize) -> usize {
-        self.cursor(index).previous_visual(&self.layout).index()
+        let p_idx = self.paragraph_for_byte(index);
+        let para = &self.paragraphs[p_idx];
+        if index <= para.byte_start {
+            return if p_idx > 0 {
+                let prev = &self.paragraphs[p_idx - 1];
+                prev.byte_start + prev.text.len()
+            } else {
+                0
+            };
+        }
+        para.byte_start
+            + Self::cursor_in(para, index)
+                .previous_visual(&para.layout)
+                .index()
     }
 
     /// Where the word after `index` ends, past what is no word before
@@ -1274,15 +1498,20 @@ impl Editable {
     /// What Backspace at `index` deletes of `text`, the text laid out: the
     /// character before it, or the whole emoji.
     pub fn before(&self, text: &str, index: usize) -> Range<usize> {
-        let Some(cluster) = index
-            .checked_sub(1)
-            .and_then(|index| Cluster::from_byte_index(&self.layout, index))
-        else {
+        let Some(prev) = index.checked_sub(1) else {
             return index..index;
         };
-        let end = cluster.text_range().end;
+        if text.as_bytes().get(prev) == Some(&b'\n') {
+            return prev..index;
+        }
+        let para = &self.paragraphs[self.paragraph_for_byte(prev)];
+        let local_prev = prev.saturating_sub(para.byte_start);
+        let Some(cluster) = Cluster::from_byte_index(&para.layout, local_prev) else {
+            return index..index;
+        };
+        let end = para.byte_start + cluster.text_range().end;
         let start = if cluster.is_emoji() {
-            cluster.text_range().start
+            para.byte_start + cluster.text_range().start
         } else {
             text.get(..end)
                 .and_then(|text| text.char_indices().next_back())
@@ -1293,8 +1522,15 @@ impl Editable {
 
     /// What Delete at `index` deletes: the cluster after it.
     pub fn after(&self, index: usize) -> Range<usize> {
-        Cluster::from_byte_index(&self.layout, index)
-            .map_or(index..index, |cluster| cluster.text_range())
+        if self.text.as_bytes().get(index) == Some(&b'\n') {
+            return index..(index + 1);
+        }
+        let para = &self.paragraphs[self.paragraph_for_byte(index)];
+        let local = index.saturating_sub(para.byte_start);
+        Cluster::from_byte_index(&para.layout, local).map_or(index..index, |cluster| {
+            let range = cluster.text_range();
+            (para.byte_start + range.start)..(para.byte_start + range.end)
+        })
     }
 
     /// The word around `index`, as a double click picks; none where there
@@ -1312,11 +1548,9 @@ impl Editable {
     /// Where `range` is drawn, from the line's start: each span's start and
     /// end, left to right.
     pub fn spans(&self, range: Range<usize>) -> Vec<(f32, f32)> {
-        let selection = Selection::new(self.cursor(range.start), self.cursor(range.end));
-        selection
-            .geometry(&self.layout)
+        self.boxes(range)
             .into_iter()
-            .map(|(rect, _)| (rect.x0 as f32, rect.x1 as f32))
+            .map(|[x0, _, x1, _]| (x0, x1))
             .collect()
     }
 }
@@ -1923,7 +2157,7 @@ mod tests {
         assert!(line.caret(0).abs() < f32::EPSILON);
         let after_one = line.caret(3);
         assert!(after_one > 0.0 && after_one < line.caret(7));
-        assert!((line.caret(7) - line.set.width).abs() < 0.5);
+        assert!((line.caret(7) - line.width()).abs() < 0.5);
         assert_eq!(line.index_at(after_one + 0.4), 3);
         assert_eq!(line.index_at(-10.0), 0);
         assert_eq!(line.index_at(1000.0), 7);
@@ -1962,8 +2196,8 @@ mod tests {
         let mut typesetter = Typesetter::default();
         let empty = typesetter.editable("", &sans());
         let full = typesetter.editable("Meridian", &sans());
-        assert!(empty.set.height > 0.0);
-        assert!((empty.set.height - full.set.height).abs() < 0.5);
+        assert!(empty.height() > 0.0);
+        assert!((empty.height() - full.height()).abs() < 0.5);
         assert!(empty.caret(0).abs() < f32::EPSILON);
     }
 
@@ -1983,11 +2217,63 @@ mod tests {
         assert_eq!(lines.vertical(4, x, true), None);
         assert_eq!(lines.line_ends(4), (3, 5));
         assert_eq!(lines.index_at_point(0.0, second + 1.0), 3);
-        assert!((lines.set.height - 2.0 * one.set.height).abs() < 1.0);
+        assert!((lines.height() - 2.0 * one.height()).abs() < 1.0);
         let open = typesetter.editable_in("ab\n", &font, Some(200.0));
-        assert!((open.set.height - lines.set.height).abs() < 1.0);
+        assert!((open.height() - lines.height()).abs() < 1.0);
         let wrapped = typesetter.editable_in("word word word word", &font, Some(40.0));
-        assert!(wrapped.set.height > 2.0 * one.set.height);
+        assert!(wrapped.height() > 2.0 * one.height());
         assert_eq!(lines.boxes(0..5).len(), 2);
+    }
+
+    #[test]
+    fn editable_update_reshapes_only_changed_paragraphs_and_slices_visible_band() {
+        let mut typesetter = Typesetter::default();
+        let font = Font::MONOSPACE;
+        let mut lines: Vec<String> = (0..100).map(|i| format!("log line {i:04}")).collect();
+        let initial = lines.join("\n");
+        let mut editable = typesetter.editable_in(&initial, &font, Some(400.0));
+        let line_h = editable.height() / 100.0;
+
+        // Editing one paragraph in the middle reshapes only that single paragraph.
+        lines[50] = "log line 0050 edited".to_owned();
+        let edited = lines.join("\n");
+        assert_eq!(
+            editable.update(&mut typesetter, &edited, &font, Some(400.0)),
+            1
+        );
+
+        // Appending two lines reshapes only the two new paragraphs.
+        lines.push("log line 0100".to_owned());
+        lines.push("log line 0101".to_owned());
+        let appended = lines.join("\n");
+        assert_eq!(
+            editable.update(&mut typesetter, &appended, &font, Some(400.0)),
+            2
+        );
+        assert_eq!(editable.logical_line_tops().len(), 102);
+
+        // Viewport band slices only the paragraphs inside the band.
+        let band_top = 40.0 * line_h;
+        let band_bot = 45.0 * line_h;
+        let band_lines = editable.logical_line_tops_in_band(Some((band_top, band_bot)));
+        assert!(band_lines.len() <= 7, "got {} lines", band_lines.len());
+        let band_set = editable.runs_in_band(Some((band_top, band_bot)));
+        assert!(!band_set.runs.is_empty());
+        assert!(band_set.runs.iter().all(|run| {
+            run.glyphs
+                .iter()
+                .all(|glyph| glyph.y >= band_top && glyph.y <= band_bot)
+        }));
+
+        // Empty paragraphs report the full line height instead of a 1 px floor.
+        let with_blank = typesetter.editable_in("first\n\nthird", &font, Some(400.0));
+        let tops = with_blank.logical_line_tops();
+        assert_eq!(tops.len(), 3);
+        let blank_height = tops[1].2 - tops[1].1;
+        let first_height = tops[0].2 - tops[0].1;
+        assert!(
+            (blank_height - first_height).abs() < 1.0,
+            "blank line height {blank_height} vs first line {first_height}"
+        );
     }
 }

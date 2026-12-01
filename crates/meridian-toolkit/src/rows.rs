@@ -1629,6 +1629,14 @@ pub fn text_area<M>(text: &str) -> TextArea<M> {
     }
 }
 
+/// A read-only monospace multiline text view suited to streaming logs and
+/// transcripts, backed by paragraph-incremental layout and viewport-sliced
+/// rendering with full cross-line selection, find highlights, and copy.
+#[track_caller]
+pub fn log_view<M>(text: &str) -> TextArea<M> {
+    text_area(text).font(Font::MONOSPACE).read_only()
+}
+
 impl<M> TextArea<M> {
     /// Dimmed placeholder text shown while empty.
     pub fn placeholder(mut self, text: impl Into<String>) -> Self {

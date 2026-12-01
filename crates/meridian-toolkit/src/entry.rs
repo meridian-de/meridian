@@ -130,6 +130,7 @@ pub(crate) struct Field {
     typing: bool,
     preedit: Option<Preedit>,
     line: Option<Editable>,
+    line_dirty: bool,
     pub(crate) completion: String,
     completing: Option<usize>,
     pub(crate) focus_selects: Option<Range<usize>>,
@@ -170,6 +171,7 @@ impl Field {
             typing: false,
             preedit: None,
             line: None,
+            line_dirty: false,
             completion: String::new(),
             completing: None,
             focus_selects: None,
@@ -189,7 +191,7 @@ impl Field {
             self.secret = secret;
             self.revealed = revealed;
             self.font = font;
-            self.line = None;
+            self.line_dirty = true;
         }
         let typed = match self.completing {
             Some(at) => &self.text.as_str()[..at],
@@ -215,7 +217,7 @@ impl Field {
             self.anchor = self.anchor.min(at);
             self.caret = self.caret.min(at);
             self.completing = None;
-            self.line = None;
+            self.line_dirty = true;
             self.reflowed = true;
         }
         let end = self.text.0.len();
@@ -233,7 +235,7 @@ impl Field {
         self.anchor = end;
         self.caret = self.text.0.len();
         self.completing = Some(end);
-        self.line = None;
+        self.line_dirty = true;
         self.reflowed = true;
     }
 
@@ -252,7 +254,7 @@ impl Field {
         self.text = self.described.clone();
         self.anchor = self.text.0.len();
         self.caret = self.anchor;
-        self.line = None;
+        self.line_dirty = true;
         self.reflowed = true;
     }
 
@@ -375,10 +377,18 @@ impl Field {
     }
 
     pub(crate) fn line(&mut self, typesetter: &mut Typesetter) -> &Editable {
-        if self.line.is_none() {
+        if self.line.is_none() || self.line_dirty {
             let shown = self.shown().into_owned();
             let wrap = self.wrap.filter(|_| self.lines);
-            self.line = Some(typesetter.editable_in(&shown, &self.font, wrap));
+            match &mut self.line {
+                Some(editable) => {
+                    editable.update(typesetter, &shown, &self.font, wrap);
+                }
+                None => {
+                    self.line = Some(typesetter.editable_in(&shown, &self.font, wrap));
+                }
+            }
+            self.line_dirty = false;
         }
         self.line.as_ref().expect("just laid out")
     }
@@ -431,7 +441,7 @@ impl Field {
         if self.lines {
             return -self.scroll_down;
         }
-        ((height - self.line(typesetter).set.height) / 2.0).floor()
+        ((height - self.line(typesetter).height()) / 2.0).floor()
     }
 
     pub(crate) fn caret(&mut self, typesetter: &mut Typesetter) -> (f32, f32, f32) {
@@ -442,7 +452,7 @@ impl Field {
     pub(crate) fn wrap_in(&mut self, width: f32) {
         if self.lines && self.wrap != Some(width) {
             self.wrap = Some(width);
-            self.line = None;
+            self.line_dirty = true;
         }
     }
 
@@ -472,12 +482,12 @@ impl Field {
             let gutter = self.gutter_width(typesetter);
             self.wrap_in((width - gutter).max(1.0));
             self.scroll = 0.0;
-            let max_scroll = (self.line(typesetter).set.height - height).max(0.0);
+            let max_scroll = (self.line(typesetter).height() - height).max(0.0);
             self.scroll_down = self.scroll_down.clamp(0.0, max_scroll);
             return;
         }
         let centred = self.centred;
-        let length = self.line(typesetter).set.width;
+        let length = self.line(typesetter).width();
         self.scroll = if centred && length <= width {
             -((width - length) / 2.0).floor()
         } else {
@@ -495,7 +505,7 @@ impl Field {
             self.wrap_in((width - gutter).max(1.0));
             self.scroll = 0.0;
             let (_, top, tall) = self.caret(typesetter);
-            let most = (self.line(typesetter).set.height - height).max(0.0);
+            let most = (self.line(typesetter).height() - height).max(0.0);
             let mut scroll = self.scroll_down.clamp(0.0, most);
             if top < scroll {
                 scroll = top;
@@ -508,7 +518,7 @@ impl Field {
         let caret = self.shown_caret();
         let centred = self.centred;
         let line = self.line(typesetter);
-        let (at, length) = (line.caret(caret), line.set.width);
+        let (at, length) = (line.caret(caret), line.width());
         if centred && length <= width {
             self.scroll = -((width - length) / 2.0).floor();
             return;
@@ -665,7 +675,7 @@ impl Field {
         self.caret = to.caret;
         self.typing = false;
         self.column = None;
-        self.line = None;
+        self.line_dirty = true;
         self.reflowed = true;
     }
 
@@ -760,7 +770,7 @@ impl Field {
             self.keep();
         }
         self.preedit = None;
-        self.line = None;
+        self.line_dirty = true;
         self.reflowed = true;
         let mut changed = false;
         let (before, after) = composed.delete;
@@ -814,7 +824,7 @@ impl Field {
         self.text = self.text.replaced(selection.clone(), text);
         self.caret = selection.start + text.len();
         self.anchor = self.caret;
-        self.line = None;
+        self.line_dirty = true;
         self.reflowed = true;
     }
 
@@ -1092,7 +1102,7 @@ mod tests {
         let mut typesetter = Typesetter::default();
         let mut field = field("short", false);
         field.centred = true;
-        let width = field.line(&mut typesetter).set.width;
+        let width = field.line(&mut typesetter).width();
         field.follow_caret(width + 40.0, 20.0, &mut typesetter);
         assert!((field.scroll + 20.0).abs() <= 1.0, "{}", field.scroll);
         field.follow_caret(width / 2.0, 20.0, &mut typesetter);
@@ -1107,7 +1117,7 @@ mod tests {
         let mut typesetter = Typesetter::default();
         let mut field = field("a line far longer than its field", false);
         field.follow_caret(40.0, 20.0, &mut typesetter);
-        let end = field.line(&mut typesetter).set.width;
+        let end = field.line(&mut typesetter).width();
         assert!((field.scroll - (end - 40.0)).abs() < 0.5);
         key(&mut field, Keysym::Home, NONE, &mut typesetter);
         field.follow_caret(40.0, 20.0, &mut typesetter);
@@ -1303,7 +1313,7 @@ mod tests {
         let mut typesetter = Typesetter::default();
         let mut field = field("1\n2\n3\n4\n5", false);
         field.lines = true;
-        let line = typesetter.editable("", &field.font).set.height;
+        let line = typesetter.editable("", &field.font).height();
         field.follow_caret(200.0, line * 2.0, &mut typesetter);
         assert!(
             (field.scroll_down - line * 3.0).abs() < 1.0,
