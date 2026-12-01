@@ -1337,7 +1337,9 @@ impl<M> From<ExpanderRow<M>> for View<M> {
                         .key("enable"),
                 );
             }
-            suffixes.push(disclosure_chevron(expanded));
+            if enabled {
+                suffixes.push(disclosure_chevron(expanded));
+            }
             let header = list_row(title)
                 .subtitle(subtitle)
                 .prefixes(prefixes)
@@ -1387,11 +1389,11 @@ impl<M> From<ExpanderRow<M>> for View<M> {
             );
         }
         let initial = default_expanded && enabled;
-        let mut chevron = disclosure_chevron(initial);
         if enabled {
+            let mut chevron = disclosure_chevron(initial);
             chevron.look.owned_turn = Some((initial, 90.0));
+            suffixes.push(chevron);
         }
-        suffixes.push(chevron);
         let mut header: View<M> = list_row(title)
             .subtitle(subtitle)
             .prefixes(prefixes)
@@ -1677,6 +1679,7 @@ pub fn search_bar<M>(revealed: bool, entry: impl IntoView<M>) -> View<M> {
 #[must_use]
 pub struct Toggle<M> {
     content: View<M>,
+    accessible_name: String,
     tooltip: String,
     pressed: M,
 }
@@ -1685,8 +1688,10 @@ impl<M> Toggle<M> {
     /// A text option in a [`toggle_group`].
     #[track_caller]
     pub fn text(text: impl Into<String>, pressed: M) -> Self {
+        let text = text.into();
         Self {
-            content: label(text).into(),
+            content: label(text.clone()).into(),
+            accessible_name: text,
             tooltip: String::new(),
             pressed,
         }
@@ -1696,9 +1701,11 @@ impl<M> Toggle<M> {
     /// accessible label and hover tooltip.
     #[track_caller]
     pub fn icon(icon_name: &str, tooltip: impl Into<String>, pressed: M) -> Self {
+        let tooltip = tooltip.into();
         Self {
             content: icon(icon_name, 16.0).into(),
-            tooltip: tooltip.into(),
+            accessible_name: tooltip.clone(),
+            tooltip,
             pressed,
         }
     }
@@ -1707,14 +1714,25 @@ impl<M> Toggle<M> {
     pub fn custom(view: impl IntoView<M>, pressed: M) -> Self {
         Self {
             content: view.into(),
+            accessible_name: String::new(),
             tooltip: String::new(),
             pressed,
         }
     }
 
-    /// Sets a hover tooltip and accessible label on this option.
+    /// Sets a hover tooltip (and accessible label when none is set) on this option.
     pub fn tooltip(mut self, tooltip: impl Into<String>) -> Self {
-        self.tooltip = tooltip.into();
+        let tooltip = tooltip.into();
+        if self.accessible_name.is_empty() {
+            self.accessible_name.clone_from(&tooltip);
+        }
+        self.tooltip = tooltip;
+        self
+    }
+
+    /// Sets the accessible label on this option without adding a hover tooltip.
+    pub fn accessible_name(mut self, name: impl Into<String>) -> Self {
+        self.accessible_name = name.into();
         self
     }
 }
@@ -1737,6 +1755,7 @@ pub fn toggle_group<M: Clone>(
             at,
             Toggle {
                 content,
+                accessible_name,
                 tooltip,
                 pressed,
             },
@@ -1754,10 +1773,15 @@ pub fn toggle_group<M: Clone>(
                 .role(Role::RadioButton)
                 .toggled(chosen == Some(at))
                 .key(("toggle", at));
+            let toggle = if accessible_name.is_empty() {
+                toggle
+            } else {
+                toggle.accessible_name(accessible_name)
+            };
             let toggle = if tooltip.is_empty() {
                 toggle
             } else {
-                toggle.accessible_name(tooltip.clone()).tooltip(tooltip)
+                toggle.tooltip(tooltip)
             };
             if chosen == Some(at) {
                 View::from(toggle.background(raised)).styled(|look, style| {
@@ -1890,5 +1914,60 @@ mod tests {
         assert_eq!(round.within(24.0), 0.0);
         assert_eq!(round.within(-1.0), 23.0);
         assert!(round.can_raise(23.0) && round.can_lower(0.0));
+    }
+
+    #[test]
+    fn expander_row_hides_chevron_while_enable_switch_is_off() {
+        let disabled_uncontrolled =
+            super::expander_row("Proxy", [super::list_row("Host")]).enable_switch(false, ());
+        let node = drawn(disabled_uncontrolled, 400.0, 120.0);
+        assert!(
+            keyed(&node, Key::of("chevron")).is_none(),
+            "disabled uncontrolled expander should not show a disclosure chevron"
+        );
+
+        let disabled_controlled = super::expander_row("Proxy", [super::list_row("Host")])
+            .expanded(true, ())
+            .enable_switch(false, ());
+        let node = drawn(disabled_controlled, 400.0, 120.0);
+        assert!(
+            keyed(&node, Key::of("chevron")).is_none(),
+            "disabled controlled expander should not show a disclosure chevron"
+        );
+
+        let enabled =
+            super::expander_row("Proxy", [super::list_row("Host")]).enable_switch(true, ());
+        let node = drawn(enabled, 400.0, 120.0);
+        assert!(
+            keyed(&node, Key::of("chevron")).is_some(),
+            "enabled expander should show a disclosure chevron"
+        );
+    }
+
+    #[test]
+    fn toggle_text_sets_accessible_name_without_hover_tooltip() {
+        let group = super::toggle_group(
+            [
+                super::Toggle::text("Create", 0),
+                super::Toggle::text("Restore", 1),
+            ],
+            Some(0),
+        );
+        let node = drawn(group, 300.0, 60.0);
+        let first = keyed(&node, Key::of(("toggle", 0usize))).expect("first toggle");
+        let access = first
+            .handlers
+            .get()
+            .and_then(|h| h.access.as_ref())
+            .expect("access metadata");
+        assert_eq!(access.name.as_deref(), Some("Create"));
+        assert!(
+            first
+                .handlers
+                .get()
+                .and_then(|h| h.tooltip.as_ref())
+                .is_none(),
+            "plain text toggle should not attach a redundant hover tooltip"
+        );
     }
 }

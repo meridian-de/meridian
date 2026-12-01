@@ -598,6 +598,7 @@ pub struct Alert<M> {
     body: String,
     content: Option<View<M>>,
     answers: Vec<(String, Answer, M)>,
+    escape: Option<M>,
     scrim: bool,
 }
 
@@ -610,6 +611,7 @@ pub fn alert<M>(heading: impl Into<String>) -> Alert<M> {
         body: String::new(),
         content: None,
         answers: Vec::new(),
+        escape: None,
         scrim: true,
     }
 }
@@ -639,10 +641,61 @@ impl<M> Alert<M> {
         self
     }
 
+    /// Message sent when Escape is pressed; defaults to the first plain answer
+    /// (or the sole non-destructive answer).
+    pub fn escape(mut self, message: M) -> Self {
+        self.escape = Some(message);
+        self
+    }
+
     /// Omits the backdrop scrim behind the alert sheet.
     pub fn no_scrim(mut self) -> Self {
         self.scrim = false;
         self
+    }
+}
+
+fn alert_escape_message<M: Clone>(escape: Option<M>, answers: &[(String, Answer, M)]) -> Option<M> {
+    escape
+        .or_else(|| {
+            answers
+                .iter()
+                .find(|(_, look, _)| matches!(look, Answer::Plain))
+                .map(|(_, _, msg)| msg.clone())
+        })
+        .or_else(|| {
+            (answers.len() == 1 && !matches!(answers[0].1, Answer::Destructive))
+                .then(|| answers[0].2.clone())
+        })
+}
+
+fn alert_answer_button<M: Clone>(
+    at: usize,
+    (text, look, pressed): (String, Answer, M),
+    along_bottom: bool,
+) -> crate::button::Button<M> {
+    let button = button(text).large();
+    let button = match look {
+        Answer::Plain => button,
+        Answer::Suggested => button.suggested(),
+        Answer::Destructive if along_bottom => button.foreground(paint::DESTRUCTIVE_TEXT),
+        Answer::Destructive => button.destructive(),
+    };
+    let button = if along_bottom {
+        button
+            .on_glass()
+            .min_size(0.0, BOTTOM_ANSWER)
+            .radius(BOTTOM_ANSWER / 2.0)
+    } else {
+        button
+    }
+    .on_press(pressed)
+    .expand_width()
+    .key(("answer", at));
+    if at == 0 {
+        button.focus_on_show()
+    } else {
+        button
     }
 }
 
@@ -654,8 +707,10 @@ impl<M: Clone> From<Alert<M>> for View<M> {
             body,
             content,
             answers,
+            escape,
             scrim,
         } = alert;
+        let escaped = alert_escape_message(escape, &answers);
         let access = sheet.handlers.access_mut();
         access.role.get_or_insert(Role::AlertDialog);
         access.name.get_or_insert(heading.clone());
@@ -686,43 +741,18 @@ impl<M: Clone> From<Alert<M>> for View<M> {
             bottom: 9.0,
             left: ALERT_SIDES,
         });
-        let answer = |at: usize, (text, look, pressed): (String, Answer, M), along_bottom: bool| {
-            let button = button(text).large();
-            let button = match look {
-                Answer::Plain => button,
-                Answer::Suggested => button.suggested(),
-                Answer::Destructive if along_bottom => button.foreground(paint::DESTRUCTIVE_TEXT),
-                Answer::Destructive => button.destructive(),
-            };
-            let button = if along_bottom {
-                button
-                    .on_glass()
-                    .min_size(0.0, BOTTOM_ANSWER)
-                    .radius(BOTTOM_ANSWER / 2.0)
-            } else {
-                button
-            }
-            .on_press(pressed)
-            .expand_width()
-            .key(("answer", at));
-            if at == 0 {
-                button.focus_on_show()
-            } else {
-                button
-            }
-        };
         let beside = row(answers
             .iter()
             .cloned()
             .enumerate()
-            .map(|(at, said)| answer(at, said, false)))
+            .map(|(at, said)| alert_answer_button(at, said, false)))
         .homogeneous()
         .spacing(ANSWER_SPACING);
         let stacked = column(
             answers
                 .into_iter()
                 .enumerate()
-                .map(|(at, said)| answer(at, said, true)),
+                .map(|(at, said)| alert_answer_button(at, said, true)),
         )
         .spacing(BOTTOM_ANSWER_SPACING);
         let answers = responsive(ALERT_WIDTH + 2.0 * DIALOG_ROOM, stacked, beside).margin(Insets {
@@ -734,6 +764,10 @@ impl<M: Clone> From<Alert<M>> for View<M> {
         sheet.kind = Kind::Overlay(vec![
             crate::column![message.key("message"), answers.key("answers")].into(),
         ]);
+        let sheet = match escaped {
+            Some(msg) => sheet.shortcut("Escape", msg),
+            None => sheet,
+        };
         wrap_scrim(sheet, scrim, None)
     }
 }
@@ -1242,5 +1276,59 @@ mod tests {
         let busy: View<()> = super::busy_dialog("Working", "Please wait...").into();
         let busy_node = crate::tree::Node::new(busy);
         assert_eq!(busy_node.children.len(), 2, "busy bundles scrim + sheet");
+    }
+
+    #[test]
+    fn alert_escape_triggers_plain_cancel_answer() {
+        use crate::{Keystroke, Keysym, Modifiers, focus::Focus};
+        let send_escape = |view: View<u8>| {
+            let mut root = crate::tree::Node::new(view);
+            let mut typesetter = meridian_text::Typesetter::default();
+            root.allocate_root(
+                crate::tree::Place {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 600.0,
+                    height: 400.0,
+                },
+                &mut typesetter,
+            );
+            let mut focus = Focus::default();
+            focus.keyboard(true);
+            focus.mark(&mut root);
+            let escape = Keystroke {
+                keysym: Keysym::Escape,
+                plain: Keysym::Escape,
+                latin_keysym: Some(Keysym::Escape),
+                keycode: 9,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::default(),
+                text: String::new(),
+            };
+            let mut told = Vec::new();
+            focus.key(&mut root, &escape, &mut typesetter, &mut told);
+            told
+        };
+
+        let default_cancel = super::alert("Delete?")
+            .answer("Cancel", super::Answer::Plain, 1)
+            .answer("Delete", super::Answer::Destructive, 2)
+            .into();
+        assert_eq!(send_escape(default_cancel), [1]);
+
+        let custom = super::alert("Confirm")
+            .answer("Delete", super::Answer::Destructive, 2)
+            .escape(9)
+            .into();
+        assert_eq!(send_escape(custom), [9]);
+
+        let destructive_only = super::alert("Erase")
+            .answer("Erase", super::Answer::Destructive, 2)
+            .into();
+        assert!(
+            send_escape(destructive_only).is_empty(),
+            "Escape must not fire a destructive answer"
+        );
     }
 }

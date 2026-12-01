@@ -39,6 +39,10 @@ pub mod paint;
 /// Everything an app built on the toolkit uses, to take in at once with
 /// `use meridian_toolkit::prelude::*;`: every widget, type, trait and
 /// macro. A name of the app's own shadows the one from here.
+///
+/// Rust's built-in `std::column!` macro conflicts with glob-imported
+/// `column!` (`E0659`); import `use meridian_toolkit::{column, prelude::*};`
+/// when calling `column![...]`.
 pub mod prelude {
     pub use crate::*;
 }
