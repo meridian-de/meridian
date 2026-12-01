@@ -167,6 +167,18 @@ impl Arrivals {
     }
 }
 
+struct ReadyPad {
+    pad: u8,
+    readable: bool,
+    writable: bool,
+}
+
+struct WaitReady {
+    socket: bool,
+    emulation: bool,
+    pads: Vec<ReadyPad>,
+}
+
 struct Reading {
     pads: Arc<Mutex<Mirrors>>,
     socket: UdpSocket,
@@ -205,9 +217,9 @@ impl Reading {
     fn read_until_failed(&mut self) -> io::Result<()> {
         let mut datagram = [0; 2048];
         loop {
-            let (socket_ready, emulation_ready, pads_ready) = self.wait()?;
+            let ready = self.wait()?;
             self.follow_live();
-            if emulation_ready
+            if ready.emulation
                 && let Some(emulation) = &mut self.emulation
                 && let Err(error) = emulation.heard()
             {
@@ -220,8 +232,8 @@ impl Reading {
                         .ok();
                 }
             }
-            self.follow_rumbling(&pads_ready);
-            if !socket_ready {
+            self.follow_rumbling(&ready.pads);
+            if !ready.socket {
                 continue;
             }
             loop {
@@ -235,9 +247,18 @@ impl Reading {
         }
     }
 
-    fn wait(&self) -> io::Result<(bool, bool, Vec<u8>)> {
+    fn wait(&self) -> io::Result<WaitReady> {
         let emulation = self.emulation.as_ref().map(Emulation::fd);
         let emulation_fd: Option<BorrowedFd<'_>> = emulation.as_ref().map(AsFd::as_fd);
+        let (rumbling, write_flags) = {
+            let pads = self.pads.lock().unwrap_or_else(PoisonError::into_inner);
+            let write_flags: Vec<bool> = self
+                .pads_waited_on
+                .iter()
+                .map(|(pad, _)| pads.wants_write(*pad))
+                .collect();
+            (pads.rumbling(), write_flags)
+        };
         let mut fds = vec![
             PollFd::new(&self.socket, PollFlags::IN),
             PollFd::new(&self.nudge, PollFlags::IN),
@@ -249,13 +270,16 @@ impl Reading {
         fds.extend(
             self.pads_waited_on
                 .iter()
-                .map(|(_, fd)| PollFd::new(fd, PollFlags::IN)),
+                .zip(write_flags)
+                .map(|((_, fd), wants_write)| {
+                    let events = if wants_write {
+                        PollFlags::IN | PollFlags::OUT
+                    } else {
+                        PollFlags::IN
+                    };
+                    PollFd::new(fd, events)
+                }),
         );
-        let rumbling = self
-            .pads
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .rumbling();
         let timeout = rumbling.then_some(&RUMBLING_LOOKS);
         loop {
             match poll(&mut fds, timeout) {
@@ -264,26 +288,49 @@ impl Reading {
                 Err(error) => return Err(error.into()),
             }
         }
-        let emulation_ready = emulation_fd.is_some() && !fds[2].revents().is_empty();
-        let pads_ready = self
+        let emulation = emulation_fd.is_some() && !fds[2].revents().is_empty();
+        let pads = self
             .pads_waited_on
             .iter()
             .zip(&fds[first_pad..])
-            .filter(|(_, fd)| !fd.revents().is_empty())
-            .map(|((pad, _), _)| *pad)
+            .filter_map(|((pad, _), fd)| {
+                let revents = fd.revents();
+                if revents.is_empty() {
+                    return None;
+                }
+                Some(ReadyPad {
+                    pad: *pad,
+                    readable: revents.intersects(PollFlags::IN | PollFlags::HUP | PollFlags::ERR),
+                    writable: revents.contains(PollFlags::OUT),
+                })
+            })
             .collect();
-        Ok((!fds[0].revents().is_empty(), emulation_ready, pads_ready))
+        Ok(WaitReady {
+            socket: !fds[0].revents().is_empty(),
+            emulation,
+            pads,
+        })
     }
 
-    fn follow_rumbling(&mut self, ready: &[u8]) {
+    fn follow_rumbling(&mut self, ready: &[ReadyPad]) {
         let now = Instant::now();
-        let rumbles = {
+        let (rumbles, updated_waited) = {
             let mut pads = self.pads.lock().unwrap_or_else(PoisonError::into_inner);
-            for pad in ready {
-                pads.heard(*pad, now);
+            let mut changed = false;
+            for item in ready {
+                if item.writable {
+                    changed |= pads.flush_out(item.pad);
+                }
+                if item.readable {
+                    changed |= pads.heard(item.pad, now);
+                }
             }
-            pads.rumbles(now)
+            let updated_waited = changed.then(|| pads.waiting_on());
+            (pads.rumbles(now), updated_waited)
         };
+        if let Some(waited) = updated_waited {
+            self.pads_waited_on = waited;
+        }
         let Some(live) = self.current.clone() else {
             return;
         };
@@ -362,6 +409,7 @@ impl Reading {
             return Ok(());
         };
         tracing::debug!(?new, "input from the client");
+        let mut pads_changed = false;
         for input in &new {
             match *input {
                 Input::Pad {
@@ -369,18 +417,29 @@ impl Reading {
                     kind,
                     code,
                     value,
-                } => self
-                    .pads
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .event(pad, kind, code, value),
-                Input::LetGo => self
-                    .pads
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .let_go(),
+                } => {
+                    pads_changed |= self
+                        .pads
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .event(pad, kind, code, value);
+                }
+                Input::LetGo => {
+                    pads_changed |= self
+                        .pads
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .let_go();
+                }
                 _ => {}
             }
+        }
+        if pads_changed {
+            self.pads_waited_on = self
+                .pads
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .waiting_on();
         }
         if self.emulation.is_none()
             && self

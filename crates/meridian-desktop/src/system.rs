@@ -1,6 +1,15 @@
 //! Current account names, host name, local network addresses and `os-release` fields.
 
-use std::{ffi::CStr, fs, io, net::Ipv4Addr};
+use std::{
+    ffi::CStr,
+    fs, io,
+    net::Ipv4Addr,
+    os::{
+        fd::{FromRawFd, OwnedFd},
+        unix::{fs::PermissionsExt, net::UnixListener},
+    },
+    path::Path,
+};
 
 /// A user account entry from the system password database.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,6 +65,44 @@ pub fn host_name() -> String {
     } else {
         name
     }
+}
+
+/// Returns the Unix listener passed via systemd socket activation (`LISTEN_PID`
+/// and `LISTEN_FDS`), if present for this process.
+#[must_use]
+#[expect(
+    unsafe_code,
+    reason = "systemd socket activation hands over listening descriptor 3"
+)]
+pub fn activated_unix_listener() -> Option<UnixListener> {
+    let pid: u32 = std::env::var("LISTEN_PID").ok()?.parse().ok()?;
+    let count: u32 = std::env::var("LISTEN_FDS").ok()?.parse().ok()?;
+    if pid != std::process::id() || count < 1 {
+        return None;
+    }
+    // SAFETY: systemd passes LISTEN_FDS starting at fd 3 when LISTEN_PID matches.
+    let fd = unsafe { OwnedFd::from_raw_fd(3) };
+    Some(UnixListener::from(fd))
+}
+
+/// Returns the systemd socket-activated Unix listener when present, or binds
+/// `path` (creating parent folders and applying `mode`). The returned boolean
+/// is `true` when socket-activated.
+///
+/// # Errors
+/// Returns an error if creating parent folders, binding `path`, or setting its
+/// permissions fails.
+pub fn listen_unix(path: &Path, mode: u32) -> io::Result<(UnixListener, bool)> {
+    if let Some(listener) = activated_unix_listener() {
+        return Ok((listener, true));
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let _ = fs::remove_file(path);
+    let listener = UnixListener::bind(path)?;
+    fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
+    Ok((listener, false))
 }
 
 /// The value of `key` in `/etc/os-release` or `/usr/lib/os-release`.

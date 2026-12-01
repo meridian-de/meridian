@@ -9,13 +9,7 @@ mod ddc;
 
 use std::{
     io,
-    os::{
-        fd::{AsFd, FromRawFd, OwnedFd},
-        unix::{
-            fs::PermissionsExt,
-            net::{UnixListener, UnixStream},
-        },
-    },
+    os::{fd::AsFd, unix::net::UnixStream},
     path::Path,
     process::ExitCode,
     time::Duration,
@@ -32,13 +26,14 @@ const IDLE_EXIT: Duration = Duration::from_mins(1);
 
 fn main() -> ExitCode {
     meridian_log::init();
-    let (listener, activated) = match listen() {
-        Ok(pair) => pair,
-        Err(error) => {
-            tracing::error!("cannot listen on DDC helper socket: {error}");
-            return ExitCode::FAILURE;
-        }
-    };
+    let (listener, activated) =
+        match meridian_desktop::system::listen_unix(&ddc_protocol::socket_path(), 0o666) {
+            Ok(pair) => pair,
+            Err(error) => {
+                tracing::error!("cannot listen on DDC helper socket: {error}");
+                return ExitCode::FAILURE;
+            }
+        };
     loop {
         if activated {
             let mut fds = [PollFd::new(&listener, PollFlags::IN)];
@@ -61,35 +56,6 @@ fn main() -> ExitCode {
             Err(error) => tracing::warn!("DDC helper accept failed: {error}"),
         }
     }
-}
-
-fn listen() -> io::Result<(UnixListener, bool)> {
-    if let Some(listener) = activated_listener() {
-        return Ok((listener, true));
-    }
-    let path = ddc_protocol::socket_path();
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let _ = std::fs::remove_file(&path);
-    let listener = UnixListener::bind(&path)?;
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o666))?;
-    Ok((listener, false))
-}
-
-#[expect(
-    unsafe_code,
-    reason = "systemd socket activation hands over listening descriptor 3"
-)]
-fn activated_listener() -> Option<UnixListener> {
-    let pid: u32 = std::env::var("LISTEN_PID").ok()?.parse().ok()?;
-    let count: u32 = std::env::var("LISTEN_FDS").ok()?.parse().ok()?;
-    if pid != std::process::id() || count < 1 {
-        return None;
-    }
-    // SAFETY: systemd passes LISTEN_FDS starting at fd 3 when LISTEN_PID matches.
-    let fd = unsafe { OwnedFd::from_raw_fd(3) };
-    Some(UnixListener::from(fd))
 }
 
 fn handle_peer(stream: &mut UnixStream) {

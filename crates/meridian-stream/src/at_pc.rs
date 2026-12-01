@@ -70,7 +70,7 @@ async fn notify_and_wait(device: &str) -> zbus::Result<bool> {
     let hints = HashMap::from([("urgency", Value::U8(2))]);
     let body = tr!(
         "device-gave-the-password-and-is",
-        device = markup_escaped(device).as_str()
+        device = meridian_loop::bus::markup_escaped(device).as_str()
     );
     let actions = [
         ALLOW.to_owned(),
@@ -131,21 +131,6 @@ async fn close(bus: &Connection, id: u32) {
             &(id,),
         )
         .await;
-}
-
-fn markup_escaped(text: &str) -> String {
-    let mut escaped = String::with_capacity(text.len());
-    for character in text.chars() {
-        match character {
-            '&' => escaped.push_str("&amp;"),
-            '<' => escaped.push_str("&lt;"),
-            '>' => escaped.push_str("&gt;"),
-            '\'' => escaped.push_str("&#39;"),
-            '"' => escaped.push_str("&quot;"),
-            character => escaped.push(character),
-        }
-    }
-    escaped
 }
 
 /// Keeps the machine from sleeping until what this returns is closed: with its

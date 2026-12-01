@@ -6,21 +6,18 @@
 //! events, and tears the device down when the client disconnects or the user
 //! leaves the active seat.
 
-use meridian_stream::uinput_protocol::{
-    self, EVENT_BYTES, ValidatedPad, decode_event, encode_rumble, read_handshake, validate_pad,
-    write_reply,
+use meridian_stream::{
+    uinput_device::{ForceFeedback, build_virtual_device},
+    uinput_protocol::{
+        self, EVENT_BYTES, ValidatedPad, decode_event, encode_rumble, read_handshake, validate_pad,
+        write_reply,
+    },
 };
 
 use std::{
     collections::{HashMap, HashSet},
     io::{self, Read, Write},
-    os::{
-        fd::{AsFd, FromRawFd, OwnedFd},
-        unix::{
-            fs::PermissionsExt,
-            net::{UnixListener, UnixStream},
-        },
-    },
+    os::{fd::AsFd, unix::net::UnixStream},
     process::ExitCode,
     sync::{
         Arc,
@@ -30,10 +27,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use evdev::{
-    AbsInfo, AbsoluteAxisCode, AttributeSet, BusType, EventSummary, EventType, FFEffectCode,
-    FFEffectKind, InputEvent, InputId, KeyCode, UInputCode, UinputAbsSetup, uinput::VirtualDevice,
-};
+use evdev::{EventType, InputEvent, uinput::VirtualDevice};
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
     net::sockopt,
@@ -44,7 +38,6 @@ const KEY: u16 = EventType::KEY.0;
 const AXIS: u16 = EventType::ABSOLUTE.0;
 const MAX_ACTIVE_PADS: usize = 16;
 const MAX_WAITING: usize = 256;
-const MAX_EFFECTS: u32 = 16;
 const IDLE_EXIT: Duration = Duration::from_mins(1);
 const RUMBLE_TICK: Duration = Duration::from_millis(20);
 const SEAT_CHECK_TICK: Duration = Duration::from_secs(1);
@@ -54,13 +47,14 @@ const MAX_READS_PER_TICK: usize = 64;
 
 fn main() -> ExitCode {
     meridian_log::init();
-    let (listener, activated) = match listen() {
-        Ok(pair) => pair,
-        Err(error) => {
-            tracing::error!("cannot listen on uinput helper socket: {error}");
-            return ExitCode::FAILURE;
-        }
-    };
+    let (listener, activated) =
+        match meridian_desktop::system::listen_unix(&uinput_protocol::socket_path(), 0o666) {
+            Ok(pair) => pair,
+            Err(error) => {
+                tracing::error!("cannot listen on uinput helper socket: {error}");
+                return ExitCode::FAILURE;
+            }
+        };
     let active = Arc::new(AtomicUsize::new(0));
     loop {
         if activated && active.load(Ordering::Acquire) == 0 {
@@ -102,35 +96,6 @@ fn main() -> ExitCode {
             Err(error) => tracing::warn!("uinput helper accept failed: {error}"),
         }
     }
-}
-
-fn listen() -> io::Result<(UnixListener, bool)> {
-    if let Some(listener) = activated_listener() {
-        return Ok((listener, true));
-    }
-    let path = uinput_protocol::socket_path();
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let _ = std::fs::remove_file(&path);
-    let listener = UnixListener::bind(&path)?;
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o666))?;
-    Ok((listener, false))
-}
-
-#[expect(
-    unsafe_code,
-    reason = "systemd socket activation hands over listening descriptor 3"
-)]
-fn activated_listener() -> Option<UnixListener> {
-    let pid: u32 = std::env::var("LISTEN_PID").ok()?.parse().ok()?;
-    let count: u32 = std::env::var("LISTEN_FDS").ok()?.parse().ok()?;
-    if pid != std::process::id() || count < 1 {
-        return None;
-    }
-    // SAFETY: systemd passes LISTEN_FDS starting at fd 3 when LISTEN_PID matches.
-    let fd = unsafe { OwnedFd::from_raw_fd(3) };
-    Some(UnixListener::from(fd))
 }
 
 fn serve_pad(mut stream: UnixStream) {
@@ -180,28 +145,6 @@ fn serve_pad(mut stream: UnixStream) {
     session.release_all();
 }
 
-#[derive(Clone, Copy)]
-struct Effect {
-    strong: u16,
-    weak: u16,
-    delay: Duration,
-    length: Duration,
-}
-
-impl Effect {
-    fn over(&self, played_for: Duration, times: u32) -> bool {
-        !self.length.is_zero() && played_for >= (self.delay + self.length) * times
-    }
-
-    fn sounding(&self, played_for: Duration) -> bool {
-        if self.length.is_zero() {
-            return played_for >= self.delay;
-        }
-        let each = (self.delay + self.length).as_nanos();
-        played_for.as_nanos() % each >= self.delay.as_nanos()
-    }
-}
-
 struct PadSession {
     device: VirtualDevice,
     allowed_keys: HashSet<u16>,
@@ -210,39 +153,19 @@ struct PadSession {
     waiting: Vec<InputEvent>,
     pressed: HashSet<u16>,
     moved: HashSet<u16>,
-    effects: HashMap<u16, Effect>,
-    playing: HashMap<u16, (Instant, u32)>,
+    ff: ForceFeedback,
     last_rumble: (u16, u16),
 }
 
 impl PadSession {
     fn new(pad: ValidatedPad) -> io::Result<Self> {
-        let keys: AttributeSet<KeyCode> = pad.keys.iter().map(|key| KeyCode(*key)).collect();
-        let (bus, vendor, product, version) = pad.ids;
-        let mut builder = VirtualDevice::builder()?
-            .name(pad.name.as_bytes())
-            .input_id(InputId::new(BusType(bus), vendor, product, version))
-            .with_keys(&keys)?;
-        if pad.rumble {
-            let rumble: AttributeSet<FFEffectCode> =
-                [FFEffectCode::FF_RUMBLE].into_iter().collect();
-            builder = builder.with_ff(&rumble)?.with_ff_effects_max(MAX_EFFECTS);
-        }
-        for axis in &pad.axes {
-            builder = builder.with_absolute_axis(&UinputAbsSetup::new(
-                AbsoluteAxisCode(axis.code),
-                AbsInfo::new(
-                    axis.value,
-                    axis.minimum,
-                    axis.maximum,
-                    axis.fuzz,
-                    axis.flat,
-                    axis.resolution,
-                ),
-            ))?;
-        }
-        let device = builder.build()?;
-        rustix::fs::fcntl_setfl(device.as_fd(), rustix::fs::OFlags::NONBLOCK)?;
+        let device = build_virtual_device(
+            pad.name.as_bytes(),
+            pad.ids,
+            &pad.keys,
+            &pad.axes,
+            pad.rumble,
+        )?;
         let resting = pad
             .axes
             .iter()
@@ -256,8 +179,7 @@ impl PadSession {
             waiting: Vec::new(),
             pressed: HashSet::new(),
             moved: HashSet::new(),
-            effects: HashMap::new(),
-            playing: HashMap::new(),
+            ff: ForceFeedback::default(),
             last_rumble: (0, 0),
         })
     }
@@ -268,10 +190,10 @@ impl PadSession {
         let mut buf = [0u8; 512];
         let mut last_seat_check = Instant::now();
         loop {
-            let tick = if self.playing.is_empty() {
-                SEAT_CHECK_TICK
-            } else {
+            let tick = if self.ff.is_playing() {
                 RUMBLE_TICK
+            } else {
+                SEAT_CHECK_TICK
             };
             let timeout = Timespec {
                 tv_sec: tick.as_secs().cast_signed(),
@@ -331,10 +253,10 @@ impl PadSession {
                 }
             }
             let now = Instant::now();
-            if uinput_ready && self.handle_ff(now).is_err() {
+            if uinput_ready && self.ff.handle(&mut self.device, now).is_err() {
                 return;
             }
-            let rumble = self.rumble_now(now);
+            let rumble = self.ff.rumble_now(now);
             if rumble != self.last_rumble {
                 let packet = encode_rumble(rumble.0, rumble.1);
                 match stream.write(&packet) {
@@ -369,74 +291,6 @@ impl PadSession {
             }
             _ => {}
         }
-    }
-
-    fn handle_ff(&mut self, now: Instant) -> io::Result<()> {
-        let events: Vec<InputEvent> = match self.device.fetch_events() {
-            Ok(events) => events.collect(),
-            Err(error) if error.kind() == io::ErrorKind::WouldBlock => return Ok(()),
-            Err(error) => return Err(error),
-        };
-        for event in events {
-            match event.destructure() {
-                EventSummary::UInput(upload, UInputCode::UI_FF_UPLOAD, _) => {
-                    let mut upload = self.device.process_ff_upload(upload)?;
-                    let effect = upload.effect();
-                    if let FFEffectKind::Rumble {
-                        strong_magnitude,
-                        weak_magnitude,
-                    } = effect.kind
-                    {
-                        self.effects.insert(
-                            upload.effect_id().cast_unsigned(),
-                            Effect {
-                                strong: strong_magnitude,
-                                weak: weak_magnitude,
-                                delay: Duration::from_millis(u64::from(effect.replay.delay)),
-                                length: Duration::from_millis(u64::from(effect.replay.length)),
-                            },
-                        );
-                    } else {
-                        upload.set_retval(-libc::EINVAL);
-                    }
-                }
-                EventSummary::UInput(erase, UInputCode::UI_FF_ERASE, _) => {
-                    let erase = self.device.process_ff_erase(erase)?;
-                    let number = erase.effect_id() as u16;
-                    self.effects.remove(&number);
-                    self.playing.remove(&number);
-                }
-                EventSummary::ForceFeedback(_, FFEffectCode(number), times) => {
-                    if times <= 0 {
-                        self.playing.remove(&number);
-                    } else if self.effects.contains_key(&number) {
-                        self.playing.insert(number, (now, times.cast_unsigned()));
-                    }
-                }
-                _ => {}
-            }
-        }
-        Ok(())
-    }
-
-    fn rumble_now(&mut self, now: Instant) -> (u16, u16) {
-        let effects = &self.effects;
-        self.playing.retain(|number, (since, times)| {
-            effects
-                .get(number)
-                .is_some_and(|effect| !effect.over(now.duration_since(*since), *times))
-        });
-        self.playing
-            .iter()
-            .filter_map(|(number, (since, _))| {
-                let effect = effects.get(number)?;
-                effect
-                    .sounding(now.duration_since(*since))
-                    .then_some((effect.strong, effect.weak))
-            })
-            .fold((0, 0), |(strong, weak): (u16, u16), (more, more_weak)| {
-                (strong.saturating_add(more), weak.saturating_add(more_weak))
-            })
     }
 
     fn release_all(&mut self) {

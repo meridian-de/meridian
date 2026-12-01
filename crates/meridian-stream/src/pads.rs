@@ -4,7 +4,7 @@
 //! game has it rumble there goes back the other way.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     ffi::OsStr,
     fs,
     io::{self, Read as _, Write as _},
@@ -23,9 +23,8 @@ use std::{
 };
 
 use evdev::{
-    AbsInfo, AbsoluteAxisCode, AttributeSet, BusType, Device, EventSummary, EventType, FFEffect,
-    FFEffectCode, FFEffectData, FFEffectKind, FFReplay, FFTrigger, InputEvent, InputId, KeyCode,
-    UInputCode, UinputAbsSetup, uinput::VirtualDevice,
+    Device, EventType, FFEffect, FFEffectCode, FFEffectData, FFEffectKind, FFReplay, FFTrigger,
+    InputEvent, uinput::VirtualDevice,
 };
 use rustix::{
     event::{EventfdFlags, PollFd, PollFlags, eventfd, poll},
@@ -33,7 +32,10 @@ use rustix::{
     io::Errno,
 };
 
-use meridian_stream::uinput_protocol::{self, is_a_pad, is_a_pads_button};
+use meridian_stream::{
+    uinput_device::{ForceFeedback, build_virtual_device},
+    uinput_protocol::{self, is_a_pad, is_a_pads_button},
+};
 
 use crate::{
     connect::ToPc,
@@ -49,7 +51,6 @@ const SYNCHRONIZE: u16 = EventType::SYNCHRONIZATION.0;
 const KEY: u16 = EventType::KEY.0;
 const AXIS: u16 = EventType::ABSOLUTE.0;
 const MAX_WAITING: usize = 256;
-const MAX_EFFECTS: u32 = 16;
 const RUMBLE_AGAIN_AFTER: Duration = Duration::from_millis(100);
 /// How many ms a gamepad goes on with a rumble it was told of. Told again before
 /// then it goes on longer; with the network gone, it stops by itself.
@@ -57,6 +58,9 @@ const RUMBLE_LASTS: u16 = 500;
 const MAX_RUMBLES_WAITING: usize = 32;
 /// How many times an end to rumbling is said after the first.
 const STOPS_AGAIN: u8 = 2;
+/// Bounds unsent helper event bytes during backpressure before tearing down a
+/// wedged connection (8,192 eight-byte frames).
+const MAX_HELPER_OUT_BYTES: usize = 64 * 1024;
 
 fn describe(number: u8, device: &Device) -> Option<PadDescription> {
     let keys: Vec<u16> = device.supported_keys()?.iter().map(|key| key.0).collect();
@@ -345,6 +349,7 @@ enum PadBackend {
         stream: UnixStream,
         rumble_buf: Vec<u8>,
         rumble: (u16, u16),
+        out_buf: VecDeque<u8>,
     },
     Direct(VirtualDevice),
 }
@@ -375,33 +380,10 @@ struct Mirror {
     pressed: HashSet<u16>,
     resting: HashMap<u16, i32>,
     moved: HashSet<u16>,
-    effects: HashMap<u16, Effect>,
-    playing: HashMap<u16, (Instant, u32)>,
+    ff: ForceFeedback,
     told_rumble: (u16, u16),
     told_rumble_at: Option<Instant>,
     stops_left: u8,
-}
-
-#[derive(Clone, Copy)]
-struct Effect {
-    strong: u16,
-    weak: u16,
-    delay: Duration,
-    length: Duration,
-}
-
-impl Effect {
-    fn over(&self, played_for: Duration, times: u32) -> bool {
-        !self.length.is_zero() && played_for >= (self.delay + self.length) * times
-    }
-
-    fn sounding(&self, played_for: Duration) -> bool {
-        if self.length.is_zero() {
-            return played_for >= self.delay;
-        }
-        let each = (self.delay + self.length).as_nanos();
-        played_for.as_nanos() % each >= self.delay.as_nanos()
-    }
 }
 
 impl Mirror {
@@ -435,54 +417,49 @@ impl Mirror {
             stream,
             rumble_buf: Vec::new(),
             rumble: (0, 0),
+            out_buf: VecDeque::new(),
         })
     }
 
     fn made(description: &PadDescription) -> io::Result<Self> {
+        let codes: Vec<u16> = description
+            .keys
+            .iter()
+            .copied()
+            .filter(|code| is_a_pads_button(*code))
+            .collect();
+        let axes: Vec<u16> = description.axes.iter().map(|axis| axis.code).collect();
+        if !is_a_pad(&description.keys, &axes) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("{} is no gamepad", description.name),
+            ));
+        }
         let backend = match Self::connect_helper(description) {
             Ok(backend) => backend,
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
             Err(_) => {
-                let codes: Vec<u16> = description
-                    .keys
+                let axis_configs: Vec<uinput_protocol::AxisConfig> = description
+                    .axes
                     .iter()
-                    .copied()
-                    .filter(|code| is_a_pads_button(*code))
+                    .map(|axis| uinput_protocol::AxisConfig {
+                        code: axis.code,
+                        value: axis.value,
+                        minimum: axis.minimum,
+                        maximum: axis.maximum,
+                        fuzz: axis.fuzz,
+                        flat: axis.flat,
+                        resolution: axis.resolution,
+                    })
                     .collect();
-                let axes: Vec<u16> = description.axes.iter().map(|axis| axis.code).collect();
-                if !is_a_pad(&description.keys, &axes) {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        format!("{} is no gamepad", description.name),
-                    ));
-                }
-                let keys: AttributeSet<KeyCode> = codes.iter().map(|key| KeyCode(*key)).collect();
-                let (bus, vendor, product, version) = description.ids;
-                let mut builder = VirtualDevice::builder()?
-                    .name(&description.name.as_bytes()[..description.name.len().min(MAX_PAD_NAME)])
-                    .input_id(InputId::new(BusType(bus), vendor, product, version))
-                    .with_keys(&keys)?;
-                if description.rumble {
-                    let rumble: AttributeSet<FFEffectCode> =
-                        [FFEffectCode::FF_RUMBLE].into_iter().collect();
-                    builder = builder.with_ff(&rumble)?.with_ff_effects_max(MAX_EFFECTS);
-                }
-                for axis in &description.axes {
-                    builder = builder.with_absolute_axis(&UinputAbsSetup::new(
-                        AbsoluteAxisCode(axis.code),
-                        AbsInfo::new(
-                            axis.value,
-                            axis.minimum,
-                            axis.maximum,
-                            axis.fuzz,
-                            axis.flat,
-                            axis.resolution,
-                        ),
-                    ))?;
-                }
-                let device = builder.build()?;
-                // Read on the thread input arrives on, which never waits for a gamepad.
-                rustix::fs::fcntl_setfl(device.as_fd(), rustix::fs::OFlags::NONBLOCK)?;
+                let name = &description.name.as_bytes()[..description.name.len().min(MAX_PAD_NAME)];
+                let device = build_virtual_device(
+                    name,
+                    description.ids,
+                    &codes,
+                    &axis_configs,
+                    description.rumble,
+                )?;
                 PadBackend::Direct(device)
             }
         };
@@ -496,8 +473,7 @@ impl Mirror {
                 .map(|axis| (axis.code, axis.value))
                 .collect(),
             moved: HashSet::new(),
-            effects: HashMap::new(),
-            playing: HashMap::new(),
+            ff: ForceFeedback::default(),
             told_rumble: (0, 0),
             told_rumble_at: None,
             stops_left: 0,
@@ -512,12 +488,19 @@ impl Mirror {
                 stream,
                 rumble_buf,
                 rumble,
+                ..
             } => {
                 let mut buf = [0u8; 64];
                 loop {
                     match stream.read(&mut buf) {
-                        Ok(0) => break,
+                        Ok(0) => {
+                            return Err(io::Error::new(
+                                io::ErrorKind::UnexpectedEof,
+                                "uinput helper closed the connection",
+                            ));
+                        }
                         Ok(n) => rumble_buf.extend_from_slice(&buf[..n]),
+                        Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
                         Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
                         Err(error) => return Err(error),
                     }
@@ -535,74 +518,14 @@ impl Mirror {
             }
             PadBackend::Direct(device) => device,
         };
-        let events: Vec<InputEvent> = match device.fetch_events() {
-            Ok(events) => events.collect(),
-            Err(error) if error.kind() == io::ErrorKind::WouldBlock => return Ok(()),
-            Err(error) => return Err(error),
-        };
-        for event in events {
-            match event.destructure() {
-                EventSummary::UInput(upload, UInputCode::UI_FF_UPLOAD, _) => {
-                    let mut upload = device.process_ff_upload(upload)?;
-                    let effect = upload.effect();
-                    if let FFEffectKind::Rumble {
-                        strong_magnitude,
-                        weak_magnitude,
-                    } = effect.kind
-                    {
-                        self.effects.insert(
-                            upload.effect_id().cast_unsigned(),
-                            Effect {
-                                strong: strong_magnitude,
-                                weak: weak_magnitude,
-                                delay: Duration::from_millis(u64::from(effect.replay.delay)),
-                                length: Duration::from_millis(u64::from(effect.replay.length)),
-                            },
-                        );
-                    } else {
-                        upload.set_retval(-libc::EINVAL);
-                    }
-                }
-                EventSummary::UInput(erase, UInputCode::UI_FF_ERASE, _) => {
-                    let erase = device.process_ff_erase(erase)?;
-                    let number = erase.effect_id() as u16;
-                    self.effects.remove(&number);
-                    self.playing.remove(&number);
-                }
-                EventSummary::ForceFeedback(_, FFEffectCode(number), times) => {
-                    if times <= 0 {
-                        self.playing.remove(&number);
-                    } else if self.effects.contains_key(&number) {
-                        self.playing.insert(number, (now, times.cast_unsigned()));
-                    }
-                }
-                _ => {}
-            }
-        }
-        Ok(())
+        self.ff.handle(device, now)
     }
 
     fn rumble_now(&mut self, now: Instant) -> (u16, u16) {
         if let PadBackend::Helper { rumble, .. } = &self.device {
             return *rumble;
         }
-        let effects = &self.effects;
-        self.playing.retain(|number, (since, times)| {
-            effects
-                .get(number)
-                .is_some_and(|effect| !effect.over(now.duration_since(*since), *times))
-        });
-        self.playing
-            .iter()
-            .filter_map(|(number, (since, _))| {
-                let effect = effects.get(number)?;
-                effect
-                    .sounding(now.duration_since(*since))
-                    .then_some((effect.strong, effect.weak))
-            })
-            .fold((0, 0), |(strong, weak): (u16, u16), (more, more_weak)| {
-                (strong.saturating_add(more), weak.saturating_add(more_weak))
-            })
+        self.ff.rumble_now(now)
     }
 
     /// What is to be said of rumbling at `now`, if anything: a change, or how it
@@ -627,9 +550,9 @@ impl Mirror {
         Some(rumble)
     }
 
-    fn event(&mut self, kind: u16, code: u16, value: i32) {
+    fn event(&mut self, kind: u16, code: u16, value: i32) -> io::Result<()> {
         match kind {
-            SYNCHRONIZE => self.report(),
+            SYNCHRONIZE => return self.report(),
             // Nobody is owed an end to a report that never ends.
             _ if self.waiting.len() >= MAX_WAITING => {}
             KEY => {
@@ -646,42 +569,65 @@ impl Mirror {
             }
             _ => {}
         }
+        Ok(())
     }
 
-    fn report(&mut self) {
+    fn report(&mut self) -> io::Result<()> {
         let waiting = std::mem::take(&mut self.waiting);
         match &mut self.device {
-            PadBackend::Helper { stream, .. } => {
+            PadBackend::Helper {
+                stream, out_buf, ..
+            } => {
                 if waiting.is_empty() {
-                    return;
+                    return flush_helper_out(stream, out_buf);
                 }
-                let mut bytes =
-                    Vec::with_capacity((waiting.len() + 1) * uinput_protocol::EVENT_BYTES);
+                flush_helper_out(stream, out_buf)?;
+                let needed = (waiting.len() + 1) * uinput_protocol::EVENT_BYTES;
+                if out_buf.len() + needed > MAX_HELPER_OUT_BYTES {
+                    return Err(io::Error::new(
+                        io::ErrorKind::WouldBlock,
+                        "uinput helper send queue full",
+                    ));
+                }
                 for event in &waiting {
-                    bytes.extend_from_slice(&uinput_protocol::encode_event(
+                    out_buf.extend(uinput_protocol::encode_event(
                         event.event_type().0,
                         event.code(),
                         event.value(),
                     ));
                 }
-                bytes.extend_from_slice(&uinput_protocol::encode_event(SYNCHRONIZE, 0, 0));
-                if let Err(error) = stream.write_all(&bytes)
-                    && error.kind() != io::ErrorKind::WouldBlock
-                {
-                    tracing::warn!("a gamepad on the PC could not be told: {error}");
-                }
+                out_buf.extend(uinput_protocol::encode_event(SYNCHRONIZE, 0, 0));
+                flush_helper_out(stream, out_buf)
             }
             PadBackend::Direct(device) => {
                 if let Err(error) = device.emit(&waiting) {
                     tracing::warn!("a gamepad on the PC could not be told: {error}");
                 }
+                Ok(())
             }
         }
     }
 
-    fn let_go(&mut self) {
+    fn flush_out(&mut self) -> io::Result<()> {
+        match &mut self.device {
+            PadBackend::Helper {
+                stream, out_buf, ..
+            } => flush_helper_out(stream, out_buf),
+            PadBackend::Direct(_) => Ok(()),
+        }
+    }
+
+    fn wants_write(&self) -> bool {
+        matches!(&self.device, PadBackend::Helper { out_buf, .. } if !out_buf.is_empty())
+    }
+
+    fn is_helper(&self) -> bool {
+        matches!(self.device, PadBackend::Helper { .. })
+    }
+
+    fn let_go(&mut self) -> io::Result<()> {
         self.waiting.clear();
-        self.playing.clear();
+        self.ff.stop_all();
         for code in std::mem::take(&mut self.pressed) {
             self.waiting.push(InputEvent::new(KEY, code, 0));
         }
@@ -689,8 +635,29 @@ impl Mirror {
             let resting = self.resting.get(&code).copied().unwrap_or(0);
             self.waiting.push(InputEvent::new(AXIS, code, resting));
         }
-        self.report();
+        self.report()
     }
+}
+
+fn flush_helper_out(stream: &mut UnixStream, out_buf: &mut VecDeque<u8>) -> io::Result<()> {
+    while !out_buf.is_empty() {
+        let (front, _) = out_buf.as_slices();
+        match stream.write(front) {
+            Ok(0) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::WriteZero,
+                    "uinput helper socket closed during write",
+                ));
+            }
+            Ok(written) => {
+                out_buf.drain(..written);
+            }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
 }
 
 /// The gamepads made on the PC for the stream's client.
@@ -721,16 +688,33 @@ impl Mirrors {
         self.pads.remove(&pad);
     }
 
-    pub fn event(&mut self, pad: u8, kind: u16, code: u16, value: i32) {
-        if let Some(mirror) = self.pads.get_mut(&pad) {
-            mirror.event(kind, code, value);
+    pub fn event(&mut self, pad: u8, kind: u16, code: u16, value: i32) -> bool {
+        if let Some(mirror) = self.pads.get_mut(&pad)
+            && let Err(error) = mirror.event(kind, code, value)
+        {
+            tracing::warn!("a gamepad on the PC could not be told: {error}");
+            if mirror.is_helper() {
+                self.pads.remove(&pad);
+                return true;
+            }
         }
+        false
     }
 
-    pub fn let_go(&mut self) {
-        for mirror in self.pads.values_mut() {
-            mirror.let_go();
+    pub fn let_go(&mut self) -> bool {
+        let mut dead = Vec::new();
+        for (&pad, mirror) in &mut self.pads {
+            if let Err(error) = mirror.let_go() {
+                tracing::warn!("a gamepad on the PC could not be told: {error}");
+                if mirror.is_helper() {
+                    dead.push(pad);
+                }
+            }
         }
+        for pad in &dead {
+            self.pads.remove(pad);
+        }
+        !dead.is_empty()
     }
 
     /// What to wait on for a game to have asked something of each gamepad. The
@@ -750,13 +734,36 @@ impl Mirrors {
             .collect()
     }
 
-    /// A game asked something of this gamepad.
-    pub fn heard(&mut self, pad: u8, now: Instant) {
+    pub fn wants_write(&self, pad: u8) -> bool {
+        self.pads.get(&pad).is_some_and(Mirror::wants_write)
+    }
+
+    /// Drains queued helper writes once the socket is writable; returns `true`
+    /// when the pad was torn down.
+    pub fn flush_out(&mut self, pad: u8) -> bool {
+        if let Some(mirror) = self.pads.get_mut(&pad)
+            && let Err(error) = mirror.flush_out()
+        {
+            tracing::warn!("a gamepad on the PC could not be told: {error}");
+            self.pads.remove(&pad);
+            return true;
+        }
+        false
+    }
+
+    /// A game asked something of this gamepad; returns `true` when the pad was
+    /// torn down and its fd must be dropped from the poll set.
+    pub fn heard(&mut self, pad: u8, now: Instant) -> bool {
         if let Some(mirror) = self.pads.get_mut(&pad)
             && let Err(error) = mirror.heard(now)
         {
             tracing::warn!("a game's rumble was not taken up: {error}");
+            if mirror.is_helper() {
+                self.pads.remove(&pad);
+                return true;
+            }
         }
+        false
     }
 
     /// What is to be said of rumbling at `now`.
@@ -777,7 +784,7 @@ impl Mirrors {
     /// Whether anything about rumbling will be due without a game asking.
     pub fn rumbling(&self) -> bool {
         self.pads.values().any(|mirror| {
-            !mirror.playing.is_empty()
+            mirror.ff.is_playing()
                 || mirror.stops_left > 0
                 || matches!(mirror.device, PadBackend::Helper { rumble, .. } if rumble != (0, 0))
         })
@@ -786,6 +793,9 @@ impl Mirrors {
 
 #[cfg(test)]
 mod tests {
+    use evdev::{AbsoluteAxisCode, KeyCode};
+    use meridian_stream::uinput_device::Effect;
+
     use super::*;
 
     const STICK: [u16; 2] = [AbsoluteAxisCode::ABS_X.0, AbsoluteAxisCode::ABS_Y.0];
@@ -925,7 +935,7 @@ mod tests {
             "{said:?}"
         );
         assert_eq!(said.last(), Some(&(0, 0)));
-        assert!(mirror.effects.is_empty(), "the client's effect is erased");
+        assert!(!mirror.ff.has_effects(), "the client's effect is erased");
     }
 
     #[test]
@@ -1010,14 +1020,16 @@ mod tests {
                 .collect::<Vec<_>>(),
         ));
         std::thread::sleep(std::time::Duration::from_millis(100));
-        mirror.event(KEY, KeyCode::BTN_SOUTH.0, 1);
-        mirror.event(AXIS, AbsoluteAxisCode::ABS_X.0, 12000);
-        mirror.event(SYNCHRONIZE, 0, 0);
+        mirror.event(KEY, KeyCode::BTN_SOUTH.0, 1).unwrap();
+        mirror
+            .event(AXIS, AbsoluteAxisCode::ABS_X.0, 12000)
+            .unwrap();
+        mirror.event(SYNCHRONIZE, 0, 0).unwrap();
         std::thread::sleep(std::time::Duration::from_millis(50));
         assert!(seen.get_key_state().unwrap().contains(KeyCode::BTN_SOUTH));
         let axis = |seen: &evdev::Device| seen.get_abs_state().unwrap()[0].value;
         assert_eq!(axis(&seen), 12000);
-        mirror.let_go();
+        mirror.let_go().unwrap();
         std::thread::sleep(std::time::Duration::from_millis(50));
         assert!(!seen.get_key_state().unwrap().contains(KeyCode::BTN_SOUTH));
         assert_eq!(axis(&seen), 0);
@@ -1026,5 +1038,122 @@ mod tests {
     #[test]
     fn something_with_only_buttons_is_none() {
         assert!(!is_a_pad(&[KeyCode::BTN_SOUTH.0], &[]));
+    }
+
+    fn helper_mirror(stream: UnixStream) -> Mirror {
+        stream.set_nonblocking(true).unwrap();
+        Mirror {
+            device: PadBackend::Helper {
+                stream,
+                rumble_buf: Vec::new(),
+                rumble: (0, 0),
+                out_buf: VecDeque::new(),
+            },
+            waiting: Vec::new(),
+            pressed: HashSet::new(),
+            resting: HashMap::new(),
+            moved: HashSet::new(),
+            ff: ForceFeedback::default(),
+            told_rumble: (0, 0),
+            told_rumble_at: None,
+            stops_left: 0,
+        }
+    }
+
+    #[test]
+    fn helper_socket_eof_tears_down_pad_and_unregisters_fd() {
+        let (client, helper) = UnixStream::pair().unwrap();
+        let mut mirrors = Mirrors::default();
+        mirrors.pads.insert(1, helper_mirror(client));
+        assert_eq!(mirrors.waiting_on().len(), 1);
+
+        drop(helper);
+        assert!(mirrors.heard(1, Instant::now()));
+        assert!(mirrors.waiting_on().is_empty());
+        assert!(!mirrors.heard(1, Instant::now()));
+    }
+
+    #[test]
+    fn helper_socket_backpressure_keeps_frames_aligned_and_drains_on_writable() {
+        let (client, mut helper) = UnixStream::pair().unwrap();
+        let _ = rustix::net::sockopt::set_socket_send_buffer_size(&client, 4096);
+        let _ = rustix::net::sockopt::set_socket_recv_buffer_size(&helper, 4096);
+        helper.set_nonblocking(true).unwrap();
+
+        let mut mirrors = Mirrors::default();
+        mirrors.pads.insert(2, helper_mirror(client));
+
+        // Send complete 2-frame reports until the kernel buffer pushes back.
+        let mut sent_reports = 0_i32;
+        while !mirrors.wants_write(2) && sent_reports < 50_000 {
+            assert!(!mirrors.event(2, KEY, KeyCode::BTN_SOUTH.0, sent_reports));
+            assert!(!mirrors.event(2, SYNCHRONIZE, 0, 0));
+            sent_reports += 1;
+        }
+        assert!(mirrors.wants_write(2), "expected socket backpressure");
+        // Queue one more report while backpressured so partial writes span frames.
+        assert!(!mirrors.event(2, KEY, KeyCode::BTN_SOUTH.0, sent_reports));
+        assert!(!mirrors.event(2, SYNCHRONIZE, 0, 0));
+        sent_reports += 1;
+
+        let mut received = Vec::new();
+        let mut chunk = [0u8; 4096];
+        for _ in 0..1000 {
+            loop {
+                match helper.read(&mut chunk) {
+                    Ok(0) => break,
+                    Ok(n) => received.extend_from_slice(&chunk[..n]),
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
+                    Err(error) => panic!("helper read failed: {error}"),
+                }
+            }
+            if mirrors.wants_write(2) {
+                assert!(!mirrors.flush_out(2));
+            } else if received.len() == (sent_reports as usize) * 2 * uinput_protocol::EVENT_BYTES {
+                break;
+            }
+        }
+
+        assert!(!mirrors.wants_write(2));
+        assert_eq!(
+            received.len(),
+            (sent_reports as usize) * 2 * uinput_protocol::EVENT_BYTES
+        );
+        for (index, pair) in received
+            .chunks_exact(2 * uinput_protocol::EVENT_BYTES)
+            .enumerate()
+        {
+            let first: [u8; uinput_protocol::EVENT_BYTES] =
+                pair[..uinput_protocol::EVENT_BYTES].try_into().unwrap();
+            let sync: [u8; uinput_protocol::EVENT_BYTES] =
+                pair[uinput_protocol::EVENT_BYTES..].try_into().unwrap();
+            assert_eq!(
+                uinput_protocol::decode_event(first),
+                (KEY, KeyCode::BTN_SOUTH.0, i32::try_from(index).unwrap())
+            );
+            assert_eq!(uinput_protocol::decode_event(sync), (SYNCHRONIZE, 0, 0));
+        }
+    }
+
+    #[test]
+    fn helper_socket_send_overflow_tears_down_pad() {
+        let (client, _helper) = UnixStream::pair().unwrap();
+        let _ = rustix::net::sockopt::set_socket_send_buffer_size(&client, 4096);
+        let mut mirrors = Mirrors::default();
+        mirrors.pads.insert(3, helper_mirror(client));
+
+        let mut torn_down = false;
+        for i in 0..100_000 {
+            let _ = mirrors.event(3, KEY, KeyCode::BTN_SOUTH.0, i);
+            if mirrors.event(3, SYNCHRONIZE, 0, 0) {
+                torn_down = true;
+                break;
+            }
+        }
+        assert!(
+            torn_down,
+            "wedged helper pad must tear down when queue fills"
+        );
+        assert!(mirrors.waiting_on().is_empty());
     }
 }
