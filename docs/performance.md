@@ -5,7 +5,7 @@
 Meridian draws through its own Vulkan renderer, on a GPU with a Vulkan 1.3
 driver. Where there is none, as in a virtual machine without 3D, it draws on
 lavapipe, Mesa's software Vulkan: the same pictures, at the cost of the CPU.
-Apps then hand their windows over in shared memory rather than as GPU buffers,
+Apps then hand their windows over in shared memory instead of GPU buffers,
 and displays show frames copied into memory buffers of the card.
 
 ## Drawing on demand
@@ -23,30 +23,30 @@ under it too, so a launcher behind a fullscreen game stops drawing.
 
 ## Games and the refresh rate
 
-- **Variable refresh rate**, with the default "Fullscreen" setting, follows
+- Variable refresh rate, with the default "Fullscreen" setting, follows
   only the fullscreen window, or the window covering the display, that is in
   front: never one minimized, on another workspace or under others, nor while
   the overview or the lock is up. The desktop itself refreshes at a steady
   rate.
-- **A window that stops drawing** for a second is no longer followed, and the
+- A window that stops drawing for a second is no longer followed, and the
   display goes back to its fixed rate at once, so moving the pointer over a
   paused game does not swing the rate.
-- **The pointer** over a game drawing at 30 frames a second or more waits for
+- The pointer over a game drawing at 30 frames a second or more waits for
   the game's next frame, so it does not raise the rate as it moves. Below
   that, it gets refreshes of its own spaced evenly between the game's frames,
   never delaying them. Settings > Displays can let the pointer move at the full
   rate instead.
-- **Frames** are shown as soon as the GPU has finished them; Meridian does not
+- Frames are shown as soon as the GPU has finished them; Meridian does not
   hold them back to an even schedule, which would cost up to a frame of
   latency.
-- **Tearing**: a window asking to be shown as soon as it is drawn, as games
+- Tearing: a window asking to be shown as soon as it is drawn, as games
   do, gets that while it is in front over its whole display.
-- **Scanout**: the buffer of a window covering a display goes straight to the
+- Scanout: the buffer of a window covering a display goes straight to the
   display, without being composited, whenever nothing Meridian draws is over
   it.
 
 Uneven frame times under VRR can come from the GPU clocking down between
-frames rather than from the compositor; on amdgpu, a GPU held at high clocks
+frames instead of the compositor; on amdgpu, a GPU held at high clocks
 gives even frames.
 
 ## The app in use first
@@ -54,7 +54,7 @@ gives even frames.
 The focused window's app, in its systemd scope, is put ahead of the apps next
 to it:
 
-- **CPU**: when the CPU is fully busy, background apps wait longer. On by
+- CPU: when the CPU is fully busy, background apps wait longer. On by
   default. Where a resource daemon that weighs apps by the window in use
   runs, it is told which app that is, and its own weights for the CPU and
   the disk are the ones kept. Except on the power saver profile, the app in
@@ -67,7 +67,7 @@ to it:
   which lifts the clamp of the user's slices above the app. With a driver
   that picks its own clock, as amd-pstate and intel_pstate do in their
   active mode, it changes nothing.
-- **Graphics memory**: when VRAM runs out, background apps are moved to
+- Graphics memory: when VRAM runs out, background apps are moved to
   system memory first. On by default. This needs the kernel's dmem cgroup
   controller and the `meridian-dmem` system service, which keeps memory for
   the login session and the user's services and hands the rest out as the

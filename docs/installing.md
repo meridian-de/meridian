@@ -17,22 +17,21 @@ On Fedora these come from `dnf`; package names follow the libraries above
 
 At run time a few more things are used when they are there:
 
-- **Xwayland** 22.1 or later, for X11 apps. Meridian starts and manages it
+- Xwayland 22.1 or later, for X11 apps. Meridian starts and manages it
   itself.
-- **A Vulkan driver with video encoding**, for recording the screen on the
+- A Vulkan driver with video encoding, for recording the screen on the
   GPU in H.265 or H.264. Fedora's own Mesa leaves the encoders out; RPM
   Fusion's `mesa-vulkan-drivers-freeworld` has them. Without them, recordings
-  are encoded in H.264 on the CPU by **openh264**, which then has to be
+  are encoded in H.264 on the CPU by openh264, which then has to be
   installed.
-- **Spiral**, the file manager, which also answers the file chooser portal.
-  Without it, the GTK file chooser is used.
-- **xdg-desktop-portal-gtk**, for the portals Meridian does not answer:
+- A file manager implementing the file chooser portal. Without one, the GTK
+  file chooser is used.
+- `xdg-desktop-portal-gtk`, for the portals Meridian does not answer:
   notifications, opening links and files, printing. Without it, sandboxed
   apps have none of them.
-- **NetworkManager**, **BlueZ**, **UPower**, **power-profiles-daemon**,
-  **WirePlumber** and **logind**, behind the Control Center and Settings.
-  A page or control whose service is missing is left out rather than shown
-  broken.
+- NetworkManager, BlueZ, UPower, power-profiles-daemon, WirePlumber and
+  logind, behind the Control Center and Settings. A page or control whose
+  service is missing is omitted.
 
 ## Building
 

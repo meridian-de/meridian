@@ -31,19 +31,19 @@ A right-click on the titlebar also opens the window menu.
 
 ## Maximizing, tiling and fullscreen
 
-- **Maximize** with the titlebar's button, a double-click on the titlebar,
+- Maximize with the titlebar's button, a double-click on the titlebar,
   Super+Up or Alt+F10. Super+Down or Alt+F5 puts it back.
-- **Tile** a window by dropping it at a side of the display to cover half of
+- Tile a window by dropping it at a side of the display to cover half of
   it, at a corner for a quarter, or at the top to maximize it; or with
   Super+Left and Super+Right. Edge tiling can be turned off on the Behaviour
   page.
-- **Snap layouts**: rest the pointer on a window's maximize button and the
+- Snap layouts: rest the pointer on a window's maximize button and the
   ways it can lie on its display show under it, halves, thirds and quarters.
   Click a part to put the window there.
-- **Fullscreen** with Super+F, three fingers spread apart on a touchpad or
+- Fullscreen with Super+F, three fingers spread apart on a touchpad or
   a touchscreen, or as the app asks. Three fingers pinched together, or
   Super+F again, put it back.
-- **Minimize** with the titlebar's button or Super+H. Windows shrink into the
+- Minimize with the titlebar's button or Super+H. Windows shrink into the
   dock, or, with the magic lamp effect chosen in Settings > Appearance, pour
   into it.
 
@@ -102,7 +102,7 @@ asks.
 
 Meridian draws every window's shadow and rounds every window's corners at one
 radius. Apps are told their windows are tiled on all sides, so those that
-honour it (GTK, libadwaita, Chromium, Electron, Firefox, Wine and others) draw
+honour it (GTK, libadwaita, web browsers and other apps) draw
 square, with no shadow of their own. What an app still draws outside its window
 is cut away. Maximized, fullscreen and tiled windows without room around them
 are square.
@@ -118,9 +118,9 @@ by default; their set and side are chosen in Settings > Appearance.
 Rules on the Window Rules page of Settings act on windows as they open. A rule
 matches by:
 
-- **app ID**, the whole ID in any case, as `org.mozilla.firefox`;
-- **title**, found anywhere in the window's title;
-- **tag**, the name an app gives a window that stays as its title changes;
+- app ID, the whole ID in any case, as `org.example.Chat`;
+- title, found anywhere in the window's title;
+- tag, the name an app gives a window that stays as its title changes;
 
 each left empty to match anything, and does whatever it has of:
 

@@ -127,7 +127,7 @@ on {{#include values.txt:sidebar-slide}}.
 This holds however the sidebar comes or goes: the window menu, F9 or F8, picking a page from a sidebar floating over a narrow window, or the
 window being resized past the width where the sidebar stops fitting beside
 the page or fits again. While a window is being resized, a sidebar already
-on its way keeps sliding to where it now goes rather than jumping there.
+on its way keeps sliding to its new target instead of jumping there.
 
 A sidebar floating over the page shades the page under it, the shade fading
 with it. A press on the shade, or Escape, puts the sidebar away.

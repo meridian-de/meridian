@@ -5,10 +5,11 @@ security problems do not, see [SECURITY.md](SECURITY.md).
 
 Before a change goes in:
 
-- `just check` and `just test` pass. CI runs `just check`, `just unit-test` and
-  `cargo deny check` on Fedora for every push and pull request. Its machines have no
-  GPU, so the tests that start a compositor run on the machine the change was made
-  on.
+- `just check` and `just test` pass. CI runs `just check`, `just unit-test`
+  (with `MERIDIAN_TESTS_WITHOUT_GPU=1` on lavapipe), a workspace `cargo check`
+  against the minimum Rust version in `Cargo.toml`, and `cargo deny check` on
+  Fedora for every push and pull request. Its machines have no GPU, so the tests
+  that start a compositor run on the machine the change was made on.
 - Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/):
   `fix:`, `feat:`, `perf:`, `docs:` and so on, scoped by the program they touch
   (`feat(dock): …`), with a subject that says what changed for someone using the
@@ -44,7 +45,7 @@ Before a change goes in:
     crates/meridian-renderer/     draws scenes, canvases, text, icons and glass on the GPU
     crates/meridian-icon-theme/   draws the Meridian icon theme in data/icons
     crates/meridian-protocols/    Meridian's own Wayland protocols, as client and server code
-    data/                         desktop entries, services, PAM files, udev rules
+    data/                         desktop entries, services, PAM files, icons, cursors, sounds, fonts
     locale/                       the English catalogue and its translations
 
 ## Running

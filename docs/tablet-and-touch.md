@@ -146,14 +146,14 @@ a key beside ?123 switches between them. Text goes into apps through the
 input method where the text field takes one, and as key presses everywhere
 else, such as in a terminal.
 
-- **Shift** gives one capital; tapped twice quickly it stays on. A field that
+- Shift gives one capital; tapped twice quickly it stays on. A field that
   asks for it starts each sentence with a capital.
-- **A long press** on a letter offers its accented forms, ö or ñ or ł, above
+- A long press on a letter shows its accented forms, ö or ñ or ł, above
   it; slide the finger onto one and lift to type it, or lift where it is and
   tap one. On the top row of letters the digit in the key's corner comes
   first, and lifting types it.
-- **Backspace** held goes on deleting.
-- **?123** turns to the numbers and the common symbols, and from there to more
+- Backspace held goes on deleting.
+- ?123 turns to the numbers and the common symbols, and from there to more
   symbols and to a page of keys with no text: F1 to F12, Escape, Tab, Home,
   End, Page Up and Down, Delete, the arrows, and Shift, Ctrl, Alt and Super.
   A field for numbers or a PIN opens on the numbers.
@@ -164,7 +164,7 @@ quickly, it stays on, ringed, until tapped again. Held down with one finger,
 it holds for every key the other fingers type meanwhile.
 
 The Number Row switch in Settings, under Keyboard, puts a row of digits over
-the letters, and the long press on the top row then offers only accents.
+the letters, and the long press on the top row then shows only accents.
 
 A key types as the finger lifts, the one it came down on even if it slid a
 little meanwhile, and a letter shows larger above the finger while it is
@@ -198,7 +198,7 @@ beside it. A word the lists do not have is corrected as space is tapped, to
 the word shown in bold; Backspace right after puts back what was typed.
 Tapping the word in the middle types a space and keeps it as it is, and a
 long press on it keeps it among your own words, which are glided, suggested
-and never corrected from then on. Words are not offered or corrected in
+and never corrected from then on. Words are not suggested or corrected in
 password fields, terminals, or fields for numbers, web addresses or email,
 nor where an app does not tell the keyboard the text of its field.
 
@@ -211,13 +211,13 @@ Along the top of the keys is a row of buttons: the keyboard's mode (below), a
 button to resize it, the smiley, the clipboard, the terminal and the arrow
 down.
 
-- **The smiley** turns to a page of emoji, the ones picked last first, with a
+- The smiley turns to a page of emoji, the ones picked last first, with a
   button for each group along the bottom. The emoji picked are kept alike with
   the shell's emoji picker.
-- **The clipboard** turns to a page of what was copied, the shell's clipboard
+- The clipboard turns to a page of what was copied, the shell's clipboard
   history, newest first: an entry tapped is typed, and Clear All forgets them.
   While the session is locked the page stays empty.
-- **The terminal** shows or hides a row of extra keys over every page but the
+- The terminal shows or hides a row of extra keys over every page but the
   one of keys with no text: Escape, Tab, Ctrl, Alt, the arrows, and a key
   turning to that page. It stays as it was left.
 
@@ -235,12 +235,12 @@ down.
 The keyboard button at the left of the row opens a menu of the ways to set
 the keys out:
 
-- **Docked**: along the bottom of the screen, as wide as it.
-- **Centred**: along the bottom, narrower than the screen, in its middle.
-- **Floating**: a small keyboard over the windows that takes no room from
+- Docked: along the bottom of the screen, as wide as it.
+- Centred: along the bottom, narrower than the screen, in its middle.
+- Floating: a small keyboard over the windows that takes no room from
   them. The handle under its keys drags it anywhere on the screen.
-- **Split**: along the bottom in two halves at the sides, for the thumbs.
-- **One-handed**: along the bottom, the keys narrowed to one side. Beside them,
+- Split: along the bottom in two halves at the sides, for the thumbs.
+- One-handed: along the bottom, the keys narrowed to one side. Beside them,
   one button makes them full width again and the arrow moves them to the other
   side.
 
@@ -250,7 +250,7 @@ the frame makes the keys taller or shorter. Floating, a finger near a corner
 or a side makes the keyboard wider, narrower, taller or shorter there, and one
 further in moves it. Reset puts the size back as it
 was at first, and Done keeps it. Windows fitted above the keys follow once the
-size stops changing, rather than at every step.
+size settles.
 
 The mode, the sizes and where the floating keyboard was are kept in
 `~/.config/meridian/keyboard.toml`, separately for landscape and portrait, so

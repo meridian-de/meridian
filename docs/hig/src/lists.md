@@ -89,7 +89,7 @@ so reordering never requires a pointer.
 Rows can be chosen to act on several at once, as contacts to share or
 delete. While rows are being chosen, each shows a check at its start and a
 chosen row is tinted in the accent; pressing a row chooses it or lets it go
-rather than opening it. The page's title counts what is chosen, as
+instead of opening it. The page's title counts what is chosen, as
 "3 Selected", and its toolbar holds Select All and Done.
 
 What can be done with the rows chosen floats at the bottom of the page, on

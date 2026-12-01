@@ -832,9 +832,8 @@ impl VideoDecoder {
         let resources: Vec<_> = (0..self.slots.views.len())
             .map(|slot| self.slot_picture(slot))
             .collect();
-        // Those kept for later are told too, not only those this picture reads:
-        // a picture a decode does not list can be gone when it is next read,
-        // and comes out gray.
+        // List every kept reference, including those retained for later frames:
+        // omitting a reference lets the driver discard it and output gray.
         let read_infos: Vec<StdVideoDecodeH265ReferenceInfo> = references
             .kept
             .iter()

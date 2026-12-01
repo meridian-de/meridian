@@ -30,8 +30,7 @@ together after installing it.
 It is also meant to stay out of the way: no animation holds up what you do,
 nothing bounces, an open menu holds the desktop until it closes, and a window
 cannot steal the keyboard while you type. And it is meant for games as much as
-for work, with frame pacing and variable refresh rate handled in the compositor
-rather than left to chance.
+for work, with frame pacing and variable refresh rate handled in the compositor.
 
 ## What it does
 
@@ -165,9 +164,9 @@ survives updates.
 ## Documentation
 
 Everything above is covered in more depth in the [documentation](docs/README.md),
-from installing to writing applets. For working on Meridian itself, see
-[CONTRIBUTING.md](CONTRIBUTING.md); report security problems as
-[SECURITY.md](SECURITY.md) explains rather than in the
+including installation, settings, shortcuts, and writing applets. For working on
+Meridian itself, see [CONTRIBUTING.md](CONTRIBUTING.md); report security problems
+as [SECURITY.md](SECURITY.md) explains instead of in the
 [issue tracker](https://github.com/sachesi/meridian/issues).
 
 ## Credits
@@ -182,10 +181,11 @@ from installing to writing applets. For working on Meridian itself, see
 Meridian is free software under the GNU General Public License, version 3 or
 later; see [LICENSE](LICENSE). The toolkit and the crates an app built on it
 needs (meridian-toolkit, -canvas, -motion, -style, -accent, -text, -i18n,
--icons, -vulkan, -renderer, -config, -loop and -device) are under the MIT licence or
-the Apache License 2.0, at your option, in each crate's LICENSE-MIT and
-LICENSE-APACHE, so apps under any licence can use them, as is meridian-video, which
-encodes and decodes video. The protocol definitions in
+-icons, -vulkan, -renderer, -config, -config-derive, -desktop, -dirs, -files,
+-loop, -device, -network, -picture, -picture-loader, and -time) are under the
+MIT licence or the Apache License 2.0, at your option, in each crate's
+LICENSE-MIT and LICENSE-APACHE, so apps under any licence can use them, as is
+meridian-video, which encodes and decodes video. The protocol definitions in
 `crates/meridian-protocols/protocols/` are under the MIT licence written in each,
 as is that crate, so any client or compositor can implement them.
 The word lists in `data/words/` are drawn from

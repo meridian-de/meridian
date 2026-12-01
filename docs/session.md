@@ -6,22 +6,22 @@ crash in one never takes the others down, and systemd brings it back.
 
 ## From the login screen to the desktop
 
-1. **mdm**, the display manager, runs as a system service. It starts a
+1. mdm, the display manager, runs as a system service. It starts a
    compositor of its own for the login screen, `meridian --greeter`, which
    runs no shortcuts and no X11, and shows `meridian-greeter` on every
    display.
 2. You log in. mdm checks the password through PAM (the `meridian-login`
    service), opens a logind session, and starts the desktop chosen on the
    login screen, Meridian unless you picked another.
-3. **The compositor** starts on the displays. It names the session in the
+3. The compositor starts on the displays. It names the session in the
    environment (`XDG_CURRENT_DESKTOP=meridian`, `WAYLAND_DISPLAY`,
    `MERIDIAN_SOCKET`, `SSH_AUTH_SOCK` and a few more), hands that environment
    to D-Bus and systemd so that apps they start can find the session, and
    starts `meridian-session.target`.
-4. **The target** binds `graphical-session.target` and brings up the parts
+4. The target binds `graphical-session.target` and brings up the parts
    below. The displays start black and the desktop comes out from under that
    curtain, so one session never cuts straight to the next.
-5. **Autostart**: the desktop entries in `~/.config/autostart` and the
+5. Autostart: the desktop entries in `~/.config/autostart` and the
    system's autostart folders that are meant for this desktop start, each in
    a systemd scope of its own. An entry in your folder with the same name as
    a system one stands in for it, which is how a system entry is turned off;
@@ -39,7 +39,7 @@ crash in one never takes the others down, and systemd brings it back.
 | `meridian-daemon` | Sound, the desktop's sounds and display brightness, over D-Bus; started when first asked |
 | `meridian-portal` | `xdg-desktop-portal-meridian`, the portal backend; started when first asked |
 
-`meridian-dmem` is a system service rather than a part of the session: it is
+`meridian-dmem` is a system service outside the user session: it is
 root's half of keeping graphics memory and CPU speed for the app in use (see
 [performance](performance.md)).
 

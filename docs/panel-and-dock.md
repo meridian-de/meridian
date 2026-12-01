@@ -8,26 +8,26 @@ once, each with settings of its own, such as a second clock for another city.
 
 ### Styles
 
-Settings > Panel offers these looks; Floating Bar is the one a panel starts
+Settings > Panel has these looks; Floating Bar is the one a panel starts
 with:
 
-- **Bar** follows the light or dark style, edge to edge.
-- **Solid** is one colour, black to begin with, picked with the colour button
+- Bar follows the light or dark style, edge to edge.
+- Solid is one colour, black to begin with, picked with the colour button
   shown while Solid is chosen; its text is white or black, whichever reads.
   It is the one style that never takes glass.
-- **Floating Islands** leaves the bar clear, each lane of applets on an
+- Floating Islands leaves the bar clear, each lane of applets on an
   island of its own.
-- **Floating Bar** rounds the whole bar and floats it clear of the edges.
-- **Attached** hangs the bar from the top edge, its upper corners curving out
+- Floating Bar rounds the whole bar and floats it clear of the edges.
+- Attached hangs the bar from the top edge, its upper corners curving out
   into the edge.
-- **Transparent** has no bar: the applets sit on whatever is under them,
+- Transparent has no bar: the applets sit on whatever is under them,
   their text and icons white over what is dark and near black over what is
   light. Over something about as light as it is dark they stay as they were,
   so they do not flicker.
-- **App Color** fills the bar with the colour along the top of the window
+- App Color fills the bar with the colour along the top of the window
   right under it, so that the app's header runs on up to the top of the
   display, its text white or near black by that colour. Over the desktop,
-  the apps or the overview it is Transparent. Settings offers it only while
+  the apps or the overview it is Transparent. Settings shows it only while
   it is set.
 
 Floating Islands, Floating Bar and Attached take a width, from 30% to 100% of
@@ -91,11 +91,11 @@ windows do.
 
 ### When it shows
 
-Settings > Dock offers three ways:
+Settings > Dock has three modes:
 
-- **Always**: shown, and windows keep clear of it.
-- **Dodge**: hidden while the window in use, or a tiled window, covers it.
-- **Autohide**: hidden until the pointer reaches its edge.
+- Always: shown, and windows keep clear of it.
+- Dodge: hidden while the window in use, or a tiled window, covers it.
+- Autohide: hidden until the pointer reaches its edge.
 
 It never shows over an app in fullscreen. While the apps are open it always
 shows, beside their card.

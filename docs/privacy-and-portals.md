@@ -29,14 +29,14 @@ app's second desktop entry, is kept.
 
 ## Screen sharing
 
-When an app asks to share the screen, a picker offers the displays and windows.
+When an app asks to share the screen, a picker lists the displays and windows.
 "Remember this selection" is off each time: turned on, the app may share the
 same again later without asking. Remembered choices are listed in Settings >
 Privacy & Security, each with Forget; an app's own selector (OBS's Open
 Selector, say) changes what it shares.
 
 While the screen is shared, the panel shows a display among the privacy
-indicators. Its menu offers Stop, which ends every screen cast and remote
+indicators. Its menu has Stop, which ends every screen cast and remote
 desktop session the portal holds.
 
 ## Remote control
@@ -82,7 +82,7 @@ that one in the background cannot read the clipboard unseen.
 
 The Wayland interfaces that reach beyond an app's own windows, screen capture,
 the session lock, input methods, display power, gamma and clipboard managers
-among them, are offered only to unsandboxed clients. A Flatpak app does not see
+among them, are exposed only to unsandboxed clients. A Flatpak app does not see
 them at all, and goes through the portals above instead.
 
 Sandboxed Wayland connections are identified through `wp_security_context_v1`,

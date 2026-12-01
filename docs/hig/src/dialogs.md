@@ -22,7 +22,7 @@ moves the window, as the toolbar does. How the dialog is left depends on what it
   is needed is filled in. Cancel and Escape close it, so it has no close
   button.
 - A busy dialog holds a spinner and a brief status while an operation that
-  blocks the window runs, optionally offering Cancel.
+  blocks the window runs, with an optional Cancel button.
 
 Dialogs and alerts bundle their own scrim over the window under them and
 cap tall content inside a scroll view when a maximum height is set.
@@ -67,7 +67,7 @@ focus.
   {{#include values.txt:bottom-answer-spacing}} apart. The
   answer that loses something is in red letters there, the others filled.
 - An alert is for what cannot be taken back. Something that can be undone is
-  done at once and told with a toast offering Undo.
+  done at once and reported with an Undo toast.
 
 ## Menus
 
@@ -94,7 +94,7 @@ toolbar's pills do ([Colour](colour.md)),
   row at the top) remains available and is used automatically under touch or
   on narrow screens where side-by-side popups would cover their parent.
 - Menus stay inside the display's usable area with a small margin from the
-  screen edge, flipping away from the pointer on either axis rather than
+  screen edge, flipping away from the pointer on either axis instead of
   sliding under it.
 - A label too long for the menu is cut short; a menu does not grow past its
   width for one item.

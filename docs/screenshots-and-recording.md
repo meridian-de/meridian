@@ -3,14 +3,14 @@
 ## The screenshot tool
 
 Print opens the screenshot tool. Every display freezes and dims at once, and a
-bar on the pointer's display offers three modes:
+bar on the pointer's display has three modes:
 
-- **Selection**: drag out an area. Handles on its edges and corners resize it;
+- Selection: drag out an area. Handles on its edges and corners resize it;
   with no paint tool picked, a drag inside moves it.
-- **Window**: click a window. What is shown in its place is the clean picture
+- Window: click a window. What is shown in its place is the clean picture
   of that window alone, with its shadow on a clear background, which is what
   will be saved.
-- **Screen**: click a display.
+- Screen: click a display.
 
 A selection stays within one display. The tool remembers the last mode, and the
 last selection on each display, across logins.
@@ -29,11 +29,9 @@ separate editor afterwards.
 
 ### Taking it
 
-| Key | Does |
-| --- | --- |
-| Enter, a double-click, or the capture button | Save and copy |
-| Ctrl+C, or Copy on the paint bar | Copy only: no file, no notification |
-| Ctrl+S, or Save on the paint bar | Save only |
+- Enter, a double-click, or the capture button: save and copy.
+- Ctrl+C, or Copy on the paint bar: copy only (no file, no notification).
+- Ctrl+S, or Save on the paint bar: save only.
 
 The clipboard has the picture before the file is written. Pictures are saved
 in `Screenshots` in your Pictures folder unless another folder is set in
@@ -41,7 +39,7 @@ Settings > Behaviour, which also decides how PNGs are compressed: fast by
 default (bigger files), or small.
 
 A notification follows with a thumbnail: click it to open the picture in the
-default image viewer, or use Show in Files to see it in Spiral.
+default image viewer, or use Show in Files to open it in the file manager.
 
 Ctrl+Print takes the screen and Shift+Print the focused window at once,
 without the tool. From a terminal, `meridian screenshot FILE` does the same,
@@ -61,14 +59,14 @@ hears.
 
 How recordings are made:
 
-- **Encoding** runs on the GPU through Vulkan Video, in H.265 where the GPU
+- Encoding runs on the GPU through Vulkan Video, in H.265 where the GPU
   encodes it, else H.264. Where the driver has no video encoder, as Fedora's
   own Mesa, H.264 is encoded on the CPU by openh264 instead; see
   [installing](installing.md).
-- **Frames** are written only when the recorded area changes, at most 60 a
+- Frames are written only when the recorded area changes, at most 60 a
   second whatever the display's refresh rate. The pointer is drawn in.
-- **Quality** is constant, Standard or High, set in Settings > Behaviour.
-- **Files** are MP4 with Opus sound, saved in `Screencasts` in your Videos
+- Quality is constant, Standard or High, set in Settings > Behaviour.
+- Files are MP4 with Opus sound, saved in `Screencasts` in your Videos
   folder unless another folder is set. A notification with a thumbnail opens
   the file, and the clipboard gets its address.
 

@@ -365,7 +365,7 @@ pub struct Sps {
 /// How a stream's samples stand for colors, as its parameters say.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Signal {
-    /// Luma and chroma take every value of a sample, not only the middle.
+    /// Whether luma and chroma use the full sample range.
     pub full_range: bool,
     /// Its number among H.273's matrix coefficients; 2 when unsaid.
     pub matrix: u8,

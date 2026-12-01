@@ -4,7 +4,7 @@ The look is set on three pages of Settings: Appearance, Themes and Fonts.
 
 ## Light and dark
 
-Appearance offers two cards, Light and Dark. "Dark Style on a Schedule" switches
+Appearance has two cards, Light and Dark. "Dark Style on a Schedule" switches
 between them at the hours you set, by default dark from 20:00 to 07:00. Dark
 Style is also a control in the Control Center, Super+Ctrl+T switches between the
 two, and `meridian style` sets it and the rest of this page from a script, as
@@ -61,7 +61,7 @@ fills the rest. Spiral's menu of a picture can also set it as the wallpaper.
 Pictures added are copied into `~/.local/share/backgrounds`. The light and
 dark pictures in use are also kept in `~/.cache/meridian/wallpapers`, scaled
 down to just cover your displays, so that a change of style shows its picture
-at once rather than decoding the original again; they are made again when the
+at once without decoding the original again; they are made again when the
 picture or the displays change.
 
 ## Glass
@@ -70,10 +70,10 @@ The panel, the dock, the Control Center, menus, cards and the compositor's own
 surfaces (Alt+Tab, snap layouts, the scratchpad) are made of glass: frosted,
 tinted, with a thin rim. Under Shell on the Appearance page:
 
-- **Glass** on or off. Off, every surface takes an opaque look that follows
+- Glass on or off. Off, every surface takes an opaque look that follows
   the style. Glass is also a control for the Control Center.
-- **Clarity**, from frosted to as clear as keeps text readable.
-- **Tint with Accent**, off by default, with a strength. The tint stays slight
+- Clarity, from frosted to as clear as keeps text readable.
+- Tint with Accent, off by default, with a strength. The tint stays slight
   even at full strength, and rims and text stay neutral.
 
 ## Windows

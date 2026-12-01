@@ -20,8 +20,8 @@ joins; a dot or another small part is filled, and a rounded shape has the
 continuous corners windows have. From
 {{#include icon-values.txt:symbolic-large-grid}} on the layout the same
 drawing stands on a grid of that side, its strokes as wide in that grid's
-units, so that a larger icon gets finer rather than heavier: a 32 px icon
-has 2 px lines, not 3. The drawing keeps
+units, so a larger icon keeps finer strokes: a 32 px icon
+has 2 px lines instead of 3. The drawing keeps
 {{#include icon-values.txt:symbolic-margin}} clear of the grid's edges and
 its separate parts a unit apart, so that they stay apart at small sizes. Every
 symbolic icon has the same weight: one that looks small is drawn larger on

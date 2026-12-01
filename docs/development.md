@@ -24,8 +24,9 @@ tells how to run one by hand or from a script.
     just test                # every crate's tests
     just deny                # advisories, licences and sources of the dependencies
 
-CI runs `just check` and `cargo deny check`. It cannot run the tests, which need
-a GPU.
+CI runs `just check`, `MERIDIAN_TESTS_WITHOUT_GPU=1 just unit-test` on lavapipe,
+a workspace `cargo check` against the minimum Rust version in `Cargo.toml`, and
+`cargo deny check`. Session tests need a GPU, so they run on a machine with one.
 
 ## How the tests run
 
@@ -58,7 +59,7 @@ and the toolkit running in the test's process have it registered with
 chooses use installed fonts.
 
 A crate's integration tests are one binary, each file in its `tests/` a
-module of it, so a change links one test binary per crate rather than one per
+module of it, so a change links one test binary per crate instead of one per
 file. The few tests that change what their whole process shares, such as its
 environment or its limits, are binaries of their own, listed in the crate's
 `Cargo.toml`. Run a crate's tests, a file's or one test by its path:
@@ -105,8 +106,8 @@ the same.
 
 The session reads its settings files from `$XDG_CONFIG_HOME/meridian`, and
 follows them as they change. The keyfile sits where GTK's keyfile backend looks
-under `XDG_CONFIG_HOME`, so that apps started in the session read it rather
-than your own settings.
+under `XDG_CONFIG_HOME`, so that apps started in the session read it instead of
+your own settings.
 
 The directory is short because the runtime directory holds the Wayland and
 control sockets, and a socket's whole path has to fit in about 107 bytes: longer
@@ -175,7 +176,7 @@ gives status 0, and leaves a command that is still running to end on its own.
 
 Stop only the processes you started. Removing the directory removes everything
 else the session left, as long as `XDG_RUNTIME_DIR` and the other directories
-above are all inside it. Without `--no-x11`, a session that is killed rather than
+above are all inside it. Without `--no-x11`, a session that is killed instead of
 told to quit leaves its X11 socket and lock file behind in `/tmp`.
 
 ### What an app's window contains

@@ -77,11 +77,11 @@ volume keys go up to 150%.
 
 ## The pointer
 
-| With Super held | Does |
-| --- | --- |
-| Left button drag | Move the window |
-| Right button drag | Resize the window by the nearest corner |
-| Middle button | Window menu |
+With Super held:
+
+- Left button drag: move the window
+- Right button drag: resize the window by the nearest corner
+- Middle button: open the window menu
 
 The Behaviour page can swap the right and middle buttons. On a touchpad, three
 fingers swiped sideways go between workspaces, and swiped up or down open and

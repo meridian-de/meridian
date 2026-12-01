@@ -26,11 +26,11 @@ The same can be done from a terminal; see [the meridian command](command-line.md
 Each display that supports it has a VRR switch. The VRR setting under it decides
 when it applies:
 
-- **Fullscreen** (the default): only while a fullscreen window, or one covering
+- Fullscreen (the default): only while a fullscreen window, or one covering
   the display, is in front, so the desktop itself refreshes at a steady rate.
   A window that stops drawing for a second is no longer followed until it
   draws again.
-- **Always**: all the time.
+- Always: all the time.
 
 While the refresh rate follows a game, the pointer is shown with the game's
 frames, so moving it does not swing the rate up and down, which makes some
@@ -51,7 +51,7 @@ drawing.
 The brightness keys and the Control Center's sliders set the brightness of the
 display under the pointer. Built-in panels are set through their backlight.
 Displays plugged in by cable are set over DDC/CI, which needs the `i2c-dev`
-module and the udev rule `just install` puts in place. While the session is
+module and the `meridian-ddc.socket` service `just install` puts in place. While the session is
 streamed to another device, the display made for the stream is the only one,
 and its brightness is that device's screen's.
 
@@ -73,7 +73,7 @@ A display whose EDID says it takes HDR10 gets an HDR switch in Settings. HDR
 holds it at 10 bits a colour channel, and the display goes blank for a moment
 as it switches. The desktop and apps made for SDR look as they did, their white
 at SDR Brightness (203 cd/m² by default), while what apps draw in HDR reaches
-up to the display's peak; anything brighter is eased into the peak rather than
+up to the display's peak; anything brighter is eased into the peak instead of
 cut off. HDR is kept with the layout of the displays plugged in. Logging out
 and back in leaves a display in HDR as it was, the login screen showing it in
 HDR as well, so that it does not go blank on the way.

@@ -7,7 +7,7 @@
 //! unit, and given back as it loses the focus; a Meridian started again
 //! gives back what one before it left weighted.
 //!
-//! The unit's cgroup is also given a least CPU utilization
+//! The unit's cgroup is also given a minimum CPU utilization
 //! (`cpu.uclamp.min`), but on power saver: the scheduler cannot see a
 //! missed frame, and on a CPU with small cores, or one whose clock follows
 //! how busy it is, an app drawing every frame can otherwise settle on a
@@ -24,7 +24,7 @@
 //! extended attributes change. Writing the weight-before attribute alone
 //! wakes such a daemon too, which then weighs the unit as not in use. The
 //! mark is written after the weight, so where one runs its weights are the
-//! ones that stay, rather than whichever reached systemd last.
+//! ones that stay, regardless of which update reached systemd last.
 
 use std::{
     fs,

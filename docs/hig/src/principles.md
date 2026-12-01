@@ -19,13 +19,13 @@ layout](layout.md) describes how each pattern changes with the room it has.
 
 On a phone the hand holding it reaches the bottom of the screen, not the top.
 An app's main action, its tabs and its search field sit at the bottom, and the
-top keeps what is read rather than pressed: the title and a few actions.
+top keeps read-only elements: the title and a few actions.
 
 ## Calm and quick
 
 Things move on springs that carry the speed they have into where they go
 next, never bouncing past their end. A change is shown as it happens, and an
-action answers the press at once rather than after a delay. Meridian runs on
+action answers the press immediately. Meridian runs on
 slow phones as well as fast desktops, so an app does only the work that
 changes what is on screen.
 

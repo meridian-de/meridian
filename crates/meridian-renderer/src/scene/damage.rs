@@ -1074,8 +1074,7 @@ mod tests {
             );
             assert_eq!(drawn.damage, vec![rect(10, 10, 4, 16)]);
         }
-        // Now acquire the long-idle 3rd slot (slot 2): it should redraw ONLY
-        // the caret rect, not the full output.
+        // Acquiring the long-idle third slot (slot 2) redraws only the caret rect.
         let drawn = tracker.changed_slot_frame(
             vec![
                 solid(caret, rect(10, 10, 4, 16), 0.9),
