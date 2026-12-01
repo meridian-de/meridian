@@ -1611,6 +1611,7 @@ pub fn flat_button(
 /// logo, or an image.
 pub fn launcher_icon_row() -> View<Shown> {
     let mut presets = vec![
+        ("meridian".to_owned(), "Meridian".to_owned()),
         ("view-app-grid-symbolic".to_owned(), tr!("grid")),
         ("view-grid-symbolic".to_owned(), tr!("squares")),
         ("open-menu-symbolic".to_owned(), tr!("menu")),

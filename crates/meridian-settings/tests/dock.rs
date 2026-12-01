@@ -191,10 +191,15 @@ fn show_apps_leaves_the_dock() {
 #[test]
 fn show_apps_takes_another_icon() {
     let settings = applets();
+    assert_eq!(dock(&settings).launcher_icon, "meridian");
     open_settings(&settings, "Show Apps");
     settings.click_on(Role::RadioButton, "Squares");
     wait_until("launcher-icon", || {
         dock(&settings).launcher_icon == "view-grid-symbolic"
+    });
+    settings.click_on(Role::RadioButton, "Meridian");
+    wait_until("launcher-icon reset", || {
+        dock(&settings).launcher_icon == "meridian"
     });
 }
 

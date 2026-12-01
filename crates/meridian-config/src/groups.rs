@@ -145,7 +145,7 @@ impl Default for Dock {
             current_workspace_only: false,
             show_running_apps: true,
             hide_minimized_apps: true,
-            launcher_icon: "view-app-grid-symbolic".to_owned(),
+            launcher_icon: "meridian".to_owned(),
             applets: [
                 "show-apps",
                 "apps",
