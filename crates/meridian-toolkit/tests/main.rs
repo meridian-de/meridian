@@ -8,6 +8,7 @@ mod entry;
 mod files;
 mod looping;
 mod navigation;
+mod notifications;
 mod program;
 mod surface;
 mod table;

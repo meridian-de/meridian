@@ -18,6 +18,10 @@ const PORTAL: &str = "org.freedesktop.portal.Desktop";
 const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
 const REQUEST: &str = "org.freedesktop.portal.Request";
 
+pub(crate) fn sandboxed() -> bool {
+    std::path::Path::new("/.flatpak-info").exists() || std::env::var_os("SNAP").is_some()
+}
+
 /// Why the portal did not answer, or could not do what it was asked.
 #[derive(Debug, thiserror::Error)]
 pub enum PortalError {

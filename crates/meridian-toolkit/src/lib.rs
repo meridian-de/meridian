@@ -34,6 +34,7 @@ mod lock;
 mod menu;
 pub mod meridian;
 mod navigation;
+pub mod notifications;
 mod outputs;
 pub mod paint;
 /// Everything an app built on the toolkit uses, to take in at once with

@@ -186,7 +186,7 @@ impl Settings {
 }
 
 fn sandboxed() -> bool {
-    Path::new("/.flatpak-info").exists() || std::env::var_os("SNAP").is_some()
+    crate::portal::sandboxed()
 }
 
 fn on(store: &Store, on_device: bool) -> Store {
