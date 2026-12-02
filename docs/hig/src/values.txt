@@ -140,10 +140,10 @@ ANCHOR: spring-loading
 600 ms
 ANCHOR_END: spring-loading
 ANCHOR: toolbar
-52 px
+44 px
 ANCHOR_END: toolbar
 ANCHOR: toolbar-sides
-9 px
+5 px
 ANCHOR_END: toolbar-sides
 ANCHOR: toolbar-spacing
 8 px
@@ -170,7 +170,7 @@ ANCHOR: page-least
 400 px
 ANCHOR_END: page-least
 ANCHOR: corner-room
-8 px
+5 px
 ANCHOR_END: corner-room
 ANCHOR: capsule-room
 3 px
@@ -234,7 +234,7 @@ ANCHOR: radii
 | The side panel | 11.43 px |
 | A dialog | 18 px |
 | An alert | 18 px |
-| A sheet along a window's bottom | 20 px |
+| A sheet along a window's bottom | 11.43 px |
 | A card list | 12 px |
 | A large button | 12 px |
 | A regular button | 9 px |
@@ -355,10 +355,10 @@ ANCHOR: dialog-room
 24 px
 ANCHOR_END: dialog-room
 ANCHOR: bottom-inset
-8 px
+5 px
 ANCHOR_END: bottom-inset
 ANCHOR: bottom-radius
-20 px
+11.43 px
 ANCHOR_END: bottom-radius
 ANCHOR: bottom-answer
 50 px

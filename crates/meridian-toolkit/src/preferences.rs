@@ -235,6 +235,10 @@ pub fn sidebar<M>(sections: impl IntoIterator<Item = (View<M>, Vec<View<M>>)>) -
             left: SIDEBAR_SIDES,
         }),
     )
+    .bar_ends_with_corners(
+        (0.0, crate::view::CornerClearance::None),
+        (0.0, crate::view::CornerClearance::Panel),
+    )
     .role(Role::TabList)
 }
 
@@ -565,6 +569,13 @@ impl<M: Clone + 'static> From<SettingsDialog<M>> for View<M> {
                     left: PAGE_SIDES,
                 });
                 let sub_body = scroll(Axis::Down, sub_content)
+                    .bar_ends_with_corners(
+                        (0.0, crate::view::CornerClearance::None),
+                        (
+                            0.0,
+                            crate::view::CornerClearance::Scaled(crate::dialog::SHEET_RADIUS),
+                        ),
+                    )
                     .max_content_size(max_height)
                     .expand();
                 let sub_view: View<M> = crate::column![sub_header, sub_body].key("subpage").into();
@@ -607,6 +618,13 @@ fn settings_search<M: 'static>(
     } else {
         sections(matched)
             .scrolled()
+            .bar_ends_with_corners(
+                (0.0, crate::view::CornerClearance::None),
+                (
+                    0.0,
+                    crate::view::CornerClearance::Scaled(crate::dialog::SHEET_RADIUS),
+                ),
+            )
             .max_content_size(max_height)
             .into()
     }
@@ -619,11 +637,24 @@ fn settings_tabs<M: 'static>(
 ) -> View<M> {
     let several = pages.len() > 1;
     let names: Vec<String> = pages.iter().map(|p| p.name().to_owned()).collect();
+    let sheet_end = (
+        0.0,
+        crate::view::CornerClearance::Scaled(crate::dialog::SHEET_RADIUS),
+    );
     let page_views: Vec<(String, crate::Scroll<M>)> = pages
         .into_iter()
         .map(|page| match page {
-            SettingsPage::Sections { name, sections: s } => (name, sections(s).scrolled()),
-            SettingsPage::Scroll { name, scroll } => (name, *scroll),
+            SettingsPage::Sections { name, sections: s } => (
+                name,
+                sections(s)
+                    .scrolled()
+                    .bar_ends_with_corners((0.0, crate::view::CornerClearance::None), sheet_end),
+            ),
+            SettingsPage::Scroll { name, scroll } => (
+                name,
+                (*scroll)
+                    .bar_ends_with_corners((0.0, crate::view::CornerClearance::None), sheet_end),
+            ),
         })
         .collect();
     if let Some((shown, on_show)) = controlled {
@@ -1080,5 +1111,42 @@ mod tests {
         };
         focus.key(&mut root, &escape, &mut typesetter, &mut told);
         assert_eq!(told, vec![Msg::Back]);
+    }
+
+    #[test]
+    fn sidebar_and_card_list_scrollbars_clear_scaled_corners() {
+        use meridian_style::{Choices, Style};
+
+        for scale in [0.0, 0.5, 1.0, 1.5, 2.0] {
+            let style = Style::new(Choices {
+                corner_scale: scale,
+                ..Choices::default()
+            });
+            let sb: View<()> = sidebar([(
+                sidebar_title("Section"),
+                vec![sidebar_item("user-home-symbolic", "Home", true, ())],
+            )])
+            .into();
+            let sb_node = crate::draw::drawn(sb.styled_in(&style), 240.0, 300.0);
+            let sb_scroll = crate::draw::find_scroll(&sb_node).expect("sidebar scroll");
+            assert!(
+                (sb_scroll.bar_ends.1 - crate::app_window::panel_radius(&style)).abs() < 1e-4,
+                "scale={scale}: sidebar bar_ends {:?}",
+                sb_scroll.bar_ends
+            );
+
+            let list: View<()> = crate::card_list([crate::list_row("Row")])
+                .scrolled(120.0)
+                .into();
+            let list_node = crate::draw::drawn(list.styled_in(&style), 300.0, 200.0);
+            let list_scroll = crate::draw::find_scroll(&list_node).expect("card list scroll");
+            let expected = crate::controls::LIST_RADIUS * scale;
+            assert!(
+                (list_scroll.bar_ends.0 - expected).abs() < 1e-4
+                    && (list_scroll.bar_ends.1 - expected).abs() < 1e-4,
+                "scale={scale}: card list bar_ends {:?} expected {expected}",
+                list_scroll.bar_ends
+            );
+        }
     }
 }

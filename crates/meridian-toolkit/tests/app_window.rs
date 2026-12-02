@@ -136,9 +136,9 @@ fn an_app_window_closes_by_its_button_and_keys_and_shows_its_shortcuts_and_about
         run_until("closed by its keys", || {
             app.with(|shown| shown.app().closes) == 2
         });
-        // The window's buttons end its toolbar, 52 tall, close last: a
-        // circle 14 wide, 18 in from the window's edge.
-        let close = (700 - 18 - 7, 26);
+        // The window's buttons end its toolbar, 44 tall at the default corner
+        // size, close last: a circle 14 wide, 18 in from the window's edge.
+        let close = (700 - 18 - 7, 22);
         compositor.move_pointer(50 + close.0, 50 + close.1);
         run_until("close turning red under the pointer", || {
             let [red, green, blue] = pixel(close.0 + 4, close.1 - 3);
@@ -162,7 +162,7 @@ fn an_app_window_closes_by_its_button_and_keys_and_shows_its_shortcuts_and_about
 
         // The window menu's button, 28 wide, 3 into its pill, before the
         // window's three buttons, 60 wide, and the room between them.
-        compositor.click(50 + 700 - 18 - 60 - 8 - 17, 50 + 26);
+        compositor.click(50 + 700 - 18 - 60 - 8 - 17, 50 + 22);
         run_until("the menu", || pixel(560, 90) != [0, 0xFF, 0]);
         compositor.tap("Down");
         compositor.tap("Return");
@@ -193,10 +193,10 @@ fn a_press_after_an_item_of_the_apps_own_was_picked_in_the_window_menu_goes_thro
         compositor.move_window(id.unwrap(), 50, 50);
         let pixel = |x: i32, y: i32| compositor.screenshot().pixel(50 + x, 50 + y);
         run_until("the page", || pixel(120, 200) == [0, 0xFF, 0]);
-        // The toolbar has no ground of its own: over its pills, 9 in from
-        // its top, the page shows.
-        assert_eq!(pixel(120, 4), [0, 0xFF, 0], "the page round the pills");
-        compositor.click(50 + 700 - 18 - 60 - 8 - 17, 50 + 26);
+        // The toolbar has no ground of its own: over its pills, 5 in from
+        // its top at the default corner size, the page shows.
+        assert_eq!(pixel(120, 2), [0, 0xFF, 0], "the page round the pills");
+        compositor.click(50 + 700 - 18 - 60 - 8 - 17, 50 + 22);
         run_until("the menu", || pixel(560, 90) != [0, 0xFF, 0]);
         // Its first item, Count, has the focus as it opens.
         compositor.tap("Return");

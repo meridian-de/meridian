@@ -224,7 +224,15 @@ pub(crate) fn about_dialog_sink<M: Clone + 'static>(
     dialog_sink(
         tr!("about"),
         close,
-        scroll(Axis::Down, content).max_content_size(DIALOG_MOST),
+        scroll(Axis::Down, content)
+            .bar_ends_with_corners(
+                (0.0, crate::view::CornerClearance::None),
+                (
+                    0.0,
+                    crate::view::CornerClearance::Scaled(crate::dialog::SHEET_RADIUS),
+                ),
+            )
+            .max_content_size(DIALOG_MOST),
     )
     .width(ABOUT_WIDTH)
     .into()

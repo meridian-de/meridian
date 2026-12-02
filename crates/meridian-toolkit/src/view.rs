@@ -822,7 +822,7 @@ pub(crate) enum Kind<M> {
         Option<Box<View<M>>>,
         Option<f32>,
         Option<usize>,
-        (f32, f32),
+        BarEnds,
         f32,
     ),
     LazyGrid(LazyGrid<M>),
@@ -837,6 +837,69 @@ pub(crate) enum Kind<M> {
     Empty,
     Kept(Box<dyn Making<M>>),
     Styled(MadeInStyle<M>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub(crate) enum CornerClearance {
+    #[default]
+    None,
+    Scaled(f32),
+    Panel,
+    Menu,
+}
+
+impl CornerClearance {
+    fn in_style(self, style: &Style) -> f32 {
+        match self {
+            Self::None => 0.0,
+            Self::Scaled(base) => (base * style.corner_scale).max(0.0),
+            Self::Panel => crate::app_window::panel_radius(style),
+            Self::Menu => crate::menu::item_radius(style),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub(crate) struct BarEnds {
+    pub(crate) start: f32,
+    pub(crate) end: f32,
+    pub(crate) start_corner: CornerClearance,
+    pub(crate) end_corner: CornerClearance,
+}
+
+impl BarEnds {
+    pub(crate) const fn fixed(start: f32, end: f32) -> Self {
+        Self {
+            start,
+            end,
+            start_corner: CornerClearance::None,
+            end_corner: CornerClearance::None,
+        }
+    }
+
+    pub(crate) const fn corners(start: CornerClearance, end: CornerClearance) -> Self {
+        Self {
+            start: 0.0,
+            end: 0.0,
+            start_corner: start,
+            end_corner: end,
+        }
+    }
+
+    pub(crate) fn resolve(&mut self, style: &Style) {
+        self.start = self.start.max(self.start_corner.in_style(style));
+        self.end = self.end.max(self.end_corner.in_style(style));
+        self.start_corner = CornerClearance::None;
+        self.end_corner = CornerClearance::None;
+    }
+
+    pub(crate) fn effective(mut self) -> (f32, f32) {
+        if self.start_corner != CornerClearance::None || self.end_corner != CornerClearance::None {
+            let style = Style::new(meridian_style::Choices::default());
+            self.resolve(&style);
+        }
+        (self.start, self.end)
+    }
 }
 
 pub(crate) type MadeInStyle<M> = Box<dyn FnOnce(&Style) -> View<M>>;
@@ -976,12 +1039,12 @@ impl<M: 'static> View<M> {
             self.kind = Kind::Overlay(vec![make(style)]);
         }
         for styling in std::mem::take(&mut self.styling) {
-            styling(&mut self.look, style);
+            styling(&mut self.layout, &mut self.look, style);
         }
         self.look.in_style(style);
         if let Some(alternate) = &mut self.alternate {
             for styling in std::mem::take(&mut alternate.styling) {
-                styling(&mut alternate.look, style);
+                styling(&mut alternate.layout, &mut alternate.look, style);
             }
             alternate.look.in_style(style);
         }
@@ -1000,7 +1063,8 @@ impl<M: 'static> View<M> {
                     child.in_style(&style);
                 }
             }
-            Kind::Scroll(_, content, pinned, ..) => {
+            Kind::Scroll(_, content, pinned, _, _, ends, _) => {
+                ends.resolve(&style);
                 content.in_style(&style);
                 if let Some(pinned) = pinned {
                     pinned.in_style(&style);
@@ -1714,7 +1778,7 @@ pub struct View<M> {
     pub(crate) alternate: Option<Box<Alternate>>,
 }
 
-pub(crate) type Styling = Box<dyn FnOnce(&mut Look, &Style)>;
+pub(crate) type Styling = Box<dyn FnOnce(&mut Layout, &mut Look, &Style)>;
 
 impl<M> View<M> {
     pub(crate) fn handlers_mut(&mut self) -> &mut Handlers<M> {
@@ -1734,12 +1798,21 @@ impl<M> View<M> {
         if self.styling.is_empty() {
             set(&mut self.look);
         } else {
-            self.styling.push(Box::new(move |look, _| set(look)));
+            self.styling.push(Box::new(move |_, look, _| set(look)));
         }
         self
     }
 
     pub(crate) fn styled(mut self, styling: impl FnOnce(&mut Look, &Style) + 'static) -> Self {
+        self.styling
+            .push(Box::new(move |_, look, style| styling(look, style)));
+        self
+    }
+
+    pub(crate) fn styled_layout(
+        mut self,
+        styling: impl FnOnce(&mut Layout, &mut Look, &Style) + 'static,
+    ) -> Self {
         self.styling.push(Box::new(styling));
         self
     }
@@ -1859,10 +1932,28 @@ impl<M> View<M> {
         self
     }
 
+    #[cfg(test)]
     #[must_use]
     pub(crate) fn bar_ends(mut self, start: f32, end: f32) -> Self {
         if let Kind::Scroll(.., ends, _) = &mut self.kind {
-            *ends = (start, end);
+            *ends = BarEnds::fixed(start, end);
+        }
+        self
+    }
+
+    #[must_use]
+    pub(crate) fn bar_ends_with_corners(
+        mut self,
+        start: (f32, CornerClearance),
+        end: (f32, CornerClearance),
+    ) -> Self {
+        if let Kind::Scroll(.., ends, _) = &mut self.kind {
+            *ends = BarEnds {
+                start: start.0,
+                end: end.0,
+                start_corner: start.1,
+                end_corner: end.1,
+            };
         }
         self
     }

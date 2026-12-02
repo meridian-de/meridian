@@ -166,7 +166,7 @@ fn a_dialog_s_close_button_turns_red_under_the_pointer() {
         let top = (0..600)
             .find(|&y| far(shown.pixel(end - 40, y), shade))
             .expect("the dialog's top");
-        let (x, y) = (end - 12 - 7, top + 23);
+        let (x, y) = (end - 16 - 7, top + 23);
         let ground = shown.pixel(x - 5, y);
         assert!(!red(ground), "red before the pointer comes");
         compositor.move_pointer(x, y);
@@ -249,9 +249,9 @@ fn alert_shown(width: u32, at: Option<(i32, i32)>) -> ([bool; 2], Vec<Told>) {
 
 #[test]
 fn an_alert_in_a_narrow_window_lies_along_its_bottom_answers_one_over_another() {
-    // The last answer's middle: over the sheet's inset, the answers' margin
-    // and half an answer from the bottom.
-    let last = 600 - 8 - 24 - 25;
+    // The last answer's middle: over the sheet's inset (5 at Default), the
+    // answers' margin and half an answer from the bottom.
+    let last = 600 - 5 - 24 - 25;
     let (covers, told) = alert_shown(360, Some((180, last)));
     assert_eq!(covers, [false, true]);
     assert_eq!(told, [Told::Answer(1)]);

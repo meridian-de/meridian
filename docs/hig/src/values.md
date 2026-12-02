@@ -24,15 +24,15 @@ Meridian's widgets are drawn with, so the two never differ.
 | `lit` | 85% | How much of the accent what is lit on glass is |
 | `shake` | 450 ms | How long a shake lasts, as a wrong password shakes its field |
 | `spring-loading` | 600 ms | How long what is dragged rests over a place before it opens |
-| `toolbar` | 52 px | How tall a page's toolbar is |
-| `toolbar-sides` | 9 px | Room at the toolbar's ends, and over and under its pills |
+| `toolbar` | 44 px | How tall a page's toolbar is |
+| `toolbar-sides` | 5 px | Room at the toolbar's ends, and over and under its pills |
 | `toolbar-spacing` | 8 px | Room between what is on the toolbar |
 | `toolbar-middle-least` | 240 px | How wide a toolbar's title or path stays while actions can still leave it |
 | `split-width` | 720 px | From how wide a window shows its panel beside its page |
 | `panel-inset` | 5 px | How far the side panel floats in from the window's edges |
 | `panel-radius` | 11.43 px | How round the side panel is |
 | `page-least` | 400 px | How wide a page stays beside a docked info sidebar |
-| `corner-room` | 8 px | How far what floats in a window's corner is from it |
+| `corner-room` | 5 px | How far what floats in a window's corner is from it |
 | `capsule-room` | 3 px | Room inside a capsule round its buttons, and between them |
 | `capsule` | 34 px | How tall a capsule is, as each pill on a toolbar is |
 | `content-most` | 700 px | How wide a page's column of sections grows at most |
@@ -80,8 +80,8 @@ Meridian's widgets are drawn with, so the two never differ.
 | `alert-radius` | 18 px | How round an alert is |
 | `alert-width` | 372 px | How wide an alert is |
 | `dialog-room` | 24 px | The room a dialog keeps on each side before it lies along the bottom |
-| `bottom-inset` | 8 px | How far a sheet along the bottom keeps from the window's edges |
-| `bottom-radius` | 20 px | How round a sheet along the bottom is |
+| `bottom-inset` | 5 px | How far a sheet along the bottom keeps from the window's edges |
+| `bottom-radius` | 11.43 px | How round a sheet along the bottom is |
 | `bottom-answer` | 50 px | How tall an alert's answer along the bottom is |
 | `toast` | 40 px | How tall a toast is |
 | `toast-bottom` | 24 px | How far a toast is from the window's bottom |

@@ -165,6 +165,13 @@ pub(crate) fn shortcuts_dialog_sink<M: Clone + 'static>(
             .spacing(SECTION_SPACING)
             .margin(Insets::all(SECTION_SPACING)),
     )
+    .bar_ends_with_corners(
+        (0.0, crate::view::CornerClearance::None),
+        (
+            0.0,
+            crate::view::CornerClearance::Scaled(crate::dialog::SHEET_RADIUS),
+        ),
+    )
     .max_content_size(SHORTCUTS_MOST);
     dialog_sink(tr!("keyboard-shortcuts"), close, content)
         .width(SHORTCUTS_WIDTH)

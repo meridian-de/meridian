@@ -215,6 +215,17 @@ impl WindowSurface {
         })
     }
 
+    fn corner_reach(&self) -> f32 {
+        let radius = self
+            .frame()
+            .zip(match &self.painted.canvas {
+                Some(Canvas::Own(canvas)) => Some(canvas.corner_scale()),
+                _ => None,
+            })
+            .map_or(0.0, |(frame, scale)| frame.radius * scale);
+        CORNER_REACH.max(radius)
+    }
+
     fn edge_at(&self, (x, y): (f32, f32)) -> Option<xdg_toplevel::ResizeEdge> {
         use xdg_toplevel::ResizeEdge;
         let room = self.frame_room() as f32;
@@ -225,7 +236,8 @@ impl WindowSurface {
         let (width, height) = (width as f32, height as f32);
         let (x, y) = (x - room, y - room);
         let (left, right, top, bottom) = (x < 0.0, x >= width, y < 0.0, y >= height);
-        let near = |at: f32, length: f32| (at < CORNER_REACH, at >= length - CORNER_REACH);
+        let reach = self.corner_reach();
+        let near = |at: f32, length: f32| (at < reach, at >= length - reach);
         let ((near_left, near_right), (near_top, near_bottom)) = (near(x, width), near(y, height));
         Some(if (top && near_left) || (left && near_top) {
             ResizeEdge::TopLeft

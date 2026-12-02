@@ -40,10 +40,11 @@ use crate::{
     window_buttons::window_buttons_sink,
 };
 
-/// How tall the toolbar over a page is.
-pub const TOOLBAR: f32 = 52.0;
+/// How tall the toolbar over a page is at the default corner size.
+pub const TOOLBAR: f32 = navigation::CAPSULE + 2.0 * INSET;
 pub(crate) const SPLIT_WIDTH: f32 = 720.0;
-pub(crate) const TOOLBAR_SIDES: f32 = (TOOLBAR - navigation::CAPSULE) / 2.0;
+#[cfg(test)]
+pub(crate) const TOOLBAR_SIDES: f32 = INSET;
 pub(crate) const TOOLBAR_SPACING: f32 = 8.0;
 /// How narrow the middle of the toolbar, a title or a path with what is
 /// beside it, gets before the actions leave for the window menu.
@@ -53,6 +54,25 @@ pub(crate) const INSET: f32 = 5.0;
 /// Room before the window's buttons on the panel's top row.
 pub(crate) const PANEL_SIDES: f32 = 13.0;
 pub(crate) const PANEL_TOP: f32 = 10.0;
+
+pub(crate) fn window_inset(corner_scale: f32) -> f32 {
+    (INSET * corner_scale.max(0.5)).round()
+}
+
+/// How tall the toolbar over a page is at `corner_scale`.
+pub fn toolbar_height(corner_scale: f32) -> f32 {
+    navigation::CAPSULE + 2.0 * window_inset(corner_scale)
+}
+
+pub(crate) fn panel_radius(style: &meridian_style::Style) -> f32 {
+    let inset = window_inset(style.corner_scale);
+    let gap = if style.simple_corners {
+        inset
+    } else {
+        inset / meridian_style::CONTINUOUS
+    };
+    (meridian_style::WINDOW_RADIUS * style.corner_scale - gap).max(0.0)
+}
 pub(crate) const SIDEBAR_SHARE: f32 = 0.25;
 pub(crate) const SIDEBAR_LEAST: f32 = 200.0;
 pub(crate) const SIDEBAR_MOST: f32 = 280.0;
@@ -982,7 +1002,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
                     right: PANEL_SIDES,
                     ..Insets::default()
                 })
-                .min_size(0.0, self.window.panel_row())
+                .min_size(0.0, navigation::CAPSULE)
                 .window_handle()
                 .into(),
         )
@@ -992,8 +1012,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
     fn menu_button(&self, page: Vec<MenuItem<M>>, shown: Option<Submenu<M>>) -> View<M> {
         let told = &self.told;
         let mut button: View<M> = icon_button("view-more-horizontal-symbolic", tr!("window-menu"))
-            .flat()
-            .small()
+            .on_toolbar()
             .key("menu")
             .into();
         let handlers = button.handlers_mut();
@@ -1054,24 +1073,54 @@ impl<M: Clone + 'static> Chrome<'_, M> {
     }
 
     #[track_caller]
-    fn top_row(&self, height: f32, left: f32, end: bool, menu: bool) -> View<M> {
-        let end = end.then(|| self.end()).flatten();
-        let right = if end.is_some() {
-            self.window.inset() + PANEL_SIDES
+    fn panel_top(&self) -> Option<View<M>> {
+        let start = self.start();
+        let actions = self.actions.take();
+        if start.is_none() && actions.is_empty() {
+            return None;
+        }
+        let actions = (!actions.is_empty())
+            .then(|| View::from(crate::row(actions).spacing(navigation::CAPSULE_ROOM)));
+        let centered = |part: View<M>| part.align(Align::Start, Align::Center);
+        Some(
+            crate::row![
+                ..start.into_iter().map(centered),
+                empty().expand_width(),
+                ..actions.into_iter().map(centered),
+            ]
+            .spacing(TOOLBAR_SPACING)
+            .margin(Insets::x(PANEL_SIDES))
+            .min_size(0.0, navigation::CAPSULE)
+            .window_handle()
+            .into(),
+        )
+    }
+
+    #[track_caller]
+    fn narrow_list_top(&self) -> View<M> {
+        let inset = self.window.inset();
+        let start = self.start();
+        let left = if start.is_some() {
+            inset + PANEL_SIDES
         } else {
-            TOOLBAR_SIDES
+            inset
+        };
+        let end = self.end();
+        let right = if end.is_some() {
+            inset + PANEL_SIDES
+        } else {
+            inset
         };
         let actions = self.actions.take();
         let actions = (!actions.is_empty()).then(|| navigation::capsule(actions));
-        let menu = (menu && (self.show_window_menu || self.has_app_menu()))
+        let menu = (self.show_window_menu || self.has_app_menu())
             .then(|| navigation::capsule([self.menu_button(Vec::new(), None)]));
-        let start = self.start().into_iter();
         let end = actions.into_iter().chain(menu).chain(end);
         let centered = |pill: View<M>| pill.align(Align::Start, Align::Center);
         crate::row![
-            ..start.map(centered),
+            ..start.into_iter().map(centered),
             empty().expand_width(),
-            ..end.map(centered)
+            ..end.map(centered),
         ]
         .spacing(TOOLBAR_SPACING)
         .margin(Insets {
@@ -1079,15 +1128,9 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             left,
             ..Insets::default()
         })
-        .min_size(0.0, height)
+        .min_size(0.0, self.window.toolbar_height())
         .window_handle()
         .into()
-    }
-
-    #[track_caller]
-    fn panel_top(&self) -> Option<View<M>> {
-        (self.start().is_some() || !self.actions.borrow().is_empty())
-            .then(|| self.top_row(self.window.panel_row(), PANEL_SIDES, false, false))
     }
 
     #[track_caller]
@@ -1154,8 +1197,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
     fn sidebar_button(&self) -> View<M> {
         let button: View<M> = self.told.sink(AppWindowMessage::Sidebar).attach_press(
             icon_button("sidebar-show-symbolic", tr!("show-sidebar"))
-                .flat()
-                .small()
+                .on_toolbar()
                 .into(),
         );
         navigation::capsule([button])
@@ -1165,8 +1207,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         match back {
             Some(back) => vec![
                 icon_button("go-previous-symbolic", tr!("back"))
-                    .flat()
-                    .small()
+                    .on_toolbar()
                     .on_press(back)
                     .key("back")
                     .into(),
@@ -1250,17 +1291,24 @@ impl<M: Clone + 'static> Chrome<'_, M> {
     ) -> View<M> {
         // The window's buttons are three small circles off any pill, as far
         // in as on the panel's top row.
+        let inset = self.window.inset();
+        let toolbar = self.window.toolbar_height();
+        let docked_start = !start;
         let start = start.then(|| self.start()).flatten();
         let left = if start.is_some() {
-            self.window.inset() + PANEL_SIDES
+            inset + PANEL_SIDES
+        } else if docked_start {
+            inset.max(TOOLBAR_SPACING)
         } else {
-            TOOLBAR_SIDES
+            inset
         };
         let end = self.end();
         let right = if end.is_some() {
-            self.window.inset() + PANEL_SIDES
+            inset + PANEL_SIDES
+        } else if self.end_on_info {
+            inset.max(TOOLBAR_SPACING)
         } else {
-            TOOLBAR_SIDES
+            inset
         };
         let back = page.back.or(back);
         let leading = Self::leading_buttons(back.clone(), page.leading);
@@ -1311,7 +1359,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             left,
             ..Insets::default()
         })
-        .min_size(0.0, TOOLBAR)
+        .min_size(0.0, toolbar)
         .window_handle()
         .align(Align::Fill, Align::Start)
         .key("toolbar");
@@ -1327,12 +1375,24 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         };
         let sticky_over = page.sticky_overlay.map(|sticky| {
             sticky.align(Align::Fill, Align::Start).margin(Insets {
-                top: TOOLBAR,
+                top: toolbar,
                 ..Insets::default()
             })
         });
+        let bottom_corner = if self.end_on_info {
+            crate::view::CornerClearance::None
+        } else {
+            crate::view::CornerClearance::Scaled(meridian_style::WINDOW_RADIUS)
+        };
         let (body, pinned_over) = if page.scrolled {
-            let content = Self::scrolled(page.content, page.title, below, page.pinned);
+            let content = Self::scrolled(
+                page.content,
+                page.title,
+                toolbar,
+                below,
+                bottom_corner,
+                page.pinned,
+            );
             let content = match page.placed {
                 Some(placed) => content.on_placed(move |at| placed(at)),
                 None => content,
@@ -1345,7 +1405,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             };
             let pinned_view = page.pinned.map(|pinned| {
                 pinned.align(Align::Fill, Align::Start).margin(Insets {
-                    top: TOOLBAR,
+                    top: toolbar,
                     ..Insets::default()
                 })
             });
@@ -1371,7 +1431,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
                     top: if page.toolbar_hidden == Some(true) {
                         0.0
                     } else {
-                        TOOLBAR
+                        toolbar
                     },
                     bottom: below,
                     ..Insets::default()
@@ -1468,13 +1528,10 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         width: f32,
     ) -> View<M> {
         if narrow {
-            let first: View<M> = crate::column![
-                self.top_row(TOOLBAR, self.window.inset() + PANEL_SIDES, true, true),
-                list.expand(),
-            ]
-            .background(paint::WINDOW)
-            .key("list")
-            .into();
+            let first: View<M> = crate::column![self.narrow_list_top(), list.expand()]
+                .background(paint::WINDOW)
+                .key("list")
+                .into();
             let has_detail = page.is_some();
             let mut pages = vec![first];
             if let Some(page) = page {
@@ -1588,12 +1645,14 @@ impl<M: Clone + 'static> Chrome<'_, M> {
     fn scrolled(
         content: View<M>,
         title: Option<String>,
+        toolbar: f32,
         below: f32,
+        bottom_corner: crate::view::CornerClearance,
         pinned: Option<View<M>>,
     ) -> View<M> {
         let column = crate::column![content]
             .margin(Insets {
-                top: TOOLBAR,
+                top: toolbar,
                 bottom: below,
                 ..Insets::default()
             })
@@ -1601,8 +1660,11 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         // Its bar, and what is sticky in it, keep clear of the toolbar; its
         // bar keeps clear of the window's corner too.
         let view = View::from(scroll(Axis::Down, column).key(("page", title)))
-            .bar_ends(TOOLBAR, meridian_style::WINDOW_RADIUS)
-            .covered(TOOLBAR);
+            .bar_ends_with_corners(
+                (toolbar, crate::view::CornerClearance::None),
+                (0.0, bottom_corner),
+            )
+            .covered(toolbar);
         match pinned {
             Some(header) => view.pinned_header(header.align(Align::Fill, Align::Start)),
             None => view,
@@ -1978,8 +2040,8 @@ impl AppWindow {
         self.inset.get()
     }
 
-    fn panel_row(&self) -> f32 {
-        TOOLBAR - 2.0 * self.inset()
+    fn toolbar_height(&self) -> f32 {
+        navigation::CAPSULE + 2.0 * self.inset()
     }
 
     /// Whether the window is too narrow for a panel beside its page.
@@ -2084,7 +2146,7 @@ impl AppWindow {
         close: Sink<M>,
         corner_scale: f32,
     ) -> Surface<M> {
-        self.inset.set((INSET * corner_scale.max(0.5)).round());
+        self.inset.set(window_inset(corner_scale));
         let width = self.width.unwrap_or(options.size.0 as f32);
         let narrow = self.narrow();
         let Body {
@@ -2888,5 +2950,160 @@ mod tests {
             has_popover(&node),
             "app-supplied .menu() items should remain accessible when window_menu(false) hides built-ins"
         );
+    }
+
+    #[test]
+    fn toolbar_and_sidebar_align_across_corner_presets() {
+        let _loop = meridian_loop::Loop::new().expect("loop");
+        for (scale, expected_inset) in [(0.0, 3.0), (0.5, 3.0), (1.0, 5.0), (1.5, 8.0), (2.0, 10.0)]
+        {
+            let style = meridian_style::Style::new(meridian_style::Choices {
+                corner_scale: scale,
+                ..meridian_style::Choices::default()
+            });
+            let mut win = AppWindow::on_run(None, About::default(), &noop_run());
+            win.update(AppWindowMessage::Sized(900.0, 600.0));
+            let body = Body::sidebar(
+                empty().expand(),
+                Page::scrolled(empty::<()>().min_size(0.0, 1200.0))
+                    .title("Appearance")
+                    .leading(icon_button("go-previous-symbolic", "Back").on_press(())),
+            );
+            let surface = win.managed_window(
+                "main",
+                WindowOptions::default(),
+                body,
+                noop_run(),
+                Rc::new(|| {}),
+                scale,
+            );
+            let root = drawn(surface.into_root().styled_in(&style), 900.0, 600.0);
+
+            let (sidebar, sidebar_x, sidebar_y) =
+                find_key(&root, Key::of("sidebar")).expect("sidebar");
+            let (toolbar, _, toolbar_y) = find_key(&root, Key::of("toolbar")).expect("toolbar");
+            let (_, title_x, title_y) = find_key(&root, Key::of("title")).expect("title");
+            let (leading, leading_x, leading_y) =
+                find_key(&root, Key::of("leading")).expect("leading pill");
+
+            assert!(
+                (sidebar_x - expected_inset).abs() < 0.5
+                    && (sidebar_y - expected_inset).abs() < 0.5,
+                "scale={scale}: sidebar at ({sidebar_x}, {sidebar_y}), expected inset {expected_inset}"
+            );
+            assert!(
+                (toolbar.place.height - super::toolbar_height(scale)).abs() < 0.5,
+                "scale={scale}: toolbar height {}, expected {}",
+                toolbar.place.height,
+                super::toolbar_height(scale)
+            );
+            assert!(
+                (toolbar_y).abs() < 0.5 && (title_y - sidebar_y).abs() < 0.5,
+                "scale={scale}: title_y={title_y} must align with sidebar_y={sidebar_y}"
+            );
+            assert!(
+                (leading_y - sidebar_y).abs() < 0.5,
+                "scale={scale}: leading pill y={leading_y} must align with sidebar_y={sidebar_y}"
+            );
+            let gap_after_sidebar = leading_x - (sidebar_x + sidebar.place.width);
+            let expected_gap = expected_inset.max(TOOLBAR_SPACING);
+            assert!(
+                (gap_after_sidebar - expected_gap).abs() < 0.5,
+                "scale={scale}: docked sidebar gap {gap_after_sidebar} vs {expected_gap}"
+            );
+            assert!(
+                (leading.place.height - navigation::CAPSULE).abs() < 0.5,
+                "scale={scale}: capsule height {}",
+                leading.place.height
+            );
+
+            let scrolled = crate::draw::find_scroll(&root).expect("page scroll");
+            let expected_bar_bottom = meridian_style::WINDOW_RADIUS * scale;
+            assert!(
+                (scrolled.bar_ends.1 - expected_bar_bottom).abs() < 0.01,
+                "scale={scale}: scroll bar_ends {:?} expected bottom {expected_bar_bottom}",
+                scrolled.bar_ends
+            );
+            let _ = title_x;
+
+            let plain_surface = win.managed_window(
+                "plain",
+                WindowOptions::default(),
+                Body::page(
+                    Page::new(empty::<()>().expand())
+                        .title("Plain")
+                        .leading(icon_button("go-previous-symbolic", "Back").on_press(())),
+                ),
+                noop_run(),
+                Rc::new(|| {}),
+                scale,
+            );
+            let plain_root = drawn(plain_surface.into_root().styled_in(&style), 900.0, 600.0);
+            let (_, plain_leading_x, plain_leading_y) =
+                find_key(&plain_root, Key::of("leading")).expect("plain leading");
+            assert!(
+                (plain_leading_x - expected_inset).abs() < 0.5
+                    && (plain_leading_y - expected_inset).abs() < 0.5,
+                "scale={scale}: plain leading at ({plain_leading_x}, {plain_leading_y}) expected ({expected_inset}, {expected_inset})"
+            );
+        }
+    }
+
+    #[test]
+    fn left_buttons_panel_top_and_right_edge_align_across_corner_presets() {
+        let _loop = meridian_loop::Loop::new().expect("loop");
+        for (scale, expected_inset) in [(0.0, 3.0), (0.5, 3.0), (1.0, 5.0), (1.5, 8.0), (2.0, 10.0)]
+        {
+            let style = meridian_style::Style::new(meridian_style::Choices {
+                corner_scale: scale,
+                ..meridian_style::Choices::default()
+            });
+            let mut left_win = AppWindow::on_run(None, About::default(), &noop_run());
+            left_win.update(AppWindowMessage::Sized(900.0, 600.0));
+            left_win.update(AppWindowMessage::Layout(ButtonLayout::parse(
+                "close,minimize,maximize:",
+            )));
+            let panel_action_surface = left_win.managed_window(
+                "left",
+                WindowOptions::default(),
+                Body::sidebar(
+                    empty().expand(),
+                    Page::new(empty::<()>().expand()).title("Left"),
+                )
+                .action(icon_button("list-add-symbolic", "Add").on_press(())),
+                noop_run(),
+                Rc::new(|| {}),
+                scale,
+            );
+            let left_root = drawn(
+                panel_action_surface.into_root().styled_in(&style),
+                900.0,
+                600.0,
+            );
+            let (left_sidebar, _, left_sidebar_y) =
+                find_key(&left_root, Key::of("sidebar")).expect("left sidebar");
+            let panel_top = &left_sidebar.children[0];
+            assert!(
+                (panel_top.place.height - navigation::CAPSULE).abs() < 0.5,
+                "scale={scale}: panel_top height {} must stay CAPSULE ({})",
+                panel_top.place.height,
+                navigation::CAPSULE
+            );
+            let (left_toolbar, _, _) =
+                find_key(&left_root, Key::of("toolbar")).expect("left toolbar");
+            let panel_center = left_sidebar_y + panel_top.place.y + panel_top.place.height / 2.0;
+            let toolbar_center = left_toolbar.place.height / 2.0;
+            assert!(
+                (panel_center - toolbar_center).abs() < 0.5,
+                "scale={scale}: panel_center={panel_center} toolbar_center={toolbar_center}"
+            );
+            let (trailing_pill, trailing_x, _) =
+                find_key(&left_root, Key::of("trailing")).expect("trailing menu pill");
+            let right_edge_gap = 900.0 - (trailing_x + trailing_pill.place.width);
+            assert!(
+                (right_edge_gap - expected_inset).abs() < 0.5,
+                "scale={scale}: right edge gap {right_edge_gap} expected {expected_inset}"
+            );
+        }
     }
 }

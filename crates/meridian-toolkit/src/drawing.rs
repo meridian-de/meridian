@@ -706,6 +706,10 @@ impl OwnCanvas {
         }
     }
 
+    pub(crate) fn corner_scale(&self) -> f32 {
+        self.drawing.look.borrow().corner_scale
+    }
+
     /// Whether the compositor showed what was last committed, so that a
     /// new draw is not one it would have to drop.
     pub(crate) fn framed(&self) -> bool {

@@ -188,7 +188,10 @@ pub(crate) fn inline_icon_button<M>(icon_name: &str, name: impl Into<String>) ->
             .align(Align::Center, Align::Center)
     ]
     .min_size(28.0, 28.0)
-    .radius(crate::button::SMALL_RADIUS)
+    .radius_within(
+        crate::rows::SPIN_BUTTON_RADIUS,
+        crate::navigation::CAPSULE_ROOM,
+    )
     .hover_background(Paint::Foreground(0.07))
     .pressed_background(Paint::Foreground(0.16))
     .color_transition(Spring::QUICK)
@@ -441,13 +444,27 @@ impl<M> Scroll<M> {
         Self(self.0.on_pulled(at, pulled))
     }
 
+    pub(crate) fn bar_ends_with_corners(
+        self,
+        start: (f32, crate::view::CornerClearance),
+        end: (f32, crate::view::CornerClearance),
+    ) -> Self {
+        Self(self.0.bar_ends_with_corners(start, end))
+    }
+
     /// Keeps scrolled content clear of `top` (such as a floating toolbar)
     /// and `bottom` (such as an action pill), matching the scrollbar ends
     /// and top fade to those insets.
     pub fn scroll_insets(self, top: f32, bottom: f32) -> Self {
         let mut view = self
             .0
-            .bar_ends(top, bottom.max(meridian_style::WINDOW_RADIUS))
+            .bar_ends_with_corners(
+                (top, crate::view::CornerClearance::None),
+                (
+                    bottom,
+                    crate::view::CornerClearance::Scaled(meridian_style::WINDOW_RADIUS),
+                ),
+            )
             .covered(top);
         if let crate::view::Kind::Scroll(_, child, ..) = &mut view.kind {
             child.layout.margin.top += top;

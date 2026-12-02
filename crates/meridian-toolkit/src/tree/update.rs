@@ -768,7 +768,12 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
                 children.push(*pinned);
             }
             (
-                Shown::Scroll(Scrolled::new(axis, grows, paged, (bar_ends, covered))),
+                Shown::Scroll(Scrolled::new(
+                    axis,
+                    grows,
+                    paged,
+                    (bar_ends.effective(), covered),
+                )),
                 children,
             )
         }

@@ -992,9 +992,10 @@ impl<M> From<CardList<M>> for View<M> {
         let rows = View::from(crate::column(lined));
         column.kind = match max_height {
             Some(most) => {
-                View::from(crate::column([
-                    crate::scroll(crate::Axis::Down, rows).max_content_size(most)
-                ]))
+                let corner = crate::view::CornerClearance::Scaled(radius);
+                View::from(crate::column([crate::scroll(crate::Axis::Down, rows)
+                    .bar_ends_with_corners((0.0, corner), (0.0, corner))
+                    .max_content_size(most)]))
                 .kind
             }
             None => rows.kind,

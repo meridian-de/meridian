@@ -22,7 +22,7 @@ use crate::{
     },
 };
 
-pub(crate) const CORNER_ROOM: f32 = 8.0;
+pub(crate) const CORNER_ROOM: f32 = crate::app_window::INSET;
 /// How large an empty state's icon is, the room between its parts, and
 /// how wide its description runs at most.
 pub(crate) const EMPTY_STATE_ICON: f32 = 64.0;
@@ -69,10 +69,15 @@ pub fn navigation<M: 'static>(
             if at == 0 {
                 return page;
             }
-            let button = icon_button("go-previous-symbolic", tr!("back"))
-                .on_press(back(at))
-                .align(Align::Start, Align::Start)
-                .margin(Insets::all(CORNER_ROOM));
+            let button = View::from(
+                icon_button("go-previous-symbolic", tr!("back"))
+                    .on_press(back(at))
+                    .align(Align::Start, Align::Start)
+                    .margin(Insets::all(CORNER_ROOM)),
+            )
+            .styled_layout(|layout, _, style| {
+                layout.margin = Insets::all(crate::app_window::window_inset(style.corner_scale));
+            });
             crate::overlay![page, button].into()
         })
         .collect();
@@ -727,8 +732,7 @@ impl<M: Clone + 'static> From<TabBar<M>> for View<M> {
         };
         let add = bar.new_tab.take().map(|add| {
             let mut btn = icon_button("list-add-symbolic", tr!("new-tab"))
-                .flat()
-                .small()
+                .on_toolbar()
                 .on_press(add);
             if !bar.focusable {
                 btn = btn.focusable(false);
@@ -806,7 +810,7 @@ fn tab_face<M: Clone + 'static>(
     let tab = crate::overlay![tab]
         .min_size(TAB_LEAST, TAB_HEIGHT)
         .max_width(TAB_MOST)
-        .radius(crate::button::SMALL_RADIUS);
+        .radius_within(CAPSULE_RADIUS, CAPSULE_ROOM);
     if chosen {
         tab.background(Paint::Foreground(0.1)).into()
     } else {
@@ -912,7 +916,8 @@ fn steps<M: Clone + 'static>(
                 None => button(crumb.name.clone()),
             },
         }
-        .small();
+        .small()
+        .radius_within(CAPSULE_RADIUS, CAPSULE_ROOM);
         let step = if at == last { step } else { step.flat() };
         let step = step.on_press(crumb.open.clone()).key(at);
         let step: View<M> = match menu {
@@ -938,6 +943,7 @@ fn steps<M: Clone + 'static>(
         button("…")
             .flat()
             .small()
+            .radius_within(CAPSULE_RADIUS, CAPSULE_ROOM)
             .accessible_name(tr!("folded-steps"))
             .popover_on_press(crate::Side::Bottom, crate::menu([hidden]), None)
             .key("folded")
@@ -1362,5 +1368,91 @@ mod tests {
             ((outer_r - inner_r) - top / CONTINUOUS).abs() < 1e-4,
             "outer_r={outer_r} inner_r={inner_r} gap={top}"
         );
+    }
+
+    #[test]
+    fn navigation_back_button_and_capsule_buttons_follow_corner_presets() {
+        use crate::{
+            button::icon_button,
+            view::{Align, WidgetInput, WidgetLayout, label},
+        };
+        use meridian_style::{CONTINUOUS, Choices, Style};
+
+        fn find_pressable<M>(node: &crate::tree::Node<M>, ox: f32, oy: f32) -> Option<(f32, f32)> {
+            if node.handlers.pressable() {
+                return Some((ox, oy));
+            }
+            node.children
+                .iter()
+                .find_map(|c| find_pressable(c, ox + c.place.x, oy + c.place.y))
+        }
+
+        for (scale, expected_inset) in [(0.0, 3.0), (0.5, 3.0), (1.0, 5.0), (1.5, 8.0), (2.0, 10.0)]
+        {
+            let style = Style::new(Choices {
+                corner_scale: scale,
+                ..Choices::default()
+            });
+            let nav =
+                super::navigation([label("One"), label("Two")], |left| left).styled_in(&style);
+            let root = crate::draw::drawn(nav, 400.0, 300.0);
+            let (bx, by) = find_pressable(&root, 0.0, 0.0).expect("back button");
+            // Second page sits at x = 400 in the carousel, scrolled to offset 400 -> screen x = bx.
+            assert!(
+                (bx - expected_inset).abs() < 0.5 && (by - expected_inset).abs() < 0.5,
+                "scale={scale}: back button at ({bx}, {by}), expected ({expected_inset}, {expected_inset})"
+            );
+        }
+
+        for simple in [false, true] {
+            let divisor = if simple { 1.0 } else { CONTINUOUS };
+            for scale in [0.5, 1.0, 1.5, 2.0] {
+                let style = Style::new(Choices {
+                    corner_scale: scale,
+                    simple_corners: simple,
+                    ..Choices::default()
+                });
+                let pill_view = super::capsule([icon_button("go-previous-symbolic", "Back")
+                    .on_toolbar()
+                    .on_press(())])
+                .align(Align::Start, Align::Start)
+                .styled_in(&style);
+                let pill_node = crate::draw::drawn(pill_view, 200.0, 60.0);
+                let btn = &pill_node.children[0].children[0];
+                let outer_r = pill_node
+                    .look
+                    .drawn_radii(pill_node.place.width, pill_node.place.height)[0];
+                let inner_r = btn.look.drawn_radii(btn.place.width, btn.place.height)[0];
+                assert!(
+                    ((outer_r - inner_r) - super::CAPSULE_ROOM / divisor).abs() < 1e-4,
+                    "scale={scale} simple={simple}: outer={outer_r} inner={inner_r}"
+                );
+
+                let bar_view = super::path_bar(vec![
+                    Crumb {
+                        icon: None,
+                        name: "Home".to_owned(),
+                        open: (),
+                    },
+                    Crumb {
+                        icon: None,
+                        name: "Docs".to_owned(),
+                        open: (),
+                    },
+                ])
+                .align(Align::Start, Align::Start)
+                .styled_in(&style);
+                let bar_node = crate::draw::drawn(bar_view, 300.0, 60.0);
+                let bar_outer = bar_node
+                    .look
+                    .drawn_radii(bar_node.place.width, bar_node.place.height)[0];
+                let step = &bar_node.children[0].children[0].children[0];
+                let step_inner = step.look.drawn_radii(step.place.width, step.place.height)[0];
+                assert!(
+                    ((bar_outer - step_inner) - super::CAPSULE_ROOM / divisor).abs() < 1e-4,
+                    "path_bar scale={scale} simple={simple}: outer={bar_outer} inner={step_inner}"
+                );
+            }
+        }
     }
 }

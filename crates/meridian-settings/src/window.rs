@@ -52,7 +52,7 @@ pub trait Page {
     }
 
     /// What it keeps under the toolbar over what scrolls.
-    fn pinned(&self) -> Option<View<Message>> {
+    fn pinned(&self, _corner_scale: f32) -> Option<View<Message>> {
         None
     }
 
@@ -774,13 +774,13 @@ impl Settings {
         sidebar([(empty(), items)])
     }
 
-    fn page(&self) -> meridian_toolkit::Page<Message> {
+    fn page(&self, corner_scale: f32) -> meridian_toolkit::Page<Message> {
         let entry = in_order().nth(self.shown).expect("a page shown");
         let shown = self.pages[self.shown].as_ref();
         let content = shown.map_or_else(empty, |page| page.view(&self.ui));
         let page = meridian_toolkit::Page::scrolled(content.key(entry.name))
             .title(tr!(entry.title))
-            .sticky_overlay(shown.and_then(|page| page.pinned()));
+            .sticky_overlay(shown.and_then(|page| page.pinned(corner_scale)));
         match shown.and_then(|page| page.on_placed()) {
             Some(placed) => page.on_placed(placed),
             None => page,
@@ -1053,7 +1053,7 @@ impl App for Settings {
             over.push(toast.key(("toast", *count)).into());
         }
         let keeps_keys = shown.is_some_and(|page| page.keeps_keys());
-        let body = Body::sidebar(self.sidebar(), self.page())
+        let body = Body::sidebar(self.sidebar(), self.page(cx.style().corner_scale))
             .over(over)
             .keys(move |keystroke| {
                 if keeps_keys {

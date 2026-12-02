@@ -72,13 +72,15 @@ buttons, a switch track round its thumb.
 
 ## The toolbar
 
-The toolbar over a page is {{#include values.txt:toolbar}} tall. Its pills
-are {{#include values.txt:capsule}} tall, {{#include values.txt:toolbar-sides}}
-in from its ends, top and bottom, and {{#include values.txt:toolbar-spacing}}
-apart. A capsule, on the toolbar or elsewhere, keeps
-{{#include values.txt:capsule-room}} round its small buttons and between
-them, so a button lit under the pointer stays clear of a chosen one beside
-it.
+The toolbar over a page is {{#include values.txt:toolbar}} tall at the default
+corner size, growing and shrinking with the configured corner inset so its
+pills align with the side panel at every corner size. Its pills are
+{{#include values.txt:capsule}} tall, {{#include values.txt:toolbar-sides}} in
+from the window's edges at the default corner size, and
+{{#include values.txt:toolbar-spacing}} apart. A capsule, on the toolbar or
+elsewhere, keeps {{#include values.txt:capsule-room}} round its small buttons
+and between them, so a button lit under the pointer stays clear of a chosen
+one beside it.
 
 ## Touch
 

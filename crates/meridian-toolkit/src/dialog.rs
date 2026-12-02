@@ -31,8 +31,10 @@ pub(crate) const ALERT_SIDES: f32 = 24.0;
 pub(crate) const ALERT_TOP: f32 = 32.0;
 pub(crate) const ANSWER_SPACING: f32 = 12.0;
 pub(crate) const DIALOG_ROOM: f32 = 24.0;
-pub(crate) const BOTTOM_INSET: f32 = 8.0;
-pub(crate) const BOTTOM_RADIUS: f32 = 20.0;
+pub(crate) const BOTTOM_INSET: f32 = crate::app_window::INSET;
+#[cfg(test)]
+pub(crate) const BOTTOM_RADIUS: f32 =
+    meridian_style::WINDOW_RADIUS - BOTTOM_INSET / meridian_style::CONTINUOUS;
 pub(crate) const BOTTOM_ANSWER: f32 = 50.0;
 pub(crate) const BOTTOM_ANSWER_SPACING: f32 = 10.0;
 pub(crate) const DIALOG_HEADER: f32 = 47.0;
@@ -92,15 +94,16 @@ pub(crate) fn scrim_sink<M: Clone>(dismissed: Option<Sink<M>>) -> View<M> {
 #[track_caller]
 fn sheet<M>(radius: f32, width: f32, content: View<M>) -> View<M> {
     let along_bottom = empty()
-        .radius(BOTTOM_RADIUS)
         .clip()
         .dialog()
         .align(Align::Fill, Align::End)
-        .margin(Insets {
-            top: BOTTOM_INSET,
-            right: BOTTOM_INSET,
-            bottom: BOTTOM_INSET,
-            left: BOTTOM_INSET,
+        .margin(Insets::all(BOTTOM_INSET))
+        .styled_layout(|layout, look, style| {
+            layout.margin = Insets::all(crate::app_window::window_inset(style.corner_scale));
+            look.radii = [crate::app_window::panel_radius(style); 4];
+            look.corner_scale = Some(crate::view::CornerScaling::Concentric {
+                simple: style.simple_corners,
+            });
         })
         .slide_fade_transition(Spring::SWIFT, 0.0, 24.0);
     View::from(
@@ -258,7 +261,7 @@ impl<M: Clone> From<Dialog<M>> for View<M> {
         let close_btn = crate::window_buttons::close_button_sink(close)
             .align(Align::End, Align::Center)
             .margin(Insets {
-                right: 12.0,
+                right: ((DIALOG_HEADER - crate::window_buttons::CIRCLE) / 2.0).floor(),
                 ..Insets::default()
             })
             .key("close");
@@ -267,7 +270,13 @@ impl<M: Clone> From<Dialog<M>> for View<M> {
             .window_handle()
             .key("header");
         let content: View<M> = match max_height {
-            Some(most) => scroll(Axis::Down, content).max_content_size(most).into(),
+            Some(most) => scroll(Axis::Down, content)
+                .bar_ends_with_corners(
+                    (0.0, crate::view::CornerClearance::None),
+                    (0.0, crate::view::CornerClearance::Scaled(SHEET_RADIUS)),
+                )
+                .max_content_size(most)
+                .into(),
             None => content,
         };
         sheet.kind = Kind::Overlay(vec![
@@ -417,8 +426,19 @@ impl<M: Clone> From<FormDialog<M>> for View<M> {
             .min_size(0.0, DIALOG_HEADER)
             .window_handle()
             .key("header");
+        let bottom_corner = if buttons.is_empty() {
+            crate::view::CornerClearance::Scaled(SHEET_RADIUS)
+        } else {
+            crate::view::CornerClearance::None
+        };
         let content: View<M> = match max_height {
-            Some(most) => scroll(Axis::Down, content).max_content_size(most).into(),
+            Some(most) => scroll(Axis::Down, content)
+                .bar_ends_with_corners(
+                    (0.0, crate::view::CornerClearance::None),
+                    (0.0, bottom_corner),
+                )
+                .max_content_size(most)
+                .into(),
             None => content,
         };
         let answers = (!buttons.is_empty()).then(|| {
@@ -1210,7 +1230,7 @@ mod tests {
         );
         assert_eq!(
             (over.x, over.width),
-            (8.0, 384.0),
+            (super::BOTTOM_INSET, 400.0 - 2.0 * super::BOTTOM_INSET),
             "along the bottom: {over:?}"
         );
         let (whole, card) = laid(
@@ -1363,5 +1383,88 @@ mod tests {
                 < 1e-4
         );
         assert!((answer_radius(2.0, true) - super::BOTTOM_ANSWER / 2.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn bottom_sheet_inset_and_corners_follow_window_across_corner_presets() {
+        use crate::WidgetLayout;
+        use meridian_style::CONTINUOUS;
+
+        for (scale, simple, expected_inset) in [
+            (0.0, false, 3.0),
+            (0.5, false, 3.0),
+            (1.0, false, 5.0),
+            (1.5, false, 8.0),
+            (2.0, false, 10.0),
+            (2.0, true, 10.0),
+        ] {
+            let style = Style::new(Choices {
+                corner_scale: scale,
+                simple_corners: simple,
+                ..Choices::default()
+            });
+            let view: View<()> =
+                super::dialog("Rename", (), crate::view::empty().min_size(0.0, 160.0))
+                    .width(400.0)
+                    .no_scrim()
+                    .into();
+            let mut node = crate::tree::Node::new(view.styled_in(&style));
+            let mut typesetter = meridian_text::Typesetter::default();
+            node.allocate_root(
+                crate::tree::Place {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 360.0,
+                    height: 600.0,
+                },
+                &mut typesetter,
+            );
+            assert!(
+                (node.place.x - expected_inset).abs() < 0.01
+                    && (node.place.width - (360.0 - 2.0 * expected_inset)).abs() < 0.01
+                    && (600.0 - (node.place.y + node.place.height) - expected_inset).abs() < 0.01,
+                "scale={scale}: bottom sheet place {:?}",
+                node.place
+            );
+            let divisor = if simple { 1.0 } else { CONTINUOUS };
+            let expected_radius =
+                (meridian_style::WINDOW_RADIUS * scale - expected_inset / divisor).max(0.0);
+            let drawn = node.look.drawn_radii(node.place.width, node.place.height)[0];
+            assert!(
+                (drawn - expected_radius).abs() < 1e-4,
+                "scale={scale} simple={simple}: drawn={drawn} expected={expected_radius}"
+            );
+        }
+    }
+
+    #[test]
+    fn dialog_close_button_is_equidistant_from_top_and_right_and_scroll_clears_sheet_corner() {
+        use crate::WidgetLayout;
+
+        let style = Style::new(Choices {
+            corner_scale: 2.0,
+            ..Choices::default()
+        });
+        let view: View<()> =
+            super::dialog("Details", (), crate::view::empty().min_size(0.0, 600.0))
+                .max_height(200.0)
+                .no_scrim()
+                .into();
+        let node = crate::draw::drawn(view.styled_in(&style), 600.0, 500.0);
+        let header = keyed(&node, crate::view::Key::of("header")).expect("header");
+        let close = keyed(header, crate::view::Key::of("close")).expect("close");
+        let top_gap = close.place.y;
+        let right_gap = header.place.width - (close.place.x + close.place.width);
+        assert!(
+            (top_gap - right_gap).abs() < 0.01,
+            "close button gaps top={top_gap} right={right_gap}"
+        );
+
+        let scrolled = crate::draw::find_scroll(&node).expect("scrolled dialog content");
+        assert!(
+            (scrolled.bar_ends.1 - super::SHEET_RADIUS * 2.0).abs() < 1e-4,
+            "dialog scrollbar end should clear scaled sheet corner: {:?}",
+            scrolled.bar_ends
+        );
     }
 }

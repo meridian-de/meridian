@@ -13,12 +13,13 @@ use std::{
 use meridian_config::groups;
 use meridian_themes::Wallpaper;
 use meridian_toolkit::{
-    Align, BoxShadow, DropData, DropPhase, Insets, Paint, Placed, Sender, Steps, TOOLBAR, View,
-    Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook,
+    Align, BoxShadow, DropData, DropPhase, Insets, Paint, Placed, Sender, Steps, View, Widget,
+    WidgetAccess, WidgetInput, WidgetLayout, WidgetLook,
     canvas::Point,
     color_chooser, color_of, column, combo_row, empty, expander_row, hex, icon, label, list_row,
     overlay, paint, parse_hex, picture, row, section, sections, slider, spin_button,
     style::{Choices, DISABLED, Scheme, Style},
+    toolbar_height,
 };
 
 use crate::{
@@ -823,9 +824,9 @@ impl Appearance {
     /// The Background group's header kept under the toolbar while its own
     /// is scrolled under it and its tiles are still in sight, so that
     /// which style they change stays in sight too.
-    fn pinned_header(&self) -> Option<View<Shown>> {
+    fn pinned_header(&self, corner_scale: f32) -> Option<View<Shown>> {
         let (page, group) = (self.page_at?, self.background_at?);
-        let top = page.y + TOOLBAR;
+        let top = page.y + toolbar_height(corner_scale);
         if group.y >= top || group.y + group.height <= top + PINNED_HEIGHT {
             return None;
         }
@@ -1276,8 +1277,8 @@ impl Page for Appearance {
         sections(parts).into()
     }
 
-    fn pinned(&self) -> Option<View<Shown>> {
-        self.pinned_header()
+    fn pinned(&self, corner_scale: f32) -> Option<View<Shown>> {
+        self.pinned_header(corner_scale)
     }
 
     fn on_placed(&self) -> Option<fn(Placed) -> Shown> {

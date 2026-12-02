@@ -456,6 +456,10 @@ pub fn submenu<M: Clone + 'static>(
 #[track_caller]
 fn scrolled<M: 'static>(rows: impl IntoView<M>) -> View<M> {
     scroll(Axis::Down, rows)
+        .bar_ends_with_corners(
+            (0.0, crate::view::CornerClearance::Menu),
+            (0.0, crate::view::CornerClearance::Menu),
+        )
         .max_content_size(f32::INFINITY)
         .into()
 }
@@ -1026,5 +1030,31 @@ mod tests {
         let (simple_card, simple_item) = radii(2.0, true);
         assert!((simple_item - half).abs() < 1e-4);
         assert!((simple_card - (half + PADDING)).abs() < 1e-4);
+    }
+
+    #[test]
+    fn menu_scrollbar_clears_inner_corner_radius_across_corner_presets() {
+        use meridian_style::{Choices, Style};
+
+        for simple in [false, true] {
+            for scale in [0.0, 0.5, 1.0, 1.5, 2.0] {
+                let style = Style::new(Choices {
+                    corner_scale: scale,
+                    simple_corners: simple,
+                    ..Choices::default()
+                });
+                let view = menu([vec![MenuItem::new("Open", 0), MenuItem::new("Save", 1)]])
+                    .styled_in(&style);
+                let node = drawn(view, 220.0, 200.0);
+                let scroll = crate::draw::find_scroll(&node).expect("menu scroll");
+                let expected = super::item_radius(&style);
+                assert!(
+                    (scroll.bar_ends.0 - expected).abs() < 1e-4
+                        && (scroll.bar_ends.1 - expected).abs() < 1e-4,
+                    "scale={scale} simple={simple}: bar_ends {:?} expected {expected}",
+                    scroll.bar_ends
+                );
+            }
+        }
     }
 }

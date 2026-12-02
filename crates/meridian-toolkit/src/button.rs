@@ -193,8 +193,8 @@ impl<M> Button<M> {
     }
 
     /// As one on a toolbar: small, flat unless it is suggested or
-    /// destructive, and keeping its full label width so overflow moves it
-    /// into the window menu before its text clips.
+    /// destructive, concentric with its capsule, and keeping its full label
+    /// width so overflow moves it into the window menu before its text clips.
     pub(crate) fn on_toolbar(mut self) -> Self {
         if self.text.is_some() {
             self.ellipsize = false;
@@ -205,7 +205,10 @@ impl<M> Button<M> {
         } else {
             self
         };
-        button.small()
+        button.small().radius_within(
+            crate::navigation::CAPSULE_RADIUS,
+            crate::navigation::CAPSULE_ROOM,
+        )
     }
 
     fn shaped(self) -> Self {
@@ -229,7 +232,7 @@ impl<M> Button<M> {
 
     fn restyled(mut self) -> Self {
         let (kind, on_glass) = (self.kind, self.on_glass);
-        self.view.styling[0] = Box::new(move |look: &mut Look, style: &Style| match kind {
+        self.view.styling[0] = Box::new(move |_, look: &mut Look, style: &Style| match kind {
             Kind::Plain => controls::control(look, style, on_glass),
             Kind::Flat => controls::flat(look, style),
             Kind::Suggested => controls::suggested(look, style, on_glass),

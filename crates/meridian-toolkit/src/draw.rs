@@ -1610,6 +1610,14 @@ pub(crate) fn drawn<M: 'static>(
 }
 
 #[cfg(test)]
+pub(crate) fn find_scroll<M>(node: &Node<M>) -> Option<&crate::tree::Scrolled> {
+    if let crate::tree::Shown::Scroll(scrolled) = &node.shown {
+        return Some(scrolled);
+    }
+    node.children.iter().find_map(find_scroll)
+}
+
+#[cfg(test)]
 pub(crate) fn drawn_edits<M: 'static>(
     view: impl Into<crate::View<M>>,
     width: f32,

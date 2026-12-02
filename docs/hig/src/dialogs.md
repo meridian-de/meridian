@@ -38,8 +38,10 @@ A window narrower than a dialog, with {{#include values.txt:dialog-room}}
 to spare on each side, has no room for it in the middle. There the dialog
 lies along the window's bottom instead,
 {{#include values.txt:bottom-inset}} from the window's sides and bottom and
-{{#include values.txt:bottom-radius}} round, where a thumb reaches it. It
-keeps its header and everything in it, and takes the window's width.
+{{#include values.txt:bottom-radius}} round at the default corner size
+(scaling with the window's corner inset and staying concentric with the
+window's corners), where a thumb reaches it. It keeps its header and
+everything in it, and takes the window's width.
 
 ## Alerts
 
