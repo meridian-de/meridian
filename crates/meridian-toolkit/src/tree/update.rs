@@ -329,10 +329,20 @@ impl<M> Node<M> {
                 draw_dirty = true;
             }
             (Shown::Scroll(scrolled), Shown::Scroll(new)) => {
-                let scroll_changed = scrolled.axis != new.axis
+                if new.scroll_to.is_none() {
+                    scrolled.applied_target = None;
+                }
+                let target_changed = new
+                    .scroll_to
+                    .is_some_and(|target| scrolled.applied_target != Some(target.generation));
+                let anchor_changed = scrolled.preserve_anchor != new.preserve_anchor;
+                let axis_changed = scrolled.axis != new.axis;
+                let scroll_changed = axis_changed
                     || scrolled.grows != new.grows
                     || scrolled.base_bar_start.to_bits() != new.base_bar_start.to_bits()
-                    || scrolled.bar_ends.1.to_bits() != new.bar_ends.1.to_bits();
+                    || scrolled.bar_ends.1.to_bits() != new.bar_ends.1.to_bits()
+                    || target_changed
+                    || anchor_changed;
                 let covered_changed = scrolled.base_covered.to_bits() != new.base_covered.to_bits();
                 changed |= scroll_changed || covered_changed;
                 draw_dirty |= scroll_changed || covered_changed;
@@ -342,6 +352,11 @@ impl<M> Node<M> {
                 scrolled.bar_ends = (new.base_bar_start + scrolled.pinned_height, new.bar_ends.1);
                 scrolled.base_covered = new.base_covered;
                 scrolled.covered = new.base_covered + scrolled.pinned_height;
+                scrolled.scroll_to = new.scroll_to;
+                scrolled.preserve_anchor = new.preserve_anchor;
+                if !scrolled.preserve_anchor || axis_changed {
+                    scrolled.anchors.clear();
+                }
                 match (&mut scrolled.paged, new.paged) {
                     (Some(paged), Some(new)) if paged.asked != new.asked => {
                         paged.asked = new.asked;
@@ -762,18 +777,20 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
         Kind::Spinner => (Shown::Spinner, Vec::new()),
         Kind::Path(path) => (Shown::Path(path), Vec::new()),
         Kind::Marquee(content, widest) => (Shown::Marquee(widest), vec![*content]),
-        Kind::Scroll(axis, content, pinned, grows, paged, bar_ends, covered) => {
-            let mut children = vec![*content];
-            if let Some(pinned) = pinned {
+        Kind::Scroll(scroll) => {
+            let mut children = vec![*scroll.content];
+            if let Some(pinned) = scroll.pinned {
                 children.push(*pinned);
             }
             (
-                Shown::Scroll(Scrolled::new(
-                    axis,
-                    grows,
-                    paged,
-                    (bar_ends.effective(), covered),
-                )),
+                Shown::Scroll(Box::new(Scrolled::new(
+                    scroll.axis,
+                    scroll.grows,
+                    scroll.paged,
+                    (scroll.bar_ends.effective(), scroll.covered),
+                    scroll.scroll_to,
+                    scroll.preserve_anchor,
+                ))),
                 children,
             )
         }

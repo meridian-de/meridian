@@ -21,7 +21,7 @@ use crate::{
     entry::Field,
     view::{
         Axis, HandlerBox, Icon, Key, Label, Layout, Leap, Look, Path, Pictured, Placed,
-        PopoverOptions, ScrollTo, Side, Slide, View, Wave, When,
+        PopoverOptions, ScrollOffsetTarget, ScrollTo, Side, Slide, View, Wave, When,
     },
 };
 
@@ -65,7 +65,7 @@ pub(crate) enum Shown<M> {
         size_to_active: bool,
         crossfade: Option<Spring>,
     },
-    Scroll(Scrolled),
+    Scroll(Box<Scrolled>),
     LazyGrid(Box<Lazy<M>>),
     LazyList(Box<LazyRows<M>>),
     Label(Box<Text>),
@@ -228,7 +228,15 @@ impl<M> Shown<M> {
     }
 }
 
+pub(crate) const MAX_SCROLL_ANCHORS: usize = 8;
+
 #[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct ScrollAnchor {
+    pub(crate) key: Key,
+    pub(crate) start: f32,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Scrolled {
     pub(crate) axis: Axis,
     pub(crate) offset: f32,
@@ -238,6 +246,7 @@ pub(crate) struct Scrolled {
     pub(crate) laid_glide: Option<(u32, u32)>,
     pub(crate) laid_page: Option<(usize, bool, bool)>,
     pub(crate) glide: Option<Glide>,
+    pub(crate) snap_glide: bool,
     pub(crate) grows: Option<f32>,
     pub(crate) told: Option<f32>,
     pub(crate) told_bounds: Option<(u32, u32, u32)>,
@@ -251,6 +260,10 @@ pub(crate) struct Scrolled {
     pub(crate) base_covered: f32,
     /// Laid-out height of the optional pinned header (`children[1]`).
     pub(crate) pinned_height: f32,
+    pub(crate) scroll_to: Option<ScrollOffsetTarget>,
+    pub(crate) applied_target: Option<Key>,
+    pub(crate) preserve_anchor: bool,
+    pub(crate) anchors: Vec<ScrollAnchor>,
 }
 
 /// How long a scroll view's bar stays after its content stops moving, or
@@ -787,12 +800,8 @@ impl<M> Node<M> {
                     }));
                 }
             }
-            if let (
-                Shown::Scroll(Scrolled {
-                    paged: Some(paged), ..
-                }),
-                Some(turned),
-            ) = (&mut self.shown, &handlers.turned)
+            if let (Shown::Scroll(scrolled), Some(turned)) = (&mut self.shown, &handlers.turned)
+                && let Some(paged) = &mut scrolled.paged
                 && paged.told != paged.page
             {
                 paged.told = paged.page;

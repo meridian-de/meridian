@@ -2424,4 +2424,489 @@ mod tests {
         assert_eq!(told[0].max_offset, 500.0);
         assert!(!told[0].at_end);
     }
+
+    #[test]
+    fn scroll_to_and_jump_to_set_offset_per_generation_and_clamp() {
+        let viewport = Place {
+            x: 0.0,
+            y: 0.0,
+            width: 100.0,
+            height: 200.0,
+        };
+        let make = |target: Option<(f32, u32, bool)>| {
+            let view =
+                scroll::<crate::view::ScrollBounds>(Axis::Down, empty().min_size(100.0, 600.0))
+                    .on_scrolled_bounds(|bounds| bounds);
+            match target {
+                Some((offset, generation, true)) => view.scroll_to(offset, generation),
+                Some((offset, generation, false)) => view.jump_to(offset, generation),
+                None => view,
+            }
+        };
+
+        let mut typesetter = Typesetter::default();
+        let mut node = Node::new(make(Some((f32::INFINITY, 1, true))).into());
+        node.allocate_root(viewport, &mut typesetter);
+        let crate::tree::Shown::Scroll(scrolled) = &node.shown else {
+            unreachable!("scroll");
+        };
+        assert_eq!(scrolled.offset, 400.0);
+        assert!(scrolled.glide.is_none());
+
+        // Same generation does not overwrite user scrolling.
+        if let crate::tree::Shown::Scroll(scrolled) = &mut node.shown {
+            scrolled.offset = 120.0;
+        }
+        node.update(make(Some((f32::INFINITY, 1, true))).into(), &mut Vec::new());
+        node.allocate_root(viewport, &mut typesetter);
+        let crate::tree::Shown::Scroll(scrolled) = &node.shown else {
+            unreachable!("scroll");
+        };
+        assert_eq!(scrolled.offset, 120.0);
+
+        // New generation with scroll_to glides smoothly after initial layout.
+        node.update(make(Some((300.0, 2, true))).into(), &mut Vec::new());
+        node.allocate_root(viewport, &mut typesetter);
+        let crate::tree::Shown::Scroll(scrolled) = &node.shown else {
+            unreachable!("scroll");
+        };
+        assert_eq!(scrolled.offset, 300.0);
+        assert!(scrolled.glide.is_some());
+
+        // jump_to snaps immediately and cancels active glide.
+        node.update(make(Some((50.0, 3, false))).into(), &mut Vec::new());
+        node.allocate_root(viewport, &mut typesetter);
+        let crate::tree::Shown::Scroll(scrolled) = &node.shown else {
+            unreachable!("scroll");
+        };
+        assert_eq!(scrolled.offset, 50.0);
+        assert!(scrolled.glide.is_none());
+
+        // NaN and negative offsets clamp safely to 0.0.
+        node.update(make(Some((f32::NAN, 4, false))).into(), &mut Vec::new());
+        node.allocate_root(viewport, &mut typesetter);
+        let crate::tree::Shown::Scroll(scrolled) = &node.shown else {
+            unreachable!("scroll");
+        };
+        assert_eq!(scrolled.offset, 0.0);
+
+        node.update(make(Some((-40.0, 5, false))).into(), &mut Vec::new());
+        node.allocate_root(viewport, &mut typesetter);
+        let crate::tree::Shown::Scroll(scrolled) = &node.shown else {
+            unreachable!("scroll");
+        };
+        assert_eq!(scrolled.offset, 0.0);
+    }
+
+    #[test]
+    fn preserve_anchor_keeps_pixel_offset_on_prepend_spinner_removal_and_trim() {
+        let viewport = Place {
+            x: 0.0,
+            y: 0.0,
+            width: 200.0,
+            height: 200.0,
+        };
+        let make = |items: &[(&str, f32)], jump: Option<(f32, u32)>| {
+            let rows: Vec<crate::View<crate::view::ScrollBounds>> = items
+                .iter()
+                .map(|&(id, height)| {
+                    crate::column![empty().min_size(200.0, height).key("body")]
+                        .key(id)
+                        .into()
+                })
+                .collect();
+            let view = scroll(Axis::Down, crate::column(rows))
+                .preserve_anchor()
+                .on_scrolled_bounds(|bounds| bounds);
+            match jump {
+                Some((offset, generation)) => view.jump_to(offset, generation),
+                None => view,
+            }
+        };
+
+        let mut typesetter = Typesetter::default();
+        let initial = [
+            ("loading", 32.0),
+            ("m10", 80.0),
+            ("m11", 80.0),
+            ("m12", 80.0),
+            ("m13", 80.0),
+        ];
+        let mut node = Node::new(make(&initial, Some((10.0, 1))).into());
+        node.allocate_root(viewport, &mut typesetter);
+
+        let screen_y = |root: &Node<crate::view::ScrollBounds>, idx: usize| {
+            root.children[0].place.y + root.children[0].children[idx].place.y
+        };
+        assert_eq!(screen_y(&node, 1), 22.0);
+
+        // Remove top loading indicator and prepend three older messages (total 210 px).
+        let prepended = [
+            ("m7", 70.0),
+            ("m8", 70.0),
+            ("m9", 70.0),
+            ("m10", 80.0),
+            ("m11", 80.0),
+            ("m12", 80.0),
+            ("m13", 80.0),
+        ];
+        node.update(make(&prepended, Some((10.0, 1))).into(), &mut Vec::new());
+        node.allocate_root(viewport, &mut typesetter);
+        let crate::tree::Shown::Scroll(scrolled) = &node.shown else {
+            unreachable!("scroll");
+        };
+        assert_eq!(scrolled.offset, 188.0);
+        assert!(scrolled.glide.is_none());
+        assert_eq!(screen_y(&node, 3), 22.0);
+
+        // Evict two oldest messages from above the viewport while keeping m10 at the same pixel.
+        let trimmed = [
+            ("m9", 70.0),
+            ("m10", 80.0),
+            ("m11", 80.0),
+            ("m12", 80.0),
+            ("m13", 80.0),
+        ];
+        node.update(make(&trimmed, Some((10.0, 1))).into(), &mut Vec::new());
+        node.allocate_root(viewport, &mut typesetter);
+        let crate::tree::Shown::Scroll(scrolled) = &node.shown else {
+            unreachable!("scroll");
+        };
+        assert_eq!(scrolled.offset, 48.0);
+        assert_eq!(screen_y(&node, 1), 22.0);
+
+        // An explicit new jump_to generation overrides anchor preservation.
+        node.update(
+            make(&trimmed, Some((f32::INFINITY, 2))).into(),
+            &mut Vec::new(),
+        );
+        node.allocate_root(viewport, &mut typesetter);
+        let crate::tree::Shown::Scroll(scrolled) = &node.shown else {
+            unreachable!("scroll");
+        };
+        assert_eq!(scrolled.offset, 190.0);
+    }
+
+    #[test]
+    fn preserve_anchor_works_from_top_with_scroll_insets_and_horizontal_axis() {
+        let mut typesetter = Typesetter::default();
+        let make_inset = |items: &[(&str, f32)]| {
+            let rows: Vec<crate::View<()>> = items
+                .iter()
+                .map(|&(id, height)| empty().min_size(200.0, height).key(id))
+                .collect();
+            scroll(Axis::Down, crate::column(rows))
+                .scroll_insets(56.0, 24.0)
+                .preserve_anchor()
+        };
+        let viewport = Place {
+            x: 0.0,
+            y: 0.0,
+            width: 200.0,
+            height: 240.0,
+        };
+        let mut node = Node::new(make_inset(&[("m10", 80.0), ("m11", 80.0), ("m12", 80.0)]).into());
+        node.allocate_root(viewport, &mut typesetter);
+        assert_eq!(
+            node.children[0].place.y + node.children[0].children[0].place.y,
+            56.0
+        );
+
+        node.update(
+            make_inset(&[
+                ("m8", 90.0),
+                ("m9", 60.0),
+                ("m10", 80.0),
+                ("m11", 80.0),
+                ("m12", 80.0),
+            ])
+            .into(),
+            &mut Vec::new(),
+        );
+        node.allocate_root(viewport, &mut typesetter);
+        let crate::tree::Shown::Scroll(scrolled) = &node.shown else {
+            unreachable!("scroll");
+        };
+        assert_eq!(scrolled.offset, 150.0);
+        assert_eq!(
+            node.children[0].place.y + node.children[0].children[2].place.y,
+            56.0
+        );
+
+        // Horizontal scroll preserves x anchor on prepend as well.
+        let make_across = |items: &[(&str, f32)]| {
+            let cells: Vec<crate::View<()>> = items
+                .iter()
+                .map(|&(id, width)| empty().min_size(width, 100.0).key(id))
+                .collect();
+            scroll(Axis::Across, crate::row(cells)).preserve_anchor()
+        };
+        let mut horiz =
+            Node::new(make_across(&[("c1", 100.0), ("c2", 100.0), ("c3", 100.0)]).into());
+        horiz.allocate_root(
+            Place {
+                x: 0.0,
+                y: 0.0,
+                width: 150.0,
+                height: 100.0,
+            },
+            &mut typesetter,
+        );
+        if let crate::tree::Shown::Scroll(scrolled) = &mut horiz.shown {
+            scrolled.offset = 25.0;
+        }
+        horiz.allocate_root(horiz.place, &mut typesetter);
+        horiz.update(
+            make_across(&[("c0", 120.0), ("c1", 100.0), ("c2", 100.0), ("c3", 100.0)]).into(),
+            &mut Vec::new(),
+        );
+        horiz.allocate_root(horiz.place, &mut typesetter);
+        let crate::tree::Shown::Scroll(scrolled) = &horiz.shown else {
+            unreachable!("scroll");
+        };
+        assert_eq!(scrolled.offset, 145.0);
+        assert_eq!(
+            horiz.children[0].place.x + horiz.children[0].children[1].place.x,
+            -25.0
+        );
+    }
+
+    #[test]
+    fn scroll_offset_reapplies_after_none_and_defers_past_zero_sized_layout() {
+        let make = |target: Option<(f32, u32)>| {
+            let view = scroll::<()>(Axis::Down, empty().min_size(100.0, 600.0));
+            match target {
+                Some((offset, generation)) => view.jump_to(offset, generation),
+                None => view,
+            }
+        };
+
+        let mut typesetter = Typesetter::default();
+        let mut node = Node::new(make(Some((f32::INFINITY, 1))).into());
+        node.allocate_root(
+            Place {
+                x: 0.0,
+                y: 0.0,
+                width: 100.0,
+                height: 0.0,
+            },
+            &mut typesetter,
+        );
+        let crate::tree::Shown::Scroll(scrolled) = &node.shown else {
+            unreachable!("scroll");
+        };
+        assert_eq!(scrolled.applied_target, None);
+
+        let viewport = Place {
+            x: 0.0,
+            y: 0.0,
+            width: 100.0,
+            height: 200.0,
+        };
+        node.allocate_root(viewport, &mut typesetter);
+        let crate::tree::Shown::Scroll(scrolled) = &node.shown else {
+            unreachable!("scroll");
+        };
+        assert_eq!(scrolled.offset, 400.0);
+
+        if let crate::tree::Shown::Scroll(scrolled) = &mut node.shown {
+            scrolled.offset = 120.0;
+        }
+        node.update(make(None).into(), &mut Vec::new());
+        node.allocate_root(viewport, &mut typesetter);
+        node.update(make(Some((f32::INFINITY, 1))).into(), &mut Vec::new());
+        node.allocate_root(viewport, &mut typesetter);
+        let crate::tree::Shown::Scroll(scrolled) = &node.shown else {
+            unreachable!("scroll");
+        };
+        assert_eq!(scrolled.offset, 400.0);
+    }
+
+    #[test]
+    fn scroll_to_glides_when_lazy_list_grows_past_pre_lazy_most() {
+        let viewport = Place {
+            x: 0.0,
+            y: 0.0,
+            width: 100.0,
+            height: 200.0,
+        };
+        let make = |target: Option<(f32, u32)>| {
+            let list = crate::lazy_list(30, 20.0, |idx| {
+                let h = if idx >= 20 { 60.0 } else { 20.0 };
+                empty().min_size(100.0, h)
+            });
+            let view = scroll::<()>(Axis::Down, list);
+            match target {
+                Some((offset, generation)) => view.scroll_to(offset, generation),
+                None => view,
+            }
+        };
+
+        let mut typesetter = Typesetter::default();
+        let mut node = Node::new(make(None).into());
+        node.allocate_root(viewport, &mut typesetter);
+        let initial_most = match &node.shown {
+            crate::tree::Shown::Scroll(scrolled) => scrolled.most,
+            _ => unreachable!("scroll"),
+        };
+        assert_eq!(initial_most, 400.0);
+
+        if let crate::tree::Shown::Scroll(scrolled) = &mut node.shown {
+            scrolled.offset = initial_most;
+        }
+        node.update(make(Some((f32::INFINITY, 1))).into(), &mut Vec::new());
+        node.allocate_root(viewport, &mut typesetter);
+        let crate::tree::Shown::Scroll(scrolled) = &node.shown else {
+            unreachable!("scroll");
+        };
+        assert!(scrolled.offset > initial_most);
+        assert!(
+            scrolled.glide.is_some(),
+            "animated scroll_to glides when lazy heights extend max_offset"
+        );
+    }
+
+    #[test]
+    fn preserve_anchor_ignores_offscreen_items_and_clears_on_axis_change() {
+        let viewport = Place {
+            x: 0.0,
+            y: 0.0,
+            width: 200.0,
+            height: 200.0,
+        };
+        let mut typesetter = Typesetter::default();
+
+        // Unkeyed hero taller than viewport with a keyed item below it: growing the hero must not
+        // pull the viewport down toward the off-screen keyed item.
+        let make_hero = |hero_h: f32| -> crate::View<()> {
+            scroll(
+                Axis::Down,
+                crate::column![
+                    empty().min_size(200.0, hero_h),
+                    empty().min_size(200.0, 80.0).key("footer"),
+                ],
+            )
+            .preserve_anchor()
+            .into()
+        };
+        let mut hero = Node::new(make_hero(300.0));
+        hero.allocate_root(viewport, &mut typesetter);
+        hero.update(make_hero(420.0), &mut Vec::new());
+        hero.allocate_root(viewport, &mut typesetter);
+        let crate::tree::Shown::Scroll(scrolled) = &hero.shown else {
+            unreachable!("scroll");
+        };
+        assert_eq!(scrolled.offset, 0.0);
+
+        // Switching scroll axis clears stale anchors from the previous axis.
+        let mut axis_switch = Node::new(
+            scroll(
+                Axis::Down,
+                crate::column![
+                    empty().min_size(200.0, 120.0).key("a"),
+                    empty().min_size(200.0, 120.0).key("b"),
+                ],
+            )
+            .preserve_anchor()
+            .into(),
+        );
+        axis_switch.allocate_root(viewport, &mut typesetter);
+        let horiz: crate::View<()> = scroll(
+            Axis::Across,
+            crate::row![
+                empty().min_size(150.0, 100.0).key("a"),
+                empty().min_size(150.0, 100.0).key("b"),
+            ],
+        )
+        .preserve_anchor()
+        .into();
+        axis_switch.update(horiz, &mut Vec::new());
+        let crate::tree::Shown::Scroll(scrolled) = &axis_switch.shown else {
+            unreachable!("scroll");
+        };
+        assert!(scrolled.anchors.is_empty());
+    }
+
+    #[test]
+    fn preserve_anchor_anchors_outermost_keyed_row_across_child_changes() {
+        let viewport = Place {
+            x: 0.0,
+            y: 0.0,
+            width: 200.0,
+            height: 200.0,
+        };
+        let mut typesetter = Typesetter::default();
+
+        // Keyed row containing 10 keyed child chips and a transient footer button: anchoring uses
+        // the outermost keyed row so internal children do not exhaust MAX_SCROLL_ANCHORS and
+        // internal growth or transient child removal keeps the row's top fixed.
+        let make_rows = |items: &[(&str, f32, bool)]| -> crate::View<()> {
+            let rows: Vec<crate::View<()>> = items
+                .iter()
+                .map(|&(id, body_h, show_edit)| {
+                    let chips: Vec<crate::View<()>> = (0..10)
+                        .map(|n| empty().min_size(10.0, 20.0).key(format!("chip-{n}")))
+                        .collect();
+                    let mut parts: Vec<crate::View<()>> = vec![
+                        empty().min_size(200.0, body_h).key("body"),
+                        crate::row(chips).into(),
+                    ];
+                    if show_edit {
+                        parts.push(empty().min_size(200.0, 20.0).key("edit"));
+                    }
+                    crate::column(parts).key(id).into()
+                })
+                .collect();
+            scroll(Axis::Down, crate::column(rows))
+                .preserve_anchor()
+                .into()
+        };
+        let mut chat = Node::new(make_rows(&[
+            ("m10", 80.0, true),
+            ("m11", 80.0, false),
+            ("m12", 80.0, false),
+        ]));
+        chat.allocate_root(viewport, &mut typesetter);
+        if let crate::tree::Shown::Scroll(scrolled) = &mut chat.shown {
+            scrolled.offset = 40.0;
+        }
+        chat.allocate_root(viewport, &mut typesetter);
+        assert_eq!(
+            chat.children[0].place.y + chat.children[0].children[0].place.y,
+            -40.0
+        );
+
+        // Prepend m9 (90 px), grow m10's body by 50 px, and drop m10's transient edit button.
+        chat.update(
+            make_rows(&[
+                ("m9", 70.0, false),
+                ("m10", 130.0, false),
+                ("m11", 80.0, false),
+                ("m12", 80.0, false),
+            ]),
+            &mut Vec::new(),
+        );
+        chat.allocate_root(viewport, &mut typesetter);
+        assert_eq!(
+            chat.children[0].place.y + chat.children[0].children[1].place.y,
+            -40.0
+        );
+
+        // Removing m10 still falls back to m11 (not crowded out by m10's 10 keyed chips).
+        let m11_y_before = chat.children[0].place.y + chat.children[0].children[2].place.y;
+        chat.update(
+            make_rows(&[
+                ("m8", 50.0, false),
+                ("m9", 70.0, false),
+                ("m11", 80.0, false),
+                ("m12", 80.0, false),
+            ]),
+            &mut Vec::new(),
+        );
+        chat.allocate_root(viewport, &mut typesetter);
+        assert_eq!(
+            chat.children[0].place.y + chat.children[0].children[2].place.y,
+            m11_y_before
+        );
+    }
 }

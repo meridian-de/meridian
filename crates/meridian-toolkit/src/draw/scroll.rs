@@ -17,6 +17,13 @@ impl Drawing<'_> {
         let Shown::Scroll(scrolled) = &mut node.shown else {
             return None;
         };
+        if scrolled.glide.is_none() {
+            if std::mem::take(&mut scrolled.snap_glide) {
+                self.snap_cancelled_glide(node);
+            }
+            return None;
+        }
+        scrolled.snap_glide = false;
         let (Some(glide), Some(content)) = (&mut scrolled.glide, node.children.first_mut()) else {
             return None;
         };
@@ -68,6 +75,59 @@ impl Drawing<'_> {
         };
         content.glide = Some((curve, velocity, cookie));
         Some((curve, glide.velocity))
+    }
+
+    fn snap_cancelled_glide<M>(&mut self, node: &Node<M>) {
+        let Shown::Scroll(scrolled) = &node.shown else {
+            return;
+        };
+        if let Some(content) = node.children.first()
+            && let Some((id, sent)) = content.sent.group.as_ref()
+        {
+            let target = [
+                content.place.x + content.look.offset.x,
+                content.place.y + content.look.offset.y,
+                0.0,
+                0.0,
+            ];
+            if sent
+                .channel(Channel::Translation)
+                .map(|v| v.map(f32::to_bits))
+                == Some(target.map(f32::to_bits))
+            {
+                self.snap_translation(*id, sent, scrolled.axis);
+            }
+        }
+        if let Some((id, sent)) = node.sent.bar.group.as_ref() {
+            let (translation, _) = thumb_placed(scrolled, node.place);
+            let target = [translation.x, translation.y, 0.0, 0.0];
+            if sent
+                .channel(Channel::Translation)
+                .map(|v| v.map(f32::to_bits))
+                == Some(target.map(f32::to_bits))
+            {
+                self.snap_translation(*id, sent, scrolled.axis);
+            }
+        }
+    }
+
+    fn snap_translation(&mut self, id: NodeId, sent: &NodeData, axis: Axis) {
+        let Some(mut bumped) = sent.channel(Channel::Translation) else {
+            return;
+        };
+        let idx = match axis {
+            Axis::Across => 0,
+            Axis::Down => 1,
+        };
+        bumped[idx] = if bumped[idx] == 0.0 { 1.0 } else { 0.0 };
+        let mut interim = sent.clone();
+        interim.set_channel(Channel::Translation, bumped);
+        // Canvas only clears an active channel motion when the stored value changes.
+        self.edits.push(Edit::Node { id, node: interim });
+        self.edits.push(Edit::Node {
+            id,
+            node: sent.clone(),
+        });
     }
 
     pub(super) fn cut<M>(&mut self, node: &mut Node<M>, children: Vec<NodeId>) -> NodeId {

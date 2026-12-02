@@ -437,6 +437,28 @@ impl<M> Scroll<M> {
         Self(self.0.on_scrolled_bounds(scrolled))
     }
 
+    /// Moves the scroll view to `offset` (clamped to `0.0..=max_offset`),
+    /// gliding smoothly once already laid out, each time `generation` changes.
+    /// Pass `f32::INFINITY` to scroll to the end.
+    pub fn scroll_to(self, offset: f32, generation: impl Hash) -> Self {
+        Self(self.0.scroll_offset(offset, generation, true))
+    }
+
+    /// Jumps immediately to `offset` (clamped to `0.0..=max_offset`), canceling
+    /// any active glide, each time `generation` changes. Pass `f32::INFINITY` to
+    /// jump to the end.
+    pub fn jump_to(self, offset: f32, generation: impl Hash) -> Self {
+        Self(self.0.scroll_offset(offset, generation, false))
+    }
+
+    /// Preserves the viewport pixel offset of the first visible outermost keyed
+    /// descendant when items are prepended, removed, or resized above the
+    /// viewport. Applies to materialized keyed children (not virtualized
+    /// `LazyList` or `LazyGrid` windows).
+    pub fn preserve_anchor(self) -> Self {
+        Self(self.0.preserve_anchor())
+    }
+
     /// Has the component told `pulled` as a finger drags its content on
     /// past its start by `at`, once a drag: a list pulled down past its
     /// top.
@@ -466,9 +488,9 @@ impl<M> Scroll<M> {
                 ),
             )
             .covered(top);
-        if let crate::view::Kind::Scroll(_, child, ..) = &mut view.kind {
-            child.layout.margin.top += top;
-            child.layout.margin.bottom += bottom;
+        if let crate::view::Kind::Scroll(scroll) = &mut view.kind {
+            scroll.content.layout.margin.top += top;
+            scroll.content.layout.margin.bottom += bottom;
         }
         Self(view)
     }

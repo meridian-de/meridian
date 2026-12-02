@@ -472,9 +472,10 @@ fn view_matches<M>(view: &View<M>, needle: &str) -> bool {
         | Kind::Stack(Stack { children, .. }) => {
             children.iter().any(|child| view_matches(child, needle))
         }
-        Kind::Scroll(_, child, pinned, ..) => {
-            view_matches(child, needle)
-                || pinned
+        Kind::Scroll(scroll) => {
+            view_matches(&scroll.content, needle)
+                || scroll
+                    .pinned
                     .as_deref()
                     .is_some_and(|header| view_matches(header, needle))
         }

@@ -807,6 +807,25 @@ pub(crate) enum FormPart {
     Row,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct ScrollOffsetTarget {
+    pub(crate) generation: Key,
+    pub(crate) offset: f32,
+    pub(crate) animate: bool,
+}
+
+pub(crate) struct Scroll<M> {
+    pub(crate) axis: Axis,
+    pub(crate) content: Box<View<M>>,
+    pub(crate) pinned: Option<Box<View<M>>>,
+    pub(crate) grows: Option<f32>,
+    pub(crate) paged: Option<usize>,
+    pub(crate) bar_ends: BarEnds,
+    pub(crate) covered: f32,
+    pub(crate) scroll_to: Option<ScrollOffsetTarget>,
+    pub(crate) preserve_anchor: bool,
+}
+
 pub(crate) enum Kind<M> {
     Boxed(Boxed<M>),
     Form(FormPart, Vec<View<M>>),
@@ -816,15 +835,7 @@ pub(crate) enum Kind<M> {
     Columns(Columns<M>),
     Wrap(Wrap<M>),
     Stack(Stack<M>),
-    Scroll(
-        Axis,
-        Box<View<M>>,
-        Option<Box<View<M>>>,
-        Option<f32>,
-        Option<usize>,
-        BarEnds,
-        f32,
-    ),
+    Scroll(Box<Scroll<M>>),
     LazyGrid(LazyGrid<M>),
     LazyList(LazyList<M>),
     Label(Label),
@@ -1063,10 +1074,10 @@ impl<M: 'static> View<M> {
                     child.in_style(&style);
                 }
             }
-            Kind::Scroll(_, content, pinned, _, _, ends, _) => {
-                ends.resolve(&style);
-                content.in_style(&style);
-                if let Some(pinned) = pinned {
+            Kind::Scroll(scroll) => {
+                scroll.bar_ends.resolve(&style);
+                scroll.content.in_style(&style);
+                if let Some(pinned) = &mut scroll.pinned {
                     pinned.in_style(&style);
                 }
             }
@@ -1910,8 +1921,33 @@ impl<M> View<M> {
 
     #[must_use]
     pub(crate) fn grows_to(mut self, most: f32) -> Self {
-        if let Kind::Scroll(_, _, _, grows, ..) = &mut self.kind {
-            *grows = Some(most);
+        if let Kind::Scroll(scroll) = &mut self.kind {
+            scroll.grows = Some(most);
+        }
+        self
+    }
+
+    #[must_use]
+    pub(crate) fn scroll_offset(
+        mut self,
+        offset: f32,
+        generation: impl Hash,
+        animate: bool,
+    ) -> Self {
+        if let Kind::Scroll(scroll) = &mut self.kind {
+            scroll.scroll_to = Some(ScrollOffsetTarget {
+                generation: Key::of(generation),
+                offset,
+                animate,
+            });
+        }
+        self
+    }
+
+    #[must_use]
+    pub(crate) fn preserve_anchor(mut self) -> Self {
+        if let Kind::Scroll(scroll) = &mut self.kind {
+            scroll.preserve_anchor = true;
         }
         self
     }
@@ -1920,8 +1956,8 @@ impl<M> View<M> {
     /// offsetting scrolled content below it so nothing is overlapped.
     #[must_use]
     pub(crate) fn pinned_header(mut self, header: View<M>) -> Self {
-        if let Kind::Scroll(_, _, pinned, ..) = &mut self.kind {
-            *pinned = Some(Box::new(header));
+        if let Kind::Scroll(scroll) = &mut self.kind {
+            scroll.pinned = Some(Box::new(header));
         }
         self
     }
@@ -1935,8 +1971,8 @@ impl<M> View<M> {
     #[cfg(test)]
     #[must_use]
     pub(crate) fn bar_ends(mut self, start: f32, end: f32) -> Self {
-        if let Kind::Scroll(.., ends, _) = &mut self.kind {
-            *ends = BarEnds::fixed(start, end);
+        if let Kind::Scroll(scroll) = &mut self.kind {
+            scroll.bar_ends = BarEnds::fixed(start, end);
         }
         self
     }
@@ -1947,8 +1983,8 @@ impl<M> View<M> {
         start: (f32, CornerClearance),
         end: (f32, CornerClearance),
     ) -> Self {
-        if let Kind::Scroll(.., ends, _) = &mut self.kind {
-            *ends = BarEnds {
+        if let Kind::Scroll(scroll) = &mut self.kind {
+            scroll.bar_ends = BarEnds {
                 start: start.0,
                 end: end.0,
                 start_corner: start.1,
@@ -1960,15 +1996,17 @@ impl<M> View<M> {
 
     #[must_use]
     pub(crate) fn covered(mut self, covered: f32) -> Self {
-        if let Kind::Scroll(.., top) = &mut self.kind {
-            *top = covered;
+        if let Kind::Scroll(scroll) = &mut self.kind {
+            scroll.covered = covered;
         }
         self
     }
 
     #[must_use]
     pub(crate) fn showing(mut self, index: usize) -> Self {
-        if let Kind::Scroll(_, _, _, _, Some(showing), ..) = &mut self.kind {
+        if let Kind::Scroll(scroll) = &mut self.kind
+            && let Some(showing) = &mut scroll.paged
+        {
             *showing = index;
         }
         self

@@ -3905,6 +3905,121 @@ mod tests {
     }
 
     #[test]
+    fn scroll_to_glides_while_jump_to_and_preserve_anchor_snap_on_canvas() {
+        let make = |items: &[&str], target: Option<(f32, u32, bool)>| -> View<()> {
+            let rows: Vec<View<()>> = items
+                .iter()
+                .map(|&id| empty().key(id).min_size(100.0, 80.0))
+                .collect();
+            let view = crate::scroll(crate::Axis::Down, crate::column(rows)).preserve_anchor();
+            match target {
+                Some((offset, generation, true)) => view.scroll_to(offset, generation).into(),
+                Some((offset, generation, false)) => view.jump_to(offset, generation).into(),
+                None => view.into(),
+            }
+        };
+
+        let mut canvas = Canvas::new(make(&["m10", "m11", "m12"], None));
+        let _ = canvas.draw(None);
+
+        let glided = canvas.draw(Some(make(&["m10", "m11", "m12"], Some((40.0, 1, true)))));
+        assert!(
+            glided.iter().any(
+                |edit| matches!(edit, Edit::Animate(anim) if anim.channel == Channel::Translation)
+            ),
+            "scroll_to after initial layout animates translation"
+        );
+
+        let jumped = canvas.draw(Some(make(&["m10", "m11", "m12"], Some((20.0, 2, false)))));
+        assert!(
+            !jumped.iter().any(
+                |edit| matches!(edit, Edit::Animate(anim) if anim.channel == Channel::Translation)
+            ),
+            "jump_to snaps without animating translation"
+        );
+
+        let prepended = canvas.draw(Some(make(
+            &["m8", "m9", "m10", "m11", "m12"],
+            Some((20.0, 2, false)),
+        )));
+        assert!(
+            !prepended.iter().any(
+                |edit| matches!(edit, Edit::Animate(anim) if anim.channel == Channel::Translation)
+            ),
+            "preserve_anchor snaps without animating translation"
+        );
+        let Shown::Scroll(scrolled) = &canvas.root.shown else {
+            panic!("expected scroll node");
+        };
+        assert_eq!(scrolled.offset, 180.0);
+    }
+
+    #[test]
+    fn scroll_to_repeated_same_target_preserves_glide_and_jump_to_same_target_snaps_canvas() {
+        let make = |target: Option<(f32, u32, bool)>| -> View<()> {
+            let view = crate::scroll(crate::Axis::Down, empty().min_size(100.0, 400.0));
+            match target {
+                Some((offset, generation, true)) => view.scroll_to(offset, generation).into(),
+                Some((offset, generation, false)) => view.jump_to(offset, generation).into(),
+                None => view.into(),
+            }
+        };
+
+        let mut tree: meridian_canvas::Tree = meridian_canvas::Tree::default();
+        let mut effects = Vec::new();
+        let mut canvas = Canvas::new(make(None));
+        for edit in canvas.draw(None) {
+            tree.apply(edit, &mut effects).unwrap();
+        }
+        let content_id = group_of(&canvas.root.children[0]);
+
+        effects.clear();
+        for edit in canvas.draw(Some(make(Some((40.0, 1, true))))) {
+            tree.apply(edit, &mut effects).unwrap();
+        }
+        assert!(effects.iter().any(|effect| matches!(
+            effect,
+            meridian_canvas::Effect::Animate { animation, .. }
+                if animation.node == content_id && animation.channel == Channel::Translation
+        )));
+
+        // Repeated scroll_to with the same clamped target preserves the active glide.
+        let _ = canvas.draw(Some(make(Some((40.0, 2, true)))));
+        let Shown::Scroll(scrolled) = &canvas.root.shown else {
+            panic!("expected scroll node");
+        };
+        assert!(
+            scrolled.glide.is_some(),
+            "repeated scroll_to to identical offset preserves active glide"
+        );
+
+        // jump_to to the same target offset cancels the in-flight compositor motion.
+        effects.clear();
+        for edit in canvas.draw(Some(make(Some((40.0, 3, false))))) {
+            tree.apply(edit, &mut effects).unwrap();
+        }
+        let Shown::Scroll(scrolled) = &canvas.root.shown else {
+            panic!("expected scroll node");
+        };
+        assert!(scrolled.glide.is_none());
+        assert!(
+            effects.iter().any(|effect| matches!(
+                effect,
+                meridian_canvas::Effect::Set { node, channel }
+                    if *node == content_id && *channel == Channel::Translation
+            )),
+            "jump_to to active glide target emits Effect::Set to stop compositor motion: {effects:?}"
+        );
+        assert_eq!(
+            tree.get(content_id)
+                .unwrap()
+                .data
+                .channel(Channel::Translation),
+            Some([0.0, -40.0, 0.0, 0.0])
+        );
+    }
+
+    #[test]
     fn dialog_with_scrim_fades_and_scales_on_mount_and_unmount() {
         let host = |open: bool| -> View<()> {
             let mut items: Vec<View<()>> = vec![label("Base").key("base").into()];

@@ -7,7 +7,7 @@ use meridian_canvas::{Curve, Motion, NodeId, Rect};
 use meridian_motion::Spring;
 
 use super::{BAR_LONGEST, BAR_REACH, BAR_ROOM, BAR_SHORTEST, Bar, Glide, Lazy, Paged, Scrolled};
-use crate::view::Axis;
+use crate::view::{Axis, ScrollOffsetTarget};
 
 impl Scrolled {
     pub(super) fn new(
@@ -15,6 +15,8 @@ impl Scrolled {
         grows: Option<f32>,
         paged: Option<usize>,
         (bar_ends, covered): ((f32, f32), f32),
+        scroll_to: Option<ScrollOffsetTarget>,
+        preserve_anchor: bool,
     ) -> Self {
         Self {
             axis,
@@ -25,6 +27,7 @@ impl Scrolled {
             laid_glide: None,
             laid_page: None,
             glide: None,
+            snap_glide: false,
             grows,
             told: None,
             told_bounds: None,
@@ -43,6 +46,10 @@ impl Scrolled {
             covered,
             base_covered: covered,
             pinned_height: 0.0,
+            scroll_to,
+            applied_target: None,
+            preserve_anchor,
+            anchors: Vec::new(),
         }
     }
 
@@ -124,10 +131,26 @@ impl Scrolled {
             .map(|paged| (paged.page, paged.turning, paged.held))
     }
 
+    pub(crate) fn cancel_glide(&mut self) {
+        if let Some(glide) = self.glide.take()
+            && glide.cookie.is_some()
+        {
+            self.snap_glide = true;
+        }
+    }
+
+    pub(crate) fn has_pending_target(&self) -> bool {
+        self.shown > 0.0
+            && self
+                .scroll_to
+                .is_some_and(|target| self.applied_target != Some(target.generation))
+    }
+
     pub(crate) fn layout_settled(&self) -> bool {
         self.offset.round().to_bits() == self.laid.to_bits()
             && self.glide_bits() == self.laid_glide
             && self.page_state() == self.laid_page
+            && !self.has_pending_target()
     }
 
     pub(crate) fn record_laid(&mut self) {

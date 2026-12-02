@@ -314,18 +314,20 @@ pub(crate) const WIDE: &str = "wide";
 /// `content` scrolled along `axis`, cut to the room it is given.
 #[track_caller]
 pub fn scroll<M>(axis: Axis, content: impl IntoView<M>) -> widgets::Scroll<M> {
-    widgets::Scroll(view(Kind::Scroll(
+    widgets::Scroll(view(Kind::Scroll(Box::new(super::Scroll {
         axis,
-        Box::new(content.into()),
-        None,
-        None,
-        None,
-        super::BarEnds::corners(
+        content: Box::new(content.into()),
+        pinned: None,
+        grows: None,
+        paged: None,
+        bar_ends: super::BarEnds::corners(
             super::CornerClearance::Scaled(crate::tree::BAR_ENDS),
             super::CornerClearance::Scaled(crate::tree::BAR_ENDS),
         ),
-        0.0,
-    )))
+        covered: 0.0,
+        scroll_to: None,
+        preserve_anchor: false,
+    }))))
 }
 
 /// `children` as pages side by side along `axis`, each as large as the
@@ -338,15 +340,17 @@ pub fn carousel<M>(
     children: impl IntoIterator<Item = impl IntoView<M>>,
 ) -> widgets::Carousel<M> {
     let pages = boxed(axis, children).homogeneous();
-    widgets::Carousel(view(Kind::Scroll(
+    widgets::Carousel(view(Kind::Scroll(Box::new(super::Scroll {
         axis,
-        Box::new(pages),
-        None,
-        None,
-        Some(0),
-        super::BarEnds::fixed(0.0, 0.0),
-        0.0,
-    )))
+        content: Box::new(pages),
+        pinned: None,
+        grows: None,
+        paged: Some(0),
+        bar_ends: super::BarEnds::fixed(0.0, 0.0),
+        covered: 0.0,
+        scroll_to: None,
+        preserve_anchor: false,
+    }))))
 }
 
 /// `count` cells `cell` large, `columns` to a row, each made by `build`

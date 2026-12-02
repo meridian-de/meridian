@@ -7,8 +7,8 @@ use meridian_text::Typesetter;
 
 use super::largest;
 use crate::{
-    tree::{Lazy, LazyRows, Node, Place, Scrolled, Shown},
-    view::{Axis, ScrollTo},
+    tree::{Lazy, LazyRows, MAX_SCROLL_ANCHORS, Node, Place, ScrollAnchor, Scrolled, Shown},
+    view::{Axis, ScrollOffsetTarget, ScrollTo},
 };
 
 impl<M> Node<M> {
@@ -180,61 +180,295 @@ pub(super) fn lay_out_scrolled<M>(
     let was_offset = scrolled.offset;
     scrolled.shown = shown;
     scrolled.most = length - shown;
-    scrolled.offset = if ended {
-        scrolled.most
+    let pending_target = (shown > 0.0)
+        .then_some(scrolled.scroll_to)
+        .flatten()
+        .filter(|target| scrolled.applied_target != Some(target.generation));
+    if let Some(target) = pending_target {
+        apply_offset_target(scrolled, target, was_laid);
     } else {
-        scrolled.offset.clamp(0.0, scrolled.most)
-    };
-    rest(scrolled, shown, was_offset);
+        scrolled.offset = if ended {
+            scrolled.most
+        } else {
+            scrolled.offset.clamp(0.0, scrolled.most)
+        };
+        rest(scrolled, shown, was_offset);
+    }
     place_scrolled(scrolled, content, whole, length, typesetter);
+    length = converge_lazy(
+        scrolled,
+        content,
+        whole,
+        (across, pinned_h, shown, length),
+        pending_target.map(|target| (target, was_laid)),
+        typesetter,
+    );
+    if scrolled.preserve_anchor
+        && was_laid
+        && !ended
+        && pending_target.is_none()
+        && scrolled.paged.is_none()
+    {
+        length = adjust_for_anchor(
+            scrolled,
+            content,
+            whole,
+            (across, pinned_h, shown, length),
+            was_offset,
+            typesetter,
+        );
+    }
+    scrolled.record_laid();
+    // A lazy grid or list in it asking for cells is laid out first to find them.
+    if let Some(target) = content.scroll_target(scrolled.axis) {
+        apply_sought_target(
+            scrolled,
+            content,
+            whole,
+            (across, pinned_h, shown, length),
+            was_laid,
+            target,
+            typesetter,
+        );
+        scrolled.record_laid();
+    }
+    if scrolled.preserve_anchor && scrolled.paged.is_none() {
+        refresh_anchors(scrolled, content, shown);
+    } else {
+        scrolled.anchors.clear();
+    }
+}
+
+fn adjust_for_anchor<M>(
+    scrolled: &mut Scrolled,
+    content: &mut Node<M>,
+    whole: Place,
+    (across, pinned_h, shown, length): (f32, f32, f32, f32),
+    was_offset: f32,
+    typesetter: &mut Typesetter,
+) -> f32 {
+    let Some(delta) = find_anchor_delta(content, scrolled.axis, &scrolled.anchors) else {
+        return length;
+    };
+    if delta.abs() <= 0.5 {
+        return length;
+    }
+    let adjusted = (was_offset + delta).clamp(0.0, scrolled.most);
+    if (adjusted - scrolled.offset).abs() <= 0.5 {
+        return length;
+    }
+    scrolled.offset = adjusted;
+    scrolled.cancel_glide();
+    place_scrolled(scrolled, content, whole, length, typesetter);
+    converge_lazy(
+        scrolled,
+        content,
+        whole,
+        (across, pinned_h, shown, length),
+        None,
+        typesetter,
+    )
+}
+
+fn apply_sought_target<M>(
+    scrolled: &mut Scrolled,
+    content: &mut Node<M>,
+    whole: Place,
+    (across, pinned_h, shown, length): (f32, f32, f32, f32),
+    was_laid: bool,
+    (start, end, sight): (f32, f32, bool),
+    typesetter: &mut Typesetter,
+) {
+    let target = if !sight || start < scrolled.offset {
+        start
+    } else if end + pinned_h > scrolled.offset + shown {
+        end + pinned_h - shown
+    } else {
+        scrolled.offset
+    };
+    let clamped = target.clamp(0.0, scrolled.most);
+    if was_laid && (clamped - scrolled.offset).abs() > 0.5 {
+        let spring = if sight { Spring::QUICK } else { Spring::SMOOTH };
+        scrolled.glide_to_spring(clamped, None, spring, Instant::now());
+    } else {
+        scrolled.offset = clamped;
+        if !was_laid
+            || scrolled
+                .glide
+                .is_some_and(|glide| (glide.to - clamped).abs() > 0.5)
+        {
+            scrolled.cancel_glide();
+        }
+    }
+    place_scrolled(scrolled, content, whole, length, typesetter);
+    let _ = converge_lazy(
+        scrolled,
+        content,
+        whole,
+        (across, pinned_h, shown, length),
+        None,
+        typesetter,
+    );
+}
+
+fn sanitize_offset(offset: f32) -> f32 {
+    if offset.is_nan() { 0.0 } else { offset }
+}
+
+fn apply_offset_target(scrolled: &mut Scrolled, target: ScrollOffsetTarget, was_laid: bool) {
+    scrolled.applied_target = Some(target.generation);
+    let clamped = sanitize_offset(target.offset).clamp(0.0, scrolled.most);
+    if target.animate && was_laid && (clamped - scrolled.offset).abs() > 0.5 {
+        scrolled.glide_to(clamped, None, Instant::now());
+    } else {
+        scrolled.offset = clamped;
+        if !target.animate
+            || !was_laid
+            || scrolled
+                .glide
+                .is_some_and(|glide| (glide.to - clamped).abs() > 0.5)
+        {
+            scrolled.cancel_glide();
+        }
+    }
+}
+
+fn converge_lazy<M>(
+    scrolled: &mut Scrolled,
+    content: &mut Node<M>,
+    whole: Place,
+    (across, pinned_h, shown, mut length): (f32, f32, f32, f32),
+    target: Option<(ScrollOffsetTarget, bool)>,
+    typesetter: &mut Typesetter,
+) -> f32 {
     for _ in 0..2 {
         if !content.take_lazy_resized() {
             break;
         }
         length = (content.measure(scrolled.axis, Some(across), typesetter).1 + pinned_h).max(shown);
         scrolled.most = length - shown;
-        scrolled.offset = scrolled.offset.clamp(0.0, scrolled.most);
-        place_scrolled(scrolled, content, whole, length, typesetter);
-    }
-    scrolled.record_laid();
-    // A lazy grid or list in it asking for cells is laid out first to find them.
-    if let Some((start, end, sight)) = content.scroll_target(scrolled.axis) {
-        let target = if !sight || start < scrolled.offset {
-            start
-        } else if end + pinned_h > scrolled.offset + shown {
-            end + pinned_h - shown
+        let next = target
+            .map_or(scrolled.offset, |(target, _)| {
+                sanitize_offset(target.offset)
+            })
+            .clamp(0.0, scrolled.most);
+        if let Some((target, was_laid)) = target
+            && target.animate
+            && was_laid
+            && scrolled.glide.is_none()
+            && (next - scrolled.offset).abs() > 0.5
+        {
+            scrolled.glide_to(next, None, Instant::now());
         } else {
-            scrolled.offset
-        };
-        let clamped = target.clamp(0.0, scrolled.most);
-        if was_laid && (clamped - scrolled.offset).abs() > 0.5 {
-            let spring = if sight { Spring::QUICK } else { Spring::SMOOTH };
-            scrolled.glide_to_spring(clamped, None, spring, Instant::now());
-        } else {
-            scrolled.offset = clamped;
-            if !was_laid
-                || scrolled
-                    .glide
-                    .is_some_and(|glide| (glide.to - clamped).abs() > 0.5)
-            {
-                scrolled.glide = None;
-            }
-        }
-        place_scrolled(scrolled, content, whole, length, typesetter);
-        for _ in 0..2 {
-            if !content.take_lazy_resized() {
-                break;
-            }
-            length =
-                (content.measure(scrolled.axis, Some(across), typesetter).1 + pinned_h).max(shown);
-            scrolled.most = length - shown;
-            scrolled.offset = scrolled.offset.clamp(0.0, scrolled.most);
+            scrolled.offset = next;
             if let Some(glide) = &mut scrolled.glide {
                 glide.to = scrolled.offset;
             }
-            place_scrolled(scrolled, content, whole, length, typesetter);
         }
-        scrolled.record_laid();
+        place_scrolled(scrolled, content, whole, length, typesetter);
+    }
+    length
+}
+
+fn refresh_anchors<M>(scrolled: &mut Scrolled, content: &Node<M>, shown: f32) {
+    let (content_origin, covered) = match scrolled.axis {
+        Axis::Across => (content.place.x, 0.0),
+        Axis::Down => (content.place.y, scrolled.covered),
+    };
+    let visible = (covered - content_origin, shown - content_origin);
+    scrolled.anchors.clear();
+    for child in &content.children {
+        if scrolled.anchors.len() >= MAX_SCROLL_ANCHORS {
+            break;
+        }
+        if !content.shown.shows(child) {
+            continue;
+        }
+        collect_anchors_in(child, scrolled.axis, 0.0, visible, &mut scrolled.anchors);
+    }
+}
+
+fn collect_anchors_in<M>(
+    node: &Node<M>,
+    axis: Axis,
+    origin: f32,
+    (visible_start, visible_end): (f32, f32),
+    out: &mut Vec<ScrollAnchor>,
+) {
+    if out.len() >= MAX_SCROLL_ANCHORS || matches!(node.shown, Shown::Scroll(_)) {
+        return;
+    }
+    let (pos, len) = match axis {
+        Axis::Across => (node.place.x, node.place.width),
+        Axis::Down => (node.place.y, node.place.height),
+    };
+    let start = origin + pos;
+    let end = start + len;
+    if end <= visible_start + 0.5 || start >= visible_end {
+        return;
+    }
+    if let Some(key) = node.key {
+        out.push(ScrollAnchor { key, start });
+        return;
+    }
+    for child in &node.children {
+        if !node.shown.shows(child) {
+            continue;
+        }
+        collect_anchors_in(child, axis, start, (visible_start, visible_end), out);
+        if out.len() >= MAX_SCROLL_ANCHORS {
+            break;
+        }
+    }
+}
+
+fn find_anchor_delta<M>(content: &Node<M>, axis: Axis, anchors: &[ScrollAnchor]) -> Option<f32> {
+    if anchors.is_empty() {
+        return None;
+    }
+    let mut best: Option<(usize, f32)> = None;
+    for child in &content.children {
+        if !content.shown.shows(child) {
+            continue;
+        }
+        find_anchor_in(child, axis, 0.0, anchors, &mut best);
+        if matches!(best, Some((0, _))) {
+            break;
+        }
+    }
+    best.map(|(_, delta)| delta)
+}
+
+fn find_anchor_in<M>(
+    node: &Node<M>,
+    axis: Axis,
+    origin: f32,
+    anchors: &[ScrollAnchor],
+    best: &mut Option<(usize, f32)>,
+) {
+    if matches!(node.shown, Shown::Scroll(_)) || matches!(best, Some((0, _))) {
+        return;
+    }
+    let pos = match axis {
+        Axis::Across => node.place.x,
+        Axis::Down => node.place.y,
+    };
+    let start = origin + pos;
+    if let Some(key) = node.key {
+        let limit = best.map_or(anchors.len(), |(idx, _)| idx);
+        if let Some(idx) = anchors[..limit].iter().position(|anchor| anchor.key == key) {
+            *best = Some((idx, start - anchors[idx].start));
+        }
+        return;
+    }
+    for child in &node.children {
+        if !node.shown.shows(child) {
+            continue;
+        }
+        find_anchor_in(child, axis, start, anchors, best);
+        if matches!(best, Some((0, _))) {
+            return;
+        }
     }
 }
 

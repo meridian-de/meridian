@@ -7,7 +7,7 @@ use meridian_style::Style;
 
 use super::{
     Boxed, Carries, Columns, Grid, Handlers, Kind, LazyGrid, LazyList, Making, Modifiers, Popover,
-    PopoverOptions, Stack, View, Wrap,
+    PopoverOptions, Scroll, Stack, View, Wrap,
 };
 use crate::access::{Access, Value};
 
@@ -116,15 +116,17 @@ fn kind<M: 'static, N: 'static>(kind: Kind<M>, told: &Told<M, N>) -> Kind<N> {
             crossfade: stack.crossfade,
             children: views(stack.children, told),
         }),
-        Kind::Scroll(axis, content, pinned, grows, page, bar_ends, covered) => Kind::Scroll(
-            axis,
-            Box::new(content.mapped(told)),
-            pinned.map(|header| Box::new(header.mapped(told))),
-            grows,
-            page,
-            bar_ends,
-            covered,
-        ),
+        Kind::Scroll(scroll) => Kind::Scroll(Box::new(Scroll {
+            axis: scroll.axis,
+            content: Box::new(scroll.content.mapped(told)),
+            pinned: scroll.pinned.map(|header| Box::new(header.mapped(told))),
+            grows: scroll.grows,
+            paged: scroll.paged,
+            bar_ends: scroll.bar_ends,
+            covered: scroll.covered,
+            scroll_to: scroll.scroll_to,
+            preserve_anchor: scroll.preserve_anchor,
+        })),
         Kind::LazyGrid(grid) => {
             let (build, told) = (grid.build, Rc::clone(told));
             Kind::LazyGrid(LazyGrid {
