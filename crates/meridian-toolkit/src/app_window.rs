@@ -1600,7 +1600,9 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         width: f32,
         left_room: f32,
     ) -> View<M> {
-        if narrow {
+        let docked = !narrow && left_room > 0.0;
+        let inset = self.window.inset();
+        let (base, panel_content, top) = if narrow {
             let has_detail = page.is_some();
             // Build the visible detail page before the off-screen list header
             // so the visible page receives `menu` and `menu_footer`.
@@ -1623,24 +1625,26 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             }
             let shown = usize::from(has_detail);
             let turned = back;
-            return crate::carousel(Axis::Across, pages)
+            let carousel: View<M> = crate::carousel(Axis::Across, pages)
                 .page(shown)
                 .on_page_changed(move |_| turned.clone())
                 .into();
-        }
-        let docked = left_room > 0.0;
-        let top = self.panel_top();
-        let inset = self.window.inset();
-        let panel = Self::panel_of(top, list, width, false, true, inset);
+            (carousel, empty(), None)
+        } else {
+            let top = self.panel_top();
+            let detail = page.unwrap_or_else(|| Page::new(empty()));
+            let detail = self.page(detail, !docked, None, true, false);
+            (detail, list, top)
+        };
+        let panel = Self::panel_of(top, panel_content, width, false, true, inset);
         let panel = slid(panel, docked, -(width + inset));
-        let page = page.unwrap_or_else(|| Page::new(empty()));
-        let page = self.page(page, !docked, None, true, false);
         crate::overlay![
-            page.margin(Insets {
-                left: left_room,
-                ..Insets::default()
-            })
-            .key("page"),
+            crate::overlay![base]
+                .margin(Insets {
+                    left: left_room,
+                    ..Insets::default()
+                })
+                .key("page"),
             panel.key("list-panel"),
         ]
         .into()
@@ -3425,4 +3429,113 @@ mod tests {
             "list body should start directly under narrow top bar without extra gap: body_y={body_y}"
         );
     }
+
+    #[test]
+    fn body_list_animates_sidebar_slide_across_narrow_resize() {
+        use crate::draw::{Ids, drawn_with};
+        use crate::tree::{Node, Place};
+        use meridian_canvas::{Channel, Edit};
+        use meridian_style::{Choices, Style};
+        use meridian_text::Typesetter;
+
+        let _loop = meridian_loop::Loop::new().expect("loop");
+        let mut win = AppWindow::on_run(None, About::default(), &noop_run());
+        let style = Style::new(Choices::default());
+        let mut typesetter = Typesetter::default();
+        let mut ids = Ids::default();
+
+        let make_view = |win: &AppWindow| {
+            let body = Body::list(
+                label("Rows").key("list-body"),
+                Some(Page::new(label("Open")).title("Detail")),
+                "back",
+            );
+            win.managed_window(
+                "list",
+                WindowOptions::default(),
+                body,
+                noop_run(),
+                Rc::new(|| {}),
+                1.0,
+            )
+            .into_root()
+            .styled_in(&style)
+        };
+
+        let paint_at = |root: &mut Node<&'static str>,
+                        width: f32,
+                        height: f32,
+                        typesetter: &mut Typesetter,
+                        ids: &mut Ids| {
+            root.allocate(
+                Place {
+                    x: 0.0,
+                    y: 0.0,
+                    width,
+                    height,
+                },
+                typesetter,
+            );
+            let mut edits = Vec::new();
+            drawn_with(root, typesetter, ids, &mut edits);
+            edits
+        };
+
+        win.update(AppWindowMessage::Sized(960.0, 600.0));
+        let mut root = Node::new(make_view(&win));
+        let _ = paint_at(&mut root, 960.0, 600.0, &mut typesetter, &mut ids);
+        let panel_id = find_key(&root, Key::of("list-panel"))
+            .and_then(|(node, _, _)| node.sent.group.as_ref().map(|(id, _)| *id))
+            .expect("wide list-panel node id");
+        let page_id = find_key(&root, Key::of("page"))
+            .and_then(|(node, _, _)| node.sent.group.as_ref().map(|(id, _)| *id))
+            .expect("wide page node id");
+
+        // Resize across SPLIT_WIDTH to narrow: list-panel slides out and page glides left.
+        win.update(AppWindowMessage::Sized(400.0, 600.0));
+        let mut gone = Vec::new();
+        root.update(make_view(&win), &mut gone);
+        let edits = paint_at(&mut root, 400.0, 600.0, &mut typesetter, &mut ids);
+        assert!(
+            edits.iter().any(|edit| matches!(
+                edit,
+                Edit::Animate(anim) if anim.node == panel_id && anim.channel == Channel::Translation
+            )),
+            "narrowing across split width must animate list-panel translation"
+        );
+        assert!(
+            edits.iter().any(|edit| matches!(
+                edit,
+                Edit::Animate(anim) if anim.node == panel_id && anim.channel == Channel::Opacity
+            )),
+            "narrowing across split width must animate list-panel opacity"
+        );
+        assert!(
+            edits.iter().any(|edit| matches!(
+                edit,
+                Edit::Animate(anim) if anim.node == page_id && anim.channel == Channel::Translation
+            )),
+            "narrowing across split width must animate page translation"
+        );
+
+        // Resize back across SPLIT_WIDTH to wide: list-panel slides back in and page glides right.
+        win.update(AppWindowMessage::Sized(960.0, 600.0));
+        root.update(make_view(&win), &mut gone);
+        let edits = paint_at(&mut root, 960.0, 600.0, &mut typesetter, &mut ids);
+        assert!(
+            edits.iter().any(|edit| matches!(
+                edit,
+                Edit::Animate(anim) if anim.node == panel_id && anim.channel == Channel::Translation
+            )),
+            "widening across split width must animate list-panel back in"
+        );
+        assert!(
+            edits.iter().any(|edit| matches!(
+                edit,
+                Edit::Animate(anim) if anim.node == page_id && anim.channel == Channel::Translation
+            )),
+            "widening across split width must animate page back right"
+        );
+    }
+
 }

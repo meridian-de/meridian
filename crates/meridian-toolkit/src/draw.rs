@@ -1740,7 +1740,7 @@ pub(crate) fn unseen<M>(node: &mut Node<M>, typesetter: &mut Typesetter, ids: &m
     drawn_with(node, typesetter, ids, &mut Vec::new());
 }
 
-fn drawn_with<M>(
+pub(crate) fn drawn_with<M>(
     node: &mut Node<M>,
     typesetter: &mut Typesetter,
     ids: &mut Ids,
