@@ -227,7 +227,7 @@ fn titles<M>(title: String, subtitle: String) -> View<M> {
             label(subtitle)
                 .font(Font::SMALL)
                 .wrap()
-                .opacity(DIM)
+                .color(Paint::Foreground(DIM))
                 .align(Align::Start, Align::Center),
         );
     }
@@ -246,7 +246,7 @@ fn ellipsized_titles<M>(title: String, subtitle: String) -> View<M> {
             label(subtitle)
                 .font(Font::SMALL)
                 .ellipsize()
-                .opacity(DIM)
+                .color(Paint::Foreground(DIM))
                 .align(Align::Start, Align::Center),
         );
     }
@@ -265,7 +265,7 @@ fn form_line<M>(title: String, subtitle: String, control: impl IntoView<M>) -> V
         label(subtitle)
             .font(Font::SMALL)
             .wrap()
-            .opacity(DIM)
+            .color(Paint::Foreground(DIM))
             .align(Align::Start, Align::Start)
             .into()
     });

@@ -118,6 +118,25 @@ fn curve(spring: Spring) -> Curve {
     }
 }
 
+pub(super) fn dims_text_only<M>(node: &Node<M>) -> bool {
+    let look = &node.look;
+    matches!(node.shown, Shown::Label(_))
+        && node.children.is_empty()
+        && !node.handlers.insensitive()
+        && look.opacity > 0.0
+        && look.opacity < 1.0
+        && look.fill.is_none()
+        && look.hovered.is_none()
+        && look.pressed.is_none()
+        && look.focused.is_none()
+        && look.border.is_none()
+        && look.glass.is_none()
+        && look.box_shadow.is_none()
+        && look.drop_shadows.is_empty()
+        && look.spring.is_none()
+        && !look.pulse
+}
+
 fn group_of<M>(node: &Node<M>, whole: Rect, keep_pivot: bool) -> NodeData {
     let look = &node.look;
     let sunk = if look.sinks && node.touched.pressed {
@@ -129,6 +148,8 @@ fn group_of<M>(node: &Node<M>, whole: Rect, keep_pivot: bool) -> NodeData {
     let (translation, scale) = posed(look, node.place, sunk * held);
     let opacity = if node.handlers.insensitive() {
         look.opacity * INSENSITIVE
+    } else if dims_text_only(node) {
+        1.0
     } else {
         look.opacity
     };
@@ -4573,5 +4594,33 @@ mod tests {
         assert_eq!(image.rect.height, 100.0);
         assert_eq!(image.rect.x, 0.0);
         assert_eq!(image.rect.y, 50.0);
+    }
+
+    #[test]
+    fn dimmed_label_folds_opacity_into_text_color() {
+        let mut canvas = Canvas::new(label("Secondary").opacity(meridian_style::DIM).into());
+        let edits = canvas.draw(None);
+        let group = edits
+            .iter()
+            .find_map(|edit| match edit {
+                Edit::Node {
+                    node: NodeData::Group(group),
+                    ..
+                } => Some(group),
+                _ => None,
+            })
+            .expect("label group");
+        let text = edits
+            .iter()
+            .find_map(|edit| match edit {
+                Edit::Node {
+                    node: NodeData::Text(text),
+                    ..
+                } => Some(text),
+                _ => None,
+            })
+            .expect("label text");
+        assert!((group.opacity - 1.0).abs() < f32::EPSILON);
+        assert!((text.color[3] - meridian_style::DIM).abs() < 1e-4);
     }
 }

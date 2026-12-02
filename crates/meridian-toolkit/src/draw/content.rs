@@ -22,6 +22,11 @@ impl Drawing<'_> {
     pub(super) fn content<M>(&mut self, node: &mut Node<M>) -> Vec<NodeData> {
         let typing = node.touched.typing;
         let place = node.place;
+        let label_dim = if super::dims_text_only(node) {
+            node.look.opacity
+        } else {
+            1.0
+        };
         match &mut node.shown {
             Shown::Entry(field) => self.field(field, typing, place),
             Shown::Spinner => vec![NodeData::Spinner(Spinner {
@@ -156,7 +161,7 @@ impl Drawing<'_> {
                 .into_iter()
                 .collect()
             }
-            Shown::Label(text) => self.text(text, typing, place, node.layout.align[0]),
+            Shown::Label(text) => self.text(text, typing, place, node.layout.align[0], label_dim),
             Shown::Path(path) => vec![self.path(path, place)],
             Shown::Icon(icon) if icon.names.is_empty() => Vec::new(),
             Shown::Icon(icon) => vec![NodeData::Icon(Icon {
@@ -224,6 +229,7 @@ impl Drawing<'_> {
         typing: bool,
         place: Place,
         aligned: Align,
+        dim: f32,
     ) -> Vec<NodeData> {
         let (Some(set), Some((x, y))) = (
             text.shown(),
@@ -249,10 +255,12 @@ impl Drawing<'_> {
                 }));
             }
         }
-        let color = text
-            .label
-            .color
-            .map_or(self.foreground, |paint| paint.over(self.foreground));
+        let color = alpha(
+            text.label
+                .color
+                .map_or(self.foreground, |paint| paint.over(self.foreground)),
+            dim,
+        );
         let has_span_paint = text
             .label
             .spans
@@ -272,14 +280,14 @@ impl Drawing<'_> {
                 .iter()
                 .any(|link| link.start <= spot.text.start && spot.text.end <= link.end)
             {
-                return Some((self.link, true));
+                return Some((alpha(self.link, dim), true));
             }
             let mut chosen_color = None;
             let mut underlined = false;
             for span in &text.label.spans {
                 if span.range.start <= spot.text.start && spot.text.end <= span.range.end {
                     if let Some(paint) = span.color {
-                        chosen_color = Some(paint.over(self.foreground));
+                        chosen_color = Some(alpha(paint.over(self.foreground), dim));
                     }
                     underlined |= span.underline;
                 }

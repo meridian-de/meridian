@@ -583,9 +583,10 @@ impl Atlas {
 }
 
 /// Glyphs placed, drawn [`RUN`] of a page to an element in `color`,
-/// premultiplied, and color glyphs each as a picture of its own at the
-/// color's opacity, added to `elements`: the `n`th added is the one
-/// `pieces` keeps `n`th. How many were added.
+/// premultiplied, and color glyphs each as a picture of its own at full
+/// opacity (still multiplied by any group or surface fade), added to
+/// `elements`: the `n`th added is the one `pieces` keeps `n`th. How many were
+/// added.
 pub fn drawn(
     placed: &[Placed],
     color: [f32; 4],
@@ -601,20 +602,20 @@ pub fn drawn(
             .enumerate()
             .map(|(at, glyphs)| glyph_run(piece(pieces, at), glyphs, color)),
     );
-    for glyph in placed.iter().filter(|glyph| glyph.color) {
-        let id = piece(pieces, elements.len() - first);
-        let sampled = Sampled {
-            image: glyph.page.clone(),
-            src: Rectangle::new(
-                (f64::from(glyph.source.x), f64::from(glyph.source.y)).into(),
-                (f64::from(glyph.place.size.w), f64::from(glyph.place.size.h)).into(),
-            ),
-            transform: Transform::Normal,
-            content: None,
-        };
-        let mut element = Element::new(id, glyph.place, Draw::Texture(sampled));
-        element.alpha = color[3];
-        elements.push(element);
+    if color[3] > 0.0 {
+        for glyph in placed.iter().filter(|glyph| glyph.color) {
+            let id = piece(pieces, elements.len() - first);
+            let sampled = Sampled {
+                image: glyph.page.clone(),
+                src: Rectangle::new(
+                    (f64::from(glyph.source.x), f64::from(glyph.source.y)).into(),
+                    (f64::from(glyph.place.size.w), f64::from(glyph.place.size.h)).into(),
+                ),
+                transform: Transform::Normal,
+                content: None,
+            };
+            elements.push(Element::new(id, glyph.place, Draw::Texture(sampled)));
+        }
     }
     elements.len() - first
 }
@@ -882,5 +883,30 @@ mod tests {
             "{:?}",
             &image.pixels[..8]
         );
+    }
+
+    #[test]
+    fn color_glyph_keeps_full_alpha_when_text_color_is_dimmed() {
+        let mut gpu = Gpu::any().expect("a GPU");
+        let page = gpu::texture(&mut gpu.renderer, "test", (16, 16)).expect("a page");
+        let glyph = Placed {
+            page,
+            source: Point::from((0, 0)),
+            place: Rectangle::new((0, 0).into(), (16, 16).into()),
+            color: true,
+        };
+        let mut elements = Vec::new();
+        drawn(
+            std::slice::from_ref(&glyph),
+            [0.0, 0.0, 0.0, 0.62],
+            &mut Vec::new(),
+            &mut elements,
+        );
+        assert_eq!(elements.len(), 1);
+        assert!((elements[0].alpha - 1.0).abs() < f32::EPSILON);
+
+        let mut hidden = Vec::new();
+        drawn(&[glyph], [0.0, 0.0, 0.0, 0.0], &mut Vec::new(), &mut hidden);
+        assert!(hidden.is_empty());
     }
 }
