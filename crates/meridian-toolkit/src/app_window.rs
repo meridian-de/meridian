@@ -456,6 +456,14 @@ enum Panel<M> {
     },
 }
 
+/// Logical dimensions and compositor state reported by [`Body::on_window_change`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WindowGeometry {
+    pub width: f32,
+    pub height: f32,
+    pub state: WindowState,
+}
+
 /// What an app's window shows.
 pub struct Body<M> {
     panel: Option<Panel<M>>,
@@ -479,6 +487,7 @@ pub struct Body<M> {
     default_shortcuts: bool,
     window_title: Option<String>,
     window_menu: bool,
+    pub(crate) window_change: Option<Rc<dyn Fn(WindowGeometry) -> M>>,
 }
 
 type Keys<M> = Rc<dyn Fn(&Keystroke) -> Option<M>>;
@@ -509,6 +518,7 @@ impl<M> Body<M> {
             default_shortcuts: true,
             window_title: None,
             window_menu: true,
+            window_change: None,
         }
     }
 
@@ -719,6 +729,15 @@ impl<M> Body<M> {
     #[must_use]
     pub fn keeps_shortcuts(mut self, taken_back: impl Fn(Modifiers) -> M + 'static) -> Self {
         self.taken_back = Some(Rc::new(taken_back));
+        self
+    }
+
+    /// Tells the app whenever the main window's logical size or compositor
+    /// [`WindowState`] changes (for example to persist window dimensions and
+    /// maximized state across sessions).
+    #[must_use]
+    pub fn on_window_change(mut self, changed: impl Fn(WindowGeometry) -> M + 'static) -> Self {
+        self.window_change = Some(Rc::new(changed));
         self
     }
 }
@@ -2154,6 +2173,15 @@ impl AppWindow {
         self.width.zip(self.height)
     }
 
+    pub(crate) fn geometry(&self) -> Option<WindowGeometry> {
+        let (width, height) = self.width.zip(self.height)?;
+        Some(WindowGeometry {
+            width,
+            height,
+            state: self.state,
+        })
+    }
+
     pub(crate) fn facts(&self) -> crate::app::WindowFacts {
         let narrow = self.narrow();
         let info_docked = self.info_docks();
@@ -2268,6 +2296,7 @@ impl AppWindow {
             default_shortcuts,
             window_title,
             window_menu,
+            window_change: _,
         } = body;
         if let Some(title) = window_title {
             options.title = title;

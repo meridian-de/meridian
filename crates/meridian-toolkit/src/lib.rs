@@ -81,7 +81,7 @@ pub use app::{
     Component, Context, Running, Sender, Surface, Task, Timer, copy, layer, lock_surface, window,
 };
 pub use app_window::{
-    AppWindow, AppWindowMessage, Body, Page, TOOLBAR, ToolbarItem, toolbar_height,
+    AppWindow, AppWindowMessage, Body, Page, TOOLBAR, ToolbarItem, WindowGeometry, toolbar_height,
 };
 pub use avatar::{Avatar, avatar};
 pub use button::{Button, button, icon_button};
@@ -123,11 +123,11 @@ pub use preferences::{
 pub use program::Program;
 pub use reorder::{Reorder, ReorderDrop, ReorderEvent, ReorderItem, ReorderTarget, drag_handle};
 pub use rows::{
-    Choice, ComboRow, Dropdown, EntryRow, ExpanderRow, ListRow, SearchComboRow, SearchEntry,
-    SpinButton, SpinRow, Steps, SwitchRow, TextArea, Toggle, combo_row, dropdown, entry_row,
-    expander_row, list_row, log_view, popover_card, popover_menu, row_height, search_bar,
-    search_combo_row, search_entry, spin_button, spin_row, suffix, switch_row, text_area,
-    toggle_group,
+    Choice, ComboRow, Dropdown, EntryRow, ExpanderRow, ListRow, ProgressRow, SearchComboRow,
+    SearchEntry, SpinButton, SpinRow, Steps, SwitchRow, TextArea, Toggle, combo_row, dropdown,
+    entry_row, expander_row, list_row, log_view, popover_card, popover_menu, progress_row,
+    revealer, row_height, search_bar, search_combo_row, search_entry, spin_button, spin_row,
+    suffix, switch_row, text_area, toggle_group,
 };
 pub use selection::Selection;
 pub use shortcuts::{ShortcutSection, keycaps, shortcuts_dialog};

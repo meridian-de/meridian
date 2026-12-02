@@ -1924,24 +1924,164 @@ impl<M: 'static> Widget for SearchEntry<M> {
     }
 }
 
+/// Reveals `content` smoothly on [`Spring::SWIFT`] while `revealed` is true
+/// and collapses its height to zero when false.
+#[track_caller]
+pub fn revealer<M>(revealed: bool, content: impl IntoView<M>) -> View<M> {
+    let inner = revealed.then(|| {
+        crate::overlay![content.into()]
+            .clip()
+            .animate(Spring::SWIFT)
+            .collapse_transition()
+            .key("revealer")
+    });
+    crate::column![..inner].into()
+}
+
 /// A collapsible bar holding `entry`, sliding and fading open on
 /// [`Spring::SWIFT`] while `revealed` is true and folding shut when false.
 #[track_caller]
 pub fn search_bar<M>(revealed: bool, entry: impl IntoView<M>) -> View<M> {
-    let entry = revealed.then(|| {
-        crate::overlay![
-            crate::overlay![entry.into()]
-                .clamp(crate::preferences::PAGE_MOST, crate::preferences::PAGE_MOST)
-                .align(Align::Fill, Align::Center)
-                .margin(Insets::xy(ROW_SIDES, 6.0))
-        ]
-        .clip()
-        .animate(Spring::SWIFT)
-        .collapse_transition()
-        .key("search-bar")
-    });
-    crate::column![..entry].into()
+    revealer(
+        revealed,
+        crate::overlay![entry.into()]
+            .clamp(crate::preferences::PAGE_MOST, crate::preferences::PAGE_MOST)
+            .align(Align::Fill, Align::Center)
+            .margin(Insets::xy(ROW_SIDES, 6.0)),
+    )
 }
+
+/// A list row showing a title, optional subtitle, optional trailing value text
+/// or accessories, and an inline progress or threshold level bar.
+#[must_use]
+pub struct ProgressRow<M> {
+    line: View<M>,
+    title: String,
+    subtitle: String,
+    value_text: String,
+    fraction: f32,
+    warn_at: Option<f32>,
+    danger_at: Option<f32>,
+    prefixes: Vec<View<M>>,
+    suffixes: Vec<View<M>>,
+}
+
+/// A list row displaying `title` and a progress bar at `fraction` (`0.0..=1.0`).
+#[track_caller]
+pub fn progress_row<M>(title: impl Into<String>, fraction: f32) -> ProgressRow<M> {
+    ProgressRow {
+        line: crate::overlay(Vec::<View<M>>::new()).into(),
+        title: title.into(),
+        subtitle: String::new(),
+        value_text: String::new(),
+        fraction: if fraction.is_finite() {
+            fraction.clamp(0.0, 1.0)
+        } else {
+            0.0
+        },
+        warn_at: None,
+        danger_at: None,
+        prefixes: Vec::new(),
+        suffixes: Vec::new(),
+    }
+}
+
+impl<M> ProgressRow<M> {
+    pub fn subtitle(mut self, subtitle: impl Into<String>) -> Self {
+        self.subtitle = subtitle.into();
+        self
+    }
+
+    /// Trailing tabular status label beside the title (for example `"42%"` or
+    /// `"1.2 / 3.0 GB"`).
+    pub fn value_text(mut self, text: impl Into<String>) -> Self {
+        self.value_text = text.into();
+        self
+    }
+
+    /// Switches the bar to a warning tint at or above `threshold` (`0.0..=1.0`).
+    pub fn warn_at(mut self, threshold: f32) -> Self {
+        self.warn_at = Some(threshold);
+        self
+    }
+
+    /// Switches the bar to an error/destructive tint at or above `threshold` (`0.0..=1.0`).
+    pub fn danger_at(mut self, threshold: f32) -> Self {
+        self.danger_at = Some(threshold);
+        self
+    }
+
+    pub fn prefix(mut self, view: impl IntoView<M>) -> Self {
+        self.prefixes.push(view.into());
+        self
+    }
+
+    pub fn suffix(mut self, view: impl IntoView<M>) -> Self {
+        self.suffixes.push(view.into());
+        self
+    }
+}
+
+impl<M> From<ProgressRow<M>> for View<M> {
+    fn from(row: ProgressRow<M>) -> Self {
+        let ProgressRow {
+            line,
+            title,
+            subtitle,
+            value_text,
+            fraction,
+            warn_at,
+            danger_at,
+            prefixes,
+            suffixes,
+        } = row;
+        let value = (!value_text.is_empty()).then(|| {
+            label(value_text)
+                .font(Font::SMALL.tabular())
+                .color(Paint::Foreground(meridian_style::DIM))
+                .align(Align::End, Align::Center)
+        });
+        let header = crate::row![
+            ..prefixes
+                .into_iter()
+                .map(|view| view.align(Align::Start, Align::Center)),
+            titles(title, subtitle).expand_width(),
+            ..value,
+            ..suffixes
+                .into_iter()
+                .map(|view| view.align(Align::End, Align::Center)),
+        ]
+        .spacing(ROW_SPACING);
+        let bar: View<M> = if warn_at.is_some() || danger_at.is_some() {
+            let mut bar = crate::controls::level_bar(fraction, 1.0);
+            if let Some(threshold) = warn_at {
+                bar = bar.warn_at(threshold);
+            }
+            if let Some(threshold) = danger_at {
+                bar = bar.danger_at(threshold);
+            }
+            bar.into()
+        } else {
+            crate::controls::progress(paint::ACCENT, fraction)
+        };
+        let body = crate::column![header, bar]
+            .spacing(6.0)
+            .align(Align::Fill, Align::Center)
+            .into();
+        fill_line(line, body)
+    }
+}
+
+impl<M> Widget for ProgressRow<M> {
+    type Message = M;
+
+    fn with_view(mut self, change: impl FnOnce(View<M>) -> View<M>) -> Self {
+        self.line = change(self.line);
+        self
+    }
+}
+
+impl<M> IntoView<M> for ProgressRow<M> {}
 
 /// One item of a [`toggle_group`]: text, a symbolic icon with tooltip, or a
 /// custom view, telling its message when pressed.
@@ -2348,5 +2488,46 @@ mod tests {
             ]
             .map(f32::to_bits)
         );
+    }
+
+    #[test]
+    fn revealer_collapses_when_hidden_and_shows_child_when_revealed() {
+        use crate::{Widget, WidgetLayout, empty};
+
+        let hidden = drawn(
+            super::revealer::<()>(false, empty().min_size(100.0, 48.0).key("child"))
+                .align(crate::Align::Start, crate::Align::Start),
+            200.0,
+            200.0,
+        );
+        assert!(hidden.place.height.abs() < 0.01);
+        assert!(keyed(&hidden, Key::of("child")).is_none());
+
+        let shown = drawn(
+            super::revealer::<()>(true, empty().min_size(100.0, 48.0).key("child"))
+                .align(crate::Align::Start, crate::Align::Start),
+            200.0,
+            200.0,
+        );
+        assert!(shown.place.height >= 48.0);
+        assert!(keyed(&shown, Key::of("child")).is_some());
+    }
+
+    #[test]
+    fn progress_row_renders_header_value_and_bar() {
+        let row = super::progress_row::<()>("Downloading archive.tar.zst", 0.65)
+            .subtitle("24 MB/s")
+            .value_text("65%")
+            .warn_at(0.8)
+            .danger_at(0.95);
+        let node = drawn(row, 400.0, 120.0);
+        let update = crate::access::tree(&node, (crate::access::Role::Window, ""), None, &[]);
+        let texts: Vec<&str> = update.nodes.iter().filter_map(|(_, n)| n.value()).collect();
+        assert!(texts.contains(&"Downloading archive.tar.zst"));
+        assert!(texts.contains(&"24 MB/s"));
+        assert!(texts.contains(&"65%"));
+
+        let nan_row = super::progress_row::<()>("Unknown", f32::NAN);
+        assert!(nan_row.fraction.is_finite() && nan_row.fraction == 0.0);
     }
 }

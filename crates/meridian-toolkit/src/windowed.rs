@@ -4,7 +4,7 @@
 //! keys closing it) kept by the toolkit.
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     hash::Hash,
     rc::Rc,
@@ -16,13 +16,13 @@ use wayland_client::protocol::wl_surface::WlSurface;
 use crate::{
     about::About,
     app::{Component, Context, Sender, Surface},
-    app_window::{AppWindow, AppWindowMessage, Body},
+    app_window::{AppWindow, AppWindowMessage, Body, WindowGeometry},
     display::Display,
     portal,
     sender::ToastAsk,
     shortcuts::ShortcutSection,
     subscription::Subscription,
-    surface::WindowOptions,
+    surface::{WindowOptions, WindowState},
     view::Key,
 };
 
@@ -161,11 +161,14 @@ pub(crate) struct Made {
     pub(crate) keeps_running: bool,
 }
 
+type OnWindowChange<M> = Rc<dyn Fn(WindowGeometry) -> M>;
+
 /// An app in its main window (and any secondary windows), run as a
 /// component: what [`Program::show_on`](crate::Program::show_on) shows and
 /// the test driver runs.
-pub struct Windowed<A> {
+pub struct Windowed<A: App> {
     app: A,
+    sender: Sender<A::Message>,
     window: AppWindow,
     extras: RefCell<HashMap<Key, AppWindow>>,
     closed_extras: RefCell<HashSet<Key>>,
@@ -176,6 +179,8 @@ pub struct Windowed<A> {
     shortcuts: Vec<ShortcutSection>,
     options: WindowOptions,
     closed: bool,
+    window_change: RefCell<Option<OnWindowChange<A::Message>>>,
+    reported_geometry: Cell<Option<(u32, u32, WindowState)>>,
 }
 
 impl<A: App> Windowed<A> {
@@ -234,6 +239,7 @@ impl<A: App> Windowed<A> {
 
         Self {
             app: build(sender.clone()),
+            sender: sender.clone(),
             window,
             extras: RefCell::default(),
             closed_extras: RefCell::default(),
@@ -244,7 +250,24 @@ impl<A: App> Windowed<A> {
             shortcuts: made.shortcuts,
             options: made.options,
             closed: false,
+            window_change: RefCell::default(),
+            reported_geometry: Cell::new(None),
         }
+    }
+
+    fn next_geometry_message(&self) -> Option<A::Message> {
+        let geometry = self.window.geometry()?;
+        let key = (
+            geometry.width.to_bits(),
+            geometry.height.to_bits(),
+            geometry.state,
+        );
+        if self.reported_geometry.get() == Some(key) {
+            return None;
+        }
+        let handler = self.window_change.borrow().clone()?;
+        self.reported_geometry.set(Some(key));
+        Some(handler(geometry))
     }
 
     fn dispatch_main(
@@ -286,9 +309,13 @@ impl<A: App> Component for Windowed<A> {
             return false;
         }
         let mut changed = false;
+        let mut main_event = false;
         for event in events {
             match event {
-                ChromeEvent::Main(message) => changed |= self.window.update_changed(message),
+                ChromeEvent::Main(message) => {
+                    changed |= self.window.update_changed(message);
+                    main_event = true;
+                }
                 ChromeEvent::Extra(key, message) => {
                     if let Some(window) = self.extras.borrow_mut().get_mut(&key) {
                         changed |= window.update_changed(message);
@@ -313,6 +340,10 @@ impl<A: App> Component for Windowed<A> {
                 }
             }
         }
+        if main_event && let Some(msg) = self.next_geometry_message() {
+            self.app.update(msg);
+            changed = true;
+        }
         changed
     }
 
@@ -321,7 +352,11 @@ impl<A: App> Component for Windowed<A> {
         let main_cx = self.window.context(cx);
         let mut surfaces = Vec::new();
         if !self.closed && self.app.shows() {
-            let body = self.app.body(&main_cx);
+            let mut body = self.app.body(&main_cx);
+            *self.window_change.borrow_mut() = body.window_change.take();
+            if let Some(msg) = self.next_geometry_message() {
+                self.sender.send(msg);
+            }
             let main_run = Self::dispatch_main(&self.chrome_queue, &self.wake);
             let q = Rc::clone(&self.chrome_queue);
             let w = Rc::clone(&self.wake);
@@ -607,5 +642,91 @@ mod tests {
         );
         driver.press("Exit App");
         assert_eq!(driver.with(|w| w.app().exits), 1);
+    }
+
+    struct GeometryApp {
+        changes: Vec<WindowGeometry>,
+    }
+
+    impl App for GeometryApp {
+        type Message = WindowGeometry;
+
+        fn update(&mut self, geometry: WindowGeometry) {
+            self.changes.push(geometry);
+        }
+
+        fn body(&self, _: &Context) -> Body<WindowGeometry> {
+            Body::page(Page::new(label("Tracked"))).on_window_change(|geo| geo)
+        }
+    }
+
+    #[test]
+    fn body_on_window_change_reports_size_and_state_without_duplicates() {
+        let mut driver = crate::testing::AppDriver::new(|_| GeometryApp {
+            changes: Vec::new(),
+        });
+        assert_eq!(driver.with(|app| app.changes.len()), 1);
+        assert_eq!(
+            driver.with(|app| (app.changes[0].width, app.changes[0].height)),
+            (800.0, 600.0)
+        );
+
+        // Same state again does not emit a duplicate message.
+        driver.set_window_state(WindowState::default());
+        assert_eq!(driver.with(|app| app.changes.len()), 1);
+
+        // Maximizing emits a change with maximized = true.
+        driver.set_window_state(WindowState {
+            maximized: true,
+            ..WindowState::default()
+        });
+        assert_eq!(driver.with(|app| app.changes.len()), 2);
+        assert!(driver.with(|app| app.changes[1].state.maximized));
+
+        // Resizing emits updated dimensions.
+        driver.resize(1024.0, 720.0);
+        assert_eq!(driver.with(|app| app.changes.len()), 3);
+        assert_eq!(
+            driver.with(|app| (app.changes[2].width, app.changes[2].height)),
+            (1024.0, 720.0)
+        );
+    }
+
+    #[test]
+    fn batched_state_and_size_events_emit_one_combined_geometry() {
+        let mut driver = Driver::new(|sender| {
+            Windowed::new(
+                &sender,
+                None,
+                Made {
+                    options: WindowOptions::default(),
+                    about: About::default(),
+                    shortcuts: Vec::new(),
+                    keeps_running: false,
+                },
+                |_| GeometryApp {
+                    changes: Vec::new(),
+                },
+            )
+        });
+        assert_eq!(driver.with(|w| w.app().changes.len()), 1);
+
+        driver.with(|w| {
+            w.send_window_message(AppWindowMessage::State(WindowState {
+                maximized: true,
+                ..WindowState::default()
+            }));
+            w.send_window_message(AppWindowMessage::Sized(1920.0, 1080.0));
+        });
+        driver.settle();
+
+        assert_eq!(
+            driver.with(|w| w.app().changes.len()),
+            2,
+            "batched State + Sized must emit one combined geometry instead of an intermediate pair"
+        );
+        let latest = driver.with(|w| *w.app().changes.last().expect("latest geometry"));
+        assert_eq!((latest.width, latest.height), (1920.0, 1080.0));
+        assert!(latest.state.maximized);
     }
 }
