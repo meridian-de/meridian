@@ -462,6 +462,8 @@ pub struct Body<M> {
     page: Option<Page<M>>,
     menu: Vec<Vec<MenuItem<M>>>,
     over: Vec<View<M>>,
+    list_leading: Vec<View<M>>,
+    list_title: Option<String>,
     actions: Vec<View<M>>,
     keys: Option<Keys<M>>,
     shortcuts: Vec<(String, M)>,
@@ -483,13 +485,14 @@ type Keys<M> = Rc<dyn Fn(&Keystroke) -> Option<M>>;
 type TakenBack<M> = Rc<dyn Fn(Modifiers) -> M>;
 
 impl<M> Body<M> {
-    /// `page` alone.
-    pub fn page(page: Page<M>) -> Self {
+    fn empty_with(panel: Option<Panel<M>>, page: Option<Page<M>>) -> Self {
         Self {
-            panel: None,
-            page: Some(page),
+            panel,
+            page,
             menu: Vec::new(),
             over: Vec::new(),
+            list_leading: Vec::new(),
+            list_title: None,
             actions: Vec::new(),
             keys: None,
             shortcuts: Vec::new(),
@@ -507,29 +510,15 @@ impl<M> Body<M> {
         }
     }
 
+    /// `page` alone.
+    pub fn page(page: Page<M>) -> Self {
+        Self::empty_with(None, Some(page))
+    }
+
     /// `sidebar`, the app's areas, at the window's side, and `page` beside
     /// it.
     pub fn sidebar(sidebar: impl IntoView<M>, page: Page<M>) -> Self {
-        Self {
-            panel: Some(Panel::Sidebar(sidebar.into())),
-            page: Some(page),
-            menu: Vec::new(),
-            over: Vec::new(),
-            actions: Vec::new(),
-            keys: None,
-            shortcuts: Vec::new(),
-            documented_shortcuts: Vec::new(),
-            info: None,
-            sidebar_width: None,
-            info_width: None,
-            info_hidden_default: false,
-            info_open: None,
-            close: None,
-            taken_back: None,
-            default_shortcuts: true,
-            window_title: None,
-            window_menu: true,
-        }
+        Self::empty_with(Some(Panel::Sidebar(sidebar.into())), Some(page))
     }
 
     /// `pages` stacked one over another, the last on top, sliding horizontally
@@ -540,58 +529,26 @@ impl<M> Body<M> {
         pages: impl IntoIterator<Item = Page<M>>,
         back: impl Fn(usize) -> M + 'static,
     ) -> Self {
-        Self {
-            panel: Some(Panel::Pages {
+        Self::empty_with(
+            Some(Panel::Pages {
                 pages: pages.into_iter().collect(),
                 back: Rc::new(back),
             }),
-            page: None,
-            menu: Vec::new(),
-            over: Vec::new(),
-            actions: Vec::new(),
-            keys: None,
-            shortcuts: Vec::new(),
-            documented_shortcuts: Vec::new(),
-            info: None,
-            sidebar_width: None,
-            info_width: None,
-            info_hidden_default: false,
-            info_open: None,
-            close: None,
-            taken_back: None,
-            default_shortcuts: true,
-            window_title: None,
-            window_menu: true,
-        }
+            None,
+        )
     }
 
     /// `list` at the window's side, and `open`, what is open from it,
     /// beside it. On a narrow window the list is its first page, and what
     /// is open is pushed over it with a back button telling `back`.
     pub fn list(list: impl IntoView<M>, open: Option<Page<M>>, back: M) -> Self {
-        Self {
-            panel: Some(Panel::List {
+        Self::empty_with(
+            Some(Panel::List {
                 list: list.into(),
                 back,
             }),
-            page: open,
-            menu: Vec::new(),
-            over: Vec::new(),
-            actions: Vec::new(),
-            keys: None,
-            shortcuts: Vec::new(),
-            documented_shortcuts: Vec::new(),
-            info: None,
-            sidebar_width: None,
-            info_width: None,
-            info_hidden_default: false,
-            info_open: None,
-            close: None,
-            taken_back: None,
-            default_shortcuts: true,
-            window_title: None,
-            window_menu: true,
-        }
+            open,
+        )
     }
 
     /// Enables or disables the toolkit's built-in window shortcuts
@@ -682,6 +639,22 @@ impl<M> Body<M> {
     #[must_use]
     pub fn action(mut self, item: impl ToolbarItem<M>) -> Self {
         self.actions.push(item.into_toolbar_item());
+        self
+    }
+
+    /// `item` at the start of the panel's top row, after any leading window
+    /// buttons; shown in both wide and narrow layouts.
+    #[must_use]
+    pub fn list_leading(mut self, item: impl ToolbarItem<M>) -> Self {
+        self.list_leading.push(item.into_toolbar_item());
+        self
+    }
+
+    /// Title shown centered on the panel's top row in both wide and narrow
+    /// layouts.
+    #[must_use]
+    pub fn list_title(mut self, title: impl Into<String>) -> Self {
+        self.list_title = Some(title.into());
         self
     }
 
@@ -868,6 +841,7 @@ fn first_label<M>(view: &View<M>) -> Option<String> {
 
 struct Rooms {
     sidebar: f32,
+    list: f32,
     info: f32,
     left: f32,
     right: f32,
@@ -962,6 +936,8 @@ struct Chrome<'a, M> {
     close: Sink<M>,
     info_toggle: Sink<M>,
     menu: RefCell<Vec<Vec<MenuItem<M>>>>,
+    leading: RefCell<Vec<View<M>>>,
+    panel_title: RefCell<Option<String>>,
     actions: RefCell<Vec<View<M>>>,
     end_on_info: bool,
     sidebars: (Option<bool>, Option<bool>),
@@ -1090,27 +1066,50 @@ impl<M: Clone + 'static> Chrome<'_, M> {
     #[track_caller]
     fn panel_top(&self) -> Option<View<M>> {
         let start = self.start();
+        let leading = self.leading.take();
+        let title = self.panel_title.take();
         let actions = self.actions.take();
-        if start.is_none() && actions.is_empty() {
+        if start.is_none() && leading.is_empty() && title.is_none() && actions.is_empty() {
             return None;
         }
+        let leading = (!leading.is_empty())
+            .then(|| View::from(crate::row(leading).spacing(navigation::CAPSULE_ROOM)));
         let actions = (!actions.is_empty())
             .then(|| View::from(crate::row(actions).spacing(navigation::CAPSULE_ROOM)));
         let centered = |part: View<M>| part.align(Align::Start, Align::Center);
-        Some(
-            crate::row![
+        let top: View<M> = match title {
+            Some(title) => {
+                let start_lane =
+                    Self::lane(vec![(start, "start"), (leading, "leading")], Align::Start);
+                let middle = label(title)
+                    .font(Font::HEADING)
+                    .ellipsize()
+                    .align(Align::Center, Align::Center)
+                    .margin(Insets::x(TOOLBAR_SPACING))
+                    .key("panel-title");
+                let end_lane = Self::lane(vec![(actions, "actions")], Align::End);
+                crate::centered_row(start_lane, middle, end_lane)
+            }
+            None => crate::row![
                 ..start.into_iter().map(centered),
+                ..leading.into_iter().map(centered),
                 empty().expand_width(),
                 ..actions.into_iter().map(centered),
             ]
             .spacing(TOOLBAR_SPACING)
-            .margin(Insets::x(PANEL_SIDES))
-            .min_size(0.0, navigation::CAPSULE)
-            .window_handle()
             .into(),
+        };
+        Some(
+            top.margin(Insets::x(PANEL_SIDES))
+                .min_size(0.0, navigation::CAPSULE)
+                .window_handle()
+                .key("panel-top"),
         )
     }
 
+    /// The toolbar over the list page on a narrow window: the window's
+    /// buttons, leading items, title, actions and the window menu, aligned
+    /// with a page's toolbar capsules without extra bottom deadband.
     #[track_caller]
     fn narrow_list_top(&self) -> View<M> {
         let inset = self.window.inset();
@@ -1126,26 +1125,32 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         } else {
             inset
         };
+        let leading = self.leading.take();
+        let leading = (!leading.is_empty()).then(|| navigation::capsule(leading));
+        let title = self.panel_title.take();
         let actions = self.actions.take();
         let actions = (!actions.is_empty()).then(|| navigation::capsule(actions));
         let menu = (self.show_window_menu || self.has_app_menu())
             .then(|| navigation::capsule([self.menu_button(Vec::new(), None)]));
-        let end = actions.into_iter().chain(menu).chain(end);
-        let centered = |pill: View<M>| pill.align(Align::Start, Align::Center);
-        crate::row![
-            ..start.into_iter().map(centered),
-            empty().expand_width(),
-            ..end.map(centered),
-        ]
-        .spacing(TOOLBAR_SPACING)
-        .margin(Insets {
-            right,
-            left,
-            ..Insets::default()
-        })
-        .min_size(0.0, self.window.toolbar_height())
-        .window_handle()
-        .into()
+        let leading_lane = Self::lane(vec![(start, "start"), (leading, "leading")], Align::Start);
+        let trailing_lane = Self::lane(
+            vec![(actions, "actions"), (menu, "trailing"), (end, "end")],
+            Align::End,
+        );
+        let middle = Self::title(title, None)
+            .align(Align::Center, Align::Center)
+            .margin(Insets::x(TOOLBAR_SPACING))
+            .key("list-title");
+        crate::centered_row(leading_lane, middle, trailing_lane)
+            .margin(Insets {
+                top: inset,
+                right,
+                bottom: 0.0,
+                left,
+            })
+            .min_size(0.0, navigation::CAPSULE)
+            .window_handle()
+            .key("narrow-list-top")
     }
 
     #[track_caller]
@@ -1550,6 +1555,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         back: M,
         narrow: bool,
         width: f32,
+        left_room: f32,
     ) -> View<M> {
         if narrow {
             let first: View<M> = crate::column![self.narrow_list_top(), list.expand()]
@@ -1571,12 +1577,22 @@ impl<M: Clone + 'static> Chrome<'_, M> {
                 .on_page_changed(move |_| turned.clone())
                 .into();
         }
+        let docked = left_room > 0.0;
         let top = self.panel_top();
+        let inset = self.window.inset();
+        let panel = Self::panel_of(top, list, width, false, true, inset);
+        let panel = slid(panel, docked, -(width + inset));
         let page = page.unwrap_or_else(|| Page::new(empty()));
-        beside(
-            Self::panel_of(top, list, width, false, true, self.window.inset()),
-            self.page(page, false, None, true, false),
-        )
+        let page = self.page(page, !docked, None, true, false);
+        crate::overlay![
+            page.margin(Insets {
+                left: left_room,
+                ..Insets::default()
+            })
+            .key("page"),
+            panel.key("list-panel"),
+        ]
+        .into()
     }
 
     #[track_caller]
@@ -2025,11 +2041,10 @@ impl AppWindow {
         let (sb_min, sb_max) = sidebar_bounds.unwrap_or((SIDEBAR_LEAST, SIDEBAR_MOST));
         let sidebar = (width * SIDEBAR_SHARE).clamp(sb_min, sb_max).round();
         let (list_min, list_max) = sidebar_bounds.unwrap_or((LIST_LEAST, LIST_MOST));
+        let list = (width * LIST_SHARE).clamp(list_min, list_max).round();
         let left = match panel {
             Some(Panel::Sidebar(_)) if !narrow && !self.sidebar_hidden => sidebar + inset,
-            Some(Panel::List { .. }) if !narrow => {
-                (width * LIST_SHARE).clamp(list_min, list_max).round() + inset
-            }
+            Some(Panel::List { .. }) if !narrow && !self.sidebar_hidden => list + inset,
             _ => 0.0,
         };
         self.left_room.set(left);
@@ -2056,6 +2071,7 @@ impl AppWindow {
         };
         Rooms {
             sidebar,
+            list,
             info,
             left,
             right,
@@ -2194,6 +2210,8 @@ impl AppWindow {
             mut page,
             menu,
             mut over,
+            list_leading,
+            list_title,
             actions,
             keys,
             shortcuts,
@@ -2255,6 +2273,7 @@ impl AppWindow {
         self.info_bounds.set(info_width);
         let Rooms {
             sidebar: sidebar_width,
+            list: list_width,
             info: info_width,
             left: left_room,
             right: right_room,
@@ -2275,14 +2294,20 @@ impl AppWindow {
             close: close.clone(),
             info_toggle: info_toggle.clone(),
             menu: RefCell::new(menu),
+            leading: RefCell::new(list_leading),
+            panel_title: RefCell::new(list_title),
             actions: RefCell::new(actions),
             end_on_info: right_room > 0.0,
             sidebars: (
-                matches!(panel, Some(Panel::Sidebar(_))).then_some(if narrow {
-                    self.sidebar_out
-                } else {
-                    !self.sidebar_hidden
-                }),
+                match &panel {
+                    Some(Panel::Sidebar(_)) => Some(if narrow {
+                        self.sidebar_out
+                    } else {
+                        !self.sidebar_hidden
+                    }),
+                    Some(Panel::List { .. }) if !narrow => Some(!self.sidebar_hidden),
+                    _ => None,
+                },
                 self.has_info.get().then_some(info_shown),
             ),
             show_window_menu: window_menu,
@@ -2298,7 +2323,7 @@ impl AppWindow {
                 chrome.with_sidebar(sidebar, page, sidebar_width, left_room, narrow, sidebar_out)
             }
             Some(Panel::List { list, back }) => {
-                chrome.with_list(list, page, back, narrow, left_room - self.inset())
+                chrome.with_list(list, page, back, narrow, list_width, left_room)
             }
             Some(Panel::Pages { pages, back }) => chrome.with_pages(pages, &back),
         };
@@ -2341,7 +2366,7 @@ impl AppWindow {
         } else {
             root
         };
-        let root = if self.has_sidebar.get() {
+        let root = if self.has_sidebar.get() || (self.has_list.get() && !narrow) {
             told.sink(AppWindowMessage::Sidebar)
                 .attach_shortcut(root, SIDEBAR_KEY)
         } else {
@@ -2438,7 +2463,7 @@ impl AppWindow {
                 ),
             );
         }
-        if self.has_sidebar.get() {
+        if self.has_sidebar.get() || (self.has_list.get() && !self.narrow()) {
             shortcuts.insert(
                 usize::from(self.default_shortcuts.get()),
                 (
@@ -2503,11 +2528,6 @@ fn faded_shade<M: Clone>(shown: bool, away: Sink<M>) -> View<M> {
     scrim_sink(Some(away))
         .opacity(if shown { 1.0 } else { 0.0 })
         .enabled(shown)
-}
-
-#[track_caller]
-fn beside<M>(panel: View<M>, page: View<M>) -> View<M> {
-    crate::row![panel, page.expand()].into()
 }
 
 fn named(uri: &str) -> String {
@@ -3256,6 +3276,81 @@ mod tests {
             matches!(messages.borrow().as_slice(), [AppWindowMessage::InfoAway]),
             "close button should dismiss floating info: {:?}",
             messages.borrow()
+        );
+    }
+
+    #[test]
+    fn body_list_supports_leading_title_tight_narrow_top_and_animated_slide() {
+        let _loop = meridian_loop::Loop::new().expect("loop");
+        let mut win = AppWindow::on_run(None, About::default(), &noop_run());
+        win.update(AppWindowMessage::Layout(ButtonLayout::parse(
+            "appmenu:minimize,maximize,close",
+        )));
+
+        let build = |win: &AppWindow, width: f32, height: f32| {
+            let body = Body::list(
+                label("Rows").key("list-body"),
+                Some(Page::new(label("Open")).title("Detail")),
+                "back",
+            )
+            .list_leading(
+                icon_button("avatar-default-symbolic", "Account")
+                    .on_press("account")
+                    .key("list-lead"),
+            )
+            .list_title("Threads")
+            .action(
+                icon_button("list-add-symbolic", "New")
+                    .on_press("new")
+                    .key("list-add"),
+            );
+            let surface = win.managed_window(
+                "list",
+                WindowOptions::default(),
+                body,
+                noop_run(),
+                Rc::new(|| {}),
+                1.0,
+            );
+            drawn(surface.into_root(), width, height)
+        };
+
+        // Wide layout: panel-top has leading item, title, and action; F9 / Sidebar slides it off.
+        win.update(AppWindowMessage::Sized(960.0, 600.0));
+        let wide = build(&win, 960.0, 600.0);
+        assert!(find_key(&wide, Key::of("list-lead")).is_some());
+        assert!(find_key(&wide, Key::of("panel-title")).is_some());
+        assert!(find_key(&wide, Key::of("list-add")).is_some());
+        let (panel, _, _) = find_key(&wide, Key::of("list-panel")).expect("wide list panel");
+        assert!(panel.look.offset.x.abs() < 0.01 && panel.look.opacity > 0.99);
+
+        win.update(AppWindowMessage::Sidebar);
+        let hidden = build(&win, 960.0, 600.0);
+        let (panel, _, _) = find_key(&hidden, Key::of("list-panel")).expect("hidden list panel");
+        assert!(
+            panel.look.offset.x < -200.0 && panel.look.opacity == 0.0,
+            "hidden list panel must slide off left edge: offset={:?} opacity={}",
+            panel.look.offset,
+            panel.look.opacity
+        );
+
+        // Narrow layout: narrow-list-top aligns capsules at top inset with no extra bottom gap.
+        win.update(AppWindowMessage::Sized(400.0, 600.0));
+        let narrow = build(&win, 400.0, 600.0);
+        assert!(find_key(&narrow, Key::of("list-lead")).is_some());
+        assert!(find_key(&narrow, Key::of("list-title")).is_some());
+        assert!(find_key(&narrow, Key::of("list-add")).is_some());
+        let (top, _, top_y) =
+            find_key(&narrow, Key::of("narrow-list-top")).expect("narrow list top");
+        let (_, _, body_y) = find_key(&narrow, Key::of("list-body")).expect("list body");
+        assert!(
+            (top_y - INSET).abs() < 0.5 && (top.place.height - navigation::CAPSULE).abs() < 0.5,
+            "narrow list top should sit at inset with capsule height: y={top_y} h={}",
+            top.place.height
+        );
+        assert!(
+            body_y <= INSET + navigation::CAPSULE + 1.0,
+            "list body should start directly under narrow top bar without extra gap: body_y={body_y}"
         );
     }
 }
