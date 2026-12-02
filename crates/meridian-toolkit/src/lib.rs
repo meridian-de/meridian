@@ -65,6 +65,7 @@ mod surface;
 mod table;
 pub mod testing;
 mod text_input;
+pub mod tray;
 mod tree;
 mod view;
 pub mod wallpaper;
