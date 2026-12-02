@@ -356,6 +356,7 @@ fn a_letter_in_a_menu_moves_to_the_item_it_starts() {
 enum Shown {
     Back,
     New,
+    SidePressed,
 }
 
 struct Sided {
@@ -364,6 +365,7 @@ struct Sided {
     corner_scale: f32,
     open: bool,
     new: u32,
+    side_pressed: u32,
     narrow: Cell<bool>,
 }
 
@@ -374,6 +376,7 @@ impl App for Sided {
         match shown {
             Shown::Back => self.open = false,
             Shown::New => self.new += 1,
+            Shown::SidePressed => self.side_pressed += 1,
         }
     }
 
@@ -386,7 +389,10 @@ impl App for Sided {
 
     fn body(&self, cx: &Context) -> Body<Shown> {
         self.narrow.set(cx.narrow());
-        let side = empty().background(BLUE).expand();
+        let side = empty()
+            .background(BLUE)
+            .expand()
+            .shortcut("<Control>m", Shown::SidePressed);
         let page = || Page::new(empty().background(GREEN).expand()).title("Open");
         let body = if self.list {
             Body::list(side, self.open.then(page), Shown::Back)
@@ -444,6 +450,7 @@ fn sided_in(
                 corner_scale,
                 open: true,
                 new: 0,
+                side_pressed: 0,
                 narrow: Cell::new(false),
             });
         let mut id = None;
@@ -555,7 +562,12 @@ fn a_finger_swiped_in_from_a_narrow_window_s_start_brings_the_sidebar_and_swiped
         compositor.move_pointer(at.x + 200, row);
         compositor.settle();
         compositor.drag((at.x + 200, row), (at.x + 20, row));
-        heard();
+        let pressed = app.with(|shown| shown.app().side_pressed);
+        compositor.chord(&["Control_L", "m"]);
+        run_until("Ctrl+M", || {
+            app.with(|shown| shown.app().side_pressed) > pressed
+        });
+        compositor.settle();
         assert!(blue(side()), "the sidebar dragged across by the pointer");
         compositor.touch_drag(&[((at.x + 200, row), (at.x + 20, row))], false);
         run_until("the sidebar swiped away", || !blue(side()));

@@ -181,11 +181,12 @@ impl Focus {
         told: &mut Vec<M>,
     ) -> Option<Clip> {
         self.settle(root);
+        let active = scope(root);
         let mut path = Vec::new();
         if let Some(id) = self.node {
-            holding(root, id, &mut path);
+            holding(active, id, &mut path);
         }
-        if direct_key_consumed(root, &path, keystroke) {
+        if direct_key_consumed(active, &path, keystroke) {
             return None;
         }
         if let Some(message) = path.last().copied().and_then(|n| key_handler(n, keystroke)) {
@@ -198,11 +199,12 @@ impl Focus {
         {
             return clip;
         }
-        if let Some(message) = ancestor_key(root, focused, keystroke) {
+        let active = scope(root);
+        if let Some(message) = ancestor_key(active, focused, keystroke) {
             told.push(message);
             return None;
         }
-        if let Some(switch) = key_switch_target(root, focused, keystroke) {
+        if let Some(switch) = key_switch_target(active, focused, keystroke) {
             self.pressed.switches.push(switch);
             return None;
         }
@@ -2502,5 +2504,27 @@ mod tests {
             "expected selection across newline, got {multiline:?}"
         );
         assert_eq!(text.selection_boxes().len(), 2);
+    }
+
+    #[test]
+    fn modal_blocks_unhandled_keys_from_reaching_background_handlers() {
+        let modal: View<Told> =
+            crate::column![empty().min_size(20.0, 20.0).on_press(Told::Pressed(1)),]
+                .modal()
+                .into();
+        let page: View<Told> = crate::overlay![
+            empty().min_size(100.0, 100.0).on_press(Told::Pressed(0)),
+            modal,
+        ]
+        .on_key(|keystroke| keystroke.pressed.then_some(Told::Pressed(99)))
+        .into();
+        let mut root = drawn(page, 200.0, 200.0);
+        let mut focus = Focus::default();
+        focus.keyboard(true);
+        let told = tap(&mut focus, &mut root, Keysym::a, false);
+        assert!(
+            told.is_empty(),
+            "unhandled keys must not leak past modal into background on_key: {told:?}"
+        );
     }
 }

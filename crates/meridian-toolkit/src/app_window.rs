@@ -991,21 +991,36 @@ impl<M: Clone + 'static> Chrome<'_, M> {
     }
 
     #[track_caller]
-    fn info_top(&self) -> Option<View<M>> {
-        let end = self
+    fn info_top(&self, floating: bool, away: &Sink<M>) -> Option<View<M>> {
+        if let Some(end) = self
             .end_on_info
             .then(|| self.circles(&self.window.layout.end))
-            .flatten()?;
-        Some(
-            crate::row![empty().expand_width(), end]
+            .flatten()
+        {
+            return Some(
+                crate::row![empty().expand_width(), end]
+                    .margin(Insets {
+                        right: PANEL_SIDES,
+                        ..Insets::default()
+                    })
+                    .min_size(0.0, navigation::CAPSULE)
+                    .window_handle()
+                    .into(),
+            );
+        }
+        floating.then(|| {
+            let close = crate::window_buttons::close_button_sink(away.clone())
+                .align(Align::End, Align::Center)
+                .key("info-close");
+            crate::row![empty().expand_width(), close]
                 .margin(Insets {
                     right: PANEL_SIDES,
                     ..Insets::default()
                 })
                 .min_size(0.0, navigation::CAPSULE)
                 .window_handle()
-                .into(),
-        )
+                .into()
+        })
     }
 
     #[track_caller]
@@ -1168,6 +1183,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
                     look.glass = None;
                 }
             })
+            .input_region()
             .margin(Insets {
                 top: inset,
                 right: if start { 0.0 } else { inset },
@@ -1489,7 +1505,15 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         let panel = slid(panel, docked || out, -(width + inset));
         let panel = if out {
             let panel = away.clone().attach_shortcut(panel, "Escape");
-            self.told.attach_drag_across(panel, Self::swipe_message)
+            let panel = away.clone().attach_shortcut(panel, SIDEBAR_KEY);
+            let panel = if self.sidebars.1.is_some() {
+                self.info_toggle.clone().attach_shortcut(panel, INFO_KEY)
+            } else {
+                panel
+            };
+            self.told
+                .attach_drag_across(panel, Self::swipe_message)
+                .modal()
         } else {
             panel
         };
@@ -1600,10 +1624,26 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         away: Sink<M>,
     ) -> [View<M>; 2] {
         let inset = self.window.inset();
-        let panel = Self::panel_of(self.info_top(), info, width, !docked, false, inset);
+        let panel = Self::panel_of(
+            self.info_top(!docked, &away),
+            info,
+            width,
+            !docked,
+            false,
+            inset,
+        );
         let panel = slid(panel, shown, width + inset);
         let panel = if out {
-            away.clone().attach_shortcut(panel, "Escape")
+            let panel = away.clone().attach_shortcut(panel, "Escape");
+            let panel = away.clone().attach_shortcut(panel, INFO_KEY);
+            let panel = if self.sidebars.0.is_some() {
+                self.told
+                    .sink(AppWindowMessage::Sidebar)
+                    .attach_shortcut(panel, SIDEBAR_KEY)
+            } else {
+                panel
+            };
+            panel.modal()
         } else {
             panel
         };
@@ -3105,5 +3145,117 @@ mod tests {
                 "scale={scale}: right edge gap {right_edge_gap} expected {expected_inset}"
             );
         }
+    }
+
+    #[test]
+    fn floating_info_sidebar_blocks_scrim_clicks_traps_modal_and_has_close_button() {
+        let _loop = meridian_loop::Loop::new().expect("loop");
+        let messages = Rc::new(RefCell::new(Vec::new()));
+        let sink_msgs = Rc::clone(&messages);
+        let run: Rc<dyn Fn(AppWindowMessage)> =
+            Rc::new(move |msg| sink_msgs.borrow_mut().push(msg));
+        let mut win = AppWindow::on_run(None, About::default(), &run);
+        win.update(AppWindowMessage::Sized(360.0, 600.0));
+        win.update(AppWindowMessage::Info);
+
+        let body = Body::page(
+            Page::new(empty().expand())
+                .title("Chat")
+                .action(icon_button("edit-find-symbolic", "Find").on_press("find")),
+        )
+        .shortcut("<Control>f", "ctrl-f")
+        .keys(|k| k.pressed.then_some("bg-key"))
+        .info(
+            crate::column![
+                crate::entry("search")
+                    .min_size(120.0, 34.0)
+                    .key("info-entry")
+            ]
+            .expand(),
+        );
+        let surface = win.managed_window(
+            "main",
+            WindowOptions::default(),
+            body,
+            run,
+            Rc::new(|| {}),
+            1.0,
+        );
+        let mut root = drawn(surface.into_root(), 360.0, 600.0);
+
+        let (info_panel, _, _) = find_key(&root, Key::of("info")).expect("floating info panel");
+        assert!(
+            info_panel.handlers.modal(),
+            "floating info sidebar must be modal"
+        );
+
+        let click =
+            |fingers: &mut crate::input::Fingers, root: &mut crate::tree::Node<&str>, x, y| {
+                let now = std::time::Instant::now();
+                let mut out = Vec::new();
+                for input in [
+                    crate::seat::Input::Down {
+                        by: Finger::Pointer,
+                        x,
+                        y,
+                        keys: Modifiers::default(),
+                    },
+                    crate::seat::Input::Up {
+                        by: Finger::Pointer,
+                    },
+                ] {
+                    fingers.take(root, &input, now, now, &mut out, &mut Vec::new());
+                }
+            };
+
+        // Clicking an Entry inside the floating info sidebar must not fall through to the scrim.
+        let (entry_node, entry_x, entry_y) =
+            find_key(&root, Key::of("info-entry")).expect("info entry");
+        let (click_x, click_y) = (
+            entry_x + entry_node.place.width / 2.0,
+            entry_y + entry_node.place.height / 2.0,
+        );
+        let mut fingers = crate::input::Fingers::default();
+        click(&mut fingers, &mut root, click_x, click_y);
+        assert!(
+            messages.borrow().is_empty(),
+            "clicking entry inside floating info must not fire InfoAway: {:?}",
+            messages.borrow()
+        );
+
+        // Background shortcuts and Body::keys must not fire while floating info is modal.
+        let mut focus = focus::Focus::default();
+        let mut typesetter = meridian_text::Typesetter::default();
+        focus.keyboard(true);
+        let key_a = Keystroke {
+            keysym: crate::view::Keysym::a,
+            plain: crate::view::Keysym::a,
+            text: "a".to_owned(),
+            modifiers: Modifiers::default(),
+            pressed: true,
+            repeat: false,
+            keycode: 0,
+            latin_keysym: None,
+        };
+        let mut told = Vec::new();
+        focus.key(&mut root, &key_a, &mut typesetter, &mut told);
+        assert!(
+            told.is_empty(),
+            "background Body::keys must not fire under modal info sidebar: {told:?}"
+        );
+
+        // Floating info sidebar has a close button that dismisses it.
+        let (close_btn, close_x, close_y) =
+            find_key(&root, Key::of("info-close")).expect("floating info close button");
+        let (bx, by) = (
+            close_x + close_btn.place.width / 2.0,
+            close_y + close_btn.place.height / 2.0,
+        );
+        click(&mut fingers, &mut root, bx, by);
+        assert!(
+            matches!(messages.borrow().as_slice(), [AppWindowMessage::InfoAway]),
+            "close button should dismiss floating info: {:?}",
+            messages.borrow()
+        );
     }
 }
