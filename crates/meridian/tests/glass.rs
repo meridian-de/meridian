@@ -218,6 +218,9 @@ fn a_background_effect_may_be_destroyed_after_its_surface_but_not_set() {
 #[test]
 fn clearer_glass_blurs_less_but_still_blurs() {
     let behind = Behind::start();
+    behind
+        .session
+        .change_settings(|desktop| desktop.glass_optics.clarity = 0.0);
     let _glass = behind.glass_at(300, Contrast::None);
     let frosted = behind.session.screenshot().pixel(386, 250);
     behind

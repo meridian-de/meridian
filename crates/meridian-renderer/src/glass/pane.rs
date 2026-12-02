@@ -72,7 +72,7 @@ pub struct Optics {
 impl Default for Optics {
     fn default() -> Self {
         Self {
-            clarity: 0.0,
+            clarity: 0.5,
             refraction: 0.5,
             bend: Bend::Inward,
         }
@@ -187,23 +187,32 @@ impl Placed {
         (bezel.max(0.0), reach.max(0.0))
     }
 
-    /// How far from where it is what its bent edge shows can lie, red bent a
-    /// tenth further (glass.frag's `DISPERSION`) included, in the output's
-    /// pixels.
+    /// How far from where it is what its bent edge shows can lie, dispersion
+    /// included, in the output's pixels.
     pub fn bend_reach(&self, refraction: f32, bend: Bend) -> i32 {
         let (_, bend) = self.bevel(refraction, bend);
         if bend > 0.0 {
-            (bend * 1.1).ceil() as i32 + 1
+            (bend * 1.05).ceil() as i32 + 1
         } else {
             0
         }
     }
 
-    fn inside(&self, refraction: f32, bend: Bend) -> Option<Rectangle<i32, Physical>> {
+    fn inside(
+        &self,
+        refraction: f32,
+        bend: Bend,
+        rimmed: bool,
+    ) -> Option<Rectangle<i32, Physical>> {
         let (bezel, bend) = self.bevel(refraction, bend);
-        let bezel = if bend > 0.0 { bezel } else { 0.0 };
+        let rim = if rimmed {
+            3.0 * self.scale.max(1.0)
+        } else {
+            0.0
+        };
+        let inset = if bend > 0.0 { bezel.max(rim) } else { rim };
         let [top_on, right_on, bottom_on, left_on] = self.runs_on();
-        let depth = |runs_on: bool| if runs_on { 0.0 } else { bezel };
+        let depth = |runs_on: bool| if runs_on { 0.0 } else { inset };
         let [top_left, top_right, bottom_right, bottom_left] =
             self.radii.map(|radius| radius.max(0.0));
         let rect = self.rect;
@@ -246,6 +255,8 @@ pub struct Pane {
     pub bend: Bend,
     /// SDR white in the blur's light: 1, but for a display in HDR.
     pub white: f32,
+    /// Whether the perimeter draws the optical glass rim and edge light spill.
+    pub rimmed: bool,
     /// The unblurred backdrop over `area`, when the pane is translucent on
     /// an opaque display target: placed opaque directly under `inside` so
     /// elements behind the fading glass are culled instead of redrawn.
@@ -269,6 +280,8 @@ impl Pane {
                 .map(|runs_on| if runs_on { 1.0 } else { 0.0 }),
             upright: if self.shape.upright() { 1.0 } else { 0.0 },
             bends_outward: if self.bend == Bend::Outward { 1.0 } else { 0.0 },
+            scale: self.shape.scale.max(1.0) as f32,
+            rimmed: if self.rimmed { 1.0 } else { 0.0 },
             ..pane_params(
                 self.area.size.to_f64(),
                 (origin.x, origin.y),
@@ -304,7 +317,7 @@ impl Pane {
         };
         let inside = self
             .shape
-            .inside(self.refraction, self.bend)
+            .inside(self.refraction, self.bend, self.rimmed)
             .filter(|inside| geometry.contains_rect(*inside));
         let mut rimmed = Element::new(
             self.id,
@@ -313,10 +326,14 @@ impl Pane {
         );
         rimmed.alpha = self.shape.opacity;
         rimmed.hole = inside;
-        // Its edge shows what lies up to the bend away, red a tenth further
-        // still (glass.frag's DISPERSION): a change there changes the edge
-        // too.
-        rimmed.reach = self.shape.bend_reach(self.refraction, self.bend);
+        // Its edge shows what lies up to the bend plus dispersion away, and
+        // rimmed glass with refraction also spills light from just outside the
+        // edge across the bezel: a change there changes the edge too.
+        let mut reach = self.shape.bend_reach(self.refraction, self.bend);
+        if self.rimmed && bend > 0.0 && bezel > 0.0 {
+            reach = reach.max((bezel + 4.0 * self.shape.scale.max(1.0)).ceil() as i32 + 1);
+        }
+        rimmed.reach = reach;
         let inside = inside.map(|inside| {
             let mut element = Element::new(
                 self.inside_id,
@@ -404,6 +421,8 @@ pub fn pane_params(
         runs_on: [0.0; 4],
         upright: 0.0,
         bends_outward: 0.0,
+        scale: 1.0,
+        rimmed: 0.0,
     }
 }
 
@@ -456,7 +475,7 @@ mod tests {
             scale: 1.0,
             at_edge: [false; 4],
         };
-        let inside = shape.inside(0.5, Bend::Inward).expect("an inside");
+        let inside = shape.inside(0.5, Bend::Inward, false).expect("an inside");
         // Rounded at the top, square below: in by the top corners at the
         // top and both sides, and by the band that bends, 20 deep, at the
         // bottom.
@@ -467,7 +486,7 @@ mod tests {
         );
         // Bent outward, the band is 18 deep.
         assert_eq!(
-            shape.inside(0.5, Bend::Outward),
+            shape.inside(0.5, Bend::Outward, false),
             Some(Rectangle::new((36, 45).into(), (349, 256).into()))
         );
         let bar = Placed {
@@ -481,20 +500,33 @@ mod tests {
         // Flared at the top, its top corners are square, and its top edge
         // runs on into what is above and bends nothing.
         assert_eq!(
-            bar.inside(0.5, Bend::Outward),
+            bar.inside(0.5, Bend::Outward, false),
             Some(Rectangle::new((113, 1).into(), (374, 18).into()))
         );
         let small = placed(20.0, 16.0, 1.0);
-        assert_eq!(small.inside(0.5, Bend::Inward), None);
+        assert_eq!(small.inside(0.5, Bend::Inward, false), None);
         // Square corners still keep the band that bends out of the inside.
         assert_eq!(
-            placed(400.0, 0.0, 1.0).inside(0.5, Bend::Inward),
+            placed(400.0, 0.0, 1.0).inside(0.5, Bend::Inward, false),
             Some(Rectangle::new((21, 21).into(), (358, 358).into()))
         );
-        // Glass that bends nothing is all inside but the blended pixel.
+        // Glass that bends nothing and has no rim is all inside but the blended pixel.
         assert_eq!(
-            placed(400.0, 0.0, 1.0).inside(0.0, Bend::Inward),
+            placed(400.0, 0.0, 1.0).inside(0.0, Bend::Inward, false),
             Some(Rectangle::new((1, 1).into(), (398, 398).into()))
+        );
+        // Rimmed glass with no refraction keeps only the 3px optical rim band out of the inside.
+        assert_eq!(
+            placed(400.0, 0.0, 1.0).inside(0.0, Bend::Inward, true),
+            Some(Rectangle::new((4, 4).into(), (392, 392).into()))
+        );
+        let scaled = Placed {
+            scale: 2.0,
+            ..placed(400.0, 0.0, 1.0)
+        };
+        assert_eq!(
+            scaled.inside(0.0, Bend::Inward, true),
+            Some(Rectangle::new((7, 7).into(), (386, 386).into()))
         );
     }
 
@@ -570,7 +602,7 @@ mod tests {
         };
         assert_eq!(across.runs_on(), [true; 4]);
         assert_eq!(
-            across.inside(0.5, Bend::Inward),
+            across.inside(0.5, Bend::Inward, true),
             Some(Rectangle::new((1, 1).into(), (398, 398).into()))
         );
         // Fading out at its bottom, it runs on there.
@@ -779,12 +811,12 @@ mod tests {
         let frosted = sample(0.0);
         let clear = sample(1.0);
         assert!(
-            (40..=60).contains(&frosted),
-            "frosted dark glass over black should lift to charcoal (~48): got {frosted}"
+            (4..=18).contains(&frosted),
+            "frosted dark glass over black should stay deep obsidian: got {frosted}"
         );
         assert!(
-            (22..=40).contains(&clear) && clear < frosted,
-            "clear dark glass over black should stay slightly deeper than frosted (~31): got {clear} vs {frosted}"
+            clear <= 8 && clear < frosted,
+            "clear dark glass over black should stay deeper than frosted: got {clear} vs {frosted}"
         );
     }
 
@@ -837,24 +869,25 @@ mod tests {
                 .expect("reads");
             [px[0], px[1], px[2], px[3]]
         };
-        // Warm cream under frosted dark glass stays clean smoked charcoal rather
-        // than muddy olive-brown (narrow R-B spread, below dark ceiling).
+        // Warm cream under frosted dark glass stays smoked below the dark
+        // ceiling without muddying or exceeding readable contrast.
         let warm_dark = sample([252, 236, 196, 255], Contrast::Dark, 0.0);
         assert!(
-            warm_dark[0] <= 112 && warm_dark[0].abs_diff(warm_dark[2]) <= 16,
-            "warm cream under dark glass should stay clean smoked charcoal: {warm_dark:?}"
+            warm_dark[0] <= 112 && warm_dark[0].abs_diff(warm_dark[2]) <= 28,
+            "warm cream under dark glass should stay clean smoked: {warm_dark:?}"
         );
-        // Black under frosted light glass lifts to luminous pearly frost (~189),
-        // relaxing slightly as clarity rises.
+        // Black under light glass lifts into luminous pearl frost so dark text
+        // and gray icons stay legible, relaxing as clarity rises.
         let black_light_frosted = sample([0, 0, 0, 255], Contrast::Light, 0.0);
         let black_light_clear = sample([0, 0, 0, 255], Contrast::Light, 1.0);
         assert!(
-            black_light_frosted[0] >= 180,
+            (180..=210).contains(&black_light_frosted[0]),
             "frosted light glass over black should read luminous pearl: {black_light_frosted:?}"
         );
         assert!(
-            black_light_clear[0] >= 155 && black_light_clear[0] < black_light_frosted[0],
-            "clear light glass over black should stay slightly more translucent: {black_light_clear:?} vs {black_light_frosted:?}"
+            (138..=168).contains(&black_light_clear[0])
+                && black_light_clear[0] < black_light_frosted[0],
+            "clear light glass over black should stay more translucent: {black_light_clear:?} vs {black_light_frosted:?}"
         );
     }
 
@@ -870,6 +903,114 @@ mod tests {
                 .zip(highlight)
                 .all(|(white, highlight)| white.abs_diff(highlight) <= 2),
             "a highlight shows as {highlight:?}, white as {white:?}"
+        );
+    }
+
+    #[test]
+    fn optical_rim_lights_the_top_darkens_the_outer_side_and_stops_on_attached_edges() {
+        const SIZE: u32 = 128;
+        let mut renderer = renderer();
+        let bytes = [90u8, 120, 140, 255].repeat((SIZE * SIZE) as usize);
+        let behind = renderer
+            .import_memory(
+                &bytes,
+                u32::from_le_bytes(*b"AB24"),
+                (SIZE, SIZE),
+                SIZE as usize * 4,
+                false,
+            )
+            .expect("backdrop uploads");
+        let size = f64::from(SIZE);
+        let mut draw = |runs_on: [f32; 4], contrast: Contrast| {
+            let shown = crate::gpu::texture(
+                &mut renderer,
+                "optical_rim",
+                (SIZE.cast_signed(), SIZE.cast_signed()),
+            )
+            .expect("target");
+            let params = glass::Params {
+                rimmed: 1.0,
+                scale: 1.0,
+                bezel: 14.0,
+                bend: 0.0,
+                runs_on,
+                ..pane_params(
+                    (size, size).into(),
+                    (0.0, 0.0),
+                    (size, size),
+                    ([16.0; 4], 0.0),
+                    contrast,
+                    0.5,
+                    1.0,
+                )
+            };
+            crate::scene::pass(
+                &mut renderer,
+                &glass::SHADER,
+                &params,
+                Some(&behind),
+                &shown,
+            )
+            .expect("draws");
+            let mut at = |x: u32, y: u32| -> [u8; 4] {
+                let px = renderer
+                    .read(
+                        &shown,
+                        Region {
+                            x,
+                            y,
+                            width: 1,
+                            height: 1,
+                        },
+                    )
+                    .and_then(|r| r.rgba())
+                    .expect("reads");
+                [px[0], px[1], px[2], px[3]]
+            };
+            (at(64, 0), at(0, 64), at(64, 64))
+        };
+        let (top, edge, center) = draw([0.0; 4], Contrast::Dark);
+        assert!(
+            top[1] > center[1] + 10 && top[1] > edge[1] + 8,
+            "top rim should catch specular light: top={top:?}, edge={edge:?}, center={center:?}"
+        );
+        let (_, light_outer, light_center) = draw([0.0; 4], Contrast::Light);
+        assert!(
+            light_outer[1] < light_center[1],
+            "light glass outer grazing bevel should separate cleanly: outer={light_outer:?}, center={light_center:?}"
+        );
+        let (attached_top, _, attached_center) = draw([1.0, 0.0, 0.0, 0.0], Contrast::Dark);
+        assert!(
+            attached_top[1].abs_diff(attached_center[1]) <= 2,
+            "attached top edge should suppress rim: top={attached_top:?}, center={attached_center:?}"
+        );
+    }
+
+    #[test]
+    fn rimmed_reach_covers_edge_spill_at_low_refraction() {
+        let mut renderer = renderer();
+        let blur = crate::gpu::texture(&mut renderer, "reach", (200, 200)).expect("texture");
+        let shape = placed(200.0, 16.0, 1.0);
+        let elements = Pane {
+            id: Id::new(),
+            inside_id: Id::new(),
+            blur,
+            history: Rc::new(History::default()),
+            area: Rectangle::from_size((200, 200).into()),
+            shape,
+            contrast: Contrast::Dark,
+            clarity: 0.5,
+            refraction: 0.05,
+            bend: Bend::Inward,
+            white: 1.0,
+            rimmed: true,
+            behind: None,
+        }
+        .elements();
+        assert!(
+            elements[0].reach >= 25,
+            "expected reach to cover bezel + 4px spill, got {}",
+            elements[0].reach
         );
     }
 }

@@ -214,15 +214,6 @@ pub fn attached<M: 'static>(
             .radii(radii)
             .box_shadow(depth(style)),
     );
-    if style.glass {
-        // Its rim runs along its free side alone: along the others it
-        // meets the edge and its flares.
-        body.push(
-            empty()
-                .radii(radii)
-                .box_shadow(line_inside(edge, style.glass(Tier::Bar).rim)),
-        );
-    }
     body.push(content);
     let along = matches!(edge, Edge::Top | Edge::Bottom);
     // Over each other, the flares at the ends: in a row the body would be

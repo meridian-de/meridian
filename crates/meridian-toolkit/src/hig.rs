@@ -895,16 +895,6 @@ fn glass(cited: &mut Cited, light: &Style, dark: &Style) {
         &rows,
     );
     cited.value(
-        "glass-rim-light",
-        "The rim inside light glass",
-        hex(light.glass(Tier::Card).rim),
-    );
-    cited.value(
-        "glass-rim-dark",
-        "The rim inside dark glass",
-        hex(dark.glass(Tier::Card).rim),
-    );
-    cited.value(
         "glass-chosen",
         "How much of the accent a chosen control set into glass is",
         share(light.glass(Tier::Card).accent[3]),

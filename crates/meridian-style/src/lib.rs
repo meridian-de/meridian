@@ -173,7 +173,7 @@ impl Default for Choices {
             app: false,
             glass_tint: 0.0,
             surface_tint: 0.0,
-            glass_clarity: 0.0,
+            glass_clarity: 0.5,
             glass_refraction: 0.5,
             glass_refraction_outward: false,
             shell_dark: false,
@@ -242,7 +242,7 @@ pub struct Shadows {
 
 impl Shadows {
     /// What a bar casts in every style.
-    pub const BAR: Shadow = shadow(2.0, 8.0, black(0.2));
+    pub const BAR: Shadow = shadow(2.0, 8.0, black(0.11));
 }
 
 /// How far along each side a continuous corner bends, as a share of the
@@ -432,8 +432,9 @@ pub enum Tier {
 }
 
 /// How a part of glass is drawn: the compositor blurs what is behind as
-/// far as `frost` says and keeps it apart from what goes over it; the part
-/// lays its fill over that, its rim inside it, and casts its depth.
+/// far as `frost` says, keeps it apart from what goes over it and draws its
+/// optical rim along free edges; the part lays its fill over that and casts
+/// its depth.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Glass {
     /// How many times what is behind is halved, from 1 to 6: each time
@@ -444,7 +445,6 @@ pub struct Glass {
     pub dark_content: bool,
     pub fill: Color,
     pub foreground: Color,
-    pub rim: Color,
     pub depth: Option<Shadow>,
     /// Translucent accent overlay for selected controls so underlying glass shows through.
     pub accent: Color,
@@ -719,14 +719,8 @@ impl Style {
             (Tier::Dialog, true) => rgb(0xfbfbfd, 0.7),
             (Tier::Backdrop, false) => rgb(0x18181e, 0.22),
             (Tier::Backdrop, true) => rgb(0xfbfbfd, 0.08),
-            (_, false) => rgb(0x28282e, 0.18 - 0.08 * clarity),
-            (_, true) => rgb(0xfbfbfd, 0.10 - 0.05 * clarity),
-        };
-        let rim = match (tier, light) {
-            (Tier::Backdrop, _) => black(0.0),
-            // White on light glass reads as a glare, not an edge.
-            (_, true) => black(0.08),
-            (_, false) => white(0.12),
+            (_, false) => rgb(0x0a0a10, 0.18 - 0.11 * clarity),
+            (_, true) => rgb(0xf8f9fc, 0.05 - 0.04 * clarity),
         };
         Glass {
             frost: match tier {
@@ -741,7 +735,6 @@ impl Style {
                 self.glass_tint,
             ),
             foreground: if light { rgb(0x1c1c20, 1.0) } else { WHITE },
-            rim,
             depth: if self.shadows_enabled {
                 match tier {
                     Tier::Bar | Tier::Menu => Some(self.shadows.bar),
@@ -760,18 +753,16 @@ impl Style {
     pub fn inset(&self) -> Inset {
         Inset {
             rim: match self.scheme {
-                Scheme::Light => black(0.05),
+                Scheme::Light => black(0.08),
                 Scheme::Dark => white(0.12),
             },
         }
     }
 }
 
-/// `accent` as it is laid over glass: no lighter than dark glass lets what
-/// is behind it be, nor darker than light glass does (glass.frag's
-/// `BRIGHTEST_UNDER_CLEAR_DARK` and `DARKEST_UNDER_LIGHT`, encoded), so that
-/// text reads on tinted glass as it does on glass. Darkened, it keeps its
-/// hue; lightened, it takes in white.
+/// `accent` as it is laid over glass: kept within the encoded luminance bounds
+/// dark and light glass allow so that text reads on tinted glass as it does on
+/// plain glass. Darkened, it keeps its hue; lightened, it takes in white.
 fn within_glass(accent: Color, light: bool) -> Color {
     const BRIGHTEST_UNDER_DARK: f32 = 0.46;
     const DARKEST_UNDER_LIGHT: f32 = 0.6;
@@ -894,27 +885,28 @@ mod tests {
     #[test]
     fn glass_is_tinted_with_the_accent_as_far_as_chosen() {
         let plain = Style::new(Choices::default()).glass(Tier::Card);
-        assert_eq!(plain.fill, rgb(0xfbfbfd, 0.10));
+        assert!(near(plain.fill, rgb(0xf8f9fc, 0.03)));
         assert!(plain.dark_content);
         assert_eq!(plain.depth, Some(shadow(4.0, 16.0, black(0.2))));
         let tinted = Style::new(Choices {
             scheme: Scheme::Dark,
             accent: 0xff0000,
             glass_tint: 0.5,
+            glass_clarity: 0.0,
             ..Choices::default()
         })
         .glass(Tier::Bar);
-        // Half of #28282e at 0.18 and half of red, premultiplied, the red
+        // Half of #0a0a10 at 0.18 and half of red, premultiplied, the red
         // darkened as far as dark glass darkens what is behind it.
         let alpha = 0.59;
-        let dim = 0x28 as f32 / 255.0 * 0.18 * 0.5;
+        let dim = 0x0a as f32 / 255.0 * 0.18 * 0.5;
         let red = (0.46_f32.powf(2.2) / 0.2126).powf(1.0 / 2.2);
         assert!(near(
             tinted.fill,
             [
                 (dim + 0.5 * red) / alpha,
                 dim / alpha,
-                0x2e as f32 / 255.0 * 0.09 / alpha,
+                0x10 as f32 / 255.0 * 0.09 / alpha,
                 alpha
             ]
         ));

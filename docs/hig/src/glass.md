@@ -28,9 +28,10 @@ A dialog's glass is tinted strongly enough for body text to read over
 anything behind it. The others stay clear, as their words are short and sit
 on controls of their own.
 
-The rim inside an edge is {{#include values.txt:glass-rim-light}} on light
-glass and {{#include values.txt:glass-rim-dark}} on dark glass; white on
-light glass reads as a glare, not an edge.
+Every free edge of glass carries an optical rim drawn by the glass shader: a
+delicate outer grazing edge and a thin directional specular highlight brightest
+along the top edge with a softer bounce opposite. Edges that meet the edge of
+the display, a flare or a fade omit the rim.
 
 ## Clarity, refraction and tint
 

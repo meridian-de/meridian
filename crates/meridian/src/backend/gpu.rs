@@ -955,7 +955,7 @@ impl Gpu {
                 &shell.text_loupe.card,
                 (output_area(output).loc, scale),
                 target,
-                (&shell.desktop.look, shell.desktop.glass),
+                &shell.desktop.look,
             )
         {
             // Under the cursor, over all else.

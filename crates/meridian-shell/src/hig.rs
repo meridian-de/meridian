@@ -88,8 +88,10 @@ fn cited() -> Cited {
     );
     cited.value(
         "dock-radius",
-        "How round the dock's plate is",
-        px(crate::dock::view::PLATE_RADIUS),
+        "How round the dock's plate is at the default icon size",
+        px(crate::dock::view::plate_radius(
+            Dock::default().icon_size as f32,
+        )),
     );
     cited.value(
         "apps-icons",

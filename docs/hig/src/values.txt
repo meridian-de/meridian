@@ -75,25 +75,19 @@ ANCHOR_END: avatar-colours
 ANCHOR: glass-tiers
 | Tier | Frost | Light fill | Dark fill |
 | --- | --- | --- | --- |
-| Bar, dock, pill | 3 | `#fbfbfd` at 10% | `#28282e` at 18% |
-| Card | 4 | `#fbfbfd` at 10% | `#28282e` at 18% |
-| Menu, tooltip | 4 | `#fbfbfd` at 10% | `#28282e` at 18% |
+| Bar, dock, pill | 3 | `#f8f9fc` at 3% | `#0a0a10` at 12.5% |
+| Card | 4 | `#f8f9fc` at 3% | `#0a0a10` at 12.5% |
+| Menu, tooltip | 4 | `#f8f9fc` at 3% | `#0a0a10` at 12.5% |
 | Dialog | 4 | `#fbfbfd` at 70% | `#24242a` at 52% |
 | All of the screen | 6 | `#fbfbfd` at 8% | `#18181e` at 22% |
 ANCHOR_END: glass-tiers
-ANCHOR: glass-rim-light
-`#000000` at 8%
-ANCHOR_END: glass-rim-light
-ANCHOR: glass-rim-dark
-`#ffffff` at 12%
-ANCHOR_END: glass-rim-dark
 ANCHOR: glass-chosen
 75%
 ANCHOR_END: glass-chosen
 ANCHOR: shadows
 | Casts | Down | Blur | Black |
 | --- | --- | --- | --- |
-| Bar, pill, menu | 2 px | 8 px | 20% |
+| Bar, pill, menu | 2 px | 8 px | 11% |
 | Card | 4 px | 16 px | 20% |
 | Dialog | 16 px | 48 px | 30% |
 ANCHOR_END: shadows

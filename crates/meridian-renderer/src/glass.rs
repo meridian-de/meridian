@@ -14,22 +14,41 @@ use crate::geometry::{Physical, Rectangle};
 /// what it has.
 pub const SLACK: i32 = 32;
 const CLEAREST: f64 = 3.0;
-const MIN_HALVINGS: f64 = 0.45;
+const GAUSSIAN_AT_ONE: f64 = 2.5;
+const MIN_SIGMA: f64 = 1.25;
 
 /// How far around it what is behind glass is blurred into it, in output
 /// pixels.
-pub fn reach(halvings: u32) -> i32 {
-    2 << halvings
+pub fn reach(halvings: u32, spread: f32) -> i32 {
+    if halvings == 0 {
+        (spread.max(0.0) * 3.0).ceil() as i32 + 1
+    } else {
+        2 << halvings
+    }
 }
 
 /// How many times what is behind glass of `frost` is halved, and how far
-/// each pass spreads, as clear as `clarity`, from 0 to 1, has it: the blur
-/// loses up to `CLEAREST` halvings, and a part of one by spreading less, so
-/// that it thins out smoothly.
-pub fn thinned(frost: u32, clarity: f64) -> (u32, f32) {
-    let halvings = (f64::from(frost) - CLEAREST * clarity.clamp(0.0, 1.0)).max(MIN_HALVINGS);
-    let whole = halvings.ceil().max(1.0);
-    (whole as u32, 2f64.powf(halvings - whole) as f32)
+/// each pass spreads, as clear as `clarity`, from 0 to 1, has it, scaled for
+/// an output of `scale` physical pixels per logical pixel: the blur loses up
+/// to `CLEAREST` halvings, and a part of one by spreading less, so that it
+/// thins out smoothly. At or below one halving it switches to a
+/// full-resolution separable Gaussian (`halvings == 0`) with `spread` as its
+/// standard deviation in output pixels.
+pub fn thinned(frost: u32, clarity: f64, scale: f64) -> (u32, f32) {
+    let clarity = clarity.clamp(0.0, 1.0);
+    let scale = scale.max(1.0);
+    // Keep logical blur smoothness consistent across HiDPI scales and keep
+    // creamy diffusion through the middle of the clarity range.
+    let halvings = f64::from(frost) + scale.log2() - CLEAREST * clarity.powi(3);
+    if halvings > 1.0 {
+        let whole = halvings.ceil();
+        (whole as u32, 2f64.powf(halvings - whole) as f32)
+    } else {
+        let sigma = (GAUSSIAN_AT_ONE * 2f64.powf(halvings - 1.0))
+            .max(MIN_SIGMA * scale)
+            .min(8.0);
+        (0, sigma as f32)
+    }
 }
 
 pub fn grown(rect: Rectangle<i32, Physical>, by: i32) -> Rectangle<i32, Physical> {
@@ -76,13 +95,19 @@ mod tests {
         let near = |(halvings, spread): (u32, f32), wanted: (u32, f32)| {
             halvings == wanted.0 && (spread - wanted.1).abs() < 1e-6
         };
-        assert!(near(thinned(4, 0.0), (4, 1.0)));
-        assert!(near(thinned(4, 0.5), (3, 2f32.powf(-0.5))));
-        assert!(near(thinned(4, 1.0), (1, 1.0)));
-        assert!(near(thinned(3, 1.0), (1, 2f32.powf(-0.55))));
-        // Never less than one halving at its minimum spread, and no clearer than the clearest.
-        assert!(near(thinned(1, 1.0), (1, 2f32.powf(-0.55))));
-        assert!(near(thinned(4, 3.0), (1, 1.0)));
+        assert!(near(thinned(4, 0.0, 1.0), (4, 1.0)));
+        let mid_spread = 2f64.powf(-3.0 * 0.5_f64.powi(3)) as f32;
+        assert!(near(thinned(4, 0.5, 1.0), (4, mid_spread)));
+        assert!(near(thinned(3, 0.5, 1.0), (3, mid_spread)));
+        assert!(near(thinned(4, 1.0, 1.0), (0, 2.5)));
+        assert!(near(thinned(3, 1.0, 1.0), (0, 1.25)));
+        // Never drops below the minimum full-res Gaussian deviation.
+        assert!(near(thinned(1, 1.0, 1.0), (0, 1.25)));
+        assert!(near(thinned(4, 3.0, 1.0), (0, 2.5)));
+        // HiDPI scales add log2(scale) halvings so logical blur stays matched.
+        assert!(near(thinned(3, 0.0, 2.0), (4, 1.0)));
+        assert!(near(thinned(3, 1.0, 2.0), (0, 2.5)));
+        assert!(reach(0, 2.5) >= 8);
     }
 
     #[test]

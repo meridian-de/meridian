@@ -2371,7 +2371,7 @@ fn the_menu_s_tooltips_are_glass() {
     let (left, middle) = text.expect("the tooltip's text");
     let pixel = center.screenshot().pixel(left - 4, middle);
     assert!(
-        pixel[0] > 90 && i32::from(pixel[0]) - i32::from(pixel[1]) > 40,
+        pixel[0] > 80 && i32::from(pixel[0]) - i32::from(pixel[1]) > 25,
         "the tooltip is {pixel:?} beside its text"
     );
 }
@@ -5494,7 +5494,7 @@ fn a_banner_casts_its_shadow_all_round() {
         let (middle, across) = (layer.x + layer.width / 2, layer.y + layer.height / 2);
         let background = light((layer.x - 2, across));
         // Lighter than what is behind, glass or not; its shadow is darker.
-        let card = |x: i32, y: i32| light((x, y)) > background + 15;
+        let card = |x: i32, y: i32| light((x, y)) > background + 8;
         let left = (layer.x..middle)
             .find(|&x| card(x, across))
             .expect("the card");

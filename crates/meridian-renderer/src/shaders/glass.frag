@@ -36,121 +36,133 @@ uniform float bends_outward;
 // it, the edge of the display, a flare or a fade, and bends nothing.
 uniform vec4 runs_on;
 uniform float upright;
+// Output pixels per logical pixel, for physical rim and spill widths.
+uniform float scale;
+// 1 to draw the optical glass rim and ambient edge light spill; 0 for plain
+// blur regions.
+uniform float rimmed;
 
 // Rec. 709 weights, for linear light.
 const vec3 LUMINANCE = vec3(0.2126, 0.7152, 0.0722);
-// Blurring greys colours out; what shows through glass with a contrast is
-// made this much more colourful again, less so through clear glass, which
-// blurs less.
-const float SATURATION = 1.6;
-const float CLEAR_SATURATION = 1.3;
-// How bright what shows through dark glass gets at most, and light glass
-// at least, as a share of white, encoded: dark glass keeps a smoky
-// charcoal floor over dark backdrops and blends suppressed bright
-// backdrops toward cool neutral charcoal so warm light wallpapers do not
-// turn muddy; light glass lifts dark backdrops to a luminous pearly frost
-// instead of dull mid-grey, while keeping 4.5:1+ dark and 6:1+ light text
-// contrast.
-const float BRIGHTEST_UNDER_DARK = 0.41;
-const float BRIGHTEST_UNDER_CLEAR_DARK = 0.46;
-const float DARKEST_UNDER_DARK = 0.18;
-const float DARKEST_UNDER_CLEAR_DARK = 0.12;
-const float DARKEST_UNDER_LIGHT = 0.74;
-const float DARKEST_UNDER_CLEAR_LIGHT = 0.64;
-const float BEVEL_SATURATION = 1.85;
-// How many times brighter light glass makes what shows through it before
-// it lets in white: brightened, a colour keeps its hue and how colourful it
-// is, where white turns it milky. Past this, a dark window's faint cast
-// would come out garish.
-const float MAX_BRIGHTENED = 3.2;
-// The edge is a rounded bevel across the band, the squircle
-// h(t) = (1 - (1 - t)^4)^(1/4), STEEPNESS times as high as the band is
-// deep, of glass with this index of refraction.
-const float INDEX = 1.5;
-const float STEEPNESS = 2.5;
-// Red bends this much further than green and blue this much less, so that
-// the bent edge has colour fringes; where nothing bends they meet.
-const float DISPERSION = 0.1;
+// Blurring greys colours out; restore vibrancy without turning natural colours
+// neon, slightly stronger inside the curved bevel lip.
+const float DARK_SATURATION = 1.44;
+const float DARK_CLEAR_SATURATION = 1.26;
+const float LIGHT_SATURATION = 1.14;
+const float LIGHT_CLEAR_SATURATION = 1.06;
+const float LIGHT_DARK_SATURATION = 2.05;
+const float LIGHT_DARK_CLEAR_SATURATION = 1.70;
+const float BEVEL_SATURATION = 1.50;
+// Dark glass attenuates linearly like smoked optical glass and rolls off
+// bright highlights toward this encoded ceiling so white text stays readable
+// while shadows remain deep obsidian instead of lifting to grey.
+const float BRIGHTEST_UNDER_DARK = 0.42;
+const float BRIGHTEST_UNDER_CLEAR_DARK = 0.51;
+const float DARK_GAIN = 0.48;
+const float DARK_CLEAR_GAIN = 0.74;
+const float DARKEST_UNDER_DARK = 0.035;
+const float DARKEST_UNDER_CLEAR_DARK = 0.008;
+// Light glass works in perceptual space: midtones and bright scenes pass
+// through with a minimal crystal sheen, while genuinely dark backdrops lift
+// cleanly into luminous cool pearl frost preserving colour contrast.
+const float LIGHT_DARK_VEIL = 0.79;
+const float LIGHT_DARK_CLEAR_VEIL = 0.60;
+const float LIGHT_BRIGHT_VEIL = 0.14;
+const float LIGHT_BRIGHT_CLEAR_VEIL = 0.04;
+// Smooth superellipse bevel h(t) = (1 - (1 - t)^2.5)^(1/2.5), avoiding a
+// harsh edge fold while bending highlights smoothly around the perimeter.
+const float INDEX = 1.65;
+const float STEEPNESS = 1.8;
+// Subtle red/blue prism split along the curved lip.
+const float DISPERSION = 0.025;
+// Overhead light biased top-left so top-left and bottom-right rounded corners
+// catch opposing crystal highlights (surface-local y grows downward).
+const vec2 LIGHT_DIR = vec2(-0.4472, -0.8944);
 
 vec4 at(vec2 pixel) {
     vec2 texel = 1.0 / blur_size;
     return texture2D(tex, clamp(pixel * texel, texel * 0.5, 1.0 - texel * 0.5));
 }
 
-// Linear light brought within brightest, what is well darker left about as
-// it is.
-float rolled_off(float value, float brightest) {
-    float knee = brightest / (1.0 - brightest);
-    return brightest * value * (1.0 + knee) / (value + knee);
-}
-
-// More colourful, and within what the contrast lets through. Inside the
-// outer bevel lip, saturation rises so refracted colours stay vivid while
-// luminance limits remain uniform to avoid edge halos over flat backdrops.
+// Restores chroma lost to blur and keeps luminance within what foreground
+// content needs: perceptual adaptive pearl frost for light glass so bright
+// scenes stay crystal clear while dark scenes glow cleanly instead of turning
+// flat grey, and smoked optical attenuation for dark glass.
 vec3 through_glass(vec3 color, bool light, float bevel_edge) {
     color = max(color, 0.0);
-    float grey = dot(color, LUMINANCE);
-    // Under light glass, no more colourful than keeps the least of its
-    // colours at half of what it was: a colour already that colourful needs
-    // no more, and past it the least would go to black, and brightened from
-    // there the colour turn garish.
-    float least = min(min(color.r, color.g), color.b);
-    float saturation = mix(mix(SATURATION, CLEAR_SATURATION, clarity), BEVEL_SATURATION, bevel_edge);
-    if (light && least < grey)
-        saturation = min(saturation, max(1.0, (grey - 0.5 * least) / (grey - least)));
-    color = grey + saturation * (color - grey);
-    // What is brighter than white, in HDR, is toned as white is.
-    float luminance = max(dot(color, LUMINANCE), 0.0);
     if (light) {
-        float darkest = mix(DARKEST_UNDER_LIGHT, DARKEST_UNDER_CLEAR_LIGHT, clarity);
-        float lifted = 1.0 - rolled_off(1.0 - min(luminance, 1.0), 1.0 - pow(darkest, 2.2));
-        float brightest = max(max(color.r, color.g), color.b);
-        if (luminance > 1e-6 && brightest > 1e-6) {
-            color *= clamp(lifted / luminance, 1.0, max(1.0, min(MAX_BRIGHTENED, 1.0 / brightest)));
-            luminance = clamp(dot(color, LUMINANCE), 0.0, 1.0);
-        }
-        float white = luminance < 1.0 ? max(0.0, (lifted - luminance) / (1.0 - luminance)) : 0.0;
-        color = mix(color, vec3(1.0), white);
+        vec3 enc = pow(clamp(color, 0.0, 1.0), vec3(1.0 / 2.2));
+        float el = dot(enc, LUMINANCE);
+        float darkness = 1.0 - smoothstep(0.06, 0.50, el);
+        float sat = mix(
+            mix(LIGHT_SATURATION, LIGHT_CLEAR_SATURATION, clarity),
+            mix(LIGHT_DARK_SATURATION, LIGHT_DARK_CLEAR_SATURATION, clarity),
+            darkness
+        );
+        sat = mix(sat, BEVEL_SATURATION, bevel_edge);
+        float least = min(min(enc.r, enc.g), enc.b);
+        if (least < el)
+            sat = min(sat, max(1.0, (el - 0.5 * least) / (el - least)));
+        enc = clamp(el + sat * (enc - el), 0.0, 1.0);
+        float gamma = mix(1.0, mix(0.76, 0.68, clarity), darkness);
+        vec3 lifted = pow(enc, vec3(gamma));
+        float veil = mix(
+            mix(LIGHT_BRIGHT_VEIL, LIGHT_BRIGHT_CLEAR_VEIL, clarity),
+            mix(LIGHT_DARK_VEIL, LIGHT_DARK_CLEAR_VEIL, clarity),
+            pow(darkness, 1.15)
+        );
+        enc = mix(lifted, vec3(0.97, 0.98, 1.0), veil);
+        return clamp(pow(enc, vec3(2.2)), 0.0, 1.0);
+    }
+    float grey = dot(color, LUMINANCE);
+    float saturation = mix(mix(DARK_SATURATION, DARK_CLEAR_SATURATION, clarity), BEVEL_SATURATION, bevel_edge);
+    float least = min(min(color.r, color.g), color.b);
+    if (least < grey)
+        saturation = min(saturation, max(1.0, (grey - 0.5 * least) / (grey - least)));
+    color = max(grey + saturation * (color - grey), 0.0);
+    float luminance = max(dot(color, LUMINANCE), 0.0);
+    float ceil_enc = mix(BRIGHTEST_UNDER_DARK, BRIGHTEST_UNDER_CLEAR_DARK, clarity);
+    float ceil_lin = pow(ceil_enc, 2.2);
+    float gain = mix(DARK_GAIN, DARK_CLEAR_GAIN, clarity);
+    float floor_enc = mix(DARKEST_UNDER_DARK, DARKEST_UNDER_CLEAR_DARK, clarity);
+    float floor_lin = pow(floor_enc, 2.2);
+    float clamped_lum = min(luminance, 1.0);
+    // Hyperbolic smoked transmission: darks stay deep, midtones keep
+    // chroma, and bright backdrops roll smoothly under the dark ceiling.
+    float scaled = clamped_lum * gain;
+    float toned = scaled / (1.0 + scaled / max(ceil_lin, 1e-4));
+    float target = floor_lin + toned * (1.0 - floor_lin / max(ceil_lin, 1e-4));
+    if (luminance > 1e-6) {
+        color *= target / luminance;
+        // Compensate perceptual chroma loss when dark glass compresses bright
+        // scenes (so bright sky stays smoked sapphire rather than flat grey).
+        float compress = clamp(1.0 - target / max(clamped_lum, 1e-6), 0.0, 1.0);
+        float t_lum = max(dot(color, LUMINANCE), 0.0);
+        float boost = 1.0 + 0.38 * compress * (1.0 - 0.35 * clarity);
+        float t_least = min(min(color.r, color.g), color.b);
+        if (t_least < t_lum)
+            boost = min(boost, max(1.0, (t_lum - 0.25 * t_least) / (t_lum - t_least)));
+        color = max(t_lum + boost * (color - t_lum), 0.0);
+        // Gently keep extreme bright neutral/warm cream from turning olive at
+        // heavy frost without greying out cool or colourful scenes.
+        float warm = smoothstep(0.0, 0.15, color.r - color.b) * smoothstep(0.55, 0.95, clamped_lum);
+        float cool_tame = mix(0.22, 0.0, clarity) * warm * (1.0 - bevel_edge);
+        vec3 neutral = vec3(0.96, 0.98, 1.04) * t_lum;
+        color = mix(color, neutral, cool_tame);
     } else {
-        float brightest = mix(BRIGHTEST_UNDER_DARK, BRIGHTEST_UNDER_CLEAR_DARK, clarity);
-        float ceil_lin = pow(brightest, 2.2);
-        float floor_enc = mix(DARKEST_UNDER_DARK, DARKEST_UNDER_CLEAR_DARK, clarity);
-        float floor_lin = pow(floor_enc, 2.2);
-        float clamped_lum = min(luminance, 1.0);
-        float toned = rolled_off(clamped_lum, ceil_lin);
-        float target = floor_lin + toned * (1.0 - floor_lin / ceil_lin);
-        if (luminance > 1e-6) {
-            float max_channel = max(max(color.r, color.g), color.b);
-            float scale = target / luminance;
-            if (scale > 1.0 && max_channel > 1e-6) {
-                float lift_scale = min(scale, min(1.6, 1.0 / max_channel));
-                color *= lift_scale;
-                float lifted_lum = max(dot(color, LUMINANCE), 0.0);
-                color += vec3(max(target - lifted_lum, 0.0));
-            } else {
-                color *= scale;
-                float suppress = clamp(1.0 - target / max(clamped_lum, 1e-6), 0.0, 1.0) * (1.0 - bevel_edge);
-                float smoky = mix(0.72, 0.45, clarity) * suppress * suppress;
-                vec3 charcoal = vec3(0.975, 0.995, 1.09) * target;
-                color = mix(color, charcoal, smoky);
-            }
-        } else {
-            color = vec3(target);
-        }
+        color = vec3(0.96, 0.98, 1.04) * target;
     }
     return clamp(color, 0.0, 1.0);
 }
 
 // How far aside light through the bevel at t is turned, from 0 where the
-// band ends inside (t = 1) to 1 at the edge (t = 0): the tangent of the
-// angle between the bevel's normal and the ray refracted along it.
+// band ends inside (t = 1) to 1 at the edge (t = 0): Snell tangent along the
+// superellipse bevel h(t) = (1 - (1 - t)^2.5)^(1/2.5).
 float turned(float t) {
     float u = 1.0 - clamp(t, 0.0, 1.0);
-    float cubed = u * u * u;
-    // The slope STEEPNESS u^3 / (1 - u^4)^(3/4), as a sine and a cosine,
-    // which stay finite where it stands upright at the edge.
-    float rise = STEEPNESS * cubed;
-    float run = pow(max(1.0 - cubed * u, 0.0), 0.75);
+    float u_pow = pow(u, 1.5);
+    float rise = STEEPNESS * u_pow;
+    float run = pow(max(1.0 - u_pow * u, 0.0), 0.6);
     float hypotenuse = inversesqrt(rise * rise + run * run);
     float sine = rise * hypotenuse;
     float cosine = run * hypotenuse;
@@ -158,7 +170,6 @@ float turned(float t) {
     float refracted_cosine = sqrt(1.0 - refracted_sine * refracted_sine);
     float tangent = (sine * refracted_cosine - cosine * refracted_sine)
         / (cosine * refracted_cosine + sine * refracted_sine);
-    // At the edge the slope is upright and the tangent sqrt(INDEX^2 - 1).
     return tangent / sqrt(INDEX * INDEX - 1.0);
 }
 
@@ -187,35 +198,81 @@ vec2 outward(vec2 p, vec2 size, vec4 corners) {
     return dir * vec2(q.x < 0.0 ? -1.0 : 1.0, q.y < 0.0 ? -1.0 : 1.0);
 }
 
-// What shows through the glass at pixel, given depth inside the nearest
-// free edge and its outward normal: outward compresses what lies just
-// outside monotonically; inward folds what lies further in along the
-// squircle Snell bevel.
-vec4 refracted_at(vec2 pixel, float depth, vec2 normal) {
-    if (bend <= 0.0 || bezel <= 0.0 || depth >= bezel || depth < -1.0)
-        return at(pixel);
-    float dir = bends_outward > 0.5 ? 1.0 : -1.0;
+vec4 refracted_ray(vec2 pixel, float depth, vec2 normal, float dir) {
     vec2 shift = normal * (dir * bend * turned(depth / bezel));
     vec4 green = at(pixel + shift);
-    // Fringes under a quarter pixel apart would not show.
     if (DISPERSION * length(shift) < 0.25)
         return green;
     vec4 red = at(pixel + shift * (1.0 + DISPERSION));
     vec4 blue = at(pixel + shift * (1.0 - DISPERSION));
-    // Each colour is premultiplied by its own sample's alpha, which over
-    // what is partly clear may differ: the most of them keeps each colour
-    // within its alpha.
     return vec4(red.r, green.g, blue.b, max(max(red.a, green.a), blue.a));
+}
+
+// 4-tap rotated-grid supersampling across the bevel lip so sharp backdrops
+// refract without shimmering along the curved edge.
+vec4 refracted_at(vec2 pixel, float depth, vec2 normal) {
+    if (bend <= 0.0 || bezel <= 0.0 || depth >= bezel || depth < -1.0)
+        return at(pixel);
+    float dir = bends_outward > 0.5 ? 1.0 : -1.0;
+    float foot = mix(0.75, 2.0, clamp(1.0 - depth / bezel, 0.0, 1.0));
+    vec2 o0 = vec2(0.375, -0.125) * foot;
+    vec2 o1 = vec2(0.125, 0.375) * foot;
+    vec2 o2 = vec2(-0.375, 0.125) * foot;
+    vec2 o3 = vec2(-0.125, -0.375) * foot;
+    float d0 = clamp(depth - dot(o0, normal), 0.0, bezel);
+    float d1 = clamp(depth - dot(o1, normal), 0.0, bezel);
+    float d2 = clamp(depth - dot(o2, normal), 0.0, bezel);
+    float d3 = clamp(depth - dot(o3, normal), 0.0, bezel);
+    return 0.25 * (
+        refracted_ray(pixel + o0, d0, normal, dir) +
+        refracted_ray(pixel + o1, d1, normal, dir) +
+        refracted_ray(pixel + o2, d2, normal, dir) +
+        refracted_ray(pixel + o3, d3, normal, dir));
+}
+
+// Restrained, razor-thin opposing specular hairline tinted lightly by the
+// glass body, with a subtle outer cut edge on bright backdrops and no inward
+// fog halo.
+vec3 optical_rim(vec3 rgb, float depth, vec2 normal, bool light) {
+    float px = max(scale, 1.0);
+    float facing = dot(normal, LIGHT_DIR);
+    float top_catch = pow(max(facing, 0.0), 2.2);
+    float bot_bounce = pow(max(-facing, 0.0), 2.0) * 0.35;
+    float corner_arc = 1.0 + 0.22 * abs(normal.x * normal.y);
+    float rim_base = light ? 0.06 : 0.05;
+    float lit = clamp((rim_base + (1.0 - rim_base) * (top_catch + bot_bounce)) * corner_arc, 0.0, 1.0);
+    float lum = dot(rgb, LUMINANCE);
+
+    // Subtle outer cut-edge separation: light glass keeps a delicate dark
+    // edge at depth 0 before the specular hairline so it separates cleanly
+    // over bright backdrops; dark glass only shades slightly on bright scenes.
+    float shade_w = clamp(0.6 * px, 0.85, 1.0);
+    float outer_mask = 1.0 - smoothstep(shade_w - 0.35, shade_w + 0.4, depth);
+    float bright_sep = smoothstep(0.42, 0.90, lum);
+    float side_weight = 0.70 + 0.30 * (normal.x * normal.x);
+    float dark_k = light
+        ? 0.18 * mix(0.75, 1.0, bright_sep) * side_weight
+        : 0.06 * bright_sep * side_weight;
+    rgb = max(mix(rgb, rgb * (1.0 - dark_k) - vec3(0.02 * dark_k), outer_mask), 0.0);
+
+    // Razor-thin specular hairline (~1 physical px) catching overhead and
+    // opposing corner light without bleeding haze into the glass interior.
+    float lit_start = light ? shade_w : 0.25 * px;
+    float lit_w = clamp(0.55 * px, 0.75, 1.15);
+    float hairline = clamp(min(depth + 0.5, lit_start + lit_w) - max(depth - 0.5, lit_start), 0.0, 1.0);
+    vec3 rim_rgb = mix(vec3(1.0), clamp(rgb * 1.4 + vec3(0.24), 0.0, 1.0), 0.25);
+    rgb = 1.0 - (1.0 - rgb) * (1.0 - rim_rgb * (lit * 0.22 * hairline));
+    return clamp(rgb, 0.0, 1.0);
 }
 
 // Coverage of the flare at corner, for a negative radius: outward points
 // away from the side it is past, inward into the shape from the edge it
 // runs along.
-float flare(vec2 p, float radius, vec2 corner, vec2 outward, vec2 inward) {
+float flare(vec2 p, float radius, vec2 corner, vec2 outward_dir, vec2 inward_dir) {
     float reach = -radius;
     if (reach <= 0.0)
         return 0.0;
-    vec2 local = vec2(dot(p - corner, outward), dot(p - corner, inward));
+    vec2 local = vec2(dot(p - corner, outward_dir), dot(p - corner, inward_dir));
     if (local.x < 0.0 || local.y < 0.0 || local.x > reach || local.y > reach)
         return 0.0;
     return clamp(length(local - reach) - reach + 0.5, 0.0, 1.0);
@@ -225,8 +282,6 @@ float flare(vec2 p, float radius, vec2 corner, vec2 outward, vec2 inward) {
 // corners rounded, and the flares beside it.
 float shape_coverage(vec2 p) {
     vec2 size = shape_size;
-    // Each corner's way out of the shape across and down: a flare goes
-    // one, and runs into the shape the other.
     vec2 left_up = vec2(-1.0, -1.0);
     vec2 right_up = vec2(1.0, -1.0);
     vec2 right_down = vec2(1.0, 1.0);
@@ -246,29 +301,44 @@ void main() {
     vec4 color = at(pixel);
     if (contrast > 0.5 && color.a > 0.0)
         color = vec4(through_glass(color.rgb / (color.a * white), contrast > 1.5, 0.0) * white * color.a, color.a);
-    // Clear of the corners and the band that bends: all is glass, seen
-    // straight through.
     color = to_encoded(color) * alpha;
 #else
     vec2 p = pixel - shape_origin;
-    float beyond = bezel + max(0.0, -min(min(radii.x, radii.y), min(radii.z, radii.w))) + 1.0;
+    float px = max(scale, 1.0);
+    float rim_band = 3.0 * px;
+    float band = max(bend > 0.0 ? bezel : 0.0, rimmed > 0.5 ? rim_band : 0.0);
+    float beyond = max(bezel, rim_band) + max(0.0, -min(min(radii.x, radii.y), min(radii.z, radii.w))) + 1.0;
     vec4 out_by = runs_on * beyond;
     vec2 q = p + vec2(out_by.w, out_by.x);
     vec2 expanded = shape_size + vec2(out_by.y + out_by.w, out_by.x + out_by.z);
     vec4 corners = max(radii, 0.0);
     float depth = -edge_distance(q, expanded, corners);
-    vec2 normal = (depth < bezel && depth >= -1.0)
+    vec2 normal = (depth < band && depth >= -1.0)
         ? outward(q, expanded, corners)
         : vec2(0.0, -1.0);
     float cov = shape_coverage(p);
     float faded = fade > 0.0 ? smoothstep(0.0, fade, shape_size.y - p.y) : 1.0;
     vec4 color = refracted_at(pixel, depth, normal);
+    if (rimmed > 0.5 && bend > 0.0 && bezel > 0.0 && depth >= -1.0 && depth < bezel && color.a > 0.0) {
+        vec4 outside = at(pixel + normal * (depth + 4.0 * px));
+        if (outside.a > 1e-4) {
+            float spill = 0.025 * exp(-max(depth, 0.0) / max(bezel * 0.35, 1.0)) * outside.a;
+            color.rgb = mix(color.rgb, outside.rgb * (color.a / outside.a), spill);
+        }
+    }
     float bevel_edge = (bend > 0.0 && bezel > 0.0 && depth >= -1.0 && depth < bezel)
         ? pow(1.0 - clamp(depth / bezel, 0.0, 1.0), 3.5)
         : 0.0;
     if (contrast > 0.5 && color.a > 0.0)
         color = vec4(through_glass(color.rgb / (color.a * white), contrast > 1.5, bevel_edge) * white * color.a, color.a);
-    color = to_encoded(color) * alpha * cov * faded;
+    if (rimmed > 0.5 && depth >= -1.0 && depth < rim_band && color.a > 0.0) {
+        float white_enc = pow(max(white, 1e-6), 1.0 / 2.2);
+        vec3 sdr = pow(max(color.rgb / (color.a * white), 0.0), vec3(1.0 / 2.2));
+        sdr = optical_rim(sdr, max(depth, 0.0), normal, contrast > 1.5);
+        color = vec4(sdr * white_enc * color.a, color.a) * alpha * cov * faded;
+    } else {
+        color = to_encoded(color) * alpha * cov * faded;
+    }
 #endif
 
     gl_FragColor = dithered(debug_tinted(color));

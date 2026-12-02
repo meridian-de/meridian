@@ -178,10 +178,9 @@ fn the_field_is_one_piece_of_glass() {
     // Under the magnifier, and along the same line across where the text
     // begins, below its letters.
     let (beside, y) = (POINTER.0 + 38, POINTER.1 + 54);
-    let desktop = compositor.screenshot().pixel(beside, y);
     compositor.chord(&["Super_L", "period"]);
-    wait_until("the field shown", || {
-        compositor.screenshot().pixel(beside, y) != desktop
+    wait_until("the picker shown", || {
+        yellow(compositor.screenshot().pixel(FIRST.0, FIRST.1))
     });
     compositor.settle();
     let shot = compositor.screenshot();

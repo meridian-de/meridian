@@ -28,8 +28,6 @@ const DEFAULT_FROST: u32 = 4;
 pub struct CardGlass {
     /// Premultiplied.
     pub tint: [f32; 4],
-    /// Premultiplied: its rim all round.
-    pub rim: [f32; 4],
     /// Premultiplied: the tint of a part on it selected, its text's color
     /// at 0.1, and the rim of a part set into it, as that one.
     pub selected: [f32; 4],
@@ -72,7 +70,6 @@ impl CardGlass {
         let card = style.glass(Tier::Card);
         Self {
             tint: premultiplied(card.fill),
-            rim: premultiplied(card.rim),
             selected: premultiplied(meridian_style::alpha(card.foreground, 0.1)),
             inset_rim: premultiplied(style.inset().rim),
             ink: card.foreground,
@@ -216,7 +213,14 @@ mod tests {
             assert!(tinted[3] > plain[3] && tinted[3] < plain[3] + 0.2);
             assert!(tinted[1] > tinted[0] && tinted[1] > plain[1]);
         }
-        assert_eq!(plain.rim.map(f32::to_bits), tinted.rim.map(f32::to_bits));
+        assert_eq!(
+            plain.inset_rim.map(f32::to_bits),
+            tinted.inset_rim.map(f32::to_bits)
+        );
+        assert_eq!(
+            plain.plain_rim.map(f32::to_bits),
+            tinted.plain_rim.map(f32::to_bits)
+        );
         assert_eq!(
             plain.plain.map(f32::to_bits),
             tinted.plain.map(f32::to_bits)

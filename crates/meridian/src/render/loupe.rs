@@ -96,7 +96,7 @@ pub fn text_elements(
     ids: &CardIds,
     (origin, scale): (Point<i32, Logical>, Scale<f64>),
     target: &Target,
-    (look, glass): (&Look, bool),
+    look: &Look,
 ) -> Option<Vec<OutputElement>> {
     let local =
         |rect: Rectangle<f64, Logical>| Rectangle::new(rect.loc - origin.to_f64(), rect.size);
@@ -118,8 +118,7 @@ pub fn text_elements(
         rect.recolor(|color| target.color(color));
         shown.push(rect.element(scale));
     };
-    let rim = if glass { card.rim } else { card.plain_rim };
-    shape(RoundedRect::new(ids.rim, pill, rim, radii, view.alpha).hollowed([1.0; 4]));
+    shape(RoundedRect::new(ids.rim, pill, card.plain_rim, radii, view.alpha).hollowed([1.0; 4]));
     let dst = pill.to_physical_precise_round(scale);
     let mut text = Element::new(
         ids.fill,

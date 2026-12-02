@@ -76,6 +76,7 @@ impl Snapshot {
                     renderer,
                     &Target::SDR,
                     size,
+                    scale,
                     (glazed, canvases),
                     optics,
                     elements,

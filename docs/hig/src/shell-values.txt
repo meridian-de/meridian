@@ -8,7 +8,7 @@ ANCHOR: dock-icons
 48 px, from 16 px to 128 px
 ANCHOR_END: dock-icons
 ANCHOR: dock-radius
-18.5 px
+17 px
 ANCHOR_END: dock-radius
 ANCHOR: apps-icons
 56 px

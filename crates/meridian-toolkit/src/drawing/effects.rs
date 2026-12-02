@@ -27,6 +27,7 @@ impl OwnCanvas {
         panes: &[canvas::GlassPane],
         renderer: &mut Renderer,
         window: Rectangle<i32, Physical>,
+        scale: f64,
     ) {
         let (clarity, refraction, bend) = {
             let look = self.drawing.look.borrow();
@@ -38,7 +39,7 @@ impl OwnCanvas {
             let Some(index) = elements.iter().position(|element| element.id == pane.id) else {
                 continue;
             };
-            let blur = thinned(pane.frost, f64::from(clarity));
+            let blur = thinned(pane.frost, f64::from(clarity), scale);
             let Some(window) = elements[index]
                 .clip
                 .map_or(Some(window), |cut| cut.intersection(window))
@@ -46,14 +47,17 @@ impl OwnCanvas {
                 continue;
             };
             let bent_reach = pane.placed.bend_reach(refraction, bend);
-            let needed = grown(pane.placed.extent().to_i32_up(), reach(blur.0) + bent_reach)
-                .intersection(window)
-                .filter(|needed| {
-                    elements[index + 1..]
-                        .iter()
-                        .filter_map(meridian_renderer::OutputElement::area)
-                        .any(|area| area.overlaps(*needed))
-                });
+            let needed = grown(
+                pane.placed.extent().to_i32_up(),
+                reach(blur.0, blur.1) + bent_reach,
+            )
+            .intersection(window)
+            .filter(|needed| {
+                elements[index + 1..]
+                    .iter()
+                    .filter_map(meridian_renderer::OutputElement::area)
+                    .any(|area| area.overlaps(*needed))
+            });
             let Some(needed) = needed else {
                 frosted.remove(&pane.id);
                 continue;
@@ -100,6 +104,7 @@ impl OwnCanvas {
                 refraction,
                 bend,
                 white: 1.0,
+                rimmed: pane.contrast != meridian_renderer::glass::Contrast::None,
                 behind: None,
             }
             .elements();

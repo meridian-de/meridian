@@ -2109,7 +2109,7 @@ impl Default for Glass {
     fn default() -> Self {
         Self {
             enabled: true,
-            clarity: 0.0,
+            clarity: 0.5,
             refraction: 0.5,
             refraction_outward: false,
             tint: false,

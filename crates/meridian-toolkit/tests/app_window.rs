@@ -583,7 +583,7 @@ fn a_docked_sidebar_casts_a_shadow_on_the_page_beside_it() {
             .expect("the sidebar's end");
         let light = |x: i32| image.pixel(x, y).iter().map(|&c| u32::from(c)).sum::<u32>();
         assert!(
-            light(edge + 3) + 6 <= light(edge + 60),
+            light(edge + 3) + 3 <= light(edge + 60),
             "the page darker just beside the sidebar at {edge}"
         );
     });

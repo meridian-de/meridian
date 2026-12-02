@@ -1021,13 +1021,13 @@ impl<'a> Painter<'a> {
             let shadow_radius = radius.round() as i32;
             self.card_shadow(&snapping.shadow_ids, preview, shadow_radius, opacity);
             let card = CardGlass::for_look(self.look);
-            self.glass_pane(
-                (&snapping.id, &snapping.rim_id),
+            self.shape(RoundedRect::new(
+                snapping.id,
                 area,
+                card.tint,
                 radii,
-                (card.tint, card.rim),
                 opacity,
-            );
+            ));
             return;
         }
         let [r, g, b, _] = meridian_accent::rgba(self.look.accent);
@@ -1091,17 +1091,24 @@ impl<'a> Painter<'a> {
             let card = CardGlass::for_look(self.look);
             let tint = card.selected;
             if glass {
-                let ids = (&switcher.highlight_id, &switcher.highlight_rim_id);
-                self.glass_pane(ids, area, radii, (tint, card.inset_rim), alpha);
-            } else {
-                self.shape(RoundedRect::new(
-                    switcher.highlight_id,
-                    area,
-                    tint,
-                    radii,
-                    alpha,
-                ));
+                self.shape(
+                    RoundedRect::new(
+                        switcher.highlight_rim_id,
+                        area,
+                        card.inset_rim,
+                        radii,
+                        alpha,
+                    )
+                    .hollowed([1.0; 4]),
+                );
             }
+            self.shape(RoundedRect::new(
+                switcher.highlight_id,
+                area,
+                tint,
+                radii,
+                alpha,
+            ));
         }
         self.card(
             &switcher.card,
@@ -1126,13 +1133,7 @@ impl<'a> Painter<'a> {
         let radii = Radii::all(radius);
         if glass {
             let card = CardGlass::for_look(self.look);
-            self.glass_pane(
-                (&ids.fill, &ids.rim),
-                area,
-                radii,
-                (card.tint, card.rim),
-                alpha,
-            );
+            self.shape(RoundedRect::new(ids.fill, area, card.tint, radii, alpha));
         } else {
             self.plain_card((&ids.fill, &ids.rim), area, radii, alpha);
         }
@@ -1169,18 +1170,6 @@ impl<'a> Painter<'a> {
         let look = CardGlass::for_look(self.look);
         self.shape(RoundedRect::new(*rim, area, look.plain_rim, radii, alpha).hollowed([1.0; 4]));
         self.shape(RoundedRect::new(*fill_id, area, look.plain, radii, alpha));
-    }
-
-    fn glass_pane(
-        &mut self,
-        (tint_id, rim_id): (&Id, &Id),
-        area: Rectangle<f64, Logical>,
-        radii: Radii,
-        (tint, rim): ([f32; 4], [f32; 4]),
-        alpha: f32,
-    ) {
-        self.shape(RoundedRect::new(*rim_id, area, rim, radii, alpha).hollowed([1.0; 4]));
-        self.shape(RoundedRect::new(*tint_id, area, tint, radii, alpha));
     }
 
     fn snap_layouts(&mut self, output: &Output, layouts: Option<&SnapLayouts>, glass: bool) {
@@ -1297,13 +1286,7 @@ impl<'a> Painter<'a> {
         let radii = Radii::all(radius);
         if glass {
             let look = CardGlass::for_look(self.look);
-            self.glass_pane(
-                (&ids.tint, &ids.rim),
-                card,
-                radii,
-                (look.tint, look.rim),
-                1.0,
-            );
+            self.shape(RoundedRect::new(ids.tint, card, look.tint, radii, 1.0));
         } else {
             self.plain_card((&ids.tint, &ids.rim), card, radii, 1.0);
         }

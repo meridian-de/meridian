@@ -26,7 +26,9 @@ use crate::{
     wayland::Rect,
 };
 
-pub(crate) const PLATE_RADIUS: f32 = 18.5;
+pub(crate) fn plate_radius(icon_height: f32) -> f32 {
+    (((icon_height + 2.0 * PLATE_PADDING) * 0.30).clamp(12.0, 28.0) * 2.0).round() * 0.5
+}
 const POPOVER_GAP: f32 = 8.0;
 const DROP_TARGET_RADIUS: f32 = 16.0;
 const PRESSED: Filter = Filter {
@@ -190,11 +192,12 @@ impl Row {
             on.place(plate, (left, top), (right - left, deep))
         };
         let (left, right) = self.plate_ends(laid);
+        let radius = plate_radius(laid.rest_height);
         let plate = match look {
             Look::Transparent | Look::AppColor => return Vec::new(),
             Look::Scheme => edge::across(style, on.edge, empty()),
             Look::Solid(color) => edge::solid(empty(), color),
-            Look::FloatingBar => empty().radius(PLATE_RADIUS).part(Tier::Bar),
+            Look::FloatingBar => empty().radius(radius).part(Tier::Bar),
             Look::Attached => {
                 // Along the whole edge, it flares only as far as the room
                 // left beside it.
@@ -212,7 +215,7 @@ impl Row {
                     .into_iter()
                     .enumerate()
                     .map(|(at, (left, right))| {
-                        let island = empty().radius(PLATE_RADIUS).part(Tier::Bar);
+                        let island = empty().radius(radius).part(Tier::Bar);
                         placed(island, left, right).key(("plate", at))
                     })
                     .collect();

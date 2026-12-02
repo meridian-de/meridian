@@ -389,7 +389,7 @@ pub fn frost(
     }
     glaze_all(
         renderer,
-        (target, whole),
+        (target, whole, output.current_scale()),
         found,
         (clear, optics),
         panes,
@@ -416,6 +416,7 @@ pub fn frost_alone(
     renderer: &mut Renderer,
     target: &Target,
     size: Size<i32, Physical>,
+    scale: f64,
     (glazed, canvases): (&[WlSurface], &[WlSurface]),
     optics: Optics,
     elements: &mut Vec<OutputElement>,
@@ -433,7 +434,7 @@ pub fn frost_alone(
         .collect();
     glaze_all(
         renderer,
-        (target, Rectangle::from_size(size)),
+        (target, Rectangle::from_size(size), scale),
         found,
         ([0.0; 4], optics),
         &mut Panes::default(),
@@ -443,7 +444,7 @@ pub fn frost_alone(
 
 fn glaze_all(
     renderer: &mut Renderer,
-    (target, whole): (&Target, Rectangle<i32, Physical>),
+    (target, whole, scale): (&Target, Rectangle<i32, Physical>, f64),
     mut found: Vec<Found>,
     (clear, optics): ([f32; 4], Optics),
     panes: &mut Panes,
@@ -468,7 +469,13 @@ fn glaze_all(
     while let Some(next) = found.pop_front() {
         let index = next.index;
         let added = glaze(
-            renderer, target, whole, clear, optics, panes, elements, next,
+            renderer,
+            (target, whole, scale),
+            clear,
+            optics,
+            panes,
+            elements,
+            next,
         );
         // The panes went in under it: what is behind glass above that
         // reached past it starts that much further down.
@@ -624,14 +631,9 @@ pub fn tint(
     told
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the renderer, the output and what lies under the glass"
-)]
 fn glaze(
     renderer: &mut Renderer,
-    target: &Target,
-    whole: Rectangle<i32, Physical>,
+    (target, whole, scale): (&Target, Rectangle<i32, Physical>, f64),
     clear: [f32; 4],
     optics: Optics,
     panes: &mut Panes,
@@ -677,8 +679,8 @@ fn glaze(
         .map(|shape| shape.bend_reach(refraction, optics.bend))
         .max()
         .unwrap_or(0);
-    let (halvings, spread) = thinned(glass.frost, optics.clarity);
-    let Some(needed) = grown(bounds, reach(halvings) + bend).intersection(whole) else {
+    let (halvings, spread) = thinned(glass.frost, optics.clarity, scale);
+    let Some(needed) = grown(bounds, reach(halvings, spread) + bend).intersection(whole) else {
         return 0;
     };
     if renderer.device_lost() {
@@ -734,6 +736,7 @@ fn glaze(
                 refraction,
                 bend: optics.bend,
                 white: target.white(),
+                rimmed: glass.bends && glass.contrast != Contrast::None,
                 behind: sharp_behind,
             }
             .elements()

@@ -1063,7 +1063,6 @@ pub(crate) fn part(look: &mut Look, style: &Style, tier: Tier, plain: Card) {
         look.glass = Some(tier_glass(style, tier));
         look.fill = Some(glass.fill.into());
         look.foreground = Some(glass.foreground.into());
-        look.border = Some((1.0, glass.rim.into()));
     } else if tier == Tier::Backdrop {
         look.fill = Some(style.backdrop.background.into());
         look.foreground = Some(style.card.foreground.into());

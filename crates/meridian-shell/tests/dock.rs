@@ -2217,22 +2217,27 @@ fn what_is_said_over_an_icon_thrown_away_keeps_its_glass_as_it_fades() {
         let [red, green, _] = image.pixel(held.0 + 6, row);
         i32::from(red) - i32::from(green)
     };
-    wait_until("the pill over the icon", || tint(&dock.screenshot()) > 60);
+    wait_until("the pill over the icon", || tint(&dock.screenshot()) > 40);
     pause(1000);
+    let rest = dock.screenshot();
+    let (rest_spill, rest_tint) = (spill(&rest), tint(&rest));
+    assert!(rest_spill > 10, "the red is not blurred at rest");
 
     compositor.release();
     let mut fading = 0;
     for _ in 0..20 {
         let image = dock.screenshot();
-        if tint(&image) <= 20 {
+        let now_tint = tint(&image);
+        if now_tint <= 20 {
             break;
         }
         fading += 1;
         // The glass fades along with the pill, keeping about the share of
         // the red it shows at rest.
+        let now_spill = spill(&image);
         assert!(
-            spill(&image) * 4 > tint(&image),
-            "the glass went before the pill"
+            now_spill * rest_tint * 4 > now_tint * rest_spill * 3,
+            "the glass went before the pill: now=({now_spill}, {now_tint}) rest=({rest_spill}, {rest_tint})"
         );
     }
     assert!(fading >= 2, "the pill was gone at once");

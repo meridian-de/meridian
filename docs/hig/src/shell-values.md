@@ -9,7 +9,7 @@ defaults, so the two never differ.
 | `panel-height` | 32 px, from 32 px to 64 px | How tall the panel is, and how tall it can be set |
 | `panel-width` | 100%, from 30% to 100% | How wide a floating or attached panel is, of the display's width |
 | `dock-icons` | 48 px, from 16 px to 128 px | How large the dock's icons are, and how large they can be set |
-| `dock-radius` | 18.5 px | How round the dock's plate is |
+| `dock-radius` | 17 px | How round the dock's plate is at the default icon size |
 | `apps-icons` | 56 px | How large an app's icon is on the apps' card |
 | `card-width` | 380 px | How wide the Control Center's card is |
 | `card-radius` | 18.5 px | How round the Control Center's card is |

@@ -516,6 +516,12 @@ mod tests {
 
     #[test]
     fn glass_bends_as_far_and_the_same_way_by_default_wherever_it_is_drawn() {
+        let clarity = meridian_config::groups::Glass::default().clarity;
+        assert_eq!(Optics::default().clarity.to_bits(), clarity.to_bits());
+        assert_eq!(
+            meridian_style::Choices::default().glass_clarity.to_bits(),
+            (clarity as f32).to_bits()
+        );
         let file = meridian_config::groups::Glass::default().refraction;
         assert_eq!(Optics::default().refraction.to_bits(), file.to_bits());
         assert_eq!(
@@ -547,10 +553,10 @@ mod tests {
                 desktop.look.glass_tint.to_bits(),
             )
         };
-        assert_eq!(glass(|_| ()), (true, 0.0, 0.0_f32.to_bits()));
+        assert_eq!(glass(|_| ()), (true, 0.5, 0.0_f32.to_bits()));
         assert_eq!(
             glass(|glass| glass.tint_strength = 1.0),
-            (true, 0.0, 0.0_f32.to_bits())
+            (true, 0.5, 0.0_f32.to_bits())
         );
         assert_eq!(
             glass(|glass| {

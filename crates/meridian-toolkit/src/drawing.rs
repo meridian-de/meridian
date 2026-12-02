@@ -141,7 +141,7 @@ impl Default for Look {
             accent: meridian_style::Choices::default().accent,
             pace: Pace::default(),
             glass: [1.0; 4],
-            clarity: 0.0,
+            clarity: meridian_style::Choices::default().glass_clarity,
             refraction: meridian_style::Choices::default().glass_refraction,
             bend: meridian_renderer::glass::pane::Bend::Inward,
             corner_scale: 1.0,
@@ -938,7 +938,7 @@ impl OwnCanvas {
             canvas::elements(model, &resources, renderer, spot, painting)
         };
         let window = shape.map_or(Rectangle::from_size(size), |(rect, _)| rect.to_i32_round());
-        self.frost(&mut elements, &model.glass, renderer, window);
+        self.frost(&mut elements, &model.glass, renderer, window, spot.scale.x);
         elements.extend(self.glass(&model.glass, spot.scale));
         if let Some(frame) = frame {
             let painting = Painting {

@@ -9,7 +9,7 @@ use crate::{
     geometry::{Physical, Rectangle, Size},
     gpu::{
         self,
-        programs::{blur_down, blur_first, blur_up},
+        programs::{blur_down, blur_first, blur_up, gaussian, gaussian_first},
     },
     scene,
 };
@@ -32,18 +32,31 @@ const MAX_RECTS: usize = 4;
 /// the rest of each texture as the last blur left it.
 #[derive(Debug)]
 pub struct Chain {
-    down: Vec<Texture>,
-    /// Each doubling back, largest first, the deepest halving left out:
-    /// as large as the picture first when `whole`, as its first halving
-    /// otherwise.
-    up: Vec<Texture>,
-    spread: f32,
+    passes: Passes,
+}
+
+#[derive(Debug)]
+enum Passes {
+    Pyramid {
+        down: Vec<Texture>,
+        /// Each doubling back, largest first, the deepest halving left out:
+        /// as large as the picture first when `whole`, as its first halving
+        /// otherwise.
+        up: Vec<Texture>,
+        spread: f32,
+    },
+    Gaussian {
+        temp: Texture,
+        blurred: Texture,
+        deviation: f32,
+    },
 }
 
 impl Chain {
     /// For pictures `size` large, halved `halvings` times, each pass
     /// spreading `spread` of its usual reach, the blur ending at their size
-    /// when `whole`, at half of it otherwise.
+    /// when `whole`, at half of it otherwise. When `halvings == 0`, blurs at
+    /// full resolution with a separable Gaussian of deviation `spread`.
     ///
     /// # Errors
     /// When the GPU has no memory for its pictures.
@@ -54,6 +67,18 @@ impl Chain {
         spread: f32,
         whole: bool,
     ) -> Result<Self, VulkanError> {
+        if halvings == 0 {
+            let size = (size.w.max(1), size.h.max(1));
+            let temp = gpu::texture_of(renderer, "blur", DrmFourcc::Abgr16161616f, size)?;
+            let blurred = gpu::texture_of(renderer, "blur", DrmFourcc::Abgr16161616f, size)?;
+            return Ok(Self {
+                passes: Passes::Gaussian {
+                    temp,
+                    blurred,
+                    deviation: spread.clamp(0.25, 8.0),
+                },
+            });
+        }
         let mut texture = |level| {
             let size = halved(size, level);
             gpu::texture_of(renderer, "blur", DrmFourcc::Abgr16161616f, (size.w, size.h))
@@ -62,7 +87,9 @@ impl Chain {
         let up = (u32::from(!whole)..halvings)
             .map(&mut texture)
             .collect::<Result<_, _>>()?;
-        Ok(Self { down, up, spread })
+        Ok(Self {
+            passes: Passes::Pyramid { down, up, spread },
+        })
     }
 
     /// Halvings alone, `halvings` of them, of pictures `size` large: each
@@ -82,15 +109,20 @@ impl Chain {
             })
             .collect::<Result<_, _>>()?;
         Ok(Self {
-            down,
-            up: Vec::new(),
-            spread: 0.0,
+            passes: Passes::Pyramid {
+                down,
+                up: Vec::new(),
+                spread: 0.0,
+            },
         })
     }
 
     /// The smallest halving, in light.
     pub fn smallest(&self) -> &Texture {
-        self.down.last().unwrap_or_else(|| self.blurred())
+        match &self.passes {
+            Passes::Pyramid { down, .. } => down.last().unwrap_or_else(|| self.blurred()),
+            Passes::Gaussian { blurred, .. } => blurred,
+        }
     }
 
     /// Blurs `picture`, encoded as drawn, again where `changed` reaches,
@@ -104,36 +136,24 @@ impl Chain {
         picture: &Texture,
         changed: &[Rect],
     ) -> Result<Vec<Rect>, VulkanError> {
-        let mut from = picture.clone();
-        let mut rects = changed.to_vec();
-        for (index, level) in self.down.iter().enumerate() {
-            let shader = if index == 0 {
-                &blur_first::SHADER
-            } else {
-                &blur_down::SHADER
-            };
-            rects = reached(&rects, level, |rect| halved_out(grown(rect, READS)));
-            pass(renderer, shader, &from, level, self.spread, &rects)?;
-            from = level.clone();
+        match &self.passes {
+            Passes::Gaussian {
+                temp,
+                blurred,
+                deviation,
+            } => blur_gaussian(renderer, picture, temp, blurred, *deviation, changed),
+            Passes::Pyramid { down, up, spread } => {
+                blur_pyramid(renderer, picture, down, up, *spread, changed)
+            }
         }
-        for level in self.up.iter().rev() {
-            rects = reached(&rects, level, |rect| doubled(grown(rect, READS)));
-            pass(
-                renderer,
-                &blur_up::SHADER,
-                &from,
-                level,
-                self.spread,
-                &rects,
-            )?;
-            from = level.clone();
-        }
-        Ok(rects)
     }
 
     /// The blur, in light.
     pub fn blurred(&self) -> &Texture {
-        self.up.first().unwrap_or_else(|| &self.down[0])
+        match &self.passes {
+            Passes::Pyramid { down, up, .. } => up.first().unwrap_or_else(|| &down[0]),
+            Passes::Gaussian { blurred, .. } => blurred,
+        }
     }
 }
 
@@ -178,6 +198,101 @@ fn halved(size: Size<i32, Physical>, times: u32) -> Size<i32, Physical> {
         (w, h) = ((w + 1) / 2, (h + 1) / 2);
     }
     (w, h).into()
+}
+
+fn blur_gaussian(
+    renderer: &mut Renderer,
+    picture: &Texture,
+    temp: &Texture,
+    blurred: &Texture,
+    deviation: f32,
+    changed: &[Rect],
+) -> Result<Vec<Rect>, VulkanError> {
+    let reach = (deviation * 3.0).ceil().min(24.0) as i32;
+    let horiz = reached(changed, temp, |rect| {
+        Rect::new(
+            (rect.loc.x - reach, rect.loc.y).into(),
+            (rect.size.w + 2 * reach, rect.size.h).into(),
+        )
+    });
+    pass_gaussian(
+        renderer,
+        &gaussian_first::SHADER,
+        picture,
+        temp,
+        [1.0, 0.0],
+        deviation,
+        &horiz,
+    )?;
+    let rects = reached(&horiz, blurred, |rect| {
+        Rect::new(
+            (rect.loc.x, rect.loc.y - reach).into(),
+            (rect.size.w, rect.size.h + 2 * reach).into(),
+        )
+    });
+    pass_gaussian(
+        renderer,
+        &gaussian::SHADER,
+        temp,
+        blurred,
+        [0.0, 1.0],
+        deviation,
+        &rects,
+    )?;
+    Ok(rects)
+}
+
+fn blur_pyramid(
+    renderer: &mut Renderer,
+    picture: &Texture,
+    down: &[Texture],
+    up: &[Texture],
+    spread: f32,
+    changed: &[Rect],
+) -> Result<Vec<Rect>, VulkanError> {
+    let mut from = picture.clone();
+    let mut rects = changed.to_vec();
+    for (index, level) in down.iter().enumerate() {
+        let shader = if index == 0 {
+            &blur_first::SHADER
+        } else {
+            &blur_down::SHADER
+        };
+        rects = reached(&rects, level, |rect| halved_out(grown(rect, READS)));
+        pass(renderer, shader, &from, level, spread, &rects)?;
+        from = level.clone();
+    }
+    for level in up.iter().rev() {
+        rects = reached(&rects, level, |rect| doubled(grown(rect, READS)));
+        pass(renderer, &blur_up::SHADER, &from, level, spread, &rects)?;
+        from = level.clone();
+    }
+    Ok(rects)
+}
+
+fn pass_gaussian(
+    renderer: &mut Renderer,
+    shader: &'static meridian_vulkan::Shader,
+    from: &Texture,
+    into: &Texture,
+    axis: [f32; 2],
+    deviation: f32,
+    rects: &[Rect],
+) -> Result<(), VulkanError> {
+    let (width, height) = from.size();
+    scene::pass_over(
+        renderer,
+        shader,
+        &gaussian::Params {
+            texel: [1.0 / width as f32, 1.0 / height as f32],
+            axis,
+            deviation,
+        },
+        Some(from),
+        into,
+        rects,
+    )?;
+    Ok(())
 }
 
 fn pass(
@@ -271,11 +386,16 @@ mod tests {
             Rect::new((200, 120).into(), (5, 3).into()),
             Rect::new((0, 0).into(), (1, 1).into()),
             Rect::new((391, 258).into(), (6, 3).into()),
+            Rect::new((180, 90).into(), (4, 4).into()),
         ];
-        for ((halvings, spread, whole_size), lit) in
-            [(4, 1.0, true), (3, 0.7, false), (5, 1.0, true)]
-                .into_iter()
-                .zip(lits)
+        for ((halvings, spread, whole_size), lit) in [
+            (4, 1.0, true),
+            (3, 0.7, false),
+            (5, 1.0, true),
+            (0, 1.5, true),
+        ]
+        .into_iter()
+        .zip(lits)
         {
             let before = picture(&mut renderer, None);
             let after = picture(&mut renderer, Some(lit));
