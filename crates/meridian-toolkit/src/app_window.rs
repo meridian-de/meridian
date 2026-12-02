@@ -1199,12 +1199,13 @@ impl<M: Clone + 'static> Chrome<'_, M> {
     #[track_caller]
     fn panel_of(
         top: Option<View<M>>,
-        content: View<M>,
+        mut content: View<M>,
         width: f32,
         floating: bool,
         start: bool,
         inset: f32,
     ) -> View<M> {
+        clear_panel_scroll_corners(&mut content, top.is_none(), true);
         let content = if top.is_some() {
             content
         } else {
@@ -2587,6 +2588,47 @@ fn info_docks(width: f32, left_room: f32, info: f32, inset: f32) -> bool {
     width - left_room - (info + inset) >= PAGE_LEAST
 }
 
+fn clear_panel_scroll_corners<M>(view: &mut View<M>, at_top: bool, at_bottom: bool) {
+    let is_default = |corner| {
+        matches!(
+            corner,
+            crate::view::CornerClearance::Scaled(base)
+                if (base - crate::tree::BAR_ENDS).abs() < 1e-4
+        )
+    };
+    match &mut view.kind {
+        crate::view::Kind::Scroll(scroll) if scroll.axis == Axis::Down => {
+            if is_default(scroll.bar_ends.start_corner) {
+                scroll.bar_ends.start_corner = if at_top {
+                    crate::view::CornerClearance::Panel
+                } else {
+                    crate::view::CornerClearance::None
+                };
+            }
+            if at_bottom && is_default(scroll.bar_ends.end_corner) {
+                scroll.bar_ends.end_corner = crate::view::CornerClearance::Panel;
+            }
+        }
+        crate::view::Kind::Overlay(children) => {
+            for child in children {
+                clear_panel_scroll_corners(child, at_top, at_bottom);
+            }
+        }
+        crate::view::Kind::Boxed(boxed) if boxed.axis == Axis::Down => {
+            let len = boxed.children.len();
+            if let Some(first) = boxed.children.first_mut() {
+                clear_panel_scroll_corners(first, at_top, at_bottom && len == 1);
+            }
+            if len > 1
+                && let Some(last) = boxed.children.last_mut()
+            {
+                clear_panel_scroll_corners(last, false, at_bottom);
+            }
+        }
+        _ => {}
+    }
+}
+
 #[track_caller]
 fn slid<M>(panel: View<M>, shown: bool, away: f32) -> View<M> {
     if shown {
@@ -3538,4 +3580,74 @@ mod tests {
         );
     }
 
+    #[test]
+    fn panel_of_sets_scrollbar_corner_clearance_on_list_and_info_scrolls() {
+        use crate::tree::Shown;
+        use meridian_style::{Choices, Style};
+
+        let _loop = meridian_loop::Loop::new().expect("loop");
+        let mut win = AppWindow::on_run(None, About::default(), &noop_run());
+        win.update(AppWindowMessage::Sized(1100.0, 600.0));
+
+        for scale in [0.0_f32, 1.0, 2.0] {
+            let style = Style::new(Choices {
+                corner_scale: scale,
+                ..Choices::default()
+            });
+            let list_content = crate::overlay![
+                crate::column![
+                    crate::rows::search_bar(false, empty()),
+                    scroll(Axis::Down, empty().min_size(0.0, 1200.0))
+                        .expand()
+                        .key("list-scroll"),
+                ]
+                .expand(),
+                empty().min_size(40.0, 40.0).align(Align::End, Align::End),
+            ]
+            .expand();
+            let info_content = scroll(Axis::Down, empty().min_size(0.0, 1200.0))
+                .expand()
+                .key("info-scroll");
+            let body = Body::list(
+                list_content,
+                Some(Page::new(label("Open")).title("Detail")),
+                "back",
+            )
+            .info(info_content);
+            let surface = win.managed_window(
+                "panel-scrolls",
+                WindowOptions::default(),
+                body,
+                noop_run(),
+                Rc::new(|| {}),
+                scale,
+            );
+            let root = drawn(surface.into_root().styled_in(&style), 1100.0, 600.0);
+            let expected = panel_radius(&style);
+
+            let (list_node, _, _) =
+                find_key(&root, Key::of("list-scroll")).expect("list scroll node");
+            let Shown::Scroll(list_scrolled) = &list_node.shown else {
+                panic!("expected scroll node for list-scroll");
+            };
+            assert!(
+                (list_scrolled.bar_ends.1 - expected).abs() < 1e-4,
+                "scale={scale}: list scroll bottom clearance {:?}, expected {expected}",
+                list_scrolled.bar_ends
+            );
+
+            let (info_node, _, _) =
+                find_key(&root, Key::of("info-scroll")).expect("info scroll node");
+            let Shown::Scroll(info_scrolled) = &info_node.shown else {
+                panic!("expected scroll node for info-scroll");
+            };
+            // Docked right info sits below window buttons at its top, so top is 0 and bottom clears the panel corner.
+            assert!(
+                info_scrolled.bar_ends.0.abs() < 1e-4
+                    && (info_scrolled.bar_ends.1 - expected).abs() < 1e-4,
+                "scale={scale}: info scroll clearance {:?}, expected (0.0, {expected})",
+                info_scrolled.bar_ends
+            );
+        }
+    }
 }
