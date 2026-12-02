@@ -98,7 +98,7 @@ pub use dialog::{
 pub use display::{Display, DmabufFeedback, DmabufTranche, Error, SharedVulkan};
 pub use export::Exported;
 pub use haptics::Haptic;
-pub use image::{DamageRect, Dmabuf, FrameError, FrameSink, FrameSlot, Image, Pixels};
+pub use image::{DamageRect, Dmabuf, FrameError, FramePusher, FrameSink, FrameSlot, Image, Pixels};
 pub use lock::{Locking, SessionLock};
 pub use menu::{
     MenuItem, PADDING as MENU_PADDING, fitted, headed_menu, menu, menu_at, menu_card, submenu,

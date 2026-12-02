@@ -49,6 +49,7 @@ pub(crate) struct Asks {
     pub(crate) quit: RefCell<Option<Rc<dyn Fn()>>>,
     pub(crate) not_opened: RefCell<Option<NotOpened>>,
     pub(crate) toast: RefCell<Option<OnToast>>,
+    pub(crate) display: RefCell<Option<Display>>,
 }
 
 pub(crate) type NotOpened = Rc<dyn Fn(String)>;
@@ -91,6 +92,7 @@ impl<M: 'static> Sender<M> {
                 quit: RefCell::default(),
                 not_opened: RefCell::default(),
                 toast: RefCell::default(),
+                display: RefCell::default(),
             }),
         }
     }
@@ -215,6 +217,19 @@ impl<M> Sender<M> {
     /// Copies `text` to the session clipboard.
     pub fn copy_text(&self, text: impl Into<String>) {
         self.ask(Command::CopyText(text.into()));
+    }
+
+    /// Creates a live [`FrameSink`](crate::FrameSink) bound to the running
+    /// display (or a headless sink under [`AppDriver`](crate::testing::AppDriver)).
+    /// Call [`FrameSink::pusher`](crate::FrameSink::pusher) to obtain a `Send`
+    /// handle for pushing frames from background threads without rebuilding views.
+    #[must_use]
+    pub fn frame_sink(&self) -> crate::image::FrameSink {
+        if let Some(display) = self.asks.display.borrow().as_ref() {
+            display.frame_sink()
+        } else {
+            crate::image::FrameSink::headless()
+        }
     }
 
     /// Reads plain text from the session clipboard and delivers what `on_read`

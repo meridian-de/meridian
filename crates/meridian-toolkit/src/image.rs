@@ -325,13 +325,136 @@ impl Drop for ShmStaging {
     }
 }
 
+struct PendingFrame {
+    width: u32,
+    height: u32,
+    stride: u32,
+    pixels: Vec<u8>,
+    damage: Vec<DamageRect>,
+    clear: bool,
+}
+
+/// Thread-safe handle that delivers pixel frames to a [`FrameSink`] on the
+/// main loop without sending component messages or rebuilding the view tree.
+///
+/// Only the latest undelivered frame is retained per sink so producers faster
+/// than the display coalesce automatically without unbounded queueing.
+#[derive(Clone)]
+pub struct FramePusher {
+    slot: Arc<Mutex<Option<PendingFrame>>>,
+    wake: async_channel::Sender<()>,
+}
+
+impl fmt::Debug for FramePusher {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("FramePusher")
+            .field("connected", &self.is_connected())
+            .finish()
+    }
+}
+
+impl FramePusher {
+    /// Queues a full premultiplied ARGB8888 frame for main-loop upload,
+    /// replacing any undelivered frame. Returns `false` if the sink was dropped.
+    pub fn push_pixels(&self, width: u32, height: u32, stride: u32, pixels: Vec<u8>) -> bool {
+        self.push_pixels_damaged(width, height, stride, pixels, Vec::new())
+    }
+
+    /// Queues a premultiplied ARGB8888 frame with optional `damage` regions
+    /// for main-loop upload. Returns `false` if the sink was dropped.
+    pub fn push_pixels_damaged(
+        &self,
+        width: u32,
+        height: u32,
+        stride: u32,
+        pixels: Vec<u8>,
+        damage: Vec<DamageRect>,
+    ) -> bool {
+        if self.wake.is_closed() {
+            return false;
+        }
+        let Ok(mut slot) = self.slot.lock() else {
+            return false;
+        };
+        // Merge partial damage rects up to MAX_PENDING_DAMAGE_RECTS when frame
+        // dimensions match; otherwise collapse to a full upload so coalesced
+        // frames never leave stale regions behind.
+        let merged_damage = match slot.as_ref() {
+            Some(prev)
+                if !prev.clear
+                    && prev.width == width
+                    && prev.height == height
+                    && !prev.damage.is_empty()
+                    && !damage.is_empty()
+                    && prev.damage.len() + damage.len() <= MAX_PENDING_DAMAGE_RECTS =>
+            {
+                let mut combined = prev.damage.clone();
+                combined.extend(damage);
+                combined
+            }
+            Some(_) => Vec::new(),
+            None if damage.len() > MAX_PENDING_DAMAGE_RECTS => Vec::new(),
+            None => damage,
+        };
+        *slot = Some(PendingFrame {
+            width,
+            height,
+            stride,
+            pixels,
+            damage: merged_damage,
+            clear: false,
+        });
+        drop(slot);
+        match self.wake.try_send(()) {
+            Ok(()) | Err(async_channel::TrySendError::Full(())) => true,
+            Err(async_channel::TrySendError::Closed(())) => false,
+        }
+    }
+
+    /// Clears the sink's current frame on the main loop. Returns `false` if
+    /// the sink was dropped.
+    pub fn clear(&self) -> bool {
+        if self.wake.is_closed() {
+            return false;
+        }
+        let Ok(mut slot) = self.slot.lock() else {
+            return false;
+        };
+        *slot = Some(PendingFrame {
+            width: 0,
+            height: 0,
+            stride: 0,
+            pixels: Vec::new(),
+            damage: Vec::new(),
+            clear: true,
+        });
+        drop(slot);
+        match self.wake.try_send(()) {
+            Ok(()) | Err(async_channel::TrySendError::Full(())) => true,
+            Err(async_channel::TrySendError::Closed(())) => false,
+        }
+    }
+
+    /// Whether the target [`FrameSink`] is still alive.
+    #[must_use]
+    pub fn is_connected(&self) -> bool {
+        !self.wake.is_closed()
+    }
+}
+
+struct PusherRelay {
+    pusher: FramePusher,
+    _task: meridian_loop::Task,
+}
+
 struct PendingLegacyWatch {
     _source: meridian_loop::Source,
     released: Arc<Mutex<Option<ReleaseCallback>>>,
 }
 
 struct LiveFrame {
-    display: Display,
+    display: Option<Display>,
     own: Option<OwnLive>,
     compositor: Option<Image>,
     compositor_slot: Option<(ImageId, MeridianCanvasImageV1)>,
@@ -344,14 +467,21 @@ struct LiveFrame {
     compositor_acquire: Option<CompositorTimeline>,
     surface: Option<wayland_client::backend::ObjectId>,
     size: Option<(u32, u32)>,
+    pusher: Option<PusherRelay>,
 }
 
 impl LiveFrame {
+    fn display(&self) -> Result<&Display, FrameError> {
+        self.display
+            .as_ref()
+            .ok_or(FrameError::Unsupported("no display connection"))
+    }
+
     fn drm_device(&mut self) -> Option<Rc<OwnedFd>> {
         if let Some(dev) = &self.drm_device {
             return Some(Rc::clone(dev));
         }
-        let feedback = self.display.dmabuf_feedback()?;
+        let feedback = self.display.as_ref()?.dmabuf_feedback()?;
         let dev = Rc::new(syncobj::open_node(feedback.main_device).ok()?);
         self.drm_device = Some(Rc::clone(&dev));
         Some(dev)
@@ -412,9 +542,73 @@ impl fmt::Debug for FrameSink {
 }
 
 impl FrameSink {
+    pub(crate) fn headless() -> Self {
+        Self(Rc::new(RefCell::new(LiveFrame {
+            display: None,
+            own: None,
+            compositor: None,
+            compositor_slot: None,
+            pending_v9_source: None,
+            legacy_present: None,
+            legacy_generation: 0,
+            pending_legacy_watch: None,
+            shm_staging: None,
+            drm_device: None,
+            compositor_acquire: None,
+            surface: None,
+            size: None,
+            pusher: None,
+        })))
+    }
+
     /// Size in pixels of the frame currently held, if any.
     pub fn size(&self) -> Option<(u32, u32)> {
         self.0.borrow().size
+    }
+
+    /// Returns a `Send + Sync + Clone` handle for pushing pixel frames from
+    /// background decode threads directly to this sink on the main loop
+    /// without rebuilding the app's view tree.
+    pub fn pusher(&self) -> FramePusher {
+        let mut live = self.0.borrow_mut();
+        if let Some(relay) = &live.pusher {
+            return relay.pusher.clone();
+        }
+        let slot: Arc<Mutex<Option<PendingFrame>>> = Arc::new(Mutex::new(None));
+        let (wake, woken) = async_channel::bounded::<()>(1);
+        let pusher = FramePusher {
+            slot: Arc::clone(&slot),
+            wake,
+        };
+        let weak = Rc::downgrade(&self.0);
+        let task = meridian_loop::Task::start(async move {
+            while woken.recv().await.is_ok() {
+                let Some(rc) = weak.upgrade() else {
+                    break;
+                };
+                let frame = slot.lock().ok().and_then(|mut guard| guard.take());
+                let Some(frame) = frame else {
+                    continue;
+                };
+                let sink = FrameSink(rc);
+                if frame.clear {
+                    sink.clear();
+                } else {
+                    sink.update_pixels_damaged(
+                        frame.width,
+                        frame.height,
+                        frame.stride,
+                        &frame.pixels,
+                        &frame.damage,
+                    );
+                }
+            }
+        });
+        live.pusher = Some(PusherRelay {
+            pusher: pusher.clone(),
+            _task: task,
+        });
+        pusher
     }
 
     /// Pre-imports a GPU dmabuf plane for zero-overhead presentation via
@@ -424,14 +618,15 @@ impl FrameSink {
     /// Returns [`FrameError`] if dmabuf import or Wayland buffer creation fails.
     pub fn import_dmabuf(&self, plane: Dmabuf<'_>) -> Result<FrameSlot, FrameError> {
         let live = self.0.borrow();
-        if let Canvases::Own(drawing) = &live.display.0.globals.canvases {
+        let display = live.display()?;
+        if let Canvases::Own(drawing) = &display.0.globals.canvases {
             let texture = drawing.import_dmabuf_texture(plane)?;
             return Ok(FrameSlot(FrameSlotInner::Own {
                 size: (plane.width, plane.height),
                 texture,
             }));
         }
-        let mut pictures = live.display.0.pictures.borrow_mut();
+        let mut pictures = display.0.pictures.borrow_mut();
         let Canvases::Compositor(manager) = pictures.canvases.clone() else {
             return Err(FrameError::Unsupported("compositor draws no canvases"));
         };
@@ -465,7 +660,7 @@ impl FrameSink {
         let id = pictures.next_handle().map_err(io::Error::other)?;
         let object =
             manager.create_image(id.0, &buffer, &pictures.handle, (plane.width, plane.height));
-        let connection = live.display.0.connection.clone();
+        let connection = display.0.connection.clone();
         let _ = connection.flush();
         Ok(FrameSlot(FrameSlotInner::Compositor {
             id,
@@ -497,7 +692,8 @@ impl FrameSink {
         owner: Arc<dyn Any + Send + Sync>,
     ) -> Result<FrameSlot, FrameError> {
         let live = self.0.borrow();
-        let Canvases::Own(drawing) = &live.display.0.globals.canvases else {
+        let display = live.display()?;
+        let Canvases::Own(drawing) = &display.0.globals.canvases else {
             return Err(FrameError::Unsupported(
                 "shared Vulkan textures require OwnDrawing",
             ));
@@ -512,8 +708,8 @@ impl FrameSink {
         live.surface = Some(surface.clone());
         if let Some(source_id) = live.pending_v9_source.take()
             && let Some((slot_id, _)) = &live.compositor_slot
-            && let Some((_, canvas)) = live
-                .display
+            && let Some(display) = &live.display
+            && let Some((_, canvas)) = display
                 .canvas_for(surface)
                 .filter(|(_, c)| c.version() >= 9)
         {
@@ -540,7 +736,7 @@ impl FrameSink {
         released: Option<Box<dyn FnOnce() + Send + 'static>>,
     ) -> Result<(), FrameError> {
         let live = self.0.borrow_mut();
-        let backend = live.display.0.globals.canvases.clone();
+        let backend = live.display()?.0.globals.canvases.clone();
         match (backend, &slot.0) {
             (Canvases::Own(drawing), FrameSlotInner::Own { size, texture }) => present_own(
                 live,
@@ -597,12 +793,15 @@ impl FrameSink {
         released: impl FnOnce() + Send + 'static,
     ) -> bool {
         let mut live = self.0.borrow_mut();
-        if let Canvases::Own(drawing) = &live.display.0.globals.canvases {
+        let Some(display) = live.display.clone() else {
+            return false;
+        };
+        if let Canvases::Own(drawing) = &display.0.globals.canvases {
             let drawing = Rc::clone(drawing);
             let id = if let Some((id, _)) = &live.own {
                 *id
             } else {
-                let Ok(id) = live.display.0.pictures.borrow_mut().next_handle() else {
+                let Ok(id) = display.0.pictures.borrow_mut().next_handle() else {
                     return false;
                 };
                 drawing.create_image_slot(id.0);
@@ -616,13 +815,11 @@ impl FrameSink {
             live.own = Some((id, Rc::downgrade(&drawing)));
             live.size = Some((plane.width, plane.height));
             drawing.all_due();
-            live.display.0.heard.borrow_mut().changed = true;
-            let display = live.display.clone();
+            display.0.heard.borrow_mut().changed = true;
             drop(live);
             display.tell();
             return true;
         }
-        let display = live.display.clone();
         drop(live);
         let Some(image) = display.image_from_dmabuf(plane, released) else {
             return false;
@@ -661,12 +858,21 @@ impl FrameSink {
         damage: &[DamageRect],
     ) -> bool {
         let mut live = self.0.borrow_mut();
-        if let Canvases::Own(drawing) = &live.display.0.globals.canvases {
+        let Some(display) = live.display.clone() else {
+            if validate_shm_geometry(width, height, stride).is_err()
+                || pixels.len() < (stride as usize).saturating_mul(height as usize)
+            {
+                return false;
+            }
+            live.size = Some((width, height));
+            return true;
+        };
+        if let Canvases::Own(drawing) = &display.0.globals.canvases {
             let drawing = Rc::clone(drawing);
             let id = if let Some((id, _)) = &live.own {
                 *id
             } else {
-                let Ok(id) = live.display.0.pictures.borrow_mut().next_handle() else {
+                let Ok(id) = display.0.pictures.borrow_mut().next_handle() else {
                     return false;
                 };
                 drawing.create_image_slot(id.0);
@@ -681,8 +887,7 @@ impl FrameSink {
             live.own = Some((id, Rc::downgrade(&drawing)));
             live.size = Some((width, height));
             drawing.all_due();
-            live.display.0.heard.borrow_mut().changed = true;
-            let display = live.display.clone();
+            display.0.heard.borrow_mut().changed = true;
             drop(live);
             display.tell();
             return true;
@@ -709,11 +914,15 @@ impl FrameSink {
         live.compositor = None;
         live.size = None;
         let display = live.display.clone();
-        display.0.heard.borrow_mut().changed = true;
+        if let Some(display) = &display {
+            display.0.heard.borrow_mut().changed = true;
+        }
         drop(live);
         fire_callbacks(callbacks);
-        display.flush();
-        display.tell();
+        if let Some(display) = display {
+            display.flush();
+            display.tell();
+        }
     }
 
     pub(crate) fn current(&self) -> Option<(ImageId, (u32, u32))> {
@@ -963,10 +1172,12 @@ fn update_compositor_pixels_damaged(
     if validate_shm_geometry(width, height, stride).is_err() {
         return false;
     }
-    let Canvases::Compositor(manager) = live.display.0.globals.canvases.clone() else {
+    let Some(display) = live.display.clone() else {
         return false;
     };
-    let display = live.display.clone();
+    let Canvases::Compositor(manager) = display.0.globals.canvases.clone() else {
+        return false;
+    };
     let reuse = live
         .shm_staging
         .as_ref()
@@ -1115,13 +1326,17 @@ fn commit_legacy_present(
     live.compositor = None;
     live.size = Some(size);
     let display = live.display.clone();
-    display.0.heard.borrow_mut().changed = true;
+    if let Some(display) = &display {
+        display.0.heard.borrow_mut().changed = true;
+    }
     drop(live);
     if let Some(prev_cb) = prev_cb {
         prev_cb();
     }
-    display.flush();
-    display.tell();
+    if let Some(display) = display {
+        display.flush();
+        display.tell();
+    }
 }
 
 fn present_own(
@@ -1133,12 +1348,12 @@ fn present_own(
     acquire_sync_file: Option<OwnedFd>,
     released: Option<Box<dyn FnOnce() + Send + 'static>>,
 ) -> Result<(), FrameError> {
+    let display = live.display()?.clone();
     let first_or_resized = live.own.is_none() || live.size != Some(size);
     let id = if let Some((id, _)) = &live.own {
         *id
     } else {
-        let id = live
-            .display
+        let id = display
             .0
             .pictures
             .borrow_mut()
@@ -1161,9 +1376,8 @@ fn present_own(
     live.size = Some(size);
     drawing.mark_due(live.surface.as_ref());
     if first_or_resized {
-        live.display.0.heard.borrow_mut().changed = true;
+        display.0.heard.borrow_mut().changed = true;
     }
-    let display = live.display.clone();
     drop(live);
     display.tell();
     Ok(())
@@ -1188,19 +1402,19 @@ fn present_compositor(
             "compositor canvas protocol version < 9",
         ));
     }
+    let display = live.display()?.clone();
     let first_or_resized = live.compositor_slot.is_none() || live.size != Some(size);
     let slot_id = ensure_compositor_slot(&mut live, manager)?;
     let target = live
         .surface
         .as_ref()
-        .and_then(|id| live.display.canvas_for(id))
-        .or_else(|| live.display.single_canvas())
+        .and_then(|id| display.canvas_for(id))
+        .or_else(|| display.single_canvas())
         .filter(|(_, canvas)| canvas.version() >= 9);
     let Some((surface, canvas)) = target else {
         live.pending_v9_source = Some(source_id);
         live.size = Some(size);
-        live.display.0.heard.borrow_mut().changed = true;
-        let display = live.display.clone();
+        display.0.heard.borrow_mut().changed = true;
         drop(live);
         if let Some(cb) = released {
             cb();
@@ -1233,9 +1447,8 @@ fn present_compositor(
     surface.commit();
     live.size = Some(size);
     if first_or_resized {
-        live.display.0.heard.borrow_mut().changed = true;
+        display.0.heard.borrow_mut().changed = true;
     }
-    let display = live.display.clone();
     drop(live);
     display.flush();
     if first_or_resized {
@@ -1252,7 +1465,7 @@ fn ensure_compositor_slot(
         return Ok(*id);
     }
     let (id, object) = {
-        let mut pictures = live.display.0.pictures.borrow_mut();
+        let mut pictures = live.display()?.0.pictures.borrow_mut();
         let id = pictures.next_handle().map_err(io::Error::other)?;
         let object = manager.create_image_slot(id.0, &pictures.handle, (0, 0));
         (id, object)
@@ -1272,7 +1485,8 @@ fn attach_acquire_sync(
     if live.compositor_acquire.is_none()
         && let Some(dev) = live.drm_device()
     {
-        live.compositor_acquire = CompositorTimeline::new(&dev, manager, &live.display.0.handle);
+        let display = live.display()?;
+        live.compositor_acquire = CompositorTimeline::new(&dev, manager, &display.0.handle);
     }
     let Some(acq) = live.compositor_acquire.as_mut() else {
         return Ok((None, 0));
@@ -1296,7 +1510,8 @@ fn attach_release_sync(
     if rel_guard.is_none()
         && let Some(dev) = live.drm_device()
     {
-        *rel_guard = CompositorTimeline::new(&dev, manager, &live.display.0.handle);
+        let display = live.display()?;
+        *rel_guard = CompositorTimeline::new(&dev, manager, &display.0.handle);
     }
     let Some(rel) = rel_guard.as_mut() else {
         cb();
@@ -1471,7 +1686,7 @@ impl Display {
     /// place without rebuilding the app's view tree.
     pub fn frame_sink(&self) -> FrameSink {
         FrameSink(Rc::new(RefCell::new(LiveFrame {
-            display: self.clone(),
+            display: Some(self.clone()),
             own: None,
             compositor: None,
             compositor_slot: None,
@@ -1484,6 +1699,7 @@ impl Display {
             compositor_acquire: None,
             surface: None,
             size: None,
+            pusher: None,
         })))
     }
 
@@ -1896,5 +2112,66 @@ mod tests {
             super::validate_shm_geometry(4, 4, 16).unwrap(),
             (4, 4, 16, 64)
         );
+    }
+
+    #[test]
+    fn sender_frame_sink_and_pusher_deliver_frames_without_rebuilding_views() {
+        use std::cell::Cell;
+
+        fn assert_send_sync<T: Send + Sync + Clone>() {}
+
+        struct Player {
+            sink: super::FrameSink,
+            builds: Cell<usize>,
+        }
+        impl crate::App for Player {
+            type Message = ();
+            fn update(&mut self, (): ()) {}
+            fn body(&self, _: &crate::Context) -> crate::Body<()> {
+                self.builds.set(self.builds.get() + 1);
+                crate::Body::page(crate::Page::new(crate::frame_sink(&self.sink)))
+            }
+        }
+
+        assert_send_sync::<super::FramePusher>();
+
+        let mut driver = crate::testing::AppDriver::new(|sender| Player {
+            sink: sender.frame_sink(),
+            builds: Cell::new(0),
+        });
+        let initial_builds = driver.with(|app| app.builds.get());
+        let pusher = driver.with(|app| app.sink.pusher());
+        assert!(pusher.is_connected());
+
+        // Push two frames from a background thread; latest coalesces onto the sink.
+        let worker = pusher.clone();
+        std::thread::spawn(move || {
+            assert!(worker.push_pixels(4, 4, 16, vec![0xAA; 64]));
+            assert!(worker.push_pixels(8, 6, 32, vec![0xBB; 192]));
+        })
+        .join()
+        .expect("worker thread");
+
+        driver.run_until("pushed frame reaches sink", |d| {
+            d.with(|app| app.sink.size()) == Some((8, 6))
+        });
+        assert_eq!(
+            driver.with(|app| app.builds.get()),
+            initial_builds,
+            "FramePusher must update pixels without rebuilding App::body()"
+        );
+
+        assert!(pusher.clear());
+        driver.run_until("clear reaches sink", |d| {
+            d.with(|app| app.sink.size()).is_none()
+        });
+        assert_eq!(driver.with(|app| app.builds.get()), initial_builds);
+
+        drop(driver);
+        assert!(
+            !pusher.is_connected(),
+            "dropping FrameSink must disconnect FramePusher"
+        );
+        assert!(!pusher.push_pixels(2, 2, 8, vec![0; 16]));
     }
 }

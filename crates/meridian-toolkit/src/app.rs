@@ -958,6 +958,7 @@ impl<C: Component + 'static> Running<C> {
             } else {
                 Session::open()
             };
+            sender.asks().display.replace(Some(display.clone()));
             let component = build(sender.clone());
             let (asked, heard) = async_channel::unbounded();
             let weak = weak.clone();

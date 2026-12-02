@@ -4676,4 +4676,67 @@ mod tests {
         );
         assert_eq!((small.place.width, small.place.height), (120.0, 80.0));
     }
+
+    #[test]
+    fn frame_sink_aspect_fit_updates_layout_when_frames_arrive_and_resize() {
+        let sink = crate::image::FrameSink::headless();
+        let make = || {
+            crate::column![
+                crate::frame_sink(&sink)
+                    .aspect_fit(320.0, 240.0)
+                    .align(Align::Start, Align::Start)
+                    .key("video"),
+                crate::frame_sink(&sink)
+                    .aspect_fit(320.0, 240.0)
+                    .key("video-fill"),
+            ]
+            .into()
+        };
+        let mut node = Node::<()>::new(make());
+        let mut typesetter = Typesetter::default();
+        let room = Place {
+            x: 0.0,
+            y: 0.0,
+            width: 500.0,
+            height: 500.0,
+        };
+        node.allocate_root(room, &mut typesetter);
+        assert_eq!(
+            (node.children[0].place.width, node.children[0].place.height),
+            (0.0, 0.0)
+        );
+        assert_eq!(
+            (node.children[1].place.width, node.children[1].place.height),
+            (320.0, 0.0)
+        );
+
+        // First frame arrives without rebuilding the view tree (as under FramePusher).
+        assert!(sink.update_pixels(160, 80, 160 * 4, &vec![0xFF; 160 * 80 * 4]));
+        node.allocate_root(room, &mut typesetter);
+        assert_eq!(
+            (node.children[0].place.width, node.children[0].place.height),
+            (160.0, 80.0)
+        );
+        assert_eq!(
+            (node.children[1].place.width, node.children[1].place.height),
+            (320.0, 80.0)
+        );
+
+        // Resolution changes and view tree rebuilds with the same FrameSink.
+        assert!(sink.update_pixels(640, 320, 640 * 4, &vec![0xFF; 640 * 320 * 4]));
+        let mut gone = Vec::new();
+        assert!(
+            node.update(make(), &mut gone),
+            "rebuilding with resized FrameSink must invalidate layout"
+        );
+        node.allocate_root(room, &mut typesetter);
+        assert_eq!(
+            (node.children[0].place.width, node.children[0].place.height),
+            (320.0, 160.0)
+        );
+        assert_eq!(
+            (node.children[1].place.width, node.children[1].place.height),
+            (320.0, 160.0)
+        );
+    }
 }
