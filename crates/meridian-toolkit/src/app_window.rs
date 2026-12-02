@@ -461,6 +461,7 @@ pub struct Body<M> {
     panel: Option<Panel<M>>,
     page: Option<Page<M>>,
     menu: Vec<Vec<MenuItem<M>>>,
+    menu_footer: Vec<MenuItem<M>>,
     over: Vec<View<M>>,
     list_leading: Vec<View<M>>,
     list_title: Option<String>,
@@ -490,6 +491,7 @@ impl<M> Body<M> {
             panel,
             page,
             menu: Vec::new(),
+            menu_footer: Vec::new(),
             over: Vec::new(),
             list_leading: Vec::new(),
             list_title: None,
@@ -623,6 +625,14 @@ impl<M> Body<M> {
     #[must_use]
     pub fn menu(mut self, items: Vec<Vec<MenuItem<M>>>) -> Self {
         self.menu = items;
+        self
+    }
+
+    /// Trailing window-menu items placed in their own section after Keyboard
+    /// Shortcuts and About (for example a custom Quit action).
+    #[must_use]
+    pub fn menu_footer(mut self, items: Vec<MenuItem<M>>) -> Self {
+        self.menu_footer = items;
         self
     }
 
@@ -809,6 +819,7 @@ pub struct AppWindow {
     toast: Option<ActiveToast>,
     toast_gen: u64,
     tell_not_opened: NotOpened,
+    quit: Option<Rc<dyn Fn()>>,
 }
 
 fn item_of<M: Clone>(button: &View<M>) -> Option<MenuItem<M>> {
@@ -936,6 +947,7 @@ struct Chrome<'a, M> {
     close: Sink<M>,
     info_toggle: Sink<M>,
     menu: RefCell<Vec<Vec<MenuItem<M>>>>,
+    menu_footer: RefCell<Vec<MenuItem<M>>>,
     leading: RefCell<Vec<View<M>>>,
     panel_title: RefCell<Option<String>>,
     actions: RefCell<Vec<View<M>>>,
@@ -1049,6 +1061,17 @@ impl<M: Clone + 'static> Chrome<'_, M> {
                     .collect(),
             );
         }
+        let footer = self.menu_footer.take();
+        if !footer.is_empty() {
+            sections.push(footer);
+        } else if self.show_window_menu
+            && let Some(quit) = &self.window.quit
+        {
+            sections.push(vec![MenuItem::with_sink(
+                tr!("quit"),
+                Sink::Run(Rc::clone(quit)),
+            )]);
+        }
         match shown {
             Some(shown) => button.owned_popover(
                 Side::Bottom,
@@ -1061,6 +1084,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
 
     fn has_app_menu(&self) -> bool {
         self.menu.borrow().iter().any(|section| !section.is_empty())
+            || !self.menu_footer.borrow().is_empty()
     }
 
     #[track_caller]
@@ -1558,17 +1582,25 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         left_room: f32,
     ) -> View<M> {
         if narrow {
+            let has_detail = page.is_some();
+            // Build the visible detail page before the off-screen list header
+            // so the visible page receives `menu` and `menu_footer`.
+            let detail = page.map(|page| {
+                self.page(page, true, Some(back.clone()), true, false)
+                    .key("detail")
+            });
             let first: View<M> = crate::column![self.narrow_list_top(), list.expand()]
                 .background(paint::WINDOW)
                 .key("list")
                 .into();
-            let has_detail = page.is_some();
+            let first = if has_detail {
+                first.enabled(false).hidden_from_access()
+            } else {
+                first
+            };
             let mut pages = vec![first];
-            if let Some(page) = page {
-                pages.push(
-                    self.page(page, true, Some(back.clone()), true, false)
-                        .key("detail"),
-                );
+            if let Some(detail) = detail {
+                pages.push(detail);
             }
             let shown = usize::from(has_detail);
             let turned = back;
@@ -1601,9 +1633,11 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             return self.page(Page::new(empty()), true, None, true, false);
         }
         let top = pages.len().saturating_sub(1);
-        let views: Vec<View<M>> = pages
+        // Build from top down so the visible page claims `menu` and `menu_footer`.
+        let mut views: Vec<View<M>> = pages
             .into_iter()
             .enumerate()
+            .rev()
             .map(|(at, page)| {
                 self.page_with_shortcuts(
                     page,
@@ -1616,6 +1650,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
                 .key(("page", at))
             })
             .collect();
+        views.reverse();
         let turned = Rc::clone(back);
         let shown = crate::carousel(Axis::Across, views)
             .page(top)
@@ -1794,7 +1829,13 @@ impl AppWindow {
             toast: None,
             toast_gen: 0,
             tell_not_opened,
+            quit: None,
         }
+    }
+
+    pub(crate) fn on_quit(mut self, quit: Rc<dyn Fn()>) -> Self {
+        self.quit = Some(quit);
+        self
     }
 
     pub(crate) fn show_toast(&mut self, ask: ToastAsk) {
@@ -2209,6 +2250,7 @@ impl AppWindow {
             mut panel,
             mut page,
             menu,
+            menu_footer,
             mut over,
             list_leading,
             list_title,
@@ -2294,6 +2336,7 @@ impl AppWindow {
             close: close.clone(),
             info_toggle: info_toggle.clone(),
             menu: RefCell::new(menu),
+            menu_footer: RefCell::new(menu_footer),
             leading: RefCell::new(list_leading),
             panel_title: RefCell::new(list_title),
             actions: RefCell::new(actions),

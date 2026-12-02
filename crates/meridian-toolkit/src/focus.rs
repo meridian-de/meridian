@@ -468,14 +468,15 @@ impl Focus {
     }
 
     fn arrow<M>(&mut self, root: &Node<M>, back: bool, to_end: bool) {
+        let active = scope(root);
         let mut path = Vec::new();
         if let Some(id) = self.node {
-            holding(root, id, &mut path);
+            holding(active, id, &mut path);
         }
         let scope = match self.node {
             Some(_) => path.into_iter().rev().find(|node| node.handlers.arrows()),
             // With nothing focused, the first view the arrows move in.
-            None => first_with_arrows(scope(root)),
+            None => first_with_arrows(active),
         };
         let Some(scope) = scope else {
             return;
@@ -485,12 +486,20 @@ impl Focus {
         let at = self
             .node
             .and_then(|node| order.iter().position(|&id| id == node));
+        let wraps = scope.handlers.get().is_some_and(|h| {
+            h.access
+                .as_ref()
+                .is_some_and(|access| access.role == Some(crate::access::Role::Menu))
+        });
         let next = match (at, back) {
             _ if to_end && back => order.first(),
             _ if to_end => order.last(),
             (None, false) => order.first(),
             (None, true) => order.last(),
-            (Some(at), false) => order.get(at + 1).or(order.last()),
+            (Some(at), false) => order
+                .get(at + 1)
+                .or_else(|| if wraps { order.first() } else { order.last() }),
+            (Some(0), true) if wraps => order.last(),
             (Some(at), true) => order.get(at.saturating_sub(1)),
         };
         if let Some(&next) = next {
@@ -2525,6 +2534,31 @@ mod tests {
         assert!(
             told.is_empty(),
             "unhandled keys must not leak past modal into background on_key: {told:?}"
+        );
+    }
+
+    #[test]
+    fn menu_arrow_navigation_wraps_at_ends() {
+        let view = crate::menu::menu([vec![
+            crate::menu::MenuItem::new("First", Told::Pressed(1)),
+            crate::menu::MenuItem::new("Second", Told::Pressed(2)),
+            crate::menu::MenuItem::new("Third", Told::Pressed(3)),
+        ]]);
+        let mut root = drawn(view, 220.0, 200.0);
+        let mut focus = Focus::default();
+        focus.keyboard(true);
+        focus.settle(&mut root);
+        // Starts autofocused on First; pressing Up wraps to Third.
+        tap(&mut focus, &mut root, Keysym::Up, false);
+        assert_eq!(
+            tap(&mut focus, &mut root, Keysym::Return, false),
+            vec![Told::Pressed(3)]
+        );
+        // Pressing Down from Third wraps back to First.
+        tap(&mut focus, &mut root, Keysym::Down, false);
+        assert_eq!(
+            tap(&mut focus, &mut root, Keysym::Return, false),
+            vec![Told::Pressed(1)]
         );
     }
 }

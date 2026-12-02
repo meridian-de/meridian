@@ -247,6 +247,7 @@ impl<M: Clone + 'static> Program<M> {
                 ..About::default()
             }),
             shortcuts: std::mem::take(&mut self.shortcuts),
+            keeps_running: self.keeps_running,
         }
     }
 

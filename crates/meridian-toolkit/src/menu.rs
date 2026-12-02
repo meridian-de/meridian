@@ -44,6 +44,8 @@ pub struct MenuItem<M> {
     leading: Option<View<M>>,
     enabled: bool,
     heading: bool,
+    destructive: bool,
+    strip: Option<Vec<MenuItem<M>>>,
 }
 
 impl<M> MenuItem<M> {
@@ -71,6 +73,10 @@ impl<M> MenuItem<M> {
             leading: self.leading.map(|view| view.mapped(told)),
             enabled: self.enabled,
             heading: self.heading,
+            destructive: self.destructive,
+            strip: self
+                .strip
+                .map(|items| items.into_iter().map(|item| item.mapped(told)).collect()),
         }
     }
 
@@ -93,6 +99,28 @@ impl<M> MenuItem<M> {
             leading: None,
             enabled: false,
             heading: true,
+            destructive: false,
+            strip: None,
+        }
+    }
+
+    /// A compact horizontal strip of items (such as emoji reactions or icon
+    /// actions) rendered side-by-side inside a menu section.
+    pub fn strip(items: impl IntoIterator<Item = MenuItem<M>>) -> Self {
+        Self {
+            label: String::new(),
+            pressed: Sink::Run(std::rc::Rc::new(|| {})),
+            check: None,
+            swatch: None,
+            widest: None,
+            opens: false,
+            submenu: None,
+            inline_submenu: false,
+            leading: None,
+            enabled: true,
+            heading: false,
+            destructive: false,
+            strip: Some(items.into_iter().collect()),
         }
     }
 
@@ -115,6 +143,8 @@ impl<M> MenuItem<M> {
             leading: None,
             enabled: true,
             heading: false,
+            destructive: false,
+            strip: None,
         }
     }
 
@@ -143,6 +173,8 @@ impl<M> MenuItem<M> {
             leading: None,
             enabled: true,
             heading: false,
+            destructive: false,
+            strip: None,
         }
     }
 
@@ -193,6 +225,13 @@ impl<M> MenuItem<M> {
         self.enabled = enabled;
         self
     }
+
+    /// Marks the item as destructive, coloring its label in destructive red.
+    #[must_use]
+    pub fn destructive(mut self) -> Self {
+        self.destructive = true;
+        self
+    }
 }
 
 /// `sections` with their labels cut short for a menu of them to be no
@@ -215,6 +254,9 @@ pub fn fitted<M>(width: f32, sections: Vec<Vec<MenuItem<M>>>) -> Vec<Vec<MenuIte
             items
                 .into_iter()
                 .map(|mut item| {
+                    if item.strip.is_some() {
+                        return item;
+                    }
                     item.submenu = item.submenu.map(|sub| fitted(width, sub));
                     item.cut_short(room)
                 })
@@ -313,6 +355,7 @@ fn build_owned_page<M: Clone + 'static>(
     };
     let titled = first.is_some();
     let mut first_focusable = titled.then_some(0);
+    let mut strip_autofocused = false;
     built_rows.extend(first);
     for (at, items) in sections.into_iter().enumerate() {
         if at > 0 || titled {
@@ -323,7 +366,18 @@ fn build_owned_page<M: Clone + 'static>(
                 built_rows.push(heading_row(item.label, item.widest));
                 continue;
             }
-            if first_focusable.is_none() && item.enabled {
+            if let Some(strip) = item.strip {
+                if !strip.is_empty() {
+                    let focus_first = first_focusable.is_none() && !strip_autofocused;
+                    let (row, focused) = strip_row(strip, focus_first);
+                    if focused {
+                        strip_autofocused = true;
+                    }
+                    built_rows.push(row);
+                }
+                continue;
+            }
+            if first_focusable.is_none() && !strip_autofocused && item.enabled {
                 first_focusable = Some(built_rows.len());
             }
             if let Some(sub) = item.submenu.take() {
@@ -373,6 +427,11 @@ fn submenu_trigger_row<M: Clone + 'static>(
     let key = item.label.clone();
     let name = item.label.clone();
     let text = label(item.label);
+    let text = if item.destructive {
+        text.color(crate::paint::DESTRUCTIVE_TEXT)
+    } else {
+        text
+    };
     let text = match item.widest {
         Some(widest) => text.ellipsize().max_text_width(widest),
         None => text,
@@ -493,6 +552,7 @@ fn rows<M: Clone + 'static>(
     };
     let titled = first.is_some();
     let mut first_focusable = titled.then_some(0);
+    let mut strip_autofocused = false;
     rows.extend(first);
     for (at, items) in sections.into_iter().enumerate() {
         if at > 0 || titled {
@@ -503,7 +563,18 @@ fn rows<M: Clone + 'static>(
                 rows.push(heading_row(item.label, item.widest));
                 continue;
             }
-            if first_focusable.is_none() && item.enabled {
+            if let Some(strip) = item.strip {
+                if !strip.is_empty() {
+                    let focus_first = first_focusable.is_none() && !strip_autofocused;
+                    let (row, focused) = strip_row(strip, focus_first);
+                    if focused {
+                        strip_autofocused = true;
+                    }
+                    rows.push(row);
+                }
+                continue;
+            }
+            if first_focusable.is_none() && !strip_autofocused && item.enabled {
                 first_focusable = Some(rows.len());
             }
             if let Some(sub) = item.submenu.take() {
@@ -660,6 +731,11 @@ fn submenu_popup_row<M: Clone + 'static>(
     let key = item.label.clone();
     let name = item.label.clone();
     let text = label(item.label);
+    let text = if item.destructive {
+        text.color(crate::paint::DESTRUCTIVE_TEXT)
+    } else {
+        text
+    };
     let text = match item.widest {
         Some(widest) => text.ellipsize().max_text_width(widest),
         None => text,
@@ -706,6 +782,11 @@ fn item_row<M: Clone + 'static>(item: MenuItem<M>, indented: bool, swatched: boo
     let key = item.label.clone();
     let name = item.label.clone();
     let text = label(item.label);
+    let text = if item.destructive {
+        text.color(crate::paint::DESTRUCTIVE_TEXT)
+    } else {
+        text
+    };
     let text = match item.widest {
         Some(widest) => text.ellipsize().max_text_width(widest),
         None => text,
@@ -798,6 +879,56 @@ fn item_control<M: 'static>(content: View<M>) -> View<M> {
     )
     .styled(item_corners)
     .color_transition(Spring::QUICK)
+}
+
+#[track_caller]
+fn strip_row<M: Clone + 'static>(
+    items: Vec<MenuItem<M>>,
+    autofocus_first: bool,
+) -> (View<M>, bool) {
+    let height = item_height();
+    let mut focused = false;
+    let buttons = items.into_iter().enumerate().map(|(index, item)| {
+        let content: View<M> = if let Some(leading) = item.leading {
+            leading.align(Align::Center, Align::Center)
+        } else {
+            let text = label(item.label.clone());
+            let text = if item.destructive {
+                text.color(crate::paint::DESTRUCTIVE_TEXT)
+            } else {
+                text
+            };
+            text.align(Align::Center, Align::Center).into()
+        };
+        let mut button = item.pressed.attach_press(
+            View::from(
+                crate::overlay![
+                    content
+                        .min_size(height - 12.0, height)
+                        .margin(Insets::x(6.0))
+                ]
+                .item_control(true),
+            )
+            .styled(item_corners)
+            .color_transition(Spring::QUICK)
+            .enabled(item.enabled)
+            .accessible_name(item.label)
+            .role(Role::MenuItem)
+            .key(("strip-item", index)),
+        );
+        if autofocus_first && !focused && item.enabled {
+            button = button.autofocus();
+            focused = true;
+        }
+        button
+    });
+    (
+        crate::row(buttons)
+            .spacing(2.0)
+            .align(Align::Center, Align::Center)
+            .into(),
+        focused,
+    )
 }
 
 #[cfg(test)]
@@ -1056,5 +1187,59 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn destructive_item_uses_destructive_color_and_strip_lays_out_horizontally() {
+        use crate::tree::{Node, Shown};
+        use meridian_style::{Choices, Style};
+
+        fn first_label_color<M>(node: &Node<M>) -> Option<crate::view::Paint> {
+            if let Shown::Label(lbl) = &node.shown {
+                return lbl.label.color;
+            }
+            node.children.iter().find_map(first_label_color)
+        }
+
+        let style = Style::new(Choices::default());
+        let view = menu([
+            vec![MenuItem::strip([
+                MenuItem::new("👍", 1),
+                MenuItem::new("❤️", 2),
+                MenuItem::new("🔥", 3),
+            ])],
+            vec![MenuItem::new("Delete", 4).destructive()],
+        ])
+        .styled_in(&style);
+        let node = drawn(view, 260.0, 200.0);
+        let column = &node.children[0].children[0];
+        let strip = &column.children[0];
+        assert_eq!(strip.children.len(), 3);
+        assert!(strip.children[0].handlers.autofocus());
+        assert_eq!(strip.children[0].place.y, strip.children[1].place.y);
+        assert!(strip.children[1].place.x > strip.children[0].place.x);
+        assert!(strip.children[2].place.x > strip.children[1].place.x);
+
+        let destructive_row = &column.children[2];
+        let paint = first_label_color(destructive_row).expect("destructive label paint");
+        assert_eq!(
+            paint,
+            crate::view::Paint::Color(style.destructive.color),
+            "destructive menu item must resolve to style.destructive.color"
+        );
+
+        let empty_strip_menu = menu([vec![
+            MenuItem::strip(std::iter::empty::<MenuItem<i32>>()),
+            MenuItem::new("Only", 1),
+        ]])
+        .styled_in(&style);
+        let empty_node = drawn(empty_strip_menu, 260.0, 200.0);
+        let empty_col = &empty_node.children[0].children[0];
+        assert_eq!(
+            empty_col.children.len(),
+            1,
+            "empty MenuItem::strip must not emit a blank menu row"
+        );
+        assert!(empty_col.children[0].handlers.autofocus());
     }
 }

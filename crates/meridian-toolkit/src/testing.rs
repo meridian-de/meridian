@@ -327,6 +327,11 @@ impl<C: Component + 'static> Driver<C> {
         self.fullscreen
     }
 
+    /// Whether the component called [`Sender::quit`].
+    pub fn quit_requested(&self) -> bool {
+        self.quit_requested.get()
+    }
+
     /// Opens none of what the component asks to open from here on, as a
     /// session with no app for it, so that what tells so can be tested.
     pub fn open_nothing(&mut self) {
@@ -619,6 +624,7 @@ impl<A: App> AppDriver<A> {
             options: WindowOptions::default(),
             about: About::default(),
             shortcuts: Vec::new(),
+            keeps_running: false,
         };
         Self(Driver::new(|sender| {
             Windowed::new(&sender, None, made, build)

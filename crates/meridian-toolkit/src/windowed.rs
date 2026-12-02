@@ -158,6 +158,7 @@ pub(crate) struct Made {
     pub(crate) options: WindowOptions,
     pub(crate) about: About,
     pub(crate) shortcuts: Vec<ShortcutSection>,
+    pub(crate) keeps_running: bool,
 }
 
 /// An app in its main window (and any secondary windows), run as a
@@ -224,8 +225,12 @@ impl<A: App> Windowed<A> {
         })));
 
         let main_run = Self::dispatch_main(&chrome_queue, &wake);
-        let window = AppWindow::on_run(display, made.about.clone(), &main_run)
+        let mut window = AppWindow::on_run(display, made.about.clone(), &main_run)
             .shortcuts(made.shortcuts.clone());
+        if made.keeps_running {
+            let quitter = sender.clone();
+            window = window.on_quit(Rc::new(move || quitter.quit()));
+        }
 
         Self {
             app: build(sender.clone()),
@@ -444,6 +449,7 @@ mod tests {
                     options: WindowOptions::default(),
                     about: About::default(),
                     shortcuts: Vec::new(),
+                    keeps_running: false,
                 },
                 |_| ReopenApp { show: true },
             )
@@ -469,5 +475,137 @@ mod tests {
             driver.shows("Log lines"),
             "pruned closed key must allow reopening under the same key"
         );
+    }
+
+    struct BackgroundApp {
+        custom_footer: bool,
+        custom_quits: usize,
+    }
+
+    impl App for BackgroundApp {
+        type Message = ();
+
+        fn update(&mut self, (): ()) {
+            self.custom_quits += 1;
+        }
+
+        fn body(&self, _: &Context) -> Body<()> {
+            let body = Body::page(Page::new(label("Running")))
+                .menu(vec![vec![crate::MenuItem::new("Preferences", ())]]);
+            if self.custom_footer {
+                body.menu_footer(vec![crate::MenuItem::new("Exit App", ()).destructive()])
+            } else {
+                body
+            }
+        }
+    }
+
+    #[test]
+    fn keeps_running_places_quit_after_about_and_menu_footer_overrides_trailing_section() {
+        let mut driver = Driver::new(|sender| {
+            Windowed::new(
+                &sender,
+                None,
+                Made {
+                    options: WindowOptions::default(),
+                    about: About::default(),
+                    shortcuts: Vec::new(),
+                    keeps_running: true,
+                },
+                |_| BackgroundApp {
+                    custom_footer: false,
+                    custom_quits: 0,
+                },
+            )
+        });
+        driver.press("Window Menu");
+        let labels = driver.texts();
+        let about_at = labels
+            .iter()
+            .position(|l| l.starts_with("About"))
+            .expect("About item");
+        let quit_at = labels.iter().position(|l| l == "Quit").expect("Quit item");
+        assert!(
+            quit_at > about_at,
+            "Quit must appear after About: {labels:?}"
+        );
+        driver.press("Quit");
+        assert!(driver.quit_requested(), "Quit item should request quit");
+
+        let mut custom = Driver::new(|sender| {
+            Windowed::new(
+                &sender,
+                None,
+                Made {
+                    options: WindowOptions::default(),
+                    about: About::default(),
+                    shortcuts: Vec::new(),
+                    keeps_running: true,
+                },
+                |_| BackgroundApp {
+                    custom_footer: true,
+                    custom_quits: 0,
+                },
+            )
+        });
+        custom.press("Window Menu");
+        let labels = custom.texts();
+        let about_at = labels
+            .iter()
+            .position(|l| l.starts_with("About"))
+            .expect("About item");
+        let exit_at = labels
+            .iter()
+            .position(|l| l == "Exit App")
+            .expect("Exit App item");
+        assert!(
+            exit_at > about_at,
+            "menu_footer must appear after About: {labels:?}"
+        );
+        custom.press("Exit App");
+        assert_eq!(custom.with(|w| w.app().custom_quits), 1);
+    }
+
+    #[test]
+    fn narrow_body_list_detail_page_keeps_custom_menu_footer() {
+        struct NarrowListApp {
+            exits: usize,
+        }
+        impl App for NarrowListApp {
+            type Message = ();
+            fn update(&mut self, (): ()) {
+                self.exits += 1;
+            }
+            fn body(&self, _: &Context) -> Body<()> {
+                Body::list(
+                    label("List"),
+                    Some(Page::new(label("Detail")).title("Detail")),
+                    (),
+                )
+                .menu_footer(vec![crate::MenuItem::new("Exit App", ()).destructive()])
+            }
+        }
+        let mut driver = Driver::new(|sender| {
+            Windowed::new(
+                &sender,
+                None,
+                Made {
+                    options: WindowOptions::default(),
+                    about: About::default(),
+                    shortcuts: Vec::new(),
+                    keeps_running: true,
+                },
+                |_| NarrowListApp { exits: 0 },
+            )
+        });
+        driver.resize(400.0, 600.0);
+        driver.press("Window Menu");
+        let labels = driver.texts();
+        assert!(
+            labels.iter().any(|l| l == "Exit App"),
+            "narrow detail page must keep custom menu_footer: {labels:?}"
+        );
+        driver.press("Exit App");
+        assert_eq!(driver.with(|w| w.app().exits), 1);
     }
 }
