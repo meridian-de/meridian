@@ -23,8 +23,9 @@ capsule in the middle of the top shows what it is about: an avatar and a name.
 The bottom holds what the thumb presses most. A page with several views shows
 them as tabs on a floating pill there. A list shows its search field there,
 with the main action, such as writing a new message, beside it. A
-conversation's composer floats at the bottom too: an attach button beside a
-field that holds the send button.
+conversation's composer floats at the bottom too: an attach button, the
+message field, and a separate send button at the end of the row; only flat
+field-level controls such as reveal or clear sit inside a text field.
 
 ## Turned and wide
 
