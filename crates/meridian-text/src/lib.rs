@@ -1,6 +1,8 @@
 //! Text shaped and laid out with the session's fonts into runs of glyphs,
 //! each run one face at one size, for a renderer to draw.
 
+mod emoji;
+
 use std::{
     borrow::Cow,
     collections::HashMap,
@@ -1149,6 +1151,19 @@ impl Typesetter {
                 );
             }
         }
+        let emoji_ranges = emoji::presentation_ranges(line);
+        if !emoji_ranges.is_empty() {
+            let emoji_family = FontFamilyName::Generic(GenericFamily::Emoji);
+            let mut emoji_stack = Vec::with_capacity(stack.len() + 1);
+            emoji_stack.push(emoji_family.clone());
+            emoji_stack.extend(stack.iter().filter(|&f| *f != emoji_family).cloned());
+            for range in emoji_ranges {
+                builder.push(
+                    StyleProperty::FontFamily(FontFamily::List(Cow::Borrowed(&emoji_stack))),
+                    range,
+                );
+            }
+        }
         let mut layout = builder.build(line);
         layout.set_alignment(alignment, AlignmentOptions::default());
         layout.break_all_lines(width);
@@ -2274,6 +2289,50 @@ mod tests {
         assert!(
             (blank_height - first_height).abs() < 1.0,
             "blank line height {blank_height} vs first line {first_height}"
+        );
+    }
+
+    #[test]
+    fn emoji_presentation_sequences_prefer_emoji_font() {
+        let mut typesetter = Typesetter::default();
+        let font = sans();
+        let is_color = |run: &Run| {
+            skrifa::FontRef::from_index(run.font.data.as_ref(), run.font.index)
+                .ok()
+                .is_some_and(|face| {
+                    use skrifa::raw::TableProvider;
+                    face.colr().is_ok() || face.cbdt().is_ok() || face.sbix().is_ok()
+                })
+        };
+        let emoji_present = typesetter.set("\u{1F600}", &font, None);
+        if !emoji_present.runs.iter().any(is_color) {
+            return;
+        }
+        for sample in [
+            "\u{2764}\u{fe0f}",
+            "\u{2600}\u{fe0f}",
+            "\u{26a0}\u{fe0f}",
+            "\u{2b1c}",
+        ] {
+            let set = typesetter.set(sample, &font, None);
+            assert!(
+                set.runs.iter().any(is_color),
+                "{sample:?} should pick a color emoji font, got {:?}",
+                set.runs
+                    .iter()
+                    .map(|run| typesetter.source(&run.font))
+                    .collect::<Vec<_>>()
+            );
+        }
+        let text_heart = typesetter.set("\u{2764}\u{fe0e}", &font, None);
+        assert!(
+            text_heart.runs.iter().all(|run| !is_color(run)),
+            "VS15 text presentation should stay on the text font"
+        );
+        let digits = typesetter.set("12345 # *", &font, None);
+        assert!(
+            digits.runs.iter().all(|run| !is_color(run)),
+            "plain ASCII digits and symbols must stay on the text font"
         );
     }
 }
