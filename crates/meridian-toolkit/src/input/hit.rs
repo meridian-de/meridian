@@ -267,7 +267,7 @@ pub(super) fn pointer_taker_path<M>(root: &Node<M>, at: (f32, f32)) -> Vec<usize
         ) {
             (Hit::Found(id), _) | (_, Some(id)) => Hit::Found(id),
             (Hit::Blocked, None) => Hit::Blocked,
-            (Hit::Missed, None) if node.handlers.solid() => Hit::Blocked,
+            (Hit::Missed, None) if node.handlers.solid() && covers => Hit::Blocked,
             (Hit::Missed, None) => Hit::Missed,
         }
     }
@@ -763,7 +763,7 @@ fn hit<M>(node: &Node<M>, parent: Frame, at: (f32, f32), wanted: &dyn Fn(&Node<M
     match (under, id_of(node).filter(|_| covers && wanted(node))) {
         (Hit::Found(id), _) | (_, Some(id)) => Hit::Found(id),
         (Hit::Blocked, None) => Hit::Blocked,
-        (Hit::Missed, None) if node.handlers.solid() => Hit::Blocked,
+        (Hit::Missed, None) if node.handlers.solid() && covers => Hit::Blocked,
         (Hit::Missed, None) => Hit::Missed,
     }
 }

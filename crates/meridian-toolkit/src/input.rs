@@ -1976,6 +1976,35 @@ mod tests {
     }
 
     #[test]
+    fn a_spilling_solid_sibling_does_not_block_presses_outside_its_bounds() {
+        let mut surface = Surface::new(
+            crate::row![
+                empty().min_size(40.0, 34.0).on_press(Told::Pressed(1)),
+                empty()
+                    .min_size(20.0, 34.0)
+                    .on_press(Told::Pressed(2))
+                    .input_overflow()
+                    .input_region(),
+            ]
+            .spacing(8.0)
+            .align(Align::Start, Align::Start)
+            .into(),
+        );
+        surface.take(&down(20.0, 17.0));
+        assert_eq!(
+            surface.take(&UP),
+            [Told::Pressed(1)],
+            "sibling before spilling solid view must stay pressable"
+        );
+        surface.take(&down(58.0, 17.0));
+        assert_eq!(
+            surface.take(&UP),
+            [Told::Pressed(2)],
+            "spilling solid view itself still takes presses"
+        );
+    }
+
+    #[test]
     fn a_press_on_a_link_tells_the_link_rather_than_the_press_around_it() {
         let address = 5..24;
         let mut surface = Surface::new(
