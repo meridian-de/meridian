@@ -5,7 +5,8 @@
 //! `org.freedesktop.Notifications` on the session bus otherwise. Both routes
 //! support string notification identifiers (for replacing and withdrawing),
 //! priorities, categories, default actions, action buttons, and action
-//! activation subscriptions.
+//! activation subscriptions. The unsandboxed freedesktop route also handles
+//! `ActivationToken` signals and `inline-reply` (`NotificationReplied`).
 
 use std::{
     any::Any,
@@ -30,6 +31,8 @@ const PORTAL_IFACE: &str = "org.freedesktop.portal.Notification";
 const FDO_BUS: &str = "org.freedesktop.Notifications";
 const FDO_PATH: &str = "/org/freedesktop/Notifications";
 const FDO_IFACE: &str = "org.freedesktop.Notifications";
+const INLINE_REPLY_KEY: &str = "inline-reply";
+const REPLY_PLACEHOLDER_HINT: &str = "x-kde-reply-placeholder-text";
 
 const MAX_TRACKED_IDS: usize = 256;
 
@@ -79,6 +82,40 @@ pub struct NotificationButton {
     pub target: Option<String>,
 }
 
+/// Inline text reply field shown on a desktop notification when the
+/// notification server supports the freedesktop `inline-reply` extension.
+/// On servers without `inline-reply` support and on the sandboxed portal
+/// route, it falls back to a regular action button delivering `reply_text: None`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[must_use]
+pub struct InlineReply {
+    pub label: String,
+    pub action: String,
+    pub target: Option<String>,
+    pub placeholder: Option<String>,
+}
+
+impl InlineReply {
+    pub fn new(label: impl Into<String>, action: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            action: action.into(),
+            target: None,
+            placeholder: None,
+        }
+    }
+
+    pub fn target(mut self, target: impl Into<String>) -> Self {
+        self.target = Some(target.into());
+        self
+    }
+
+    pub fn placeholder(mut self, placeholder: impl Into<String>) -> Self {
+        self.placeholder = Some(placeholder.into());
+        self
+    }
+}
+
 /// A desktop notification to display or replace under `id`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[must_use]
@@ -92,6 +129,7 @@ pub struct Notification {
     pub default_action: Option<String>,
     pub default_target: Option<String>,
     pub buttons: Vec<NotificationButton>,
+    pub inline_reply: Option<InlineReply>,
 }
 
 impl Notification {
@@ -106,6 +144,7 @@ impl Notification {
             default_action: None,
             default_target: None,
             buttons: Vec::new(),
+            inline_reply: None,
         }
     }
 
@@ -173,20 +212,32 @@ impl Notification {
         });
         self
     }
+
+    /// Enables an inline text reply field on the notification, falling back to
+    /// a regular action button on servers without `inline-reply` support or on
+    /// the sandboxed portal route.
+    pub fn inline_reply(mut self, reply: InlineReply) -> Self {
+        self.inline_reply = Some(reply);
+        self
+    }
 }
 
-/// An action invoked by the user on a notification.
+/// An action or inline reply invoked by the user on a notification.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NotificationAction {
     pub id: String,
     pub action: String,
     pub target: Option<String>,
+    pub reply_text: Option<String>,
+    pub activation_token: Option<String>,
 }
 
 struct Tracked {
     server_id: u32,
     default_action: Option<(String, Option<String>)>,
     buttons: HashMap<String, (String, Option<String>)>,
+    inline_reply: Option<(String, Option<String>)>,
+    activation_token: Option<String>,
 }
 
 #[derive(Default)]
@@ -201,9 +252,12 @@ impl TrackedMap {
     }
 
     fn insert(&mut self, id: String, tracked: Tracked) {
-        if self.entries.contains_key(&id) {
-            self.order.retain(|existing| existing != &id);
-        } else {
+        self.entries.retain(|existing_id, entry| {
+            existing_id == &id || entry.server_id != tracked.server_id
+        });
+        self.order
+            .retain(|existing| existing != &id && self.entries.contains_key(existing));
+        if !self.entries.contains_key(&id) {
             while self.entries.len() >= MAX_TRACKED_IDS {
                 let Some(oldest) = self.order.pop_front() else {
                     break;
@@ -231,10 +285,16 @@ impl TrackedMap {
         self.order.retain(|id| self.entries.contains_key(id));
     }
 
-    fn find_by_server_id(&self, server_id: u32) -> Option<(&String, &Tracked)> {
+    fn find_by_server_id_mut(&mut self, server_id: u32) -> Option<(&String, &mut Tracked)> {
         self.entries
-            .iter()
+            .iter_mut()
             .find(|(_, entry)| entry.server_id == server_id)
+    }
+
+    fn set_activation_token(&mut self, server_id: u32, token: String) {
+        if let Some((_, entry)) = self.find_by_server_id_mut(server_id) {
+            entry.activation_token = (!token.is_empty()).then_some(token);
+        }
     }
 }
 
@@ -405,16 +465,36 @@ impl Notifier {
             .default_action
             .as_ref()
             .map(|action| (action.clone(), notification.default_target.clone()));
+        let inline_reply = notification
+            .inline_reply
+            .as_ref()
+            .map(|reply| (reply.action.clone(), reply.target.clone()));
         self.0.tracked.borrow_mut().insert(
             notification.id.clone(),
             Tracked {
                 server_id,
                 default_action,
                 buttons: button_map,
+                inline_reply,
+                activation_token: None,
             },
         );
         Ok(())
     }
+}
+
+fn portal_button(
+    label: &str,
+    action: &str,
+    target: Option<&str>,
+) -> HashMap<&'static str, Value<'static>> {
+    let mut entry = HashMap::new();
+    entry.insert("label", Value::from(label.to_owned()));
+    entry.insert("action", Value::from(action.to_owned()));
+    if let Some(target) = target {
+        entry.insert("target", Value::from(target.to_owned()));
+    }
+    entry
 }
 
 fn portal_payload(notification: &Notification) -> HashMap<&'static str, Value<'static>> {
@@ -437,20 +517,21 @@ fn portal_payload(notification: &Notification) -> HashMap<&'static str, Value<'s
     if let Some(target) = &notification.default_target {
         map.insert("default-action-target", Value::from(target.clone()));
     }
-    if !notification.buttons.is_empty() {
-        let buttons: Vec<HashMap<&'static str, Value<'static>>> = notification
+    let mut buttons: Vec<HashMap<&'static str, Value<'static>>> = Vec::new();
+    if let Some(reply) = &notification.inline_reply {
+        buttons.push(portal_button(
+            &reply.label,
+            &reply.action,
+            reply.target.as_deref(),
+        ));
+    }
+    buttons.extend(
+        notification
             .buttons
             .iter()
-            .map(|btn| {
-                let mut entry = HashMap::new();
-                entry.insert("label", Value::from(btn.label.clone()));
-                entry.insert("action", Value::from(btn.action.clone()));
-                if let Some(target) = &btn.target {
-                    entry.insert("target", Value::from(target.clone()));
-                }
-                entry
-            })
-            .collect();
+            .map(|btn| portal_button(&btn.label, &btn.action, btn.target.as_deref())),
+    );
+    if !buttons.is_empty() {
         map.insert("buttons", Value::from(buttons));
     }
     map
@@ -482,6 +563,10 @@ fn fdo_actions(notification: &Notification) -> (Vec<String>, ButtonActionMap) {
         actions.push("default".to_owned());
         actions.push(String::new());
     }
+    if let Some(reply) = &notification.inline_reply {
+        actions.push(INLINE_REPLY_KEY.to_owned());
+        actions.push(reply.label.clone());
+    }
     for (index, button) in notification.buttons.iter().enumerate() {
         let key = format!("btn:{index}:{}", button.action);
         actions.push(key.clone());
@@ -499,6 +584,14 @@ fn fdo_hints(app_id: &str, notification: &Notification) -> HashMap<&'static str,
     }
     if let Some(category) = &notification.category {
         hints.insert("category", Value::from(category.clone()));
+    }
+    if let Some(placeholder) = notification
+        .inline_reply
+        .as_ref()
+        .and_then(|reply| reply.placeholder.as_ref())
+        .filter(|placeholder| !placeholder.is_empty())
+    {
+        hints.insert(REPLY_PLACEHOLDER_HINT, Value::from(placeholder.clone()));
     }
     hints
 }
@@ -547,7 +640,13 @@ async fn listen_portal_actions(bus: &Connection, sender: Sender<NotificationActi
                 .into_iter()
                 .next()
                 .and_then(|value| String::try_from(value).ok());
-            sender.send(NotificationAction { id, action, target });
+            sender.send(NotificationAction {
+                id,
+                action,
+                target,
+                reply_text: None,
+                activation_token: None,
+            });
         }
     }
 }
@@ -568,9 +667,28 @@ async fn listen_fdo_actions(
     while let Some(signal) = stream.next().await {
         let member = signal.header().member().map(|m| m.as_str().to_owned());
         match member.as_deref() {
+            Some("ActivationToken") => {
+                if let Some((server_id, token)) = meridian_loop::bus::body::<(u32, String)>(&signal)
+                {
+                    notifier
+                        .0
+                        .tracked
+                        .borrow_mut()
+                        .set_activation_token(server_id, token);
+                }
+            }
             Some("ActionInvoked") => {
                 if let Some((server_id, key)) = meridian_loop::bus::body::<(u32, String)>(&signal)
-                    && let Some(resolved) = resolve_fdo_action(notifier, server_id, &key)
+                    && let Some(resolved) =
+                        resolve_fdo_action(&mut notifier.0.tracked.borrow_mut(), server_id, &key)
+                {
+                    sender.send(resolved);
+                }
+            }
+            Some("NotificationReplied") => {
+                if let Some((server_id, text)) = meridian_loop::bus::body::<(u32, String)>(&signal)
+                    && let Some(resolved) =
+                        resolve_fdo_reply(&mut notifier.0.tracked.borrow_mut(), server_id, text)
                 {
                     sender.send(resolved);
                 }
@@ -587,25 +705,43 @@ async fn listen_fdo_actions(
 }
 
 fn resolve_fdo_action(
-    notifier: &Notifier,
+    tracked: &mut TrackedMap,
     server_id: u32,
     key: &str,
 ) -> Option<NotificationAction> {
-    let tracked = notifier.0.tracked.borrow();
-    let (id, entry) = tracked.find_by_server_id(server_id)?;
-    if key == "default" {
-        let (action, target) = entry.default_action.as_ref()?;
-        return Some(NotificationAction {
-            id: id.clone(),
-            action: action.clone(),
-            target: target.clone(),
-        });
-    }
-    let (action, target) = entry.buttons.get(key)?;
+    let (id, entry) = tracked.find_by_server_id_mut(server_id)?;
+    // Consume any stashed token even on an unknown key so it cannot attach to a later click.
+    let activation_token = entry.activation_token.take();
+    let (action, target) = if key == "default" {
+        entry.default_action.as_ref()?
+    } else if key == INLINE_REPLY_KEY {
+        entry.inline_reply.as_ref()?
+    } else {
+        entry.buttons.get(key)?
+    };
     Some(NotificationAction {
         id: id.clone(),
         action: action.clone(),
         target: target.clone(),
+        reply_text: None,
+        activation_token,
+    })
+}
+
+fn resolve_fdo_reply(
+    tracked: &mut TrackedMap,
+    server_id: u32,
+    text: String,
+) -> Option<NotificationAction> {
+    let (id, entry) = tracked.find_by_server_id_mut(server_id)?;
+    let (action, target) = entry.inline_reply.clone()?;
+    let activation_token = entry.activation_token.take();
+    Some(NotificationAction {
+        id: id.clone(),
+        action,
+        target,
+        reply_text: Some(text),
+        activation_token,
     })
 }
 
@@ -679,6 +815,167 @@ mod tests {
     }
 
     #[test]
+    fn fdo_actions_and_hints_encode_inline_reply_and_placeholder() {
+        let notice = Notification::new("msg-3", "Ada")
+            .default_action_with_target("open", "room-9")
+            .inline_reply(
+                InlineReply::new("Reply", "reply")
+                    .target("room-9")
+                    .placeholder("Write a reply"),
+            )
+            .button("Mute", "mute");
+        let (actions, map) = fdo_actions(&notice);
+        assert_eq!(actions[0], "default");
+        assert_eq!(actions[1], "");
+        assert_eq!(actions[2], INLINE_REPLY_KEY);
+        assert_eq!(actions[3], "Reply");
+        assert_eq!(actions[5], "Mute");
+        assert_eq!(map.get(&actions[4]), Some(&("mute".to_owned(), None)));
+
+        let hints = fdo_hints("org.example.Chat", &notice);
+        assert_eq!(
+            hints.get(REPLY_PLACEHOLDER_HINT),
+            Some(&Value::from("Write a reply"))
+        );
+
+        let empty_placeholder = Notification::new("msg-4", "Ada")
+            .inline_reply(InlineReply::new("Reply", "reply").placeholder(""));
+        let hints = fdo_hints("org.example.Chat", &empty_placeholder);
+        assert!(!hints.contains_key(REPLY_PLACEHOLDER_HINT));
+    }
+
+    #[test]
+    fn fdo_activation_token_stashes_consumes_once_and_clears_on_close() {
+        let mut map = TrackedMap::default();
+        map.insert(
+            "room-1".to_owned(),
+            Tracked {
+                server_id: 7,
+                default_action: Some(("open".to_owned(), Some("room-1".to_owned()))),
+                buttons: HashMap::from([(
+                    "btn:0:mark".to_owned(),
+                    ("mark".to_owned(), Some("room-1".to_owned())),
+                )]),
+                inline_reply: Some(("reply".to_owned(), Some("room-1".to_owned()))),
+                activation_token: None,
+            },
+        );
+
+        map.set_activation_token(7, "xdg-token-1".to_owned());
+        let first = resolve_fdo_action(&mut map, 7, "default").unwrap();
+        assert_eq!(
+            first,
+            NotificationAction {
+                id: "room-1".to_owned(),
+                action: "open".to_owned(),
+                target: Some("room-1".to_owned()),
+                reply_text: None,
+                activation_token: Some("xdg-token-1".to_owned()),
+            }
+        );
+
+        let second = resolve_fdo_action(&mut map, 7, "btn:0:mark").unwrap();
+        assert_eq!(second.activation_token, None);
+
+        map.set_activation_token(7, "xdg-token-2".to_owned());
+        map.set_activation_token(7, String::new());
+        let cleared = resolve_fdo_action(&mut map, 7, "default").unwrap();
+        assert_eq!(cleared.activation_token, None);
+
+        map.set_activation_token(7, "xdg-token-3".to_owned());
+        let replied = resolve_fdo_reply(&mut map, 7, "On my way".to_owned()).unwrap();
+        assert_eq!(
+            replied,
+            NotificationAction {
+                id: "room-1".to_owned(),
+                action: "reply".to_owned(),
+                target: Some("room-1".to_owned()),
+                reply_text: Some("On my way".to_owned()),
+                activation_token: Some("xdg-token-3".to_owned()),
+            }
+        );
+
+        let fallback = resolve_fdo_action(&mut map, 7, INLINE_REPLY_KEY).unwrap();
+        assert_eq!(fallback.action, "reply");
+        assert_eq!(fallback.reply_text, None);
+
+        map.set_activation_token(7, "xdg-token-4".to_owned());
+        map.remove_server_id(7);
+        assert!(resolve_fdo_action(&mut map, 7, "default").is_none());
+        assert!(resolve_fdo_reply(&mut map, 7, "late".to_owned()).is_none());
+    }
+
+    #[test]
+    fn fdo_reply_without_inline_reply_preserves_token_and_reused_server_id_evicts_stale() {
+        let mut map = TrackedMap::default();
+        map.insert(
+            "old-room".to_owned(),
+            Tracked {
+                server_id: 1,
+                default_action: Some(("old-open".to_owned(), None)),
+                buttons: HashMap::new(),
+                inline_reply: None,
+                activation_token: None,
+            },
+        );
+        map.set_activation_token(1, "tok-keep".to_owned());
+        assert!(resolve_fdo_reply(&mut map, 1, "spurious".to_owned()).is_none());
+        let action = resolve_fdo_action(&mut map, 1, "default").unwrap();
+        assert_eq!(action.activation_token.as_deref(), Some("tok-keep"));
+
+        // Daemon restart reuses server_id 1 for a new string id; the stale entry must be evicted.
+        map.insert(
+            "new-room".to_owned(),
+            Tracked {
+                server_id: 1,
+                default_action: Some(("new-open".to_owned(), None)),
+                buttons: HashMap::new(),
+                inline_reply: None,
+                activation_token: None,
+            },
+        );
+        assert!(map.get("old-room").is_none());
+        assert_eq!(map.order.len(), 1);
+        map.set_activation_token(1, "tok-new".to_owned());
+        let resolved = resolve_fdo_action(&mut map, 1, "default").unwrap();
+        assert_eq!(resolved.id, "new-room");
+        assert_eq!(resolved.action, "new-open");
+        assert_eq!(resolved.activation_token.as_deref(), Some("tok-new"));
+    }
+
+    #[test]
+    fn portal_payload_falls_back_to_button_for_inline_reply() {
+        let notice = Notification::new("msg-portal-reply", "Ada")
+            .inline_reply(
+                InlineReply::new("Reply", "reply")
+                    .target("room-42")
+                    .placeholder("Write a reply"),
+            )
+            .button("Mute", "mute");
+        let payload = portal_payload(&notice);
+        let buttons = payload.get("buttons").expect("portal buttons");
+        let list: Vec<HashMap<String, zbus::zvariant::OwnedValue>> =
+            buttons.clone().try_into().expect("buttons array");
+        assert_eq!(list.len(), 2);
+        assert_eq!(
+            String::try_from(list[0].get("label").unwrap().clone()).unwrap(),
+            "Reply"
+        );
+        assert_eq!(
+            String::try_from(list[0].get("action").unwrap().clone()).unwrap(),
+            "reply"
+        );
+        assert_eq!(
+            String::try_from(list[0].get("target").unwrap().clone()).unwrap(),
+            "room-42"
+        );
+        assert_eq!(
+            String::try_from(list[1].get("action").unwrap().clone()).unwrap(),
+            "mute"
+        );
+    }
+
+    #[test]
     fn tracked_map_evicts_oldest_entry_in_fifo_order() {
         let mut map = TrackedMap::default();
         for i in 0..MAX_TRACKED_IDS {
@@ -688,6 +985,8 @@ mod tests {
                     server_id: u32::try_from(i + 1).unwrap(),
                     default_action: None,
                     buttons: HashMap::new(),
+                    inline_reply: None,
+                    activation_token: None,
                 },
             );
         }
@@ -698,6 +997,8 @@ mod tests {
                 server_id: 999,
                 default_action: None,
                 buttons: HashMap::new(),
+                inline_reply: None,
+                activation_token: None,
             },
         );
         map.insert(
@@ -706,6 +1007,8 @@ mod tests {
                 server_id: 1000,
                 default_action: None,
                 buttons: HashMap::new(),
+                inline_reply: None,
+                activation_token: None,
             },
         );
         assert!(map.get("id-0").is_some());
