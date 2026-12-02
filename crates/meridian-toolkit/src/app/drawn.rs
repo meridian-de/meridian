@@ -734,6 +734,7 @@ impl Drawn {
                 focus_ring: style.focus_ring(),
                 selection: style.selection(),
                 link: style.accent.color,
+                default_link: style.accent.color,
                 transition: None,
                 recolor: None,
                 parent_fade: None,

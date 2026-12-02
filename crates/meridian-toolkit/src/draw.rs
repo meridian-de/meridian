@@ -419,6 +419,7 @@ pub(crate) struct DrawnFrom {
     place: Place,
     touched: Touched,
     foreground: Color,
+    link: Color,
     recolor: Option<Spring>,
     held: bool,
     cut_spring: Option<Spring>,
@@ -429,7 +430,13 @@ pub(crate) struct DrawnFrom {
 }
 
 impl DrawnFrom {
-    fn of<M>(node: &Node<M>, foreground: Color, recolor: Option<Spring>, held: bool) -> Self {
+    fn of<M>(
+        node: &Node<M>,
+        foreground: Color,
+        link: Color,
+        recolor: Option<Spring>,
+        held: bool,
+    ) -> Self {
         let mut place = node.place;
         if width_free_label(node) {
             place.width = f32::INFINITY;
@@ -438,6 +445,7 @@ impl DrawnFrom {
             place,
             touched: touched(node),
             foreground,
+            link,
             recolor,
             held,
             cut_spring: node.cut_spring,
@@ -546,6 +554,7 @@ pub(crate) struct Drawing<'a> {
     pub(crate) focus_ring: (Color, f32),
     pub(crate) selection: Color,
     pub(crate) link: Color,
+    pub(crate) default_link: Color,
     pub(crate) transition: Option<Spring>,
     pub(crate) recolor: Option<Spring>,
     pub(crate) parent_fade: Option<ParentFade>,
@@ -605,14 +614,15 @@ impl Drawing<'_> {
         let (group, _) = node.sent.group.as_ref()?;
         if node.sent.subtree_clean
             && self.transition.is_none()
-            && from == DrawnFrom::of(node, self.foreground, self.recolor, self.held)
+            && from == DrawnFrom::of(node, self.foreground, self.link, self.recolor, self.held)
             && transition_settled(node)
         {
             return Some(*group);
         }
         let listed_as_shown = (node.children.iter())
             .all(|child| node.shown.shows(child) == child.sent.listed && child.leaving.is_none());
-        let settled = from == DrawnFrom::of(node, self.foreground, self.recolor, self.held)
+        let settled = from
+            == DrawnFrom::of(node, self.foreground, self.link, self.recolor, self.held)
             && transition_settled(node)
             && self.transition.is_none()
             && node.glide.is_none()
@@ -624,10 +634,19 @@ impl Drawing<'_> {
         }
         let group = *group;
         let inherited = self.foreground;
+        let inherited_link = self.link;
         let inherited_recolor = self.recolor;
         let inherited_held = self.held;
-        self.foreground = own_foreground(&node.look, touched(node))
-            .map_or(inherited, |paint| paint.over(inherited));
+        let touch = touched(node);
+        self.foreground =
+            own_foreground(&node.look, touch).map_or(inherited, |paint| paint.over(inherited));
+        self.link = link_for(
+            &node.look,
+            touch,
+            self.foreground,
+            inherited_link,
+            self.default_link,
+        );
         self.recolor = node.look.recolor.or(inherited_recolor);
         self.held = inherited_held || node.touched.held;
         let mut children_clean = true;
@@ -636,6 +655,7 @@ impl Drawing<'_> {
             children_clean &= child.sent.subtree_clean;
         }
         self.foreground = inherited;
+        self.link = inherited_link;
         self.recolor = inherited_recolor;
         self.held = inherited_held;
         node.sent.subtree_clean = steady(node) && children_clean;
@@ -735,6 +755,7 @@ impl Drawing<'_> {
             return (group, false);
         }
         let inherited = self.foreground;
+        let inherited_link = self.link;
         let inherited_recolor = self.recolor;
         let inherited_held = self.held;
         let drawn = self.in_full(node, fade);
@@ -742,8 +763,15 @@ impl Drawing<'_> {
             && self.parent_fade.is_none()
             && steady(node)
             && node.departing.is_empty();
-        node.sent.drawn_from =
-            steady_own.then(|| DrawnFrom::of(node, inherited, inherited_recolor, inherited_held));
+        node.sent.drawn_from = steady_own.then(|| {
+            DrawnFrom::of(
+                node,
+                inherited,
+                inherited_link,
+                inherited_recolor,
+                inherited_held,
+            )
+        });
         node.sent.subtree_clean = steady_own
             && self.transition.is_none()
             && transition_settled(node)
@@ -782,11 +810,20 @@ impl Drawing<'_> {
             self.forget(dropped);
         }
         let inherited = self.foreground;
+        let inherited_link = self.link;
         let inherited_recolor = self.recolor;
         let inherited_parent_fade = self.parent_fade;
         let inherited_held = self.held;
-        let own = own_foreground(&node.look, touched(node));
+        let touch = touched(node);
+        let own = own_foreground(&node.look, touch);
         self.foreground = own.map_or(inherited, |own| own.over(inherited));
+        self.link = link_for(
+            &node.look,
+            touch,
+            self.foreground,
+            inherited_link,
+            self.default_link,
+        );
         self.recolor = node.look.recolor.or(inherited_recolor);
         self.held = inherited_held || node.touched.held;
         let drawn = node.sent.group.is_some();
@@ -910,6 +947,7 @@ impl Drawing<'_> {
             node.sent.children = children;
         }
         self.foreground = inherited;
+        self.link = inherited_link;
         self.recolor = inherited_recolor;
         self.parent_fade = inherited_parent_fade;
         self.held = inherited_held;
@@ -1577,6 +1615,38 @@ fn own_foreground(look: &Look, touched: Touched) -> Option<Paint> {
         .or(look.foreground)
 }
 
+fn active_fill(look: &Look, touched: Touched) -> Option<crate::view::Fill> {
+    [
+        (touched.pressed, look.pressed),
+        (touched.hovered, look.hovered),
+        (touched.focused, look.focused),
+    ]
+    .into_iter()
+    .find_map(|(on, fill)| fill.filter(|_| on))
+    .or(look.fill)
+}
+
+fn link_for(
+    look: &Look,
+    touched: Touched,
+    foreground: Color,
+    current: Color,
+    default_link: Color,
+) -> Color {
+    let Some(fill) = active_fill(look, touched) else {
+        return current;
+    };
+    let (bg, _) = fill.over(foreground);
+    if bg[3] < 0.4 {
+        return current;
+    }
+    if meridian_style::contrast_ratio(default_link, bg) >= 3.0 {
+        default_link
+    } else {
+        foreground
+    }
+}
+
 fn filter(look: &Look, touched: Touched) -> Option<Filter> {
     look.pressed_filter
         .filter(|_| touched.pressed)
@@ -1591,14 +1661,7 @@ fn background(
     foreground: Color,
 ) -> Option<Rectangle> {
     let border = look.border.filter(|_| rimmed);
-    let fill = [
-        (touched.pressed, look.pressed),
-        (touched.hovered, look.hovered),
-        (touched.focused, look.focused),
-    ]
-    .into_iter()
-    .find_map(|(on, fill)| fill.filter(|_| on))
-    .or(look.fill);
+    let fill = active_fill(look, touched);
     if fill.is_none() && border.is_none() {
         return None;
     }
@@ -1694,6 +1757,7 @@ fn drawn_with<M>(
         focus_ring: ([0.0, 0.0, 1.0, 0.5], 2.0),
         selection: [0.0, 0.0, 1.0, 0.3],
         link: [0.0, 0.0, 1.0, 1.0],
+        default_link: [0.0, 0.0, 1.0, 1.0],
         transition: None,
         recolor: None,
         parent_fade: None,
@@ -1828,6 +1892,7 @@ mod tests {
                 focus_ring: ([0.0, 0.0, 1.0, 0.5], 2.0),
                 selection: [0.0, 0.0, 1.0, 0.3],
                 link: [0.0, 0.0, 1.0, 1.0],
+                default_link: [0.0, 0.0, 1.0, 1.0],
                 transition: None,
                 recolor: None,
                 parent_fade: None,
@@ -4770,5 +4835,106 @@ mod tests {
             )),
             "TextArea spans with underline must draw underline rectangles"
         );
+    }
+
+    #[test]
+    fn label_links_keep_contrast_inside_chosen_and_accent_containers() {
+        use crate::view::WidgetMaterial;
+        use meridian_style::{Choices, Style};
+
+        let style = Style::new(Choices::default());
+        let draw_styled = |view: crate::View<()>| {
+            let mut node = Node::new(view.styled_in(&style));
+            let mut typesetter = Typesetter::default();
+            let mut ids = Ids::default();
+            node.allocate_root(
+                Place {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 400.0,
+                    height: 200.0,
+                },
+                &mut typesetter,
+            );
+            let mut edits = Vec::new();
+            Drawing {
+                typesetter: &mut typesetter,
+                fonts: &mut super::Unnamed,
+                pictures: &mut super::Framed,
+                ids: &mut ids,
+                edits: &mut edits,
+                signals: [style.success.color, style.warning.color, style.error.color],
+                foreground: style.card.foreground,
+                focus_ring: style.focus_ring(),
+                selection: style.selection(),
+                link: style.accent.color,
+                default_link: style.accent.color,
+                transition: None,
+                recolor: None,
+                parent_fade: None,
+                held: false,
+                afresh: false,
+                scale: 1.0,
+                now: Instant::now(),
+                blinks_until: None,
+                surface: None,
+            }
+            .root(&mut node, None);
+            edits
+        };
+
+        let link_colors = |edits: &[Edit]| -> Vec<Color> {
+            edits
+                .iter()
+                .filter_map(|edit| match edit {
+                    Edit::Node {
+                        node: NodeData::Rectangle(r),
+                        ..
+                    } if r.rect.height <= 3.0 => Some(r.color),
+                    _ => None,
+                })
+                .collect()
+        };
+
+        let link = 4..23;
+
+        // Plain card keeps default accent link color.
+        let plain =
+            crate::overlay![label("see https://example.com").links(vec![link.clone()], |_| ())]
+                .background(crate::paint::CARD)
+                .foreground(crate::paint::ON_CARD)
+                .into();
+        assert_eq!(link_colors(&draw_styled(plain)), vec![style.accent.color]);
+
+        // Inside `.chosen(false)` (accent bubble), link switches to on_accent foreground.
+        let chosen =
+            crate::overlay![label("see https://example.com").links(vec![link.clone()], |_| ())]
+                .chosen(false)
+                .into();
+        assert_eq!(
+            link_colors(&draw_styled(chosen)),
+            vec![style.accent.foreground]
+        );
+
+        // Nested card inside `.chosen(false)` restores default accent link color.
+        let nested = crate::overlay![
+            crate::overlay![label("see https://example.com").links(vec![link.clone()], |_| ())]
+                .background(crate::paint::CARD)
+                .foreground(crate::paint::ON_CARD)
+        ]
+        .chosen(false)
+        .into();
+        assert_eq!(link_colors(&draw_styled(nested)), vec![style.accent.color]);
+
+        // Explicit span color overrides link color while keeping the underline.
+        let yellow = [1.0, 1.0, 0.0, 1.0];
+        let overridden = crate::overlay![
+            label("see https://example.com")
+                .links(vec![link.clone()], |_| ())
+                .spans(vec![crate::TextSpan::new(link).color(yellow)])
+        ]
+        .chosen(false)
+        .into();
+        assert_eq!(link_colors(&draw_styled(overridden)), vec![yellow]);
     }
 }

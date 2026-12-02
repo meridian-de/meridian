@@ -332,6 +332,14 @@ fn luminance([red, green, blue]: [f32; 3]) -> f32 {
     0.2126 * to_linear(red) + 0.7152 * to_linear(green) + 0.0722 * to_linear(blue)
 }
 
+/// WCAG relative-luminance contrast ratio between two sRGB colors in `0.0..=1.0`.
+#[must_use]
+pub fn contrast_ratio(a: [f32; 3], b: [f32; 3]) -> f32 {
+    let la = luminance(a);
+    let lb = luminance(b);
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
 /// Converts an sRGB-encoded channel in `0.0..=1.0` to linear light.
 #[must_use]
 pub fn srgb_to_linear(channel: f64) -> f64 {

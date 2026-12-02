@@ -14,6 +14,12 @@ pub use settings::{Rendering, Session, choices};
 
 pub type Color = [f32; 4];
 
+/// WCAG relative-luminance contrast ratio between two sRGB colors.
+#[must_use]
+pub fn contrast_ratio(a: Color, b: Color) -> f32 {
+    meridian_accent::contrast_ratio([a[0], a[1], a[2]], [b[0], b[1], b[2]])
+}
+
 const fn rgb(color: u32, alpha: f32) -> Color {
     [
         channel(color >> 16),
