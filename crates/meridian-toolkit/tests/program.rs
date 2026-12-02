@@ -178,3 +178,23 @@ fn an_app_asked_to_close_is_told_first_and_closes_its_window_itself() {
     assert!(app.wait().success(), "{:?}", app.heard());
     assert!(compositor.windows().is_empty());
 }
+
+#[test]
+fn a_program_maps_its_window_without_a_session_bus() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let mut command = started_as(&session, "program::app", &[]);
+    command.env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent/bus");
+    let mut app = session.client(command);
+    wait_until("its window maps without a session bus", || {
+        compositor
+            .windows()
+            .iter()
+            .any(|window| window.title == "Saving" && window.app_id == ID)
+    });
+    compositor.settle();
+    compositor.chord(&["Control_L", "w"]);
+    compositor.settle();
+    compositor.chord(&["Control_L", "w"]);
+    assert!(app.wait().success(), "{:?}", app.heard());
+}

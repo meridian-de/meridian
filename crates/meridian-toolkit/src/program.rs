@@ -274,7 +274,7 @@ impl<M: Clone + 'static> Program<M> {
         let (asking, asked) = async_channel::unbounded();
         let path = meridian_desktop::launch::object_path(&self.id);
         let names: Vec<String> = self.actions.keys().cloned().collect();
-        let _bus = if self.multi_instance {
+        let bus = if self.multi_instance {
             None
         } else {
             match zbus::block_on(serve(&self.id, &path, asking, names)) {
@@ -320,7 +320,9 @@ impl<M: Clone + 'static> Program<M> {
         // Started by the bus, it is held until the call it was started for is
         // answered, or until it shows something: a call to another name it
         // serves of its own (a file manager's, say) is answered that way.
-        let waiting = Rc::new(RefCell::new(service.then(|| running.hold())));
+        let waiting = Rc::new(RefCell::new(
+            (service && bus.is_some()).then(|| running.hold()),
+        ));
         if !self.keeps_running {
             let held = RefCell::new(None);
             let holding = running.clone();
@@ -332,27 +334,32 @@ impl<M: Clone + 'static> Program<M> {
                 }
             });
         }
-        let told = Told {
+        let told = Rc::new(Told {
             sender: outward_sender,
             app,
             arguments: self.arguments,
             started: self.started,
             actions: self.actions,
             running: running.clone(),
-        };
+        });
         if !service {
             told.start(&arguments, token);
         }
-        let answering = meridian_loop::Task::start(async move {
-            while let Ok(asked) = asked.recv().await {
-                told.answer(asked);
-                waiting.take();
-            }
+        let answering = bus.is_some().then(|| {
+            let told = Rc::clone(&told);
+            meridian_loop::Task::start(async move {
+                while let Ok(asked) = asked.recv().await {
+                    told.answer(asked);
+                    waiting.take();
+                }
+            })
         });
         running.run(&mut looping);
         // The component goes with it, before the program ends.
         drop(answering);
+        drop(told);
         drop(kept);
+        drop(bus);
         ExitCode::SUCCESS
     }
 }
