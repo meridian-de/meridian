@@ -733,6 +733,13 @@ impl<M> Entry<M> {
         self
     }
 
+    /// Styles byte ranges of the entry text with colors, weights, italics,
+    /// monospace, or underlines.
+    pub fn spans(mut self, spans: impl IntoIterator<Item = crate::view::TextSpan>) -> Self {
+        self.view = self.view.spans(spans.into_iter().collect());
+        self
+    }
+
     /// Asking for digits, which input methods are told, so that on-screen
     /// keys show a number pad.
     pub fn numeric(mut self) -> Self {

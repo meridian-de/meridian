@@ -4739,4 +4739,36 @@ mod tests {
             (320.0, 160.0)
         );
     }
+
+    #[test]
+    fn entry_and_text_area_draw_colored_and_underlined_spans() {
+        let red = [1.0, 0.0, 0.0, 1.0];
+        let text = "plain line\nerror here";
+        let start = "plain line\n".len();
+        let span = crate::TextSpan::new(start..(start + 5))
+            .color(red)
+            .bold()
+            .underline();
+        let edits = super::drawn_edits::<()>(crate::text_area(text).spans([span]), 300.0, 160.0);
+        assert!(
+            edits.iter().any(|edit| matches!(
+                edit,
+                Edit::Node {
+                    node: NodeData::Text(t),
+                    ..
+                } if t.color == red
+            )),
+            "TextArea spans must draw colored text runs"
+        );
+        assert!(
+            edits.iter().any(|edit| matches!(
+                edit,
+                Edit::Node {
+                    node: NodeData::Rectangle(r),
+                    ..
+                } if r.color == red && r.rect.height <= 3.0
+            )),
+            "TextArea spans with underline must draw underline rectangles"
+        );
+    }
 }

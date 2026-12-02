@@ -136,6 +136,7 @@ pub fn entry<M>(text: &str) -> widgets::Entry<M> {
         line_numbers: false,
         highlights: Vec::new(),
         active_highlight: None,
+        spans: Vec::new(),
     })))
 }
 
@@ -163,6 +164,7 @@ pub fn password_entry<M>(text: &Secret) -> widgets::Entry<M> {
         line_numbers: false,
         highlights: Vec::new(),
         active_highlight: None,
+        spans: Vec::new(),
     })))
 }
 

@@ -1673,6 +1673,13 @@ impl<M> TextArea<M> {
         self
     }
 
+    /// Styles byte ranges of the text with colors, weights, italics,
+    /// monospace, or underlines.
+    pub fn spans(mut self, spans: impl IntoIterator<Item = crate::view::TextSpan>) -> Self {
+        self.field = self.field.spans(spans);
+        self
+    }
+
     /// Sets minimum height in logical pixels (default 88 px).
     pub fn min_height(mut self, height: f32) -> Self {
         self.min_height = height;

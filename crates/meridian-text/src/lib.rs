@@ -839,10 +839,27 @@ impl Typesetter {
     /// `text` in `font` to be edited, its lines broken where they would be
     /// wider than `width` when it is given, and at each of its newlines.
     pub fn editable_in(&mut self, text: &str, font: &Font, width: Option<f32>) -> Editable {
+        self.editable_in_styled(text, font, width, &[])
+    }
+
+    /// Like [`Self::editable_in`], applying inline typographic `spans` (weight,
+    /// italic, monospace) to their byte ranges across paragraphs.
+    pub fn editable_in_styled(
+        &mut self,
+        text: &str,
+        font: &Font,
+        width: Option<f32>,
+        spans: &[StyleSpan],
+    ) -> Editable {
         let line_height = self.lay_out(" ", font, None).height();
-        let paragraphs: Vec<Paragraph> = text
-            .split('\n')
-            .map(|slice| self.shape_paragraph(slice, font, width, line_height))
+        let slices: Vec<&str> = text.split('\n').collect();
+        let local_spans = partition_paragraph_spans(&slices, spans);
+        let paragraphs: Vec<Paragraph> = slices
+            .into_iter()
+            .zip(local_spans)
+            .map(|(slice, para_spans)| {
+                self.shape_paragraph(slice, font, width, line_height, para_spans)
+            })
             .collect();
         let mut editable = Editable {
             paragraphs,
@@ -863,8 +880,20 @@ impl Typesetter {
         font: &Font,
         width: Option<f32>,
         line_height: f32,
+        spans: Vec<StyleSpan>,
     ) -> Paragraph {
-        let layout = self.lay_out(slice, font, width);
+        let layout = if spans.is_empty() {
+            self.lay_out(slice, font, width)
+        } else {
+            self.lay_out_styled(
+                slice,
+                font,
+                width,
+                Breaks::Anywhere,
+                Alignment::Start,
+                &spans,
+            )
+        };
         let mut set = Set::default();
         set.add(&layout, Kept::Whole, 0);
         let height = if slice.is_empty() {
@@ -874,6 +903,7 @@ impl Typesetter {
         };
         Paragraph {
             text: slice.to_owned(),
+            spans,
             byte_start: 0,
             y_top: 0.0,
             height,
@@ -1176,8 +1206,47 @@ fn line_range(line: &Line<'_, ()>, text: &str) -> Range<usize> {
     range.start.min(text.len())..range.end.min(text.len())
 }
 
+fn partition_paragraph_spans(slices: &[&str], spans: &[StyleSpan]) -> Vec<Vec<StyleSpan>> {
+    let mut out = vec![Vec::new(); slices.len()];
+    if spans.is_empty() || slices.is_empty() {
+        return out;
+    }
+    let mut starts = Vec::with_capacity(slices.len());
+    let mut offset = 0_usize;
+    for slice in slices {
+        starts.push(offset);
+        offset += slice.len() + 1;
+    }
+    for span in spans {
+        if span.range.start >= span.range.end {
+            continue;
+        }
+        let first = starts
+            .partition_point(|&start| start <= span.range.start)
+            .saturating_sub(1);
+        for idx in first..slices.len() {
+            let byte_start = starts[idx];
+            if byte_start >= span.range.end {
+                break;
+            }
+            let start = span.range.start.max(byte_start);
+            let end = span.range.end.min(byte_start + slices[idx].len());
+            if start < end {
+                out[idx].push(StyleSpan {
+                    range: (start - byte_start)..(end - byte_start),
+                    weight: span.weight,
+                    italic: span.italic,
+                    monospace: span.monospace,
+                });
+            }
+        }
+    }
+    out
+}
+
 struct Paragraph {
     text: String,
+    spans: Vec<StyleSpan>,
     byte_start: usize,
     y_top: f32,
     height: f32,
@@ -1220,31 +1289,60 @@ impl Editable {
         font: &Font,
         width: Option<f32>,
     ) -> usize {
+        self.update_styled(typesetter, text, font, width, &[])
+    }
+
+    /// Incrementally updates `self` for `text`, `font`, `width`, and inline
+    /// typographic `spans`, re-shaping only paragraphs whose text or local
+    /// spans changed. Returns the number of paragraphs shaped.
+    pub fn update_styled(
+        &mut self,
+        typesetter: &mut Typesetter,
+        text: &str,
+        font: &Font,
+        width: Option<f32>,
+        spans: &[StyleSpan],
+    ) -> usize {
         if self.font != *font || self.width.map(f32::to_bits) != width.map(f32::to_bits) {
-            *self = typesetter.editable_in(text, font, width);
+            *self = typesetter.editable_in_styled(text, font, width, spans);
             return self.paragraphs.len();
         }
-        if self.text == text {
+        if self.text == text
+            && spans.is_empty()
+            && self.paragraphs.iter().all(|para| para.spans.is_empty())
+        {
             return 0;
         }
         let slices: Vec<&str> = text.split('\n').collect();
+        let mut local_spans = partition_paragraph_spans(&slices, spans);
         let old_len = self.paragraphs.len();
         let new_len = slices.len();
-        let prefix = self
-            .paragraphs
-            .iter()
-            .zip(slices.iter())
-            .take_while(|(para, slice)| para.text == **slice)
+        let same_para = |old_idx: usize, new_idx: usize| {
+            self.paragraphs[old_idx].text == slices[new_idx]
+                && self.paragraphs[old_idx].spans == local_spans[new_idx]
+        };
+        let prefix = (0..old_len.min(new_len))
+            .take_while(|&i| same_para(i, i))
             .count();
+        if prefix == old_len && prefix == new_len {
+            return 0;
+        }
         let max_suffix = (old_len - prefix).min(new_len - prefix);
         let suffix = (0..max_suffix)
-            .take_while(|&i| self.paragraphs[old_len - 1 - i].text == slices[new_len - 1 - i])
+            .take_while(|&i| same_para(old_len - 1 - i, new_len - 1 - i))
             .count();
-        let changed_slices = &slices[prefix..new_len - suffix];
-        let shaped = changed_slices.len();
-        let replacement: Vec<Paragraph> = changed_slices
-            .iter()
-            .map(|slice| typesetter.shape_paragraph(slice, font, width, self.line_height))
+        let changed_range = prefix..(new_len - suffix);
+        let shaped = changed_range.len();
+        let replacement: Vec<Paragraph> = changed_range
+            .map(|i| {
+                typesetter.shape_paragraph(
+                    slices[i],
+                    font,
+                    width,
+                    self.line_height,
+                    std::mem::take(&mut local_spans[i]),
+                )
+            })
             .collect();
         self.paragraphs
             .splice(prefix..old_len - suffix, replacement);
@@ -1347,6 +1445,7 @@ impl Editable {
     pub fn runs_in_band(&self, band: Option<(f32, f32)>) -> Set {
         let range = self.paragraph_band(band);
         let mut runs = Vec::new();
+        let mut spots = Vec::new();
         for para in &self.paragraphs[range] {
             for run in &para.set.runs {
                 let mut shifted = run.clone();
@@ -1364,12 +1463,28 @@ impl Editable {
                     runs.push(shifted);
                 }
             }
+            for spot in &para.set.spots {
+                let top = spot.top + para.y_top;
+                let bottom = spot.bottom + para.y_top;
+                if band.is_none_or(|(min_y, max_y)| bottom >= min_y && top <= max_y) {
+                    spots.push(Spot {
+                        left: spot.left,
+                        top,
+                        right: spot.right,
+                        bottom,
+                        text: (spot.text.start + para.byte_start)
+                            ..(spot.text.end + para.byte_start),
+                        underline: spot.underline + para.y_top,
+                        underline_size: spot.underline_size,
+                    });
+                }
+            }
         }
         Set {
             width: self.content_width,
             height: self.content_height,
             runs,
-            spots: Vec::new(),
+            spots,
         }
     }
 
@@ -2333,6 +2448,44 @@ mod tests {
         assert!(
             digits.runs.iter().all(|run| !is_color(run)),
             "plain ASCII digits and symbols must stay on the text font"
+        );
+    }
+
+    #[test]
+    fn editable_styled_shapes_spans_incrementally_and_shifts_spots() {
+        let mut typesetter = Typesetter::default();
+        let text = "plain line\nbold word";
+        let bold_start = "plain line\n".len();
+        let span = StyleSpan {
+            range: bold_start..(bold_start + 4),
+            weight: Some(Weight::BOLD),
+            italic: false,
+            monospace: false,
+        };
+        let mut editable =
+            typesetter.editable_in_styled(text, &Font::BODY, None, std::slice::from_ref(&span));
+        let set = editable.runs_in_band(None);
+        assert!(
+            set.spots
+                .iter()
+                .any(|spot| spot.text.start >= bold_start && spot.text.end <= bold_start + 4),
+            "runs_in_band must expose byte-shifted spots for second paragraph"
+        );
+        // Updating with identical text and spans reshapes 0 paragraphs.
+        assert_eq!(
+            editable.update_styled(&mut typesetter, text, &Font::BODY, None, &[span]),
+            0
+        );
+        // Changing only the second paragraph's span reshapes only 1 paragraph.
+        let mono_span = StyleSpan {
+            range: bold_start..(bold_start + 4),
+            weight: None,
+            italic: false,
+            monospace: true,
+        };
+        assert_eq!(
+            editable.update_styled(&mut typesetter, text, &Font::BODY, None, &[mono_span]),
+            1
         );
     }
 }

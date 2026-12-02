@@ -220,10 +220,6 @@ impl Drawing<'_> {
     /// A label's text nodes, its text centered down its place, and across
     /// it unless the label is `aligned` to one side, where it keeps to that
     /// side of its place too.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "renders base text, links, colored spans, and underlines"
-    )]
     fn text(
         &mut self,
         text: &tree::Text,
@@ -239,10 +235,10 @@ impl Drawing<'_> {
             return Vec::new();
         };
         let origin = Point { x, y };
-        let mut selection_nodes = Vec::new();
+        let mut nodes = Vec::new();
         if typing && text.label.selectable {
             for [x0, y0, x1, y1] in text.selection_boxes() {
-                selection_nodes.push(NodeData::Rectangle(Rectangle {
+                nodes.push(NodeData::Rectangle(Rectangle {
                     rect: Rect {
                         x: x + x0,
                         y: y + y0,
@@ -262,85 +258,64 @@ impl Drawing<'_> {
                 .map_or(self.foreground, |paint| paint.over(self.foreground)),
             dim,
         );
-        let has_span_paint = text
-            .label
-            .spans
+        nodes.extend(self.styled_glyphs(
+            set,
+            origin,
+            color,
+            &text.label.links,
+            &text.label.spans,
+            dim,
+        ));
+        nodes
+    }
+
+    fn styled_glyphs(
+        &mut self,
+        set: &Set,
+        origin: Point,
+        base_color: Color,
+        links: &[std::ops::Range<usize>],
+        spans: &[view::TextSpan],
+        dim: f32,
+    ) -> Vec<NodeData> {
+        let Some((band_start, band_end)) = visible_byte_range(&set.spots) else {
+            return self.glyphs(set, origin, base_color);
+        };
+        let mut visible_links: Vec<&std::ops::Range<usize>> = links
             .iter()
-            .any(|span| span.color.is_some() || span.underline);
-        if text.label.links.is_empty() && !has_span_paint {
-            selection_nodes.extend(self.glyphs(set, origin, color));
-            return selection_nodes;
-        }
-        let spot_color = |spot: &Spot| -> Option<(Color, bool)> {
-            if spot.text.is_empty() {
-                return None;
-            }
-            if text
-                .label
-                .links
-                .iter()
-                .any(|link| link.start <= spot.text.start && spot.text.end <= link.end)
-            {
-                return Some((alpha(self.link, dim), true));
-            }
-            let mut chosen_color = None;
-            let mut underlined = false;
-            for span in &text.label.spans {
-                if span.range.start <= spot.text.start && spot.text.end <= span.range.end {
-                    if let Some(paint) = span.color {
-                        chosen_color = Some(alpha(paint.over(self.foreground), dim));
-                    }
-                    underlined |= span.underline;
-                }
-            }
-            if chosen_color.is_some() || underlined {
-                Some((chosen_color.unwrap_or(color), underlined))
-            } else {
-                None
-            }
-        };
-        let mut buckets: Vec<(Color, Vec<&Spot>)> = Vec::new();
-        let mut underline_buckets: Vec<(Color, Vec<&Spot>)> = Vec::new();
-        let same_color = |a: Color, b: Color| a.map(f32::to_bits) == b.map(f32::to_bits);
-        for spot in &set.spots {
-            let Some((spot_col, underlined)) = spot_color(spot) else {
-                continue;
-            };
-            if let Some((_, list)) = buckets.iter_mut().find(|(c, _)| same_color(*c, spot_col)) {
-                list.push(spot);
-            } else {
-                buckets.push((spot_col, vec![spot]));
-            }
-            if underlined {
-                if let Some((_, list)) = underline_buckets
-                    .iter_mut()
-                    .find(|(c, _)| same_color(*c, spot_col))
-                {
-                    list.push(spot);
-                } else {
-                    underline_buckets.push((spot_col, vec![spot]));
-                }
-            }
-        }
-        let in_spots = |glyph: &meridian_text::Glyph, spots: &[&Spot]| {
-            spots.iter().any(|spot| {
-                (spot.left..spot.right).contains(&glyph.x)
-                    && (spot.top..spot.bottom).contains(&glyph.y)
+            .filter(|link| link.start < band_end && link.end > band_start)
+            .collect();
+        let mut visible_spans: Vec<(usize, &view::TextSpan)> = spans
+            .iter()
+            .enumerate()
+            .filter(|(_, span)| {
+                (span.color.is_some() || span.underline)
+                    && span.range.start < band_end
+                    && span.range.end > band_start
             })
-        };
-        let mut plain = set.clone();
-        for run in &mut plain.runs {
-            run.glyphs
-                .retain(|glyph| !buckets.iter().any(|(_, spots)| in_spots(glyph, spots)));
+            .collect();
+        if visible_links.is_empty() && visible_spans.is_empty() {
+            return self.glyphs(set, origin, base_color);
         }
-        let mut nodes = selection_nodes;
-        nodes.extend(self.glyphs(&plain, origin, color));
-        for (bucket_color, spots) in &buckets {
-            let mut colored = set.clone();
-            for run in &mut colored.runs {
-                run.glyphs.retain(|glyph| in_spots(glyph, spots));
-            }
-            nodes.extend(self.glyphs(&colored, origin, *bucket_color));
+        visible_links.sort_unstable_by_key(|link| link.start);
+        visible_spans.sort_unstable_by_key(|&(order, span)| (span.range.start, order));
+        let (buckets, underline_buckets) = classify_spots(
+            &set.spots,
+            &visible_links,
+            &visible_spans,
+            base_color,
+            self.foreground,
+            alpha(self.link, dim),
+            dim,
+        );
+        if buckets.is_empty() && underline_buckets.is_empty() {
+            return self.glyphs(set, origin, base_color);
+        }
+        let spot_rows = build_spot_lines(&buckets);
+        let (plain, bucket_sets) = partition_runs(set, &spot_rows, buckets.len());
+        let mut nodes = self.glyphs(&plain, origin, base_color);
+        for ((bucket_color, _), colored) in buckets.iter().zip(bucket_sets.iter()) {
+            nodes.extend(self.glyphs(colored, origin, *bucket_color));
         }
         for (line_color, spots) in &underline_buckets {
             nodes.extend(
@@ -349,8 +324,8 @@ impl Drawing<'_> {
                     .map(|(left, right, top, size)| {
                         NodeData::Rectangle(Rectangle {
                             rect: Rect {
-                                x: x + left,
-                                y: y + top,
+                                x: origin.x + left,
+                                y: origin.y + top,
                                 width: right - left,
                                 height: size,
                             },
@@ -454,8 +429,13 @@ impl Drawing<'_> {
             };
             nodes.extend(self.glyphs(&placeholder, origin, alpha(color, DIMMED)));
         } else {
+            let spans = field.active_spans().to_vec();
             let set = field.line(self.typesetter).runs_in_band(clip_band);
-            nodes.extend(self.glyphs(&set, origin, color));
+            if spans.is_empty() {
+                nodes.extend(self.glyphs(&set, origin, color));
+            } else {
+                nodes.extend(self.styled_glyphs(&set, origin, color, &[], &spans, 1.0));
+            }
         }
         for &[x0, _, x1, y1] in &marks.composed {
             nodes.push(strip(x0, y1 - CARET, x1 - x0, CARET, color));
@@ -554,4 +534,200 @@ fn fitted(source: Rect, place: Place) -> Rect {
         width,
         height,
     }
+}
+
+type ColorBucket<'a> = (Color, Vec<&'a Spot>);
+
+struct SpotLine {
+    top: f32,
+    bottom: f32,
+    spots: Vec<(f32, f32, usize)>,
+}
+
+fn visible_byte_range(spots: &[Spot]) -> Option<(usize, usize)> {
+    spots
+        .iter()
+        .filter(|spot| !spot.text.is_empty())
+        .fold(None, |bounds, spot| {
+            Some(match bounds {
+                Some((lo, hi)) => (lo.min(spot.text.start), hi.max(spot.text.end)),
+                None => (spot.text.start, spot.text.end),
+            })
+        })
+}
+
+fn push_bucket<'a>(buckets: &mut Vec<ColorBucket<'a>>, color: Color, spot: &'a Spot) {
+    let key = color.map(f32::to_bits);
+    if let Some((_, list)) = buckets
+        .iter_mut()
+        .find(|(existing, _)| existing.map(f32::to_bits) == key)
+    {
+        list.push(spot);
+    } else {
+        buckets.push((color, vec![spot]));
+    }
+}
+
+fn classify_spots<'a>(
+    spots: &'a [Spot],
+    links: &[&std::ops::Range<usize>],
+    spans: &[(usize, &view::TextSpan)],
+    base_color: Color,
+    foreground: Color,
+    link_color: Color,
+    dim: f32,
+) -> (Vec<ColorBucket<'a>>, Vec<ColorBucket<'a>>) {
+    let mut order: Vec<usize> = (0..spots.len())
+        .filter(|&i| !spots[i].text.is_empty())
+        .collect();
+    order.sort_unstable_by_key(|&i| spots[i].text.start);
+
+    let mut resolved: Vec<Option<(Color, bool)>> = vec![None; spots.len()];
+    let mut link_cursor = 0_usize;
+    let mut span_cursor = 0_usize;
+    let mut active_links: Vec<&std::ops::Range<usize>> = Vec::new();
+    let mut active_spans: Vec<(usize, &view::TextSpan)> = Vec::new();
+
+    for spot_idx in order {
+        let range = &spots[spot_idx].text;
+        while link_cursor < links.len() && links[link_cursor].start <= range.start {
+            if links[link_cursor].end > range.start {
+                active_links.push(links[link_cursor]);
+            }
+            link_cursor += 1;
+        }
+        active_links.retain(|link| link.end > range.start);
+        let is_link = active_links.iter().any(|link| link.end >= range.end);
+
+        while span_cursor < spans.len() && spans[span_cursor].1.range.start <= range.start {
+            if spans[span_cursor].1.range.end > range.start {
+                active_spans.push(spans[span_cursor]);
+            }
+            span_cursor += 1;
+        }
+        active_spans.retain(|(_, span)| span.range.end > range.start);
+        resolved[spot_idx] = if is_link {
+            let color = resolve_spot_span(&active_spans, range, link_color, foreground, dim)
+                .map_or(link_color, |(c, _)| c);
+            Some((color, true))
+        } else {
+            resolve_spot_span(&active_spans, range, base_color, foreground, dim)
+        };
+    }
+
+    let mut buckets = Vec::new();
+    let mut underline_buckets = Vec::new();
+    for (spot, entry) in spots.iter().zip(resolved) {
+        let Some((color, underlined)) = entry else {
+            continue;
+        };
+        push_bucket(&mut buckets, color, spot);
+        if underlined {
+            push_bucket(&mut underline_buckets, color, spot);
+        }
+    }
+    (buckets, underline_buckets)
+}
+
+fn resolve_spot_span(
+    active: &[(usize, &view::TextSpan)],
+    range: &std::ops::Range<usize>,
+    base_color: Color,
+    foreground: Color,
+    dim: f32,
+) -> Option<(Color, bool)> {
+    let mut chosen: Option<(usize, Color)> = None;
+    let mut underlined = false;
+    for &(ord, span) in active {
+        if span.range.end < range.end {
+            continue;
+        }
+        if let Some(paint) = span.color
+            && chosen.is_none_or(|(prev, _)| ord >= prev)
+        {
+            chosen = Some((ord, alpha(paint.over(foreground), dim)));
+        }
+        underlined |= span.underline;
+    }
+    (chosen.is_some() || underlined).then(|| (chosen.map_or(base_color, |(_, c)| c), underlined))
+}
+
+fn build_spot_lines(buckets: &[ColorBucket<'_>]) -> Vec<SpotLine> {
+    let mut lines: Vec<SpotLine> = Vec::new();
+    for (bucket_idx, (_, spots)) in buckets.iter().enumerate() {
+        for spot in spots {
+            let entry = (spot.left, spot.right, bucket_idx);
+            if let Some(line) = lines.iter_mut().find(|line| {
+                line.top.to_bits() == spot.top.to_bits()
+                    && line.bottom.to_bits() == spot.bottom.to_bits()
+            }) {
+                line.spots.push(entry);
+            } else {
+                lines.push(SpotLine {
+                    top: spot.top,
+                    bottom: spot.bottom,
+                    spots: vec![entry],
+                });
+            }
+        }
+    }
+    lines.sort_unstable_by(|a, b| a.top.total_cmp(&b.top));
+    for line in &mut lines {
+        line.spots.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+    }
+    lines
+}
+
+fn bucket_at(lines: &[SpotLine], x: f32, y: f32) -> Option<usize> {
+    let start = lines.partition_point(|line| line.bottom <= y);
+    for line in &lines[start..] {
+        if line.top > y {
+            break;
+        }
+        if y >= line.bottom {
+            continue;
+        }
+        let end = line.spots.partition_point(|&(left, _, _)| left <= x);
+        for &(left, right, bucket) in line.spots[..end].iter().rev() {
+            if x >= left && x < right {
+                return Some(bucket);
+            }
+        }
+    }
+    None
+}
+
+fn partition_runs(set: &Set, lines: &[SpotLine], bucket_count: usize) -> (Set, Vec<Set>) {
+    let empty_set = || Set {
+        width: set.width,
+        height: set.height,
+        runs: Vec::new(),
+        spots: Vec::new(),
+    };
+    let mut plain = empty_set();
+    let mut colored: Vec<Set> = (0..bucket_count).map(|_| empty_set()).collect();
+    for run in &set.runs {
+        let mut plain_glyphs = Vec::new();
+        let mut bucket_glyphs: Vec<Vec<meridian_text::Glyph>> = vec![Vec::new(); bucket_count];
+        for glyph in &run.glyphs {
+            if let Some(bucket) = bucket_at(lines, glyph.x, glyph.y) {
+                bucket_glyphs[bucket].push(*glyph);
+            } else {
+                plain_glyphs.push(*glyph);
+            }
+        }
+        if !plain_glyphs.is_empty() {
+            let mut next = run.clone();
+            next.glyphs = plain_glyphs;
+            plain.runs.push(next);
+        }
+        for (bucket_set, glyphs) in colored.iter_mut().zip(bucket_glyphs) {
+            if !glyphs.is_empty() {
+                let mut next = run.clone();
+                next.glyphs = glyphs;
+                bucket_set.runs.push(next);
+            }
+        }
+    }
+    (plain, colored)
 }

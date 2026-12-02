@@ -915,6 +915,7 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
             field.line_numbers = entry.line_numbers;
             field.highlights = entry.highlights;
             field.active_highlight = entry.active_highlight;
+            field.spans = entry.spans;
             field.complete();
             (Shown::Entry(Box::new(field)), Vec::new())
         }

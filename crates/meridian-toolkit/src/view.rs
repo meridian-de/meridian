@@ -1119,7 +1119,12 @@ impl<M: 'static> View<M> {
                 }
             }
             Kind::Icon(icon) => paint(&mut icon.color),
-            Kind::Entry(entry) => paint(&mut entry.color),
+            Kind::Entry(entry) => {
+                paint(&mut entry.color);
+                for span in &mut entry.spans {
+                    paint(&mut span.color);
+                }
+            }
             Kind::Path(path) => {
                 path.trace = match path.trace {
                     Trace::Fill(fill) => Trace::Fill(fill.in_style(&style)),
@@ -1328,6 +1333,7 @@ pub(crate) struct Entry {
     pub(crate) line_numbers: bool,
     pub(crate) highlights: Vec<Range<usize>>,
     pub(crate) active_highlight: Option<usize>,
+    pub(crate) spans: Vec<TextSpan>,
 }
 
 pub(crate) type MakesIcon<M> = Rc<dyn Fn(&DragPreview) -> View<M>>;
@@ -2159,8 +2165,10 @@ impl<M> View<M> {
 
     #[must_use]
     pub(crate) fn spans(mut self, spans: Vec<TextSpan>) -> Self {
-        if let Kind::Label(label) = &mut self.kind {
-            label.spans = spans;
+        match &mut self.kind {
+            Kind::Label(label) => label.spans = spans,
+            Kind::Entry(entry) => entry.spans = spans,
+            _ => {}
         }
         self
     }

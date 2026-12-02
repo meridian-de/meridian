@@ -8,7 +8,7 @@ use crate::{
     view::{Align, Axis, Label, TextSpan},
 };
 
-fn style_spans(spans: &[TextSpan]) -> Vec<StyleSpan> {
+pub(crate) fn style_spans(spans: &[TextSpan]) -> Vec<StyleSpan> {
     spans
         .iter()
         .filter(|span| span.weight.is_some() || span.italic || span.monospace)

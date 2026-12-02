@@ -137,6 +137,7 @@ pub(crate) struct Field {
     pub(crate) line_numbers: bool,
     pub(crate) highlights: Vec<Range<usize>>,
     pub(crate) active_highlight: Option<usize>,
+    pub(crate) spans: Vec<crate::view::TextSpan>,
 }
 
 impl Field {
@@ -178,6 +179,7 @@ impl Field {
             line_numbers: false,
             highlights: Vec::new(),
             active_highlight: None,
+            spans: Vec::new(),
         }
     }
 
@@ -281,8 +283,20 @@ impl Field {
         self.line_numbers = new.line_numbers;
         self.highlights.clone_from(&new.highlights);
         self.active_highlight = new.active_highlight;
+        let spans_changed = self.spans != new.spans;
+        let shape_spans_changed = spans_changed
+            && crate::layout::text::style_spans(&self.spans)
+                != crate::layout::text::style_spans(&new.spans);
+        if spans_changed {
+            self.spans.clone_from(&new.spans);
+            if shape_spans_changed {
+                self.line_dirty = true;
+                self.reflowed = true;
+            }
+        }
         let changed = width_changed
             || gutter_changed
+            || shape_spans_changed
             || self.lines != new.lines
             || ((new.lines || new.natural_width) && std::mem::take(&mut self.reflowed));
         self.lines = new.lines;
@@ -376,16 +390,26 @@ impl Field {
         }
     }
 
+    pub(crate) fn active_spans(&self) -> &[crate::view::TextSpan] {
+        if !self.dotted() && self.preedit.is_none() {
+            &self.spans
+        } else {
+            &[]
+        }
+    }
+
     pub(crate) fn line(&mut self, typesetter: &mut Typesetter) -> &Editable {
         if self.line.is_none() || self.line_dirty {
             let shown = self.shown().into_owned();
             let wrap = self.wrap.filter(|_| self.lines);
+            let styled = crate::layout::text::style_spans(self.active_spans());
             match &mut self.line {
                 Some(editable) => {
-                    editable.update(typesetter, &shown, &self.font, wrap);
+                    editable.update_styled(typesetter, &shown, &self.font, wrap, &styled);
                 }
                 None => {
-                    self.line = Some(typesetter.editable_in(&shown, &self.font, wrap));
+                    self.line =
+                        Some(typesetter.editable_in_styled(&shown, &self.font, wrap, &styled));
                 }
             }
             self.line_dirty = false;

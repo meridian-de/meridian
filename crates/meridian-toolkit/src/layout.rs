@@ -5,7 +5,7 @@ mod centred;
 pub(crate) mod form;
 mod measure;
 mod scrolled;
-mod text;
+pub(crate) mod text;
 
 pub(crate) use self::text::LabelKey;
 
