@@ -42,7 +42,10 @@ control that stretches, a slider or a field, is
 {{#include values.txt:control-width}} wide on every page, so sliders and
 fields line up from row to row and from page to page; what belongs to it,
 as a mute button before a volume, stands before it. Pictures, buttons and
-cards in a section line up with the rows' titles.
+cards in a section line up with the rows' titles. Pictures with varied
+aspect ratios keep their natural proportions inside a maximum width and
+height, reading PNG, JPEG (including EXIF orientation),
+WebP, and GIF dimensions directly from the header before decoding finishes.
 
 Only where a window is too narrow for a slider or a field beside its title
 do the sliders and fields of the whole page go under their titles, each

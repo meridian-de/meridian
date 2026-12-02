@@ -68,10 +68,12 @@ The window menu opens from the ⋯ button at the toolbar's end, before the
 window's own buttons when they are on that side. It is the same in every
 window of the app, with the sidebar shown or hidden. It holds the app's
 own items, such as Preferences, then Keyboard Shortcuts and About, which
-every app has. A window with a sidebar has Show Sidebar or Hide Sidebar
-there, and one with an info sidebar Show Details or Hide Details: the
-toolbar has no buttons for them, as the window's width decides where they
-stand.
+every app has. Programs that keep running in the background after their
+window closes get a trailing Quit section after About (or a custom footer
+section). A window with a sidebar has Show Sidebar
+or Hide Sidebar there, and one with an info sidebar Show Details or Hide
+Details: the toolbar has no buttons for them, as the window's width decides
+where they stand.
 Items that act on what the page shows belong on the page or the toolbar,
 where they can be seen. F10 opens it wherever the focus is, its first item
 ready for the arrow keys. Actions the toolbar has no room for come first
@@ -109,9 +111,9 @@ the info sidebar is left out:
 
 In a sidebar, the area shown is filled, its icon and name in the accent.
 Areas can be put in sections under short titles. The panel's top row holds
-the window's buttons and the sidebar's own, with
-{{#include values.txt:panel-row-sides}} at its ends; under it, the sidebar is
-laid out as:
+the window's buttons and the panel's own leading controls, title, and
+actions, with {{#include values.txt:panel-row-sides}} at its ends; under
+it, the sidebar is laid out as:
 
 {{#include values.txt:sidebar}}
 
@@ -130,15 +132,18 @@ the page or fits again. While a window is being resized, a sidebar already
 on its way keeps sliding to its new target instead of jumping there.
 
 A sidebar floating over the page shades the page under it, the shade fading
-with it. A press on the shade, or Escape, puts the sidebar away.
+with it. While floating, the panel is modal so clicks, tab focus, and
+keyboard shortcuts stay inside it instead of reaching the page underneath.
+A press on the shade, or Escape, puts the sidebar away.
 
 ## The info sidebar
 
 Details of what the page shows, such as a file's properties or a contact's
 history, go into an info sidebar at the window's other side. It stands
 beside the page while the page keeps at least
-{{#include values.txt:page-least}}; narrower, it floats over the page from
-that edge. F8 and Show Details in the window menu show and hide it.
+{{#include values.txt:page-least}}; narrower, it floats modally over the
+page from that edge with a close button at the end of its top row. F8 and
+Show Details in the window menu show and hide it.
 
 ## Going back
 

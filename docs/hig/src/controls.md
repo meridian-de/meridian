@@ -113,7 +113,8 @@ A level shows how full something is, as a battery or a disk. It is a pill
 {{#include values.txt:level}} tall filled in the colour of the text round
 it; where the level can go past full, as a sound louder than normal, what is past it
 is filled in the destructive colour. A level that changes glides to where it
-changes to.
+changes to. Inside a card list, a progress row pairs a title, optional
+subtitle and tabular value label over a full-width progress or level bar.
 
 ## Fields
 
@@ -129,7 +130,12 @@ asks for, never from what is typed in it.
 - A field of several lines uses the rounded list container, clips scrolled
   text cleanly to its corners while keeping its focus ring outside the
   border, breaks where its text reaches its width and where Enter is
-  struck, and sends with Ctrl+Enter.
+  struck, and sends with Ctrl+Enter. Single-line and multi-line fields can
+  carry styled spans for syntax highlighting, inline formatting, or search
+  matches without changing the underlying text.
+
+Secondary bars and inline disclosures slide open and collapse smoothly with
+a revealer instead of jumping in and out of the layout.
 
 In a list, a field is an entry row: the row's title, and the field at the
 row's end as a pill, as wide as a slider. Field-level trailing actions

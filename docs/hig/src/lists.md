@@ -39,6 +39,7 @@ Rows come in kinds by what is at their end:
 | Entry row | a field beside its title | takes the focus |
 | Spin row | a number with a button down and a button up | steps the number with its buttons, or takes one typed |
 | Expander row | a disclosure chevron and its subtitle, telling what is under it | shows or hides the rows under it |
+| Progress row | a title, optional value label, and a progress or level bar beneath | shows a task's progress or a resource's fullness |
 
 The rows an expander row opens show under it inside the same group, set in
 from it. By default the expander keeps its open state in the retained tree;

@@ -85,7 +85,9 @@ toolbar's pills do ([Colour](colour.md)),
   nothing in it is left out.
 - An item can carry a check, for something that is on or off; when one is
   checked, every item leaves room for it so the labels line up. Items can
-  also carry a leading colour dot before their label.
+  also carry a leading colour dot before their label, use the destructive
+  colour for actions that remove or discard data, or sit in a compact
+  horizontal strip for quick icon or emoji picks.
 - An item can open a submenu. On a desktop, a submenu opens as a cascading
   popup beside its item (to the right, flipping to the left near the screen
   edge, with its first item lined up with the trigger row). Hovering the item
@@ -102,9 +104,10 @@ toolbar's pills do ([Colour](colour.md)),
   width for one item.
 
 The first item has the focus as a menu opens, and it shows once the keyboard
-is used, so arrow keys move through the items at once. A letter moves the
-focus to the next item starting with it. A menu opened at the
-pointer goes when something outside it is clicked or Escape is struck.
+is used, so arrow keys move through the items at once and wrap between the
+first and last item. A letter moves the focus to the next item starting
+with it. A menu opened at the pointer goes when something outside it is
+clicked or Escape is struck.
 
 A finger held still on something opens the menu a click of the secondary
 button opens there, at the finger, as soon as it has been held long

@@ -22,7 +22,9 @@ A message says what happened. The counter has one:
 ```
 
 `Add` is what the button tells when it is pressed. Messages are cloned as
-they are handed around, so the type derives `Clone`.
+they are handed around, so the type derives `Clone`. In larger apps, box
+heavy variants (`Box<...>`) so `Message` stays compact on the stack across
+deep view trees.
 
 ## State
 
@@ -70,8 +72,10 @@ Going through it from the top:
 The second argument, a `Context`, tells the style the window is drawn in
 and how the window is: whether it is narrow, on a phone's screen, how big,
 whether it is active, maximized, fullscreen, or suspended, and whether its
-sidebars are open or floating. The counter needs none of it; the address
-book uses it in the next chapter.
+sidebars are open or floating. Apps that persist window geometry can attach
+`Body::on_window_change` to receive `WindowGeometry` updates whenever the
+size or maximized/fullscreen state changes. The counter needs none of it;
+the address book uses it in the next chapter.
 
 The window itself is not in the body. Its buttons, its main menu with
 Keyboard Shortcuts and About, and the keys that close it are the toolkit's,
@@ -89,9 +93,13 @@ and so is closing it: the close button, Ctrl+W and Ctrl+Q end the program.
 the About dialog shows, and `size` is how big the window opens. `run` makes
 the app with what it is given, connects to the compositor and runs until the
 window closes. The closure is given a `Sender`, which tells the app messages
-from outside its views (timers, files, the network); the counter has no use
-for it. Started a second time while it runs, the program hands its start to
-the first and ends.
+from outside its views (timers, files, the network) and can also create a
+`FrameSink` (`Sender::frame_sink`, with a `Send` `FramePusher` for
+background video frames without rebuilding the view tree). Programs that
+stay resident after closing their window (`Program::keeps_running`) can
+also publish a status-bar icon and menu via `meridian_toolkit::tray`; the
+counter has no use for those. Started a second time while it runs, the
+program hands its start to the first and ends.
 
 ## The whole program
 
