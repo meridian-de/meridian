@@ -136,9 +136,33 @@ impl<M> Node<M> {
         typesetter: &mut Typesetter,
     ) -> (f32, f32) {
         match &mut self.shown {
-            // A picture takes the room it is given and covers it, as a
-            // path is drawn across it.
-            Shown::Empty | Shown::Picture(_) | Shown::Path(_) => (0.0, 0.0),
+            // A picture takes the room it is given and covers it unless
+            // aspect_fit bounds it to its intrinsic aspect ratio.
+            Shown::Empty | Shown::Path(_) => (0.0, 0.0),
+            Shown::Picture(pictured) => {
+                let Some((max_w, max_h)) = self.layout.aspect_fit else {
+                    return (0.0, 0.0);
+                };
+                let Some((iw, ih)) = pictured.intrinsic_size() else {
+                    return (0.0, 0.0);
+                };
+                if iw == 0 || ih == 0 || max_w <= 0.0 || max_h <= 0.0 {
+                    return (0.0, 0.0);
+                }
+                let (w, h) = (iw as f32, ih as f32);
+                let bound_w = match (axis, for_size) {
+                    (Axis::Down, Some(given)) if given > 0.0 => max_w.min(given),
+                    _ => max_w,
+                };
+                let scale = (bound_w / w).min(max_h / h).min(1.0);
+                match axis {
+                    Axis::Across => (0.0, (w * scale).round().max(1.0)),
+                    Axis::Down => {
+                        let height = (h * scale).round().max(1.0);
+                        (height, height)
+                    }
+                }
+            }
             Shown::Spinner => (SPINNER, SPINNER),
             Shown::Label(text) => text.measure(axis, for_size, typesetter),
             Shown::Entry(field) => field.measure(axis, for_size, typesetter),

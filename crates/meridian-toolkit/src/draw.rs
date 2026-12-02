@@ -4623,4 +4623,57 @@ mod tests {
         assert!((group.opacity - 1.0).abs() < f32::EPSILON);
         assert!((text.color[3] - meridian_style::DIM).abs() < 1e-4);
     }
+
+    #[test]
+    fn picture_bytes_aspect_fit_measures_intrinsic_ratio_within_bounds() {
+        let make_png = |w: u32, h: u32| -> std::sync::Arc<[u8]> {
+            let mut bytes = Vec::new();
+            bytes.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+            bytes.extend_from_slice(&13u32.to_be_bytes());
+            bytes.extend_from_slice(b"IHDR");
+            bytes.extend_from_slice(&w.to_be_bytes());
+            bytes.extend_from_slice(&h.to_be_bytes());
+            std::sync::Arc::from(bytes)
+        };
+
+        // Landscape 1600x800 in 280x320 -> 280x140.
+        let wide = super::drawn::<()>(
+            crate::fitted_picture_bytes(make_png(1600, 800))
+                .aspect_fit(280.0, 320.0)
+                .align(Align::Start, Align::Start),
+            500.0,
+            500.0,
+        );
+        assert_eq!((wide.place.width, wide.place.height), (280.0, 140.0));
+
+        // Portrait 800x1600 in 280x320 -> 160x320.
+        let tall = super::drawn::<()>(
+            crate::fitted_picture_bytes(make_png(800, 1600))
+                .aspect_fit(280.0, 320.0)
+                .align(Align::Start, Align::Start),
+            500.0,
+            500.0,
+        );
+        assert_eq!((tall.place.width, tall.place.height), (160.0, 320.0));
+
+        // Narrower parent (200 px) shrinks landscape 1600x800 proportionally to 200x100.
+        let narrow = super::drawn::<()>(
+            crate::fitted_picture_bytes(make_png(1600, 800))
+                .aspect_fit(280.0, 320.0)
+                .align(Align::Start, Align::Start),
+            200.0,
+            500.0,
+        );
+        assert_eq!((narrow.place.width, narrow.place.height), (200.0, 100.0));
+
+        // Small 120x80 image does not upscale inside 280x320.
+        let small = super::drawn::<()>(
+            crate::fitted_picture_bytes(make_png(120, 80))
+                .aspect_fit(280.0, 320.0)
+                .align(Align::Start, Align::Start),
+            500.0,
+            500.0,
+        );
+        assert_eq!((small.place.width, small.place.height), (120.0, 80.0));
+    }
 }

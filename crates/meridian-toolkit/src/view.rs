@@ -346,6 +346,7 @@ pub(crate) struct Layout {
     pub(crate) for_left_out: bool,
     pub(crate) collapses: bool,
     pub(crate) leaves_out: bool,
+    pub(crate) aspect_fit: Option<(f32, f32)>,
 }
 
 pub(crate) struct Alternate {
@@ -1206,6 +1207,7 @@ pub(crate) enum Pictured {
     Bytes {
         bytes: std::sync::Arc<[u8]>,
         fitted: bool,
+        intrinsic: Option<(u32, u32)>,
     },
     Held {
         image: Image,
@@ -1216,7 +1218,22 @@ pub(crate) enum Pictured {
     Live {
         sink: FrameSink,
         fit: FrameFit,
+        measured: Option<(u32, u32)>,
     },
+}
+
+impl Pictured {
+    pub(crate) fn intrinsic_size(&self) -> Option<(u32, u32)> {
+        match self {
+            Self::Bytes { intrinsic, .. } => *intrinsic,
+            Self::Held { image, part, .. } => Some(part.map_or_else(
+                || image.size(),
+                |(_, _, w, h)| (w.max(0.0).round() as u32, h.max(0.0).round() as u32),
+            )),
+            Self::Live { sink, .. } => sink.size(),
+            Self::File(_) | Self::Whole(_) | Self::Thumbnail { .. } => None,
+        }
+    }
 }
 
 impl PartialEq for Pictured {
@@ -1237,10 +1254,12 @@ impl PartialEq for Pictured {
                 Self::Bytes {
                     bytes: a,
                     fitted: fa,
+                    ..
                 },
                 Self::Bytes {
                     bytes: b,
                     fitted: fb,
+                    ..
                 },
             ) => fa == fb && (std::sync::Arc::ptr_eq(a, b) || a == b),
             (
@@ -1257,9 +1276,14 @@ impl PartialEq for Pictured {
                     fitted: fb,
                 },
             ) => a == b && pa == pb && ba == bb && fa == fb,
-            (Self::Live { sink: a, fit: fa }, Self::Live { sink: b, fit: fb }) => {
-                a == b && fa == fb
-            }
+            (
+                Self::Live {
+                    sink: a, fit: fa, ..
+                },
+                Self::Live {
+                    sink: b, fit: fb, ..
+                },
+            ) => a == b && fa == fb,
             _ => false,
         }
     }

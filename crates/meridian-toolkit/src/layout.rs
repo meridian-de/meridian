@@ -444,6 +444,7 @@ impl<M> Node<M> {
             given.width
         };
         let outer = SURFACE_WIDTH.replace(width);
+        self.sync_live_aspect();
         self.allocate(given, typesetter);
         #[cfg(debug_assertions)]
         {

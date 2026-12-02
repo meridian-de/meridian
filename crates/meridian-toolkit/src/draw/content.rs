@@ -71,6 +71,7 @@ impl Drawing<'_> {
                     Pictured::Bytes {
                         bytes,
                         fitted: fit_whole,
+                        ..
                     } => self
                         .pictures
                         .picture_bytes(bytes, room, !*fit_whole)
@@ -88,7 +89,7 @@ impl Drawing<'_> {
                                 (image, covered(size, place), whole, 0)
                             }
                         }),
-                    Pictured::Live { sink, fit } => {
+                    Pictured::Live { sink, fit, .. } => {
                         if let Some(surface) = &self.surface {
                             sink.attach_surface(surface);
                         }

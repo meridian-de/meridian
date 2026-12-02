@@ -190,10 +190,10 @@ impl<M> Shown<M> {
             (Self::Overlay, Self::Overlay)
             | (Self::Centred, Self::Centred)
             | (Self::Entry(_), Self::Entry(_))
-            | (Self::Picture(_), Self::Picture(_))
             | (Self::Spinner, Self::Spinner)
             | (Self::Path(_), Self::Path(_))
             | (Self::Empty, Self::Empty) => true,
+            (Self::Picture(a), Self::Picture(b)) => a.intrinsic_size() == b.intrinsic_size(),
             (Self::Form(fitted), Self::Form(other)) => fitted.same_part(*other),
             _ => false,
         }
@@ -506,6 +506,7 @@ pub(crate) struct Holds {
     pub(crate) submenu: bool,
     pub(crate) direct_pointer: bool,
     pub(crate) height_for_width: bool,
+    pub(crate) live_aspect: bool,
 }
 
 impl Holds {
@@ -529,6 +530,7 @@ impl Holds {
             submenu: self.submenu || other.submenu,
             direct_pointer: self.direct_pointer || other.direct_pointer,
             height_for_width: self.height_for_width || other.height_for_width,
+            live_aspect: self.live_aspect || other.live_aspect,
         }
     }
 }

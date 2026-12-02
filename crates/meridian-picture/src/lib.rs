@@ -3,6 +3,10 @@
 //! a picture made to exploit a decoder reaches nothing of the program that
 //! shows it.
 
+mod dimensions;
+
+pub use dimensions::dimensions;
+
 use std::{
     fs::File,
     io::{self, Read, Seek, Write},

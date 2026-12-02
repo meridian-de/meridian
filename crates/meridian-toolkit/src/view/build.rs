@@ -465,6 +465,7 @@ pub fn frame_sink<M>(sink: &FrameSink) -> View<M> {
     view(Kind::Picture(Pictured::Live {
         sink: sink.clone(),
         fit: crate::view::FrameFit::Cover,
+        measured: None,
     }))
 }
 
@@ -475,6 +476,7 @@ pub fn frame_sink_exact<M>(sink: &FrameSink) -> View<M> {
     view(Kind::Picture(Pictured::Live {
         sink: sink.clone(),
         fit: crate::view::FrameFit::Exact,
+        measured: None,
     }))
 }
 
@@ -506,9 +508,12 @@ pub fn fitted_image<M>(image: &Image) -> View<M> {
 /// the room given.
 #[track_caller]
 pub fn picture_bytes<M>(bytes: impl Into<std::sync::Arc<[u8]>>) -> View<M> {
+    let bytes = bytes.into();
+    let intrinsic = meridian_picture::dimensions(&bytes);
     view(Kind::Picture(Pictured::Bytes {
-        bytes: bytes.into(),
+        bytes,
         fitted: false,
+        intrinsic,
     }))
 }
 
@@ -516,9 +521,12 @@ pub fn picture_bytes<M>(bytes: impl Into<std::sync::Arc<[u8]>>) -> View<M> {
 /// whole in their proportions centered inside the room given.
 #[track_caller]
 pub fn fitted_picture_bytes<M>(bytes: impl Into<std::sync::Arc<[u8]>>) -> View<M> {
+    let bytes = bytes.into();
+    let intrinsic = meridian_picture::dimensions(&bytes);
     view(Kind::Picture(Pictured::Bytes {
-        bytes: bytes.into(),
+        bytes,
         fitted: true,
+        intrinsic,
     }))
 }
 

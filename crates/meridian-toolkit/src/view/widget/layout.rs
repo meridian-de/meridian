@@ -170,6 +170,23 @@ pub trait WidgetLayout: Widget {
         })
     }
 
+    /// Measures a picture view (`picture_bytes`, `fitted_picture_bytes`,
+    /// `image`, `fitted_image`, or `frame_sink`) to its intrinsic upright
+    /// aspect ratio scaled down to fit within `max_width` by `max_height`
+    /// without upscaling past its pixel size.
+    #[must_use]
+    fn aspect_fit(self, max_width: impl Into<Length>, max_height: impl Into<Length>) -> Self {
+        let max_width = max_width.into().0.max(0.0);
+        let max_height = max_height.into().0.max(0.0);
+        self.with_view(move |mut view| {
+            view.layout.aspect_fit = Some((max_width, max_height));
+            view.layout.most[0] = Some(view.layout.most[0].map_or(max_width, |w| w.min(max_width)));
+            view.layout.most[1] =
+                Some(view.layout.most[1].map_or(max_height, |h| h.min(max_height)));
+            view
+        })
+    }
+
     /// Takes no more than `height` down in what it is in, its margins
     /// aside, whatever is in it: that is laid out as though it took all it
     /// would, past its end, where a view it is in that clips cuts it off;

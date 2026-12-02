@@ -14,7 +14,7 @@ use super::{
 };
 use crate::{
     entry::Field,
-    view::{Alternate, FormPart, Kind, Layout, Look, View},
+    view::{Alternate, FormPart, Kind, Layout, Look, Pictured, View},
 };
 
 impl<M> Node<M> {
@@ -161,6 +161,7 @@ impl<M> Node<M> {
             })
             || run.is_some_and(|r| r.placed.is_some() || r.sized.is_some() || r.left_out.is_some());
         let height_for_width = self.layout.leaves_out
+            || self.layout.aspect_fit.is_some()
             || match &self.shown {
                 Shown::Label(text) => text.label.wrap,
                 Shown::Entry(field) => field.lines,
@@ -198,7 +199,37 @@ impl<M> Node<M> {
                 .and_then(|h| h.direct.as_deref())
                 .is_some_and(|d| d.pointer.is_some()),
             height_for_width,
+            live_aspect: self.layout.aspect_fit.is_some()
+                && matches!(self.shown, Shown::Picture(Pictured::Live { .. })),
         }
+    }
+
+    /// Invalidates cached layout along any path holding a `FrameSink` with
+    /// `aspect_fit` whose frame dimensions changed since it was last measured.
+    pub(crate) fn sync_live_aspect(&mut self) -> bool {
+        if !self.holds.live_aspect {
+            return false;
+        }
+        let mut changed = false;
+        if self.layout.aspect_fit.is_some()
+            && let Shown::Picture(Pictured::Live { sink, measured, .. }) = &mut self.shown
+        {
+            let current = sink.size();
+            if *measured != current {
+                *measured = current;
+                changed = true;
+            }
+        }
+        for child in &mut self.children {
+            changed |= child.sync_live_aspect();
+        }
+        if changed {
+            self.measured.clear();
+            self.laid_in = None;
+            self.sent.drawn_from = None;
+            self.sent.subtree_clean = false;
+        }
+        changed
     }
 
     /// Takes on `layout` and `look`, and `alternate` for while its
@@ -475,6 +506,29 @@ impl<M> Node<M> {
                 }
                 draw_dirty |= *crossfade != new_crossfade;
                 *crossfade = new_crossfade;
+            }
+            (
+                Shown::Picture(Pictured::Live {
+                    sink: old_sink,
+                    fit: old_fit,
+                    measured,
+                }),
+                Shown::Picture(Pictured::Live {
+                    sink: new_sink,
+                    fit: new_fit,
+                    ..
+                }),
+            ) => {
+                let current = new_sink.size();
+                let size_changed = self.layout.aspect_fit.is_some() && *measured != current;
+                let drawn_changed = *old_sink != new_sink || *old_fit != new_fit;
+                *old_sink = new_sink;
+                *old_fit = new_fit;
+                if size_changed {
+                    *measured = current;
+                }
+                changed |= size_changed;
+                draw_dirty |= size_changed || drawn_changed;
             }
             (shown, new) => {
                 changed |= !shown.lays_out_as(&new);
