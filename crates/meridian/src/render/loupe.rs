@@ -41,7 +41,11 @@ pub fn element(
         Size::from((TEXELS, TEXELS)),
     );
     let texture = pixels_around(renderer, elements, around)
-        .inspect_err(|error| tracing::warn!("no loupe: {error}"))
+        .inspect_err(|error| {
+            if !error.is_device_lost() {
+                tracing::warn!("no loupe: {error}");
+            }
+        })
         .ok()?;
     let side = f64::from(TEXELS * ZOOM) * scale.x;
     let gap = GAP * scale.x;
@@ -98,7 +102,11 @@ pub fn text_elements(
         |rect: Rectangle<f64, Logical>| Rectangle::new(rect.loc - origin.to_f64(), rect.size);
     let around = local(view.source).to_physical(scale).to_i32_round();
     let texture = pixels_around(renderer, elements, around)
-        .inspect_err(|error| tracing::warn!("no loupe over the text: {error}"))
+        .inspect_err(|error| {
+            if !error.is_device_lost() {
+                tracing::warn!("no loupe over the text: {error}");
+            }
+        })
         .ok()?;
     let pill = local(view.pill);
     let radius = pill.size.h / 2.0;

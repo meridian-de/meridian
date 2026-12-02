@@ -528,7 +528,11 @@ fn within_file(plane: &Plane, height: i32) -> Result<(), Refusal> {
     } else {
         1
     };
-    if offset + stride * rows > size {
+    if stride
+        .checked_mul(rows)
+        .and_then(|bytes| offset.checked_add(bytes))
+        .is_none_or(|end| end > size)
+    {
         return Err((
             zwp_linux_buffer_params_v1::Error::OutOfBounds,
             format!(

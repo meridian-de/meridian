@@ -71,6 +71,7 @@ impl Heap {
         requirements: vk::MemoryRequirements,
         dedicated: Option<vk::Image>,
     ) -> Result<Bound, VulkanError> {
+        self.device.ensure_alive("allocating image memory")?;
         let flags = vk::MemoryPropertyFlags::DEVICE_LOCAL;
         let kind = self
             .device
@@ -105,8 +106,15 @@ impl Heap {
             info = info.push_next(own);
         }
         // SAFETY: the info is valid for the call.
-        let memory = unsafe { self.device.device.allocate_memory(&info, None) }
-            .map_err(|_| VulkanError::NoMemory("an image"))?;
+        let memory =
+            unsafe { self.device.device.allocate_memory(&info, None) }.map_err(|error| {
+                if error == vk::Result::ERROR_DEVICE_LOST {
+                    self.device.mark_lost();
+                    VulkanError::Call("allocating image memory", error)
+                } else {
+                    VulkanError::NoMemory("an image")
+                }
+            })?;
         blocks.made += 1;
         let mut block = Block {
             id: blocks.made,

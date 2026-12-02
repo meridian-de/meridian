@@ -49,12 +49,19 @@ impl Pixels {
         self.0.size.to_logical(self.0.scale, Transform::Normal)
     }
 
+    /// Drops any cached GPU texture so it is uploaded again on the next draw.
+    pub fn drop_texture(&self) {
+        *self.0.texture.borrow_mut() = None;
+    }
+
     /// The picture on the GPU, put there the first time.
     ///
     /// # Errors
     /// When the GPU does not take its format, or has no memory for it.
     pub fn texture(&self, renderer: &mut Renderer) -> Result<Texture, VulkanError> {
-        if let Some(texture) = &*self.0.texture.borrow() {
+        if let Some(texture) = &*self.0.texture.borrow()
+            && texture.on(renderer.device())
+        {
             return Ok(texture.clone());
         }
         let Picture {

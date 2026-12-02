@@ -105,6 +105,32 @@ impl MemoryScreen {
         self.damage.reset();
     }
 
+    pub(super) fn drop_gpu_caches(&mut self) {
+        self.images.clear();
+        self.damage.reset();
+        self.frames.forget();
+        self.panes.clear();
+        self.fail_captures("the GPU reset");
+    }
+
+    pub(super) fn rebind_gpu(&mut self, gpu: &mut Gpu) -> anyhow::Result<()> {
+        let size = self.images.size();
+        let taker = self.taker.take_if(|taker| taker.resource.is_alive());
+        self.images = Images::new(gpu, size)?;
+        self.damage.reset();
+        self.frames.forget();
+        if let Some(taker) = taker {
+            if gpu.node().is_some() {
+                taker.resource.reset();
+                self.give_frames(gpu, taker.resource)?;
+            } else {
+                self.steered = None;
+                taker.resource.stopped();
+            }
+        }
+        Ok(())
+    }
+
     pub fn new(gpu: &mut Gpu, output: Output, size: Size<i32, Physical>) -> anyhow::Result<Self> {
         Ok(Self {
             output,
@@ -310,7 +336,7 @@ impl MemoryScreen {
             painted.elements.clone()
         };
         let transform = self.output.current_transform();
-        let target = self.images.textures[index].clone();
+        let target = self.images.textures.get(index).cloned()?;
         let (width, height) = target.size();
         let size =
             transform.transform_size(Size::from((width.cast_signed(), height.cast_signed())));
@@ -357,7 +383,9 @@ impl MemoryScreen {
                     }
                 }
                 Err(error) => {
-                    tracing::warn!("{} could not be drawn: {error}", self.output.name());
+                    if !error.is_device_lost() {
+                        tracing::warn!("{} could not be drawn: {error}", self.output.name());
+                    }
                     self.damage.reset();
                     self.images.forget();
                     self.frames.forget();
@@ -443,11 +471,18 @@ impl Images {
         self.drawn.fill(0);
     }
 
+    fn clear(&mut self) {
+        self.textures.clear();
+        self.shared = None;
+        self.drawn.fill(0);
+        self.frames = 0;
+    }
+
     fn last(&self) -> Option<&Texture> {
         (0..IMAGES)
             .filter(|&index| self.drawn[index] != 0)
             .max_by_key(|&index| self.drawn[index])
-            .map(|index| &self.textures[index])
+            .and_then(|index| self.textures.get(index))
     }
 }
 

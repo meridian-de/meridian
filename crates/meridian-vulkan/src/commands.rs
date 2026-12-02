@@ -32,12 +32,13 @@ impl Semaphore {
     /// # Errors
     /// When the GPU cannot make it.
     pub fn exportable(device: &Arc<Device>) -> Result<Self, VulkanError> {
+        device.ensure_alive("making a semaphore")?;
         let mut export = vk::ExportSemaphoreCreateInfo::default()
             .handle_types(vk::ExternalSemaphoreHandleTypeFlags::SYNC_FD);
         let info = vk::SemaphoreCreateInfo::default().push_next(&mut export);
         // SAFETY: the info is valid for the call.
-        let semaphore =
-            unsafe { device.device.create_semaphore(&info, None) }.called("making a semaphore")?;
+        let semaphore = unsafe { device.device.create_semaphore(&info, None) }
+            .called_on(device, "making a semaphore")?;
         Ok(Self {
             device: Arc::clone(device),
             semaphore,
@@ -50,6 +51,7 @@ impl Semaphore {
     /// # Errors
     /// When the GPU does not take the sync file.
     pub fn from_sync_file(device: &Arc<Device>, sync_file: OwnedFd) -> Result<Self, VulkanError> {
+        device.ensure_alive("waiting for a sync file")?;
         let spare = device
             .spare_semaphores
             .lock()
@@ -63,7 +65,7 @@ impl Semaphore {
                     .device
                     .create_semaphore(&vk::SemaphoreCreateInfo::default(), None)
             }
-            .called("making a semaphore")?,
+            .called_on(device, "making a semaphore")?,
         };
         let made = Self {
             device: Arc::clone(device),
@@ -81,7 +83,7 @@ impl Semaphore {
         // SAFETY: the info is valid for the call; Vulkan owns the
         // descriptor once the import succeeds, and only then.
         unsafe { device.semaphore_fd.import_semaphore_fd(&info) }
-            .called("waiting for a sync file")?;
+            .called_on(device, "waiting for a sync file")?;
         let _ = sync_file.into_raw_fd();
         Ok(made)
     }
@@ -94,13 +96,14 @@ impl Semaphore {
     /// # Errors
     /// When the GPU cannot export it.
     pub fn export_sync_file(&self) -> Result<Option<OwnedFd>, VulkanError> {
+        self.device.ensure_alive("handing out a sync file")?;
         let info = vk::SemaphoreGetFdInfoKHR::default()
             .semaphore(self.semaphore)
             .handle_type(vk::ExternalSemaphoreHandleTypeFlags::SYNC_FD);
         // SAFETY: a signal of this semaphore was submitted, as SYNC_FD
         // export asks.
         let fd = unsafe { self.device.semaphore_fd.get_semaphore_fd(&info) }
-            .called("handing out a sync file")?;
+            .called_on(&self.device, "handing out a sync file")?;
         // SAFETY: the descriptor is new, and the caller's alone; -1 is
         // a payload already signaled.
         Ok((fd != -1).then(|| unsafe { OwnedFd::from_raw_fd(fd) }))
@@ -143,13 +146,14 @@ impl Timeline {
     /// # Errors
     /// When the GPU cannot make it.
     pub fn new(device: &Arc<Device>) -> Result<Arc<Self>, VulkanError> {
+        device.ensure_alive("making a timeline")?;
         let mut timeline = vk::SemaphoreTypeCreateInfo::default()
             .semaphore_type(vk::SemaphoreType::TIMELINE)
             .initial_value(0);
         let info = vk::SemaphoreCreateInfo::default().push_next(&mut timeline);
         // SAFETY: the info is valid for the call.
-        let semaphore =
-            unsafe { device.device.create_semaphore(&info, None) }.called("making a timeline")?;
+        let semaphore = unsafe { device.device.create_semaphore(&info, None) }
+            .called_on(device, "making a timeline")?;
         Ok(Arc::new(Self {
             device: Arc::clone(device),
             semaphore,
@@ -180,13 +184,14 @@ impl Timeline {
     /// # Errors
     /// When the GPU is lost.
     pub fn read(&self) -> Result<(), VulkanError> {
+        self.device.ensure_alive("asking whether the GPU is done")?;
         // SAFETY: the semaphore is this one's, and a timeline.
         let value = unsafe {
             self.device
                 .device
                 .get_semaphore_counter_value(self.semaphore)
         }
-        .called("asking whether the GPU is done")?;
+        .called_on(&self.device, "asking whether the GPU is done")?;
         self.reached.fetch_max(value, Ordering::Relaxed);
         Ok(())
     }
@@ -202,6 +207,7 @@ impl Timeline {
         if self.known_reached(value) {
             return Ok(());
         }
+        self.device.ensure_alive("waiting for the GPU")?;
         let semaphores = [self.semaphore];
         let values = [value];
         let info = vk::SemaphoreWaitInfo::default()
@@ -209,7 +215,7 @@ impl Timeline {
             .values(&values);
         // SAFETY: the info is valid for the call.
         unsafe { self.device.device.wait_semaphores(&info, nanos) }
-            .called("waiting for the GPU")?;
+            .called_on(&self.device, "waiting for the GPU")?;
         self.reached.fetch_max(value, Ordering::Relaxed);
         Ok(())
     }
@@ -268,13 +274,14 @@ impl Commands {
         queue: Queue,
         timeline: &Arc<Timeline>,
     ) -> Result<Self, VulkanError> {
+        device.ensure_alive("making a command pool")?;
         let raw = &device.device;
         let info = vk::CommandPoolCreateInfo::default()
             .queue_family_index(queue.family)
             .flags(vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER);
         // SAFETY: the info is valid for the call.
-        let pool =
-            unsafe { raw.create_command_pool(&info, None) }.called("making a command pool")?;
+        let pool = unsafe { raw.create_command_pool(&info, None) }
+            .called_on(device, "making a command pool")?;
         let destroy_pool = |error| {
             // SAFETY: nothing was allocated from it that is in use.
             unsafe { raw.destroy_command_pool(pool, None) };
@@ -288,7 +295,7 @@ impl Commands {
                     .command_buffer_count(1),
             )
         }
-        .called("making a command buffer")
+        .called_on(device, "making a command buffer")
         .map_err(destroy_pool)?[0];
         let timer = device.timestamp_period.and_then(|_| {
             let info = vk::QueryPoolCreateInfo::default()
@@ -322,18 +329,19 @@ impl Commands {
     /// # Errors
     /// When the GPU fails.
     pub fn begin(&self) -> Result<vk::CommandBuffer, VulkanError> {
+        self.device.ensure_alive("recording commands")?;
         self.wait(None)?;
         let raw = &self.device.device;
         // SAFETY: the buffer is not running: the last run was waited for.
         unsafe {
             raw.reset_command_buffer(self.buffer, vk::CommandBufferResetFlags::empty())
-                .called("resetting commands")?;
+                .called_on(&self.device, "resetting commands")?;
             raw.begin_command_buffer(
                 self.buffer,
                 &vk::CommandBufferBeginInfo::default()
                     .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT),
             )
-            .called("recording commands")?;
+            .called_on(&self.device, "recording commands")?;
             if let Some(timer) = self.timer {
                 raw.cmd_reset_query_pool(self.buffer, timer, 0, END + 1);
                 raw.cmd_write_timestamp2(self.buffer, vk::PipelineStageFlags2::NONE, timer, 0);
@@ -383,6 +391,7 @@ impl Commands {
         wait: &[vk::SemaphoreSubmitInfo<'_>],
         signal: &[vk::SemaphoreSubmitInfo<'_>],
     ) -> Result<(), VulkanError> {
+        self.device.ensure_alive("running commands")?;
         let raw = &self.device.device;
         let ticket = self.timeline.next();
         let signal: Vec<_> = signal
@@ -409,14 +418,14 @@ impl Commands {
                 );
             }
             raw.end_command_buffer(self.buffer)
-                .called("recording commands")?;
+                .called_on(&self.device, "recording commands")?;
             let _queue = self.device.lock_queue();
             raw.queue_submit2(
                 self.queue.queue,
                 std::slice::from_ref(&submit),
                 vk::Fence::null(),
             )
-            .called("running commands")?;
+            .called_on(&self.device, "running commands")?;
         }
         self.ticket.set(Some(ticket));
         self.timed.set(self.timer.is_some().then_some(ticket));
@@ -442,8 +451,10 @@ impl Commands {
         unsafe {
             let raw = &self.device.device;
             raw.get_query_pool_results(timer, 0, &mut ticks, vk::QueryResultFlags::TYPE_64)
+                .called_on(&self.device, "reading GPU timestamps")
                 .ok()?;
             raw.get_query_pool_results(timer, END, &mut end, vk::QueryResultFlags::TYPE_64)
+                .called_on(&self.device, "reading GPU timestamps")
                 .ok()?;
         }
         let between = |from: u64, to: u64| {
@@ -516,14 +527,19 @@ impl Commands {
 
 impl Drop for Commands {
     fn drop(&mut self) {
-        // What a hung GPU never finishes is left to it rather than freed
-        // under it.
-        if self.wait(Some(Duration::from_secs(1))).is_err() {
+        // Resources still referenced by a hung GPU stay leaked instead of freed
+        // in flight. Once the logical device is lost, execution has stopped so kept
+        // resources and pools are destroyed cleanly instead of leaking Device.
+        if let Err(error) = self.wait(Some(Duration::from_secs(1)))
+            && !error.is_device_lost()
+            && !self.device.is_lost()
+        {
             std::mem::forget(std::mem::take(self.kept.get_mut()));
             return;
         }
+        self.kept.get_mut().clear();
         let raw = &self.device.device;
-        // SAFETY: the last run ended.
+        // SAFETY: the last run ended or the logical device is lost.
         unsafe {
             raw.destroy_command_pool(self.pool, None);
             if let Some(timer) = self.timer {

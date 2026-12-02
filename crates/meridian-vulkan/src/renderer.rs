@@ -101,6 +101,7 @@ enum Storage {
         block: [f32; 8],
     },
     External {
+        device: Arc<Device>,
         image: vk::Image,
         views: Views,
         format: Format,
@@ -162,6 +163,16 @@ impl Texture {
 
     pub fn is_shared(&self) -> bool {
         !matches!(self.0.storage, Storage::Own(_))
+    }
+
+    /// Whether this texture belongs to `device`.
+    pub fn on(&self, device: &Arc<Device>) -> bool {
+        match &self.0.storage {
+            Storage::Own(image) => Arc::ptr_eq(image.device(), device),
+            Storage::Shared { image } => Arc::ptr_eq(image.device(), device),
+            Storage::Split { luma, chroma, .. } => luma.on(device) && chroma.on(device),
+            Storage::External { device: own, .. } => Arc::ptr_eq(own, device),
+        }
     }
 
     /// Whether it can be read back: a dmabuf whose modifier does not let
@@ -357,6 +368,11 @@ pub struct Staged {
 }
 
 impl Staged {
+    /// Whether these pixels were staged for `device`.
+    pub fn on(&self, device: &Arc<Device>) -> bool {
+        Arc::ptr_eq(&self.device, device)
+    }
+
     /// Whether the pixels are all of the image.
     pub fn whole(&self) -> bool {
         self.whole
@@ -401,6 +417,7 @@ impl Stager {
         stride: usize,
         regions: &[Region],
     ) -> Result<Staged, VulkanError> {
+        self.device.ensure_alive("staging pixels")?;
         let pixel = format_of(fourcc)
             .ok_or(VulkanError::Format(fourcc))?
             .bytes_per_pixel();
@@ -855,6 +872,11 @@ impl Renderer {
         &self.device
     }
 
+    /// Whether the renderer's logical device has been lost.
+    pub fn device_lost(&self) -> bool {
+        self.device.is_lost()
+    }
+
     pub(crate) fn sampler(&self) -> vk::Sampler {
         let at = match (self.downscale, self.upscale) {
             (Filter::Linear, Filter::Linear) => 0,
@@ -983,6 +1005,7 @@ impl Renderer {
         y_inverted: bool,
         target: bool,
     ) -> Result<Texture, VulkanError> {
+        self.device.ensure_alive("taking in a dmabuf")?;
         // Read back, and a target drawn from as well, if the modifier
         // allows; else only what it is for.
         let wanted = [
@@ -1006,12 +1029,12 @@ impl Renderer {
         };
         let mut made = Imported::converted(&self.device, dmabuf, usages[0], &conversions);
         for &usage in &usages[1..] {
-            if made.is_ok() {
+            if made.is_ok() || made.as_ref().is_err_and(VulkanError::is_device_lost) {
                 break;
             }
             made = Imported::converted(&self.device, dmabuf, usage, &conversions);
         }
-        if made.is_err() && !target && splits(dmabuf) {
+        if made.as_ref().is_err_and(|error| !error.is_device_lost()) && !target && splits(dmabuf) {
             return self.import_split(dmabuf, y_inverted);
         }
         let mut image = made?;
@@ -1066,6 +1089,7 @@ impl Renderer {
         Texture(Arc::new(TextureInner {
             _counted: self.held.count("external on shared device", bytes),
             storage: Storage::External {
+                device: Arc::clone(&self.device),
                 image,
                 views: Views {
                     sampled: view,
@@ -1299,8 +1323,12 @@ impl Renderer {
     /// # Errors
     /// When `texture` does not fit what was staged, or is of another GPU.
     pub fn upload_staged(&mut self, texture: &Texture, staged: Staged) -> Result<(), VulkanError> {
+        self.device.ensure_alive("uploading pixels")?;
         if !Arc::ptr_eq(&staged.device, &self.device) {
             return Err(VulkanError::Misuse("pixels staged for another GPU"));
+        }
+        if !texture.on(&self.device) {
+            return Err(VulkanError::Misuse("a texture of another GPU"));
         }
         if !staged.fits(texture) {
             return Err(VulkanError::Misuse("pixels staged for another texture"));
@@ -1370,6 +1398,7 @@ impl Renderer {
     }
 
     pub(crate) fn begin(&mut self) -> Result<Recording, VulkanError> {
+        self.device.ensure_alive("running commands")?;
         if let Some(mut recording) = self.open.take() {
             for sync_file in std::mem::take(&mut self.waits) {
                 recording.wait(&self.device, sync_file)?;
@@ -1388,8 +1417,13 @@ impl Renderer {
             .enumerate()
             .min_by_key(|(_, run)| run.commands.ticket())
             .map(|(at, _)| at);
-        let free =
-            idle.or_else(|| oldest.filter(|&at| self.runs[at].commands.done().unwrap_or(false)));
+        let free = match idle {
+            Some(at) => Some(at),
+            None => match oldest {
+                Some(at) if self.runs[at].commands.done()? => Some(at),
+                _ => None,
+            },
+        };
         let run = match free {
             Some(free) => free,
             None if self.runs.len() < MAX_RUNS => {
@@ -1535,6 +1569,13 @@ impl Renderer {
     /// # Errors
     /// When the GPU fails to run them.
     pub fn flush(&mut self) -> Result<(), VulkanError> {
+        if self.device.is_lost() {
+            self.open = None;
+            return Err(VulkanError::Call(
+                "running commands",
+                vk::Result::ERROR_DEVICE_LOST,
+            ));
+        }
         let submitted = match self.open.take() {
             Some(recording) => self.submit(recording, false).map(drop),
             None => Ok(()),
@@ -1578,15 +1619,27 @@ impl Renderer {
         let signal = [run.done.wait_info(vk::PipelineStageFlags2::ALL_COMMANDS)];
         run.commands
             .submit(&waits, if export { &signal } else { &[] })?;
+        let commands = &run.commands;
+        commands.keep(std::mem::take(&mut recording.waits));
+        commands.keep(std::mem::take(&mut recording.kept));
+        let shared = std::mem::take(&mut recording.shared);
+        let fenced = std::mem::take(&mut recording.fenced);
         let sync_file = if export {
-            run.done.export_sync_file()?
+            match run.done.export_sync_file() {
+                Ok(sync_file) => sync_file,
+                Err(error) => {
+                    commands.keep(shared);
+                    commands.keep(fenced);
+                    return Err(error);
+                }
+            }
         } else {
             None
         };
         if self.implicit_sync
             && let Some(sync_file) = &sync_file
         {
-            for (texture, access) in &recording.shared {
+            for (texture, access) in &shared {
                 for file in texture.files() {
                     if let Err(error) = import_sync_file(file.as_fd(), sync_file.as_fd(), *access) {
                         tracing::warn!("a dmabuf was not handed the GPU's fence: {error}");
@@ -1594,7 +1647,7 @@ impl Renderer {
                 }
             }
         }
-        let fenced = std::mem::take(&mut recording.fenced);
+        commands.keep(shared);
         // Fenced only where the dmabufs were handed the sync file too, for
         // waiters using implicit buffer fences instead of the sync file.
         let unfenced: Vec<Box<dyn Fenced>> = match &sync_file {
@@ -1604,11 +1657,7 @@ impl Renderer {
                 .collect(),
             _ => fenced,
         };
-        run.commands.keep(unfenced);
-        let commands = &run.commands;
-        commands.keep(std::mem::take(&mut recording.waits));
-        commands.keep(std::mem::take(&mut recording.shared));
-        commands.keep(std::mem::take(&mut recording.kept));
+        commands.keep(unfenced);
         Ok(Ended {
             timeline: Arc::clone(&self.timeline),
             value: commands.ticket().expect("submitted above"),
@@ -1649,6 +1698,10 @@ impl Renderer {
         region: Region,
         halves: bool,
     ) -> Result<Readback, VulkanError> {
+        self.device.ensure_alive("reading an image")?;
+        if !texture.on(&self.device) {
+            return Err(VulkanError::Misuse("a texture of another GPU"));
+        }
         let region = region.within(texture.size());
         if region.width == 0 || region.height == 0 {
             return Err(VulkanError::Misuse("nothing to read back"));
@@ -1824,7 +1877,7 @@ impl Renderer {
     /// Whether a run submitted is not known to have ended: what it keeps
     /// alive is let go of at the first cleanup after it does.
     pub fn running(&self) -> bool {
-        self.runs.iter().any(|run| run.commands.ticket().is_some())
+        !self.device.is_lost() && self.runs.iter().any(|run| run.commands.ticket().is_some())
     }
 
     /// When the first buffer or memory kept for reuse is let go of, for
@@ -1885,6 +1938,7 @@ impl Drop for Renderer {
 pub(crate) fn push_standard(
     renderer: &Renderer,
     buffer: vk::CommandBuffer,
+    layout: vk::PipelineLayout,
     standard: &Standard,
     format: vk::Format,
 ) {
@@ -1893,12 +1947,12 @@ pub(crate) fn push_standard(
         dither_step: crate::format::dither_step(format),
         ..*standard
     };
-    // SAFETY: the buffer is recording with the pipelines' layout, whose
-    // range covers the standard push constants for both stages.
+    // SAFETY: the buffer is recording with `layout`, whose range covers the
+    // standard push constants for both stages.
     unsafe {
         renderer.device.device.cmd_push_constants(
             buffer,
-            renderer.pipelines.layout,
+            layout,
             vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
             0,
             &standard.bytes(),

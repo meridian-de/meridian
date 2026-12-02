@@ -173,6 +173,36 @@ impl Nested {
         }
     }
 
+    /// Drops every GPU texture and cached backdrop held across nested windows.
+    pub fn drop_gpu_caches(&mut self) {
+        for screen in &mut self.screens {
+            screen.buffers.drop_gpu_caches();
+            screen.damage.reset();
+            screen.panes.clear();
+            for capture in screen.captures.drain(..) {
+                capture.fail("the GPU reset");
+            }
+        }
+        self.gpu.drop_caches();
+    }
+
+    /// Recreates the Vulkan renderer and buffer allocator after a device loss.
+    pub fn recover_gpu(&mut self, software_only: bool) -> anyhow::Result<()> {
+        self.drop_gpu_caches();
+        let gpu = if software_only {
+            Gpu::vulkan(None)?
+        } else {
+            Gpu::any()?
+        };
+        let allocation = match gpu.node() {
+            Some(node) if self.host.dmabuf.is_some() => shared_on(node, &gpu, &self.host)?,
+            _ => Allocation::Memory,
+        };
+        self.gpu = gpu;
+        self.allocation = allocation;
+        Ok(())
+    }
+
     /// What each display keeps of the glass on it.
     pub fn panes(&self) -> impl Iterator<Item = &crate::render::glass::Panes> {
         self.screens.iter().map(|screen| &screen.panes)
@@ -414,7 +444,9 @@ impl Screen {
             Ok(Some(acquired)) => acquired,
             Ok(None) => return false,
             Err(error) => {
-                warn!("no buffer to draw {} into: {error}", self.output.name());
+                if !gpu.renderer.device_lost() {
+                    warn!("no buffer to draw {} into: {error}", self.output.name());
+                }
                 return false;
             }
         };
@@ -423,7 +455,9 @@ impl Screen {
             Picture::Dmabuf(dmabuf) => match gpu.target(dmabuf) {
                 Ok(target) => target,
                 Err(error) => {
-                    warn!("{} cannot be drawn into: {error}", self.output.name());
+                    if !error.is_device_lost() {
+                        warn!("{} cannot be drawn into: {error}", self.output.name());
+                    }
                     return false;
                 }
             },
@@ -451,12 +485,16 @@ impl Screen {
             _ => Ok(()),
         };
         if let Err(error) = rendered {
-            warn!("{} could not be drawn: {error}", self.output.name());
+            if !error.is_device_lost() {
+                warn!("{} could not be drawn: {error}", self.output.name());
+            }
             self.damage.reset();
             return false;
         }
         if let Err(error) = copied {
-            warn!("{} could not be handed over: {error}", self.output.name());
+            if !gpu.renderer.device_lost() {
+                warn!("{} could not be handed over: {error}", self.output.name());
+            }
             self.damage.reset();
             return false;
         }

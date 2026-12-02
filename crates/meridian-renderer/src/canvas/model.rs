@@ -218,6 +218,15 @@ impl Resources {
             || self.capturing.contains(&handle)
     }
 
+    /// Drops all GPU textures kept in this resource table, as when the logical
+    /// device is recreated after a reset.
+    pub fn drop_gpu_images(&mut self) {
+        if !self.images.is_empty() {
+            self.images.clear();
+            self.changes += 1;
+        }
+    }
+
     pub fn changes(&self) -> u64 {
         self.changes
     }
@@ -393,6 +402,14 @@ impl Pictures {
 }
 
 impl Model {
+    /// Drops all cached GPU pictures kept for this canvas so they are redrawn
+    /// on a recreated device.
+    pub fn clear_pictures(&mut self) {
+        self.pictures = Pictures::default();
+        self.sight = None;
+        self.apart.clear();
+    }
+
     /// A node's values as shown at `now`, its animations where they are.
     pub fn shown<'a>(&self, id: NodeId, data: &'a NodeData, now: Instant) -> Cow<'a, NodeData> {
         let mut shown = Cow::Borrowed(data);

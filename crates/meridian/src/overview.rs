@@ -588,6 +588,14 @@ impl Overview {
         self.selected.filter(|_| self.active)
     }
 
+    /// Drops cached GPU thumbnails so they are redrawn on a recreated device.
+    pub fn drop_gpu_caches(&mut self) {
+        for thumbnail in &mut self.strip {
+            thumbnail.texture = None;
+            thumbnail.drawn = None;
+        }
+    }
+
     /// The window whose close button shows: the pointer is over it, and
     /// it is not being dragged.
     pub fn closer(&self) -> Option<WindowId> {

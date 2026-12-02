@@ -85,13 +85,14 @@ pub fn color_range() -> vk::ImageSubresourceRange {
 /// when `usage` has no such use. They differ for a format with padding,
 /// sampled as opaque, which a view drawn into cannot swizzle.
 fn views(
-    device: &ash::Device,
+    device: &Device,
     image: vk::Image,
     format: Format,
     usage: vk::ImageUsageFlags,
     conversion: Option<vk::SamplerYcbcrConversion>,
     what: &'static str,
 ) -> Result<Views, VulkanError> {
+    let raw = &device.device;
     let make = |components| {
         let mut converted = conversion
             .map(|conversion| vk::SamplerYcbcrConversionInfo::default().conversion(conversion));
@@ -105,7 +106,7 @@ fn views(
             info = info.push_next(converted);
         }
         // SAFETY: the info is valid for the call.
-        unsafe { device.create_image_view(&info, None) }.called(what)
+        unsafe { raw.create_image_view(&info, None) }.called_on(device, what)
     };
     let mut views = Views::default();
     if usage.contains(vk::ImageUsageFlags::SAMPLED) {
@@ -115,7 +116,7 @@ fn views(
         views.drawn = make(vk::ComponentMapping::default()).inspect_err(|_| {
             // SAFETY: the view was just made and is not used; a null one is
             // ignored.
-            unsafe { device.destroy_image_view(views.sampled, None) };
+            unsafe { raw.destroy_image_view(views.sampled, None) };
         })?;
     }
     Ok(views)
@@ -179,6 +180,7 @@ impl Image {
         usage: vk::ImageUsageFlags,
         heap: &Arc<Heap>,
     ) -> Result<Self, VulkanError> {
+        device.ensure_alive("making an image")?;
         let format = format_of(fourcc).ok_or(VulkanError::Format(fourcc))?;
         // An image larger than the format allows, or empty, is no error
         // Vulkan reports: making one is undefined.
@@ -214,7 +216,8 @@ impl Image {
             .initial_layout(vk::ImageLayout::UNDEFINED);
         let raw = &device.device;
         // SAFETY: the info is valid for the call.
-        let image = unsafe { raw.create_image(&info, None) }.called("making an image")?;
+        let image =
+            unsafe { raw.create_image(&info, None) }.called_on(device, "making an image")?;
         let mut dedicated = vk::MemoryDedicatedRequirements::default();
         let mut requirements = vk::MemoryRequirements2::default().push_next(&mut dedicated);
         let info = vk::ImageMemoryRequirementsInfo2::default().image(image);
@@ -243,13 +246,18 @@ impl Image {
         };
         // SAFETY: the range is of a type, size and alignment the image takes,
         // and no other image is bound to it.
-        unsafe { raw.bind_image_memory(image, bound, offset) }.called("making an image")?;
-        made.views = views(raw, image, format, usage, None, "making an image")?;
+        unsafe { raw.bind_image_memory(image, bound, offset) }
+            .called_on(device, "making an image")?;
+        made.views = views(device, image, format, usage, None, "making an image")?;
         Ok(made)
     }
 }
 
 impl Image {
+    pub(crate) fn device(&self) -> &Arc<Device> {
+        &self.device
+    }
+
     pub(crate) fn bytes(&self) -> u64 {
         self.memory.as_ref().map_or(0, |memory| memory.size)
     }
@@ -560,6 +568,9 @@ fn check(
     dmabuf: &Dmabuf<'_>,
     usage: vk::ImageUsageFlags,
 ) -> Result<(Format, bool, Option<Ycbcr>), VulkanError> {
+    if dmabuf.width == 0 || dmabuf.height == 0 {
+        return Err(VulkanError::Size(dmabuf.width, dmabuf.height));
+    }
     let format = format_of(dmabuf.fourcc).ok_or(VulkanError::Format(dmabuf.fourcc))?;
     let unimportable = || VulkanError::Unimportable(dmabuf.fourcc, dmabuf.modifier);
     let planes = dmabuf.planes;
@@ -622,12 +633,17 @@ impl Imported {
         })
     }
 
+    pub(crate) fn device(&self) -> &Arc<Device> {
+        &self.device
+    }
+
     pub(crate) fn converted(
         device: &Arc<Device>,
         dmabuf: &Dmabuf<'_>,
         usage: vk::ImageUsageFlags,
         conversions: &dyn Fn(Ycbcr) -> Result<vk::SamplerYcbcrConversion, VulkanError>,
     ) -> Result<Self, VulkanError> {
+        device.ensure_alive("taking in a dmabuf")?;
         let (format, disjoint, ycbcr) = check(device, dmabuf, usage)?;
         let conversion = ycbcr.map(conversions).transpose()?;
         let planes = dmabuf.planes;
@@ -668,7 +684,8 @@ impl Imported {
             .push_next(&mut external);
         let raw = &device.device;
         // SAFETY: the info and its chain are valid for the call.
-        let image = unsafe { raw.create_image(&info, None) }.called("taking in a dmabuf")?;
+        let image =
+            unsafe { raw.create_image(&info, None) }.called_on(device, "taking in a dmabuf")?;
         let mut imported = Self {
             device: Arc::clone(device),
             image,
@@ -718,8 +735,15 @@ impl Imported {
             })
             .collect();
         // SAFETY: each memory was imported for this image, or its plane.
-        unsafe { raw.bind_image_memory2(&infos) }.called("taking in a dmabuf")?;
-        imported.views = views(raw, image, format, usage, conversion, "taking in a dmabuf")?;
+        unsafe { raw.bind_image_memory2(&infos) }.called_on(device, "taking in a dmabuf")?;
+        imported.views = views(
+            device,
+            image,
+            format,
+            usage,
+            conversion,
+            "taking in a dmabuf",
+        )?;
         Ok(imported)
     }
 
@@ -784,7 +808,8 @@ impl Imported {
             .push_next(&mut external);
         let raw = &device.device;
         // SAFETY: the info and its chain are valid for the call.
-        let image = unsafe { raw.create_image(&info, None) }.called("making a shared image")?;
+        let image =
+            unsafe { raw.create_image(&info, None) }.called_on(device, "making a shared image")?;
         let mut made = Self {
             device: Arc::clone(device),
             image,
@@ -806,7 +831,7 @@ impl Imported {
         let loader = ext::image_drm_format_modifier::Device::new(&device.instance, raw);
         // SAFETY: the image was made with a modifier.
         unsafe { loader.get_image_drm_format_modifier_properties(image, &mut properties) }
-            .called("making a shared image")?;
+            .called_on(device, "making a shared image")?;
         made.modifier = properties.drm_format_modifier;
         let file = made.share_memory(reusing)?;
         let count = known
@@ -816,7 +841,7 @@ impl Imported {
         let planes = made
             .memory_planes(count)
             .ok_or(VulkanError::Unshareable(fourcc))?;
-        made.views = views(raw, image, format, usage, None, "making a shared image")?;
+        made.views = views(device, image, format, usage, None, "making a shared image")?;
         made.files.push(copied(&file)?);
         let exported = Exported {
             file,
@@ -1044,7 +1069,7 @@ impl Imported {
                 &mut fd_properties,
             )
         }
-        .called("taking in a dmabuf")?;
+        .called_on(device, "taking in a dmabuf")?;
         let requirements = match aspect {
             Some(aspect) => {
                 let mut plane =
@@ -1060,6 +1085,17 @@ impl Imported {
             // SAFETY: the image was just made.
             None => unsafe { raw.get_image_memory_requirements(self.image) },
         };
+        // Reject undersized backing buffers before binding so shaders cannot
+        // read past the end of an imported GEM object and fault the GPU SMMU.
+        let backing_size = rustix::fs::seek(&owned, rustix::fs::SeekFrom::End(0)).ok();
+        let _ = rustix::fs::seek(&owned, rustix::fs::SeekFrom::Start(0));
+        if let Some(backing_size) = backing_size
+            && backing_size < requirements.size
+        {
+            return Err(VulkanError::Misuse(
+                "a dmabuf smaller than its image requires",
+            ));
+        }
         let index = device
             .memory_type(
                 requirements.memory_type_bits & fd_properties.memory_type_bits,
@@ -1081,8 +1117,8 @@ impl Imported {
         }
         // SAFETY: the chain is valid for the call. Vulkan owns the
         // descriptor once the import succeeds, and only then.
-        let memory =
-            unsafe { raw.allocate_memory(&allocate, None) }.called("taking in a dmabuf")?;
+        let memory = unsafe { raw.allocate_memory(&allocate, None) }
+            .called_on(device, "taking in a dmabuf")?;
         let _ = owned.into_raw_fd();
         Ok(memory)
     }
@@ -1246,13 +1282,15 @@ impl Mapped {
         usage: vk::BufferUsageFlags,
         host: Host,
     ) -> Result<Self, VulkanError> {
+        device.ensure_alive("making a buffer")?;
         let raw = &device.device;
         let info = vk::BufferCreateInfo::default()
             .size(size as u64)
             .usage(usage)
             .sharing_mode(vk::SharingMode::EXCLUSIVE);
         // SAFETY: the info is valid for the call.
-        let buffer = unsafe { raw.create_buffer(&info, None) }.called("making a buffer")?;
+        let buffer =
+            unsafe { raw.create_buffer(&info, None) }.called_on(device, "making a buffer")?;
         // SAFETY: the buffer was just made.
         let requirements = unsafe { raw.get_buffer_memory_requirements(buffer) };
         let visible = vk::MemoryPropertyFlags::HOST_VISIBLE;
@@ -1260,18 +1298,21 @@ impl Mapped {
             Host::Reads => visible | vk::MemoryPropertyFlags::HOST_CACHED,
             Host::Writes => visible | vk::MemoryPropertyFlags::DEVICE_LOCAL,
         };
-        let (memory, flags) = device
-            .allocate(requirements, preferred, "a buffer")
-            .map(|memory| (memory, preferred))
-            .or_else(|_| {
-                device
-                    .allocate(requirements, visible, "a buffer")
-                    .map(|memory| (memory, visible))
-            })
-            .inspect_err(|_| {
+        let (memory, flags) = match device.allocate(requirements, preferred, "a buffer") {
+            Ok(memory) => (memory, preferred),
+            Err(error) if error.is_device_lost() => {
                 // SAFETY: the buffer is not used.
                 unsafe { raw.destroy_buffer(buffer, None) };
-            })?;
+                return Err(error);
+            }
+            Err(_) => device
+                .allocate(requirements, visible, "a buffer")
+                .map(|memory| (memory, visible))
+                .inspect_err(|_| {
+                    // SAFETY: the buffer is not used.
+                    unsafe { raw.destroy_buffer(buffer, None) };
+                })?,
+        };
         let coherent = device
             .memory_type(requirements.memory_type_bits, flags)
             .is_some_and(|index| {
@@ -1294,10 +1335,10 @@ impl Mapped {
         // whole for as long as it lives.
         unsafe {
             raw.bind_buffer_memory(buffer, memory, 0)
-                .called("making a buffer")?;
+                .called_on(device, "making a buffer")?;
             readable.mapped = raw
                 .map_memory(memory, 0, vk::WHOLE_SIZE, vk::MemoryMapFlags::empty())
-                .called("mapping a buffer")?
+                .called_on(device, "mapping a buffer")?
                 .cast();
         }
         Ok(readable)

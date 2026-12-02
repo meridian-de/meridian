@@ -181,6 +181,7 @@ impl Maker {
             .dynamic_state(&dynamic)
             .layout(layout)
             .push_next(&mut rendering);
+        self.device.ensure_alive("making a pipeline")?;
         // SAFETY: every struct the info points to lives through the call.
         unsafe {
             self.device
@@ -188,7 +189,12 @@ impl Maker {
                 .create_graphics_pipelines(self.cache, &[info], None)
         }
         .map(|made| made[0])
-        .map_err(|(_, error)| VulkanError::Call("making a pipeline", error))
+        .map_err(|(_, error)| {
+            if error == vk::Result::ERROR_DEVICE_LOST {
+                self.device.mark_lost();
+            }
+            VulkanError::Call("making a pipeline", error)
+        })
     }
 }
 
@@ -228,6 +234,9 @@ impl Ahead {
             .name("pipelines".to_owned())
             .spawn(move || {
                 for (key, fragment) in taken.iter().flatten() {
+                    if maker.device.is_lost() {
+                        break;
+                    }
                     if made.get(&key).is_some() {
                         continue;
                     }
@@ -236,6 +245,7 @@ impl Ahead {
                         Ok(pipeline) => {
                             made.keep(&maker.device, key, pipeline);
                         }
+                        Err(error) if error.is_device_lost() => break,
                         Err(error) => warn!("a pipeline cannot be made ahead: {error}"),
                     }
                 }
@@ -312,9 +322,10 @@ fn module(
     let words = ash::util::read_spv(&mut std::io::Cursor::new(spirv))
         .map_err(|_| VulkanError::Call(what, vk::Result::ERROR_INVALID_SHADER_NV))?;
     let info = vk::ShaderModuleCreateInfo::default().code(&words);
+    device.ensure_alive(what)?;
     // SAFETY: the info is valid for the call; the SPIR-V was validated
     // when it was built.
-    unsafe { device.device.create_shader_module(&info, None) }.called(what)
+    unsafe { device.device.create_shader_module(&info, None) }.called_on(device, what)
 }
 
 impl Pipelines {
@@ -470,7 +481,7 @@ impl Pipelines {
         let mut made = Conversion {
             // SAFETY: the info is valid for the call.
             conversion: unsafe { raw.create_sampler_ycbcr_conversion(&info, None) }
-                .called("making a YUV conversion")?,
+                .called_on(&self.maker.device, "making a YUV conversion")?,
             sampler: vk::Sampler::null(),
             set_layout: vk::DescriptorSetLayout::null(),
             layout: vk::PipelineLayout::null(),

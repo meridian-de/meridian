@@ -356,9 +356,14 @@ impl Shadows {
     }
 
     fn texture(&self, renderer: &mut Renderer, cast: Cast, scale: i32) -> Option<Texture> {
+        if renderer.device_lost() {
+            return None;
+        }
         let mut textures = self.textures.borrow_mut();
         let key = (cast, scale, renderer.simple_corners);
-        if let Some(texture) = textures.get(&key) {
+        if let Some(texture) = textures.get(&key)
+            && texture.on(renderer.device())
+        {
             return Some(texture.clone());
         }
         let look = cast.look();
@@ -368,7 +373,9 @@ impl Shadows {
                 Some(texture)
             }
             Err(error) => {
-                tracing::warn!("cannot bake a shadow at scale {scale}: {error}");
+                if !error.is_device_lost() {
+                    tracing::warn!("cannot bake a shadow at scale {scale}: {error}");
+                }
                 None
             }
         }

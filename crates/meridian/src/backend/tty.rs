@@ -110,6 +110,7 @@ pub struct Tty {
     pub motor: Option<motor::Motor>,
     device: kms::Device,
     card: libc::dev_t,
+    render_node: DrmNode,
     handle: LoopHandle<'static, State>,
     screens: Vec<Screen>,
     virtuals: Vec<VirtualDisplay>,
@@ -400,6 +401,48 @@ fn record_screen_flip(
 }
 
 impl Tty {
+    /// Drops every GPU texture, fence, and cached backdrop held across TTY displays.
+    pub fn drop_gpu_caches(&mut self) {
+        for screen in &mut self.screens {
+            screen.drop_gpu_caches();
+        }
+        for display in &mut self.virtuals {
+            display.drop_gpu_caches();
+        }
+        self.gpu.drop_caches();
+        self.last_ticket = None;
+        self.wake = Wake::default();
+    }
+
+    /// Recreates the Vulkan renderer and rebinds all physical and virtual displays.
+    pub fn recover_gpu(&mut self, software_only: bool) -> anyhow::Result<()> {
+        self.drop_gpu_caches();
+        let node = (!software_only).then_some(self.render_node);
+        let mut gpu = Gpu::vulkan(node)?;
+        if self.logs_pacing() {
+            gpu.renderer.time_passes(true);
+        }
+        self.sampled = gpu.dmabuf_feedback();
+        self.gpu = gpu;
+        let active = self.session.is_active();
+        for screen in &mut self.screens {
+            let fourccs = fourccs_for(screen.ten_bit == Some(true));
+            screen.rebind_gpu(&self.device, &mut self.gpu, fourccs, active)?;
+            screen.scanout = self
+                .gpu
+                .scanout_feedback(self.card, &screen.plane_formats());
+            if self.gpu.node().is_none() {
+                screen.ten_bit = None;
+                screen.hdr = None;
+                screen.target = Target::SDR;
+            }
+        }
+        for display in &mut self.virtuals {
+            display.screen.rebind_gpu(&mut self.gpu)?;
+        }
+        Ok(())
+    }
+
     /// What each display keeps of the glass on it.
     pub fn panes(&self) -> impl Iterator<Item = &crate::render::glass::Panes> {
         self.screens
@@ -451,11 +494,11 @@ impl Tty {
                 Console::default()
             }
         };
-        let gpu = Gpu::vulkan(Some(
-            node.node_with_type(NodeType::Render)
-                .and_then(Result::ok)
-                .unwrap_or(node),
-        ))?;
+        let render_node = node
+            .node_with_type(NodeType::Render)
+            .and_then(Result::ok)
+            .unwrap_or(node);
+        let gpu = Gpu::vulkan(Some(render_node))?;
         if session.is_active()
             && let Some(node) = gpu.node()
         {
@@ -506,6 +549,7 @@ impl Tty {
             motor,
             device,
             card,
+            render_node,
             handle: handle.clone(),
             screens: Vec::new(),
             virtuals: Vec::new(),
@@ -1316,7 +1360,9 @@ impl Tty {
         if screen.fourcc().is_none() {
             let fourccs = fourccs_for(screen.ten_bit == Some(true));
             if let Err(error) = screen.make_swapchain(&self.device, &mut self.gpu, fourccs, true) {
-                warn!("{} cannot be shown: {error:#}", screen.output.name());
+                if !self.gpu.renderer.device_lost() {
+                    warn!("{} cannot be shown: {error:#}", screen.output.name());
+                }
                 return ScreenOutcome::default();
             }
         }
@@ -1516,7 +1562,10 @@ impl Tty {
                     self.log = None;
                 }
             }
-            Err(error) => warn!("the GPU was not kept from resting: {error}"),
+            Err(error) if !error.is_device_lost() => {
+                warn!("the GPU was not kept from resting: {error}");
+            }
+            Err(_) => {}
         }
     }
 

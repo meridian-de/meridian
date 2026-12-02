@@ -62,6 +62,9 @@ impl State {
     }
 
     fn keeps_moving(&self) -> bool {
+        if self.backend.gpu().renderer.device_lost() {
+            return false;
+        }
         self.shell.animating()
             || self
                 .shell
@@ -131,6 +134,11 @@ impl State {
         reason = "a frame's steps, before and after drawing, one after another"
     )]
     pub(crate) fn frame(&mut self) {
+        if self.backend.gpu().renderer.device_lost() && !self.recover_gpu() {
+            self.next_frame = None;
+            self.frame_asked = None;
+            return;
+        }
         let asked = Asked {
             first: self.frame_asked.take(),
             due: self.next_frame.take(),
@@ -201,8 +209,13 @@ impl State {
             .backend
             .render(&mut self.shell, now, asked, pointing, &later);
         self.put_back_drag(resampled);
-        if let Err(error) = self.backend.gpu_mut().renderer.flush() {
+        if let Err(error) = self.backend.gpu_mut().renderer.flush()
+            && !error.is_device_lost()
+        {
             tracing::warn!("the GPU did not take the frame's work: {error}");
+        }
+        if self.backend.gpu().renderer.device_lost() {
+            self.recover_gpu();
         }
         let ended = Instant::now();
         let ticket = self.backend.take_ticket();
@@ -513,7 +526,7 @@ impl State {
     /// Tells the window covering a display in front to hand over buffers
     /// its plane shows as they are, so it is shown without being drawn
     /// again, and every other window those the GPU draws from.
-    fn tell_buffer_preferences(&self) {
+    pub(super) fn tell_buffer_preferences(&self) {
         for output in &self.shell.outputs {
             let Some((scanout, sampled)) = self.backend.dmabuf_feedback(output) else {
                 continue;

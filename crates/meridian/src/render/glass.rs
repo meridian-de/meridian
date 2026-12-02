@@ -73,6 +73,14 @@ impl Panes {
         self.spare = None;
     }
 
+    /// Drops all cached glass backdrops, gauges, and tints.
+    pub fn clear(&mut self) {
+        self.surfaces.clear();
+        self.spare = None;
+        self.gauges.clear();
+        self.tints.clear();
+    }
+
     fn keep(&mut self, backdrop: Backdrop, now: Instant) {
         if self
             .spare
@@ -483,6 +491,9 @@ pub fn gauge(
     panes: &mut Panes,
     elements: &[OutputElement],
 ) -> Vec<(WlSurface, u8)> {
+    if renderer.device_lost() {
+        return Vec::new();
+    }
     let Some(size) = output.current_mode().map(|mode| mode.size) else {
         return Vec::new();
     };
@@ -518,7 +529,9 @@ pub fn gauge(
                     panes.gauges.insert(key, gauge);
                 }
                 Err(error) => {
-                    tracing::warn!("cannot measure what is behind a canvas: {error}");
+                    if !error.is_device_lost() {
+                        tracing::warn!("cannot measure what is behind a canvas: {error}");
+                    }
                     continue;
                 }
             }
@@ -546,6 +559,9 @@ pub fn tint(
     panes: &mut Panes,
     rows: impl Fn(&WlSurface, Rectangle<f64, Logical>) -> Option<Rectangle<f64, Logical>>,
 ) -> Vec<(WlSurface, Option<[u8; 3]>)> {
+    if renderer.device_lost() {
+        return Vec::new();
+    }
     let Some(size) = output.current_mode().map(|mode| mode.size) else {
         return Vec::new();
     };
@@ -590,7 +606,9 @@ pub fn tint(
                     panes.tints.insert(key, gauge);
                 }
                 Err(error) => {
-                    tracing::warn!("cannot read the colour of a window: {error}");
+                    if !error.is_device_lost() {
+                        tracing::warn!("cannot read the colour of a window: {error}");
+                    }
                     continue;
                 }
             }
@@ -663,15 +681,22 @@ fn glaze(
     let Some(needed) = grown(bounds, reach(halvings) + bend).intersection(whole) else {
         return 0;
     };
+    if renderer.device_lost() {
+        return 0;
+    }
     if let Err(error) = panes.fit(renderer, key, needed, whole, (halvings, spread)) {
-        tracing::warn!("cannot draw glass: {error}");
+        if !error.is_device_lost() {
+            tracing::warn!("cannot draw glass: {error}");
+        }
         return 0;
     }
     let Some(glazed) = panes.surfaces.get_mut(&key) else {
         return 0;
     };
     if let Err(error) = glazed.backdrop.update(renderer, &elements[behind..], clear) {
-        tracing::warn!("cannot blur what is behind glass: {error}");
+        if !error.is_device_lost() {
+            tracing::warn!("cannot blur what is behind glass: {error}");
+        }
         return 0;
     }
     glazed

@@ -31,7 +31,9 @@ pub use renderer::{
     UPLOADS, wait_for,
 };
 pub use shader::{Params, Shader, put, put_mat3};
-pub use sync::{Access, export_sync_file, import_sync_file, set_deadline, signalled_at};
+pub use sync::{
+    Access, export_sync_file, import_sync_file, merge_sync_files, set_deadline, signalled_at,
+};
 
 pub use ash::vk;
 
@@ -69,12 +71,29 @@ pub enum VulkanError {
     Size(u32, u32),
 }
 
+impl VulkanError {
+    /// Whether the Vulkan logical device has been lost.
+    pub fn is_device_lost(&self) -> bool {
+        matches!(self, Self::Call(_, vk::Result::ERROR_DEVICE_LOST))
+    }
+}
+
 pub(crate) trait Called<T> {
     fn called(self, what: &'static str) -> Result<T, VulkanError>;
+    fn called_on(self, device: &Device, what: &'static str) -> Result<T, VulkanError>;
 }
 
 impl<T> Called<T> for Result<T, vk::Result> {
     fn called(self, what: &'static str) -> Result<T, VulkanError> {
         self.map_err(|error| VulkanError::Call(what, error))
+    }
+
+    fn called_on(self, device: &Device, what: &'static str) -> Result<T, VulkanError> {
+        self.map_err(|error| {
+            if error == vk::Result::ERROR_DEVICE_LOST {
+                device.mark_lost();
+            }
+            VulkanError::Call(what, error)
+        })
     }
 }

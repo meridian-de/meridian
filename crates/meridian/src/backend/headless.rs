@@ -46,6 +46,32 @@ impl Headless {
         }
     }
 
+    /// Drops every GPU texture and cached backdrop held across headless outputs.
+    pub fn drop_gpu_caches(&mut self) {
+        for screen in &mut self.outputs {
+            screen.drop_gpu_caches();
+        }
+        self.gpu.drop_caches();
+    }
+
+    /// Recreates the Vulkan renderer and rebinds all headless outputs.
+    pub fn recover_gpu(&mut self, software_only: bool) -> anyhow::Result<()> {
+        self.drop_gpu_caches();
+        let mut gpu = if software_only {
+            Gpu::vulkan(None)?
+        } else {
+            Gpu::any()?
+        };
+        if self.logs_pacing() {
+            gpu.renderer.time_passes(true);
+        }
+        self.gpu = gpu;
+        for screen in &mut self.outputs {
+            screen.rebind_gpu(&mut self.gpu)?;
+        }
+        Ok(())
+    }
+
     /// What each display keeps of the glass on it.
     pub fn panes(&self) -> impl Iterator<Item = &crate::render::glass::Panes> {
         self.outputs.iter().map(|screen| &screen.panes)

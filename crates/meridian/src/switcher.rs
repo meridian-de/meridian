@@ -92,6 +92,14 @@ impl Switcher {
         !self.fade.done(now) || !self.highlight.done(now)
     }
 
+    /// Drops cached GPU thumbnails so they are redrawn on a recreated device.
+    pub fn drop_gpu_caches(&mut self) {
+        for thumbnail in &mut self.thumbnails {
+            thumbnail.texture = None;
+            thumbnail.drawn = None;
+        }
+    }
+
     /// The glass under the panel, as under the shell's cards, in `look`.
     pub fn glass(&self, look: &crate::settings::Look) -> Glass {
         let radius = look.rounded(PANEL_RADIUS).round() as i32;

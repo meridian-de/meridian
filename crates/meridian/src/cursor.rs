@@ -183,6 +183,16 @@ impl Cursor {
         }
     }
 
+    /// Drops cached GPU textures for every loaded cursor shape so they upload
+    /// again on a recreated device.
+    pub fn drop_gpu_caches(&self) {
+        for shape in self.shapes.values() {
+            for frame in &shape.frames {
+                frame.buffer.drop_texture();
+            }
+        }
+    }
+
     fn reload(&mut self) {
         let icons: Vec<CursorIcon> = self.shapes.keys().copied().collect();
         self.shapes.clear();

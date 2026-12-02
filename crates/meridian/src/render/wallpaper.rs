@@ -34,16 +34,20 @@ impl Uploaded {
     ) -> Result<Texture, VulkanError> {
         if let Some((uploaded, texture)) = &*self.0.borrow()
             && Arc::ptr_eq(uploaded, picture)
+            && texture.on(renderer.device())
         {
             return Ok(texture.clone());
         }
         let staged = picture
             .staged()
+            .filter(|staged| staged.on(renderer.device()))
             .map(|staged| renderer.import_staged(staged, false))
             .and_then(|imported| {
                 imported
                     .inspect_err(|error| {
-                        tracing::warn!("the wallpaper staged is not taken: {error}");
+                        if !error.is_device_lost() {
+                            tracing::warn!("the wallpaper staged is not taken: {error}");
+                        }
                     })
                     .ok()
             });
@@ -109,11 +113,17 @@ fn refresh(
     drawn: &mut Drawn,
     painted: Painted,
 ) -> Result<(), VulkanError> {
-    if drawn.now.as_ref().is_none_or(|(now, _, _)| *now != painted) {
+    if drawn
+        .now
+        .as_ref()
+        .is_none_or(|(now, _, texture)| *now != painted || !texture.on(renderer.device()))
+    {
         let texture = paint(renderer, uploaded, &painted)?;
         // A new id, for the whole output to be drawn again.
         let before = drawn.now.replace((painted, Id::new(), texture));
-        drawn.before = before.map(|(_, id, texture)| (id, texture));
+        drawn.before = before
+            .filter(|(_, _, texture)| texture.on(renderer.device()))
+            .map(|(_, id, texture)| (id, texture));
         drawn.backing = None;
     } else {
         uploaded.0.borrow_mut().take();
@@ -143,6 +153,13 @@ fn drawn_of(output: &Output) -> &RefCell<Drawn> {
     output
         .user_data()
         .get_or_insert(|| ThreadBound::new(RefCell::<Drawn>::default()))
+}
+
+/// Drops all cached wallpaper textures painted for `output`.
+pub fn forget(output: &Output) {
+    if let Some(drawn) = output.user_data().get::<ThreadBound<RefCell<Drawn>>>() {
+        *drawn.borrow_mut() = Drawn::default();
+    }
 }
 
 /// An output's wallpaper as painted for its size and place in a layout

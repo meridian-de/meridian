@@ -26,12 +26,19 @@ use wayland_server::{
 
 use crate::{
     animation::{Kind, Motion, Pose, Spring},
-    backend::{Backend, flip_log::FlipLog, headless::Headless, nested::Nested, tty::Tty},
+    backend::{
+        Backend,
+        flip_log::FlipLog,
+        gpu::{LossAction, Recovery},
+        headless::Headless,
+        nested::Nested,
+        tty::Tty,
+    },
     capture::Captures,
     clock,
     config::{BackendKind, Config, SettingsSource},
     control::{ControlSocket, Reply, Subscriber},
-    cursor::Cursor,
+    cursor::{Cursor, CursorImage},
     curtain::Curtain,
     eis::Eis,
     geometry::{Logical, Point},
@@ -110,6 +117,8 @@ pub struct State {
     pointer_told: Point<f64, Logical>,
     early_frame: bool,
     pub backend: Backend,
+    gpu_recovery: Recovery,
+    icon_wake: meridian_renderer::icon::Wake,
     pub shell: Shell,
     pub seat: Seat,
     /// The titlebar button the pointer went down on.
@@ -513,6 +522,73 @@ impl Shell {
             .extend(fade.into_iter().flat_map(ThemeFade::silent));
     }
 
+    /// Drops every cached GPU texture, snapshot, and staging buffer held by the
+    /// shell so the old Vulkan device can be released before recovery.
+    pub(crate) fn drop_gpu_caches(&mut self) {
+        self.closing.clear();
+        self.leaving.clear();
+        let fade = self.theme_fade.take();
+        self.keep_silent(fade);
+        self.cursor.drop_gpu_caches();
+        if let CursorImage::Surface(surface) = &self.cursor.status {
+            crate::scene::drop_gpu_caches(surface);
+        }
+        if let Some(picture) = &self.wallpaper.picture {
+            let _ = picture.staged();
+        }
+        if let Some(overview) = &mut self.overview {
+            overview.drop_gpu_caches();
+        }
+        if let Some(switcher) = &mut self.switcher {
+            switcher.drop_gpu_caches();
+        }
+        if let Some(switcher) = &mut self.switcher_leaving {
+            switcher.drop_gpu_caches();
+        }
+        self.drop_surface_caches();
+    }
+
+    fn drop_surface_caches(&mut self) {
+        for window in &mut self.windows {
+            window.lamp = None;
+            window.reshaped = None;
+            drop_surface_and_popups(window.wl_surface());
+        }
+        for output in self
+            .outputs
+            .iter()
+            .chain(&self.unlit)
+            .chain(&self.stream_display)
+        {
+            crate::render::wallpaper::forget(output);
+            for layer in crate::layers::map_of(output).layers() {
+                drop_surface_and_popups(layer.wl_surface());
+            }
+        }
+        for layer in &self.unplaced_layers {
+            drop_surface_and_popups(layer.wl_surface());
+        }
+        if let Some(locked) = &self.locked {
+            for surface in locked.surfaces() {
+                drop_surface_and_popups(surface);
+            }
+        }
+        if let Some(icon) = &self.drag_icon {
+            drop_surface_and_popups(&icon.surface);
+        }
+        for menu in &self.x11_menus {
+            if let Some(surface) = menu.wl_surface() {
+                drop_surface_and_popups(&surface);
+            }
+        }
+        for popup in self.text_input.popups() {
+            drop_surface_and_popups(&popup.surface);
+        }
+        for surface in self.canvases.iter().chain(&self.glazed) {
+            crate::scene::drop_gpu_caches(surface);
+        }
+    }
+
     /// Lets go of what has played to its end.
     pub fn finish_animations(&mut self, now: Instant) {
         self.closing.retain(|closing| !closing.motion.done(now));
@@ -739,8 +815,12 @@ impl State {
             BackendKind::Tty => Backend::Tty(Box::new(Tty::new(&handle, &dh, pacing_log())?)),
         };
         crate::buffers::create_globals(&dh, backend.gpu(), backend.syncobj_device());
+        let (decoded, icons) = ping::make_ping()?;
+        let icon_wake: meridian_renderer::icon::Wake = Arc::new(move || decoded.ping());
         let mut state = Self {
             backend,
+            gpu_recovery: Recovery::default(),
+            icon_wake: Arc::clone(&icon_wake),
             selections: crate::selection::Selections::default(),
             toplevels: Toplevels::new(&dh),
             dock: Dock::new(&dh),
@@ -887,7 +967,6 @@ impl State {
             state.backend.gpu_mut().renderer.time_passes(true);
         }
         state.load_wallpaper();
-        let (decoded, icons) = ping::make_ping()?;
         state
             .loop_handle
             .insert_source(icons, |(), (), state| {
@@ -906,10 +985,12 @@ impl State {
                 state.queue_frame();
             })
             .map_err(|error| anyhow::anyhow!("watching icons decoded: {}", error.error))?;
-        let assets = &state.backend.gpu_mut().assets;
-        assets
+        state
+            .backend
+            .gpu_mut()
+            .assets
             .theme_icons
-            .wake_with(Arc::new(move || decoded.ping()));
+            .wake_with(icon_wake);
         crate::frames::create_global(&state.display);
         crate::tearing::create_global(&state.display);
         crate::toplevel_drag::create_global(&state.display);
@@ -989,6 +1070,86 @@ impl State {
         self.stopped.set(true);
     }
 
+    /// Drops every cached GPU texture, snapshot, and backdrop across shell,
+    /// captures, and backend so the old Vulkan logical device can be freed.
+    fn drop_gpu_caches(&mut self) {
+        self.shell.drop_gpu_caches();
+        self.captures.drop_gpu_caches();
+        self.backend.drop_gpu_caches();
+    }
+
+    pub(crate) fn recover_gpu(&mut self) -> bool {
+        if !self.backend.gpu().renderer.device_lost() {
+            return true;
+        }
+        let now = Instant::now();
+        let already_software = self.backend.gpu().node().is_none();
+        match self.gpu_recovery.on_loss(now, already_software) {
+            LossAction::WaitUntil(at) => {
+                if self.gpu_recovery.take_log_once() {
+                    tracing::warn!(
+                        wait_ms = at.saturating_duration_since(now).as_millis(),
+                        "Vulkan device lost; waiting before recreating GPU renderer"
+                    );
+                }
+                false
+            }
+            LossAction::RecoverNow {
+                attempt,
+                software_only,
+            } => {
+                tracing::warn!(
+                    attempt,
+                    software = software_only,
+                    "Vulkan device lost; recreating GPU renderer"
+                );
+                self.try_recreate_gpu(software_only, now)
+            }
+            LossAction::FallbackSoftware => {
+                tracing::warn!(
+                    "Vulkan device stayed lost after repeated resets; falling back to software rendering"
+                );
+                self.try_recreate_gpu(true, now)
+            }
+            LossAction::Stop => {
+                tracing::error!("Vulkan device permanently lost; stopping compositor");
+                self.drop_gpu_caches();
+                self.stop();
+                false
+            }
+        }
+    }
+
+    fn try_recreate_gpu(&mut self, software_only: bool, now: Instant) -> bool {
+        self.drop_gpu_caches();
+        match self.backend.recover_gpu(software_only) {
+            Ok(()) => {
+                let accent = self.shell.desktop.look.accent;
+                let gpu = self.backend.gpu_mut();
+                gpu.assets
+                    .theme_icons
+                    .wake_with(Arc::clone(&self.icon_wake));
+                gpu.assets.theme_icons.set_accent(accent);
+                self.backend.forget_contents();
+                self.tell_buffer_preferences();
+                self.gpu_recovery.on_recovered();
+                self.queue_frame();
+                tracing::info!(renderer = %self.backend.gpu().describe(), "GPU renderer recovered");
+                true
+            }
+            Err(error) => {
+                tracing::warn!("GPU recovery failed: {error:#}");
+                if software_only {
+                    tracing::error!("software Vulkan fallback failed; stopping compositor");
+                    self.stop();
+                } else {
+                    self.gpu_recovery.on_failure(now);
+                }
+                false
+            }
+        }
+    }
+
     /// One turn of the event loop: waits for something to happen, or for
     /// the next frame, `most` at most, and draws the frame once it is due.
     /// Whatever happened asks for a frame, so that nothing changed goes
@@ -1019,6 +1180,7 @@ impl State {
             self.shell.canvas_pictures_until(),
             self.timed_wake,
             self.shell.gauge_due,
+            self.gpu_recovery.retry_at(),
         ];
         let deadline = [due, most.map(|most| now + most)]
             .into_iter()
@@ -1060,12 +1222,21 @@ impl State {
         }
         self.backend.let_go_of_kept(now);
         self.shell.let_go_of_canvas_pictures(now);
+        if self.backend.gpu().renderer.device_lost()
+            && self.gpu_recovery.retry_at().is_none_or(|at| at <= now)
+        {
+            self.recover_gpu();
+        }
         // Woken early for the frame due, what came meanwhile is drawn in it.
         let woke_early = early.is_some_and(|early| now >= early);
-        if !woke_early && deadline.is_none_or(|deadline| now < deadline) {
+        if !woke_early
+            && !self.backend.gpu().renderer.device_lost()
+            && deadline.is_none_or(|deadline| now < deadline)
+        {
             self.queue_frame();
         }
-        if self.next_frame.is_some_and(|due| due <= now)
+        if !self.stopped.get()
+            && self.next_frame.is_some_and(|due| due <= now)
             && self.backend.takes_frame(self.shell.performance.draws(now))
         {
             self.frame();
@@ -1141,10 +1312,119 @@ fn serve(
     Ok(socket_name)
 }
 
+fn drop_surface_and_popups(root: &WlSurface) {
+    crate::scene::drop_gpu_caches(root);
+    for (popup, _) in crate::xdg::popups_of(root) {
+        crate::scene::drop_gpu_caches(popup.wl_surface());
+    }
+}
+
 fn new_seat(input: &Input) -> anyhow::Result<Seat> {
     let (delay, rate) = (input.repeat.delay_ms, input.repeat.rate);
     Seat::new(crate::keyboard::xkb_config(&input.layout), rate, delay).or_else(|error| {
         tracing::warn!(layout = ?input.layout, "no keymap for the layouts set: {error}");
         Seat::new(XkbConfig::default(), rate, delay).context("loading the keymap")
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geometry::Size;
+
+    fn headless_state() -> (EventLoop<'static, State>, State, Output) {
+        let mut event_loop = EventLoop::try_new().expect("event loop");
+        let mut config = Config {
+            backend: BackendKind::Headless { outputs: 1 },
+            output_size: Some(Size::from((64, 48))),
+            settings: SettingsSource::Fixed,
+            ..Config::default()
+        };
+        config.desktop.animations.enabled = false;
+        config.desktop.look.wallpaper.primary = [0.2, 0.4, 0.6, 1.0];
+        let state = State::new(&config, &mut event_loop, false).expect("headless state");
+        let output = state.shell.outputs[0].clone();
+        (event_loop, state, output)
+    }
+
+    fn drawn_image(state: &mut State, output: &Output) -> crate::control::Image {
+        match &mut state.backend {
+            Backend::Headless(headless) => headless.drawn_image(output).expect("frame drawn"),
+            _ => panic!("expected headless backend"),
+        }
+    }
+
+    #[test]
+    fn a_lost_vulkan_device_recovers_without_leaking_and_redraws() {
+        let (_loop, mut state, output) = headless_state();
+        state.frame();
+        let before = drawn_image(&mut state, &output);
+        assert_eq!((before.width, before.height), (64, 48));
+
+        let old_weak = Arc::downgrade(state.backend.gpu().renderer.device());
+        let old_ptr = Arc::as_ptr(state.backend.gpu().renderer.device());
+
+        state.backend.gpu().renderer.device().mark_lost();
+        assert!(state.backend.gpu().renderer.device_lost());
+
+        // First frame detects the loss, recreates the GPU renderer, and draws
+        // the output again with fresh targets.
+        state.frame();
+        assert!(!state.stopped.get());
+        assert!(!state.backend.gpu().renderer.device_lost());
+        assert_ne!(
+            Arc::as_ptr(state.backend.gpu().renderer.device()),
+            old_ptr,
+            "recovery must build a new logical device"
+        );
+        assert!(
+            old_weak.upgrade().is_none(),
+            "all caches tied to the lost device must be dropped"
+        );
+
+        let after = drawn_image(&mut state, &output);
+        assert_eq!((after.width, after.height), (64, 48));
+        assert_eq!(after.pixels, before.pixels);
+    }
+
+    #[test]
+    fn backoff_and_permanent_device_loss_prevent_spin_and_stop_cleanly() {
+        let (_loop, mut state, _output) = headless_state();
+        state.frame();
+
+        // First loss recovers immediately (zero backoff).
+        state.backend.gpu().renderer.device().mark_lost();
+        state.frame();
+        assert!(!state.backend.gpu().renderer.device_lost());
+        assert!(!state.stopped.get());
+
+        // Second loss within the window enters backoff to avoid spinning.
+        state.backend.gpu().renderer.device().mark_lost();
+        state.frame();
+        assert!(state.backend.gpu().renderer.device_lost());
+        assert!(state.gpu_recovery.retry_at().is_some());
+        assert!(state.next_frame.is_none());
+        assert!(!state.stopped.get());
+
+        // Exhausting all recovery budgets stops the compositor cleanly.
+        let mut now = Instant::now();
+        let mut software = state.backend.gpu().node().is_none();
+        loop {
+            match state.gpu_recovery.on_loss(now, software) {
+                LossAction::WaitUntil(at) => now = at,
+                LossAction::RecoverNow { software_only, .. } => {
+                    software = software_only;
+                    state.gpu_recovery.on_recovered();
+                }
+                LossAction::FallbackSoftware => {
+                    software = true;
+                    state.gpu_recovery.on_recovered();
+                }
+                LossAction::Stop => break,
+            }
+        }
+        state.backend.gpu().renderer.device().mark_lost();
+        state.frame();
+        assert!(state.stopped.get());
+    }
 }

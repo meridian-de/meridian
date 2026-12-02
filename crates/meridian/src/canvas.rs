@@ -248,6 +248,14 @@ fn kept(states: &SurfaceData) -> &Kept {
         .get_or_insert(|| Kept::new(RefCell::new(None)))
 }
 
+/// Drops cached GPU pictures and images kept on `states`'s canvas, if any.
+pub fn drop_gpu_caches(states: &SurfaceData) {
+    with_canvas(states, |canvas| {
+        canvas.model.clear_pictures();
+        canvas.resources.get().borrow_mut().drop_gpu_images();
+    });
+}
+
 /// Applies the canvas edits of a surface's commit, at `now`, its
 /// animations moving as `animations` say: what it shows of its canvas from
 /// then on.

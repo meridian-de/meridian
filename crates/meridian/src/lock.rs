@@ -82,6 +82,11 @@ impl Locked {
         }
     }
 
+    /// The lock surfaces attached to outputs.
+    pub fn surfaces(&self) -> impl Iterator<Item = &WlSurface> {
+        self.surfaces.iter().map(|shown| &shown.surface)
+    }
+
     /// Whether the client holding the lock is gone without unlocking.
     pub fn abandoned(&self) -> bool {
         !self.holder.is_alive()

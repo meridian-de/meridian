@@ -79,10 +79,16 @@ impl Gauge {
         clear: [f32; 4],
         now: Instant,
     ) -> Option<[u8; 3]> {
+        if renderer.device_lost() {
+            self.reading = None;
+            return None;
+        }
         match self.backdrop.update(renderer, below, clear) {
             Ok(changed) => self.stale |= changed,
             Err(error) => {
-                tracing::warn!("cannot draw what is behind a gauge: {error}");
+                if !error.is_device_lost() {
+                    tracing::warn!("cannot draw what is behind a gauge: {error}");
+                }
                 return None;
             }
         }
@@ -107,7 +113,10 @@ impl Gauge {
                         told = Some(read);
                     }
                 }
-                Err(error) => tracing::warn!("cannot read what is behind a gauge: {error}"),
+                Err(error) if !error.is_device_lost() => {
+                    tracing::warn!("cannot read what is behind a gauge: {error}");
+                }
+                Err(_) => return None,
             }
         }
         if self.stale && self.reading.is_none() && self.read_at.is_none_or(|at| now >= at + EVERY) {
@@ -125,7 +134,10 @@ impl Gauge {
                     self.read_at = Some(now);
                     self.stale = false;
                 }
-                Err(error) => tracing::warn!("cannot read what is behind a gauge: {error}"),
+                Err(error) if !error.is_device_lost() => {
+                    tracing::warn!("cannot read what is behind a gauge: {error}");
+                }
+                Err(_) => {}
             }
         }
         told

@@ -7,7 +7,7 @@ use std::{
     ffi::{CStr, c_char, c_void},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
 
@@ -123,6 +123,7 @@ pub struct Device {
     pub semaphore_fd: khr::external_semaphore_fd::Device,
     pub(crate) spare_semaphores: Mutex<Vec<vk::Semaphore>>,
     queue_locks: Vec<(vk::Queue, Mutex<()>)>,
+    lost: AtomicBool,
     validation: Option<Validation>,
 }
 
@@ -398,8 +399,27 @@ impl Device {
             semaphore_fd,
             spare_semaphores: Mutex::default(),
             queue_locks,
+            lost: AtomicBool::new(false),
             validation,
         })
+    }
+
+    /// Whether a Vulkan call on this logical device returned `VK_ERROR_DEVICE_LOST`.
+    pub fn is_lost(&self) -> bool {
+        self.lost.load(Ordering::Acquire)
+    }
+
+    /// Marks this logical device as lost so subsequent calls fail fast with
+    /// `VK_ERROR_DEVICE_LOST` until a fresh device is opened.
+    pub fn mark_lost(&self) {
+        self.lost.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn ensure_alive(&self, what: &'static str) -> Result<(), VulkanError> {
+        if self.is_lost() {
+            return Err(VulkanError::Call(what, vk::Result::ERROR_DEVICE_LOST));
+        }
+        Ok(())
     }
 
     /// How many errors the validation layer found so far, none when it is
@@ -807,6 +827,7 @@ impl Device {
         flags: vk::MemoryPropertyFlags,
         what: &'static str,
     ) -> Result<vk::DeviceMemory, VulkanError> {
+        self.ensure_alive(what)?;
         let index = self
             .memory_type(requirements.memory_type_bits, flags)
             .ok_or(VulkanError::NoMemory(what))?;
@@ -814,7 +835,7 @@ impl Device {
             .allocation_size(requirements.size)
             .memory_type_index(index);
         // SAFETY: the info is valid for the call.
-        unsafe { self.device.allocate_memory(&info, None) }.called(what)
+        unsafe { self.device.allocate_memory(&info, None) }.called_on(self, what)
     }
 }
 

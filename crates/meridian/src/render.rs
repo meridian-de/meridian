@@ -643,7 +643,9 @@ impl<'a> Painter<'a> {
         let texture = match pixels.texture(self.renderer) {
             Ok(texture) => texture,
             Err(error) => {
-                tracing::warn!("a picture cannot be drawn: {error}");
+                if !error.is_device_lost() {
+                    tracing::warn!("a picture cannot be drawn: {error}");
+                }
                 return;
             }
         };
@@ -694,7 +696,10 @@ impl<'a> Painter<'a> {
                 .place(self.renderer, glyphs, pens, bounds)
             {
                 Ok((more, _)) => placed.extend(more),
-                Err(error) => tracing::warn!("cannot place a title's glyphs: {error}"),
+                Err(error) if !error.is_device_lost() => {
+                    tracing::warn!("cannot place a title's glyphs: {error}");
+                }
+                Err(_) => {}
             }
         }
         let color = self.target.color(color);
@@ -711,6 +716,7 @@ impl<'a> Painter<'a> {
         if let Err(error) = assets
             .glyphs
             .flush(self.renderer, &mut assets.raster.borrow_mut())
+            && !error.is_device_lost()
         {
             tracing::warn!("cannot rasterize the glyphs of titles: {error}");
         }
@@ -1455,7 +1461,9 @@ impl<'a> Painter<'a> {
             cards.iter().map(|card| card.index + 1).max().unwrap_or(0),
         )
         .unwrap_or_else(|error| {
-            tracing::warn!("cannot draw the wallpaper: {error}");
+            if !error.is_device_lost() {
+                tracing::warn!("cannot draw the wallpaper: {error}");
+            }
             None
         });
         for card in cards {
@@ -1645,7 +1653,10 @@ impl<'a> Painter<'a> {
                     self.picture(element);
                 }
             }
-            Err(error) => tracing::warn!("cannot draw the wallpaper: {error}"),
+            Err(error) if !error.is_device_lost() => {
+                tracing::warn!("cannot draw the wallpaper: {error}");
+            }
+            Err(_) => {}
         }
     }
 

@@ -176,3 +176,35 @@ pub fn signalled_at(sync_file: BorrowedFd<'_>) -> Option<Instant> {
     let now = u64::try_from(now.tv_sec).ok()? * 1_000_000_000 + u64::try_from(now.tv_nsec).ok()?;
     Instant::now().checked_sub(Duration::from_nanos(now.saturating_sub(last)))
 }
+
+#[repr(C)]
+struct MergeData {
+    name: [u8; 32],
+    fd2: i32,
+    fence: i32,
+    flags: u32,
+    pad: u32,
+}
+
+const MERGE: ioctl::Opcode = opcode::read_write::<MergeData>(b'>', 3);
+
+/// A sync file that signals once both `a` and `b` have signaled.
+///
+/// # Errors
+/// When either descriptor is not a sync file or the kernel refuses the merge.
+pub fn merge_sync_files(a: BorrowedFd<'_>, b: BorrowedFd<'_>) -> io::Result<OwnedFd> {
+    let mut name = [0u8; 32];
+    name[..8].copy_from_slice(b"meridian");
+    let mut data = MergeData {
+        name,
+        fd2: b.as_raw_fd(),
+        fence: -1,
+        flags: 0,
+        pad: 0,
+    };
+    // SAFETY: SYNC_IOC_MERGE is _IOWR('>', 3) over this structure: the kernel
+    // reads the name, second descriptor and flags, and writes the merged fd.
+    unsafe { ioctl::ioctl(a, Updater::<MERGE, MergeData>::new(&mut data)) }?;
+    // SAFETY: on success the kernel created this descriptor for the caller.
+    Ok(unsafe { OwnedFd::from_raw_fd(data.fence) })
+}

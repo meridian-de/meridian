@@ -170,4 +170,11 @@ impl Buffers {
         self.retired
             .extend(slots.into_iter().filter(|slot| slot.held));
     }
+
+    /// Releases every slot holding textures or dmabufs tied to a lost GPU device.
+    pub fn drop_gpu_caches(&mut self) {
+        self.slots.clear();
+        self.retired.clear();
+        self.frames = 0;
+    }
 }

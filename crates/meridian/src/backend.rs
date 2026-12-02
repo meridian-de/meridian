@@ -157,6 +157,24 @@ impl Backend {
         }
     }
 
+    /// Drops every GPU texture and cached backdrop held inside the backend.
+    pub fn drop_gpu_caches(&mut self) {
+        match self {
+            Self::Headless(headless) => headless.drop_gpu_caches(),
+            Self::Nested(nested) => nested.drop_gpu_caches(),
+            Self::Tty(tty) => tty.drop_gpu_caches(),
+        }
+    }
+
+    /// Recreates the Vulkan renderer and rebinds backend targets after a device loss.
+    pub fn recover_gpu(&mut self, software_only: bool) -> anyhow::Result<()> {
+        match self {
+            Self::Headless(headless) => headless.recover_gpu(software_only),
+            Self::Nested(nested) => nested.recover_gpu(software_only),
+            Self::Tty(tty) => tty.recover_gpu(software_only),
+        }
+    }
+
     /// Makes an output that is memory or a window, of the given size and
     /// refresh rate in millihertz or default ones, named `name` or numbered.
     /// A window is shown as its host paces it, whatever the rate asked for.

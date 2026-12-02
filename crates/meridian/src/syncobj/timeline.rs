@@ -182,9 +182,20 @@ impl Release {
     }
 
     /// Signals the point only once `fence`, of a run reading the buffer,
-    /// signals.
+    /// signals, preserving any fence already recorded from another reader.
     pub fn after(&mut self, fence: OwnedFd) {
-        self.fence = Some(fence);
+        self.fence = match self.fence.take() {
+            Some(existing) => {
+                match meridian_vulkan::merge_sync_files(existing.as_fd(), fence.as_fd()) {
+                    Ok(merged) => Some(merged),
+                    Err(error) => {
+                        warn!("a buffer's release fences could not be merged: {error}");
+                        Some(fence)
+                    }
+                }
+            }
+            None => Some(fence),
+        };
     }
 }
 

@@ -264,6 +264,11 @@ impl State {
         self.drawn = Some(Instant::now());
         match &self.kind {
             Some(Kind::Memory) => {
+                if let Some((texture, _)) = &self.memory
+                    && !texture.on(renderer.device())
+                {
+                    self.memory = None;
+                }
                 let count = self.history.count();
                 if let Some((texture, uploaded)) = &self.memory
                     && *uploaded == count
@@ -283,7 +288,10 @@ impl State {
                     .ahead
                     .take()
                     .and_then(|ahead| ahead.take(&attached.buffer))
-                    .filter(|read| read.makes(reused.as_ref(), changed.as_deref()));
+                    .filter(|read| {
+                        read.staged.on(renderer.device())
+                            && read.makes(reused.as_ref(), changed.as_deref())
+                    });
                 let texture = match read {
                     Some(read) => copy_read(renderer, read, reused)?,
                     None => copy_memory(renderer, &attached.buffer, reused, changed)?,
@@ -294,6 +302,8 @@ impl State {
                 Ok(texture)
             }
             Some(Kind::Gpu(dmabuf)) => {
+                self.imported
+                    .retain(|(_, _, texture)| texture.on(renderer.device()));
                 let weak = dmabuf.weak();
                 if let Some((_, _, texture)) = self
                     .imported
@@ -578,6 +588,26 @@ pub fn shown_on(output: &Output, overlap: Option<Rectangle<i32, Logical>>, surfa
     );
 }
 
+/// Drops all cached GPU textures and canvas pictures held by `surface` and its
+/// subsurface tree so an old logical device can be released cleanly.
+pub fn drop_gpu_caches(surface: &WlSurface) {
+    with_surface_tree_downward(
+        surface,
+        &(),
+        |_, _, ()| TraversalAction::DoChildren(()),
+        |_, states, ()| {
+            if let Some(kept) = states.data_map.get::<Kept>() {
+                let mut state = kept.borrow_mut();
+                state.memory = None;
+                state.imported.clear();
+                state.ahead = None;
+            }
+            crate::canvas::drop_gpu_caches(states);
+        },
+        |_, _, ()| true,
+    );
+}
+
 /// Lets every surface of a tree draw its next frame: the frame callbacks
 /// they committed are done, at `time` as Wayland's wrapping milliseconds.
 pub fn frame_done(surface: &WlSurface, time: Duration) {
@@ -770,8 +800,8 @@ fn elements_of(
     }
     match element_of(state, renderer, location, scale, alpha) {
         Ok(Some(element)) => elements.push(element),
-        Ok(None) => {}
-        Err(error) => warn!("a surface cannot be drawn: {error}"),
+        Err(error) if !error.is_device_lost() => warn!("a surface cannot be drawn: {error}"),
+        Ok(None) | Err(_) => {}
     }
 }
 

@@ -54,6 +54,13 @@ impl Renderer {
     /// # Errors
     /// When the target cannot be drawn into.
     pub fn frame(&mut self, target: &Texture, size: (u32, u32)) -> Result<Frame<'_>, VulkanError> {
+        self.device().ensure_alive("drawing a frame")?;
+        if !target.on(self.device()) {
+            return Err(VulkanError::Misuse("a target of another GPU"));
+        }
+        if target.drawn_view() == vk::ImageView::null() {
+            return Err(VulkanError::Misuse("a texture that cannot be drawn into"));
+        }
         let (width, height) = target.size();
         if size.0 > width || size.1 > height || size.0 == 0 || size.1 == 0 {
             return Err(VulkanError::Misuse("a frame larger than its target"));
@@ -122,6 +129,12 @@ impl Frame<'_> {
     }
 
     fn sample(&mut self, texture: &Texture) -> Result<usize, VulkanError> {
+        if !texture.on(self.renderer.device()) {
+            return Err(VulkanError::Misuse("a texture of another GPU"));
+        }
+        if texture.sampled_view() == vk::ImageView::null() {
+            return Err(VulkanError::Misuse("a texture that cannot be sampled"));
+        }
         if texture.same(&self.target) {
             return Err(VulkanError::Misuse("a texture drawn into itself"));
         }
@@ -390,6 +403,18 @@ impl Frame<'_> {
             kept,
             fenced,
         } = self;
+        let format = target.format().vk;
+        let pipelines: Vec<(vk::Pipeline, Option<Ycbcr>)> = draws
+            .iter()
+            .map(|draw| {
+                let ycbcr = draw.texture.and_then(|at| sampled[at].ycbcr());
+                let pipeline = renderer
+                    .pipelines
+                    .get(draw.fragment, format, draw.blend, ycbcr)?;
+                Ok((pipeline, ycbcr))
+            })
+            .collect::<Result<_, VulkanError>>()?;
+
         let mut recording = renderer.begin()?;
         let device = std::sync::Arc::clone(renderer.device());
         for sync_file in waits {
@@ -418,9 +443,10 @@ impl Frame<'_> {
             buffer,
             (&target, size, area),
             &draws,
+            &pipelines,
             &sampled,
             arena,
-        )?;
+        );
 
         let releases: Vec<_> = sampled
             .iter()
@@ -524,9 +550,10 @@ fn record(
     buffer: vk::CommandBuffer,
     (target, size, within): (&Texture, (u32, u32), Option<(Region, bool)>),
     draws: &[Draw],
+    pipelines: &[(vk::Pipeline, Option<Ycbcr>)],
     sampled: &[Texture],
     (arena, base): (vk::Buffer, usize),
-) -> Result<(), VulkanError> {
+) {
     let raw = &renderer.device().device;
     let (width, height) = size;
     let load = if within.is_some_and(|(_, covered)| covered) {
@@ -581,20 +608,21 @@ fn record(
         if arena != vk::Buffer::null() {
             raw.cmd_bind_vertex_buffers(buffer, 0, &[arena], &[base as u64]);
         }
-        for draw in draws {
-            let ycbcr = draw.texture.and_then(|at| sampled[at].ycbcr());
-            let pipeline = renderer
-                .pipelines
-                .get(draw.fragment, format, draw.blend, ycbcr)?;
+        for (draw, &(pipeline, ycbcr)) in draws.iter().zip(pipelines) {
             if pipeline != bound {
                 raw.cmd_bind_pipeline(buffer, vk::PipelineBindPoint::GRAPHICS, pipeline);
                 bound = pipeline;
             }
             push_sets(renderer, buffer, draw, sampled, (arena, base as u64), ycbcr);
-            push_standard(renderer, buffer, &draw.standard, format);
+            push_standard(
+                renderer,
+                buffer,
+                renderer.pipelines.layout_of(ycbcr),
+                &draw.standard,
+                format,
+            );
             raw.cmd_draw(buffer, 4, draw.count, 0, draw.first);
         }
         raw.cmd_end_rendering(buffer);
     }
-    Ok(())
 }

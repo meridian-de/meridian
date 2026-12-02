@@ -8,9 +8,9 @@ use std::{os::fd::AsFd, sync::Arc, time::Duration};
 
 use gbm::{BufferObject, BufferObjectFlags, Format as GbmFormat, Modifier};
 use meridian_vulkan::{
-    Affine, Dmabuf, DmabufFormat, Encoding, Exported, Filter, Matrix, Params, Plane, Region,
-    Renderer, Shader, Standard, Texture, VulkanError, put, put_mat3, set_deadline, signalled_at,
-    vk,
+    Affine, Device, Dmabuf, DmabufFormat, Encoding, Exported, Filter, Matrix, Params, Plane,
+    Priority, Region, Renderer, Shader, Standard, Texture, VulkanError, put, put_mat3,
+    set_deadline, signalled_at, vk,
 };
 use support::{Gpu, gpu};
 
@@ -1232,4 +1232,183 @@ fn a_dmabuf_let_go_of_is_closed_once_a_run_after_its_memory_was_freed_ends() {
         );
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
+}
+
+#[test]
+fn a_lost_device_stops_accepting_work_and_drops_cleanly() {
+    let device = Device::open(None, Priority::Normal, true).expect("a software Vulkan device");
+    let weak = std::sync::Arc::downgrade(&device);
+    let mut renderer = Renderer::new(&device).expect("a renderer");
+    let size = (16, 16);
+    let target = renderer
+        .create_texture(ABGR, size, "test")
+        .expect("a target");
+    clear(&mut renderer, &target, [0.25, 0.5, 0.75, 1.0]);
+    renderer.flush().expect("submitted");
+
+    device.mark_lost();
+    assert!(renderer.device_lost());
+    assert!(!renderer.running());
+    assert!(
+        renderer
+            .create_texture(ABGR, size, "after loss")
+            .is_err_and(|error| error.is_device_lost())
+    );
+    assert!(
+        renderer
+            .frame(&target, size)
+            .is_err_and(|error| error.is_device_lost())
+    );
+    assert!(renderer.flush().is_err_and(|error| error.is_device_lost()));
+
+    drop(target);
+    drop(renderer);
+    drop(device);
+    assert!(
+        weak.upgrade().is_none(),
+        "a lost device must not leak Arc<Device> on drop"
+    );
+}
+
+#[test]
+fn textures_and_staged_buffers_from_another_device_are_refused() {
+    let device_a = Device::open(None, Priority::Normal, true).expect("device A");
+    let device_b = Device::open(None, Priority::Normal, true).expect("device B");
+    let mut renderer_a = Renderer::new(&device_a).expect("renderer A");
+    let mut renderer_b = Renderer::new(&device_b).expect("renderer B");
+    let size = (8, 8);
+    let tex_a = renderer_a
+        .create_texture(ABGR, size, "on A")
+        .expect("tex A");
+    let tex_b = renderer_b
+        .create_texture(ABGR, size, "on B")
+        .expect("tex B");
+
+    assert!(tex_a.on(renderer_a.device()));
+    assert!(!tex_a.on(renderer_b.device()));
+    assert!(matches!(
+        renderer_b.frame(&tex_a, size),
+        Err(VulkanError::Misuse(_))
+    ));
+    assert!(matches!(
+        renderer_b.read(&tex_a, region(size)),
+        Err(VulkanError::Misuse(_))
+    ));
+    let mut frame = renderer_b.frame(&tex_b, size).expect("frame on B");
+    let standard = Standard {
+        matrix: projection(size),
+        tex_matrix: coordinates(size),
+        alpha: 1.0,
+        ..Standard::default()
+    };
+    assert!(matches!(
+        frame.texture(&tex_a, standard, &[whole(size)], false),
+        Err(VulkanError::Misuse(_))
+    ));
+    drop(frame);
+
+    let pixels = vec![0u8; 8 * 8 * 4];
+    let staged_a = renderer_a
+        .stager()
+        .stage(&mut pixels.as_slice(), ABGR, size, 8 * 4, &[region(size)])
+        .expect("staged on A");
+    assert!(matches!(
+        renderer_b.upload_staged(&tex_b, staged_a),
+        Err(VulkanError::Misuse(_))
+    ));
+}
+
+#[test]
+fn a_failed_shader_lookup_leaves_the_target_usable() {
+    let gpu = gpu();
+    let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");
+    let size = (16, 16);
+    let target = renderer
+        .create_texture(ABGR, size, "test")
+        .expect("a target");
+    clear(&mut renderer, &target, [0.0, 0.0, 1.0, 1.0]);
+
+    let source = renderer
+        .create_texture(ABGR, size, "source")
+        .expect("a source");
+    clear(&mut renderer, &source, [1.0, 0.0, 0.0, 1.0]);
+
+    let mut frame = renderer.frame(&target, size).expect("a frame");
+    let params = Swapped {
+        scale: 1.0,
+        tint_color: [0.0; 3],
+        swap: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        offset: [0.0, 0.0],
+    };
+    let standard = Standard {
+        matrix: projection(size),
+        tex_matrix: coordinates(size),
+        alpha: 1.0,
+        ..Standard::default()
+    };
+    frame
+        .effect(
+            &PARAMS,
+            &params,
+            Some(&source),
+            standard,
+            &[whole(size)],
+            false,
+        )
+        .expect("draw queued");
+    assert!(matches!(
+        frame.finish(),
+        Err(VulkanError::UnknownShader("params"))
+    ));
+
+    clear(&mut renderer, &target, [0.0, 1.0, 0.0, 1.0]);
+    let pixels = read(&mut renderer, &target);
+    assert!(
+        pixels
+            .chunks_exact(4)
+            .all(|pixel| pixel == [0, 255, 0, 255])
+    );
+}
+
+#[test]
+fn a_dmabuf_with_zero_dimensions_or_undersized_bo_is_refused() {
+    let gpu = gpu();
+    let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");
+    let bo = linear_bo(&gpu, (4, 4));
+    let fd = bo.fd_for_plane(0).expect("plane fd");
+    let plane = [Plane {
+        fd: fd.as_fd(),
+        offset: 0,
+        stride: 16,
+    }];
+    let zero = Dmabuf {
+        width: 0,
+        height: 4,
+        fourcc: ARGB,
+        modifier: u64::from(Modifier::Linear),
+        planes: &plane,
+        encoding: meridian_vulkan::Encoding::default(),
+    };
+    assert!(matches!(
+        renderer.import_dmabuf(&zero, false, false),
+        Err(VulkanError::Size(0, 4))
+    ));
+
+    let oversized_plane = [Plane {
+        fd: fd.as_fd(),
+        offset: 0,
+        stride: 1024 * 4,
+    }];
+    let oversized = Dmabuf {
+        width: 1024,
+        height: 1024,
+        fourcc: ARGB,
+        modifier: u64::from(Modifier::Linear),
+        planes: &oversized_plane,
+        encoding: meridian_vulkan::Encoding::default(),
+    };
+    assert!(
+        renderer.import_dmabuf(&oversized, false, false).is_err(),
+        "an undersized dmabuf BO must be rejected before GPU access"
+    );
 }

@@ -345,6 +345,9 @@ impl Icons {
     /// Takes the icons made ready since onto the GPU, drawing those worked
     /// out for it: how many were taken up, and how many of them drawn.
     pub fn take_up(&self, renderer: &mut Renderer, rasterizer: &mut Rasterizer) -> (usize, usize) {
+        if renderer.device_lost() {
+            return (0, 0);
+        }
         let kept = &mut *self.0.borrow_mut();
         let mut taken = 0;
         let mut painting = Vec::new();
@@ -378,7 +381,11 @@ impl Icons {
                             width as usize * 4,
                             false,
                         )
-                        .inspect_err(|error| warn!("icon {}: {error}", names.join(" ")))
+                        .inspect_err(|error| {
+                            if !error.is_device_lost() {
+                                warn!("icon {}: {error}", names.join(" "));
+                            }
+                        })
                         .ok()
                         .map(|texture| Icon { texture, symbolic })
                 }
@@ -390,7 +397,9 @@ impl Icons {
                             Some(Icon { texture, symbolic })
                         }
                         Err(error) => {
-                            warn!("icon {}: {error}", names.join(" "));
+                            if !error.is_device_lost() {
+                                warn!("icon {}: {error}", names.join(" "));
+                            }
                             None
                         }
                     }

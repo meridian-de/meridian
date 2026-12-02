@@ -171,6 +171,14 @@ impl Captures {
         }
     }
 
+    /// Drops cached damage trackers holding GPU textures from a previous device.
+    pub fn drop_gpu_caches(&mut self) {
+        for session in &mut self.sessions {
+            session.seen = None;
+            session.changed = true;
+        }
+    }
+
     fn stop(&mut self, ends: impl Fn(&Session) -> bool) {
         let mut stopped = Vec::new();
         self.sessions.retain(|session| {

@@ -90,6 +90,11 @@ impl VirtualDisplay {
         &self.screen.output
     }
 
+    pub fn drop_gpu_caches(&mut self) {
+        self.queued = None;
+        self.screen.drop_gpu_caches();
+    }
+
     fn period(&self) -> Duration {
         self.screen.steered.map_or_else(
             || refresh_period(self.output()).unwrap_or(FRAME),

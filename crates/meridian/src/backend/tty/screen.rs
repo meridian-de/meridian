@@ -494,6 +494,83 @@ impl Screen {
         }
     }
 
+    /// Drops every GPU texture, fence, and cached backdrop held for this
+    /// display while preserving its KMS swapchains so recovery avoids a modeset.
+    pub fn drop_gpu_caches(&mut self) {
+        self.commits.idle();
+        self.targets.clear();
+        self.ahead = None;
+        self.ahead_tried = false;
+        self.damage.reset();
+        self.frames.forget();
+        self.panes.clear();
+        self.submitted = None;
+        self.ticket = None;
+        for capture in self.captures.drain(..) {
+            capture.fail("the GPU reset");
+        }
+        if let Some(cursor) = &mut self.cursor {
+            cursor.targets.clear();
+            cursor.images.iter_mut().for_each(Vec::clear);
+            cursor.retired.clear();
+            cursor.fence = None;
+        }
+    }
+
+    /// Re-imports existing KMS swapchain buffers on a recreated `gpu`, or
+    /// builds a fresh swapchain when switching to software or when re-import fails.
+    pub fn rebind_gpu(
+        &mut self,
+        device: &Device,
+        gpu: &mut Gpu,
+        fourccs: &[u32],
+        active: bool,
+    ) -> anyhow::Result<()> {
+        self.rebind_cursor_gpu(gpu);
+        if gpu.node().is_some()
+            && let Some(swapchain) = &self.swapchain
+            && !swapchain.is_in_memory()
+            && let Ok(targets) = import_all(gpu, swapchain)
+        {
+            self.targets = targets;
+            self.damage.reset();
+            self.frames.forget();
+            return Ok(());
+        }
+        if self.wanted.mode.is_none() {
+            return Ok(());
+        }
+        self.refused.clear();
+        self.make_swapchain(device, gpu, fourccs, active)
+    }
+
+    fn rebind_cursor_gpu(&mut self, gpu: &mut Gpu) {
+        let Some(cursor) = &mut self.cursor else {
+            return;
+        };
+        if gpu.node().is_none() {
+            self.cursor = None;
+            self.wanted_cursor = CursorShown::Off;
+            self.committed_cursor = CursorShown::Unknown;
+            return;
+        }
+        match import_all(gpu, &cursor.swapchain) {
+            Ok(targets) => {
+                cursor.targets = targets.into_iter().flatten().collect();
+                cursor.images.iter_mut().for_each(Vec::clear);
+            }
+            Err(error) => {
+                warn!(
+                    "the cursor on {} is drawn with the rest after GPU reset: {error:#}",
+                    self.output.name()
+                );
+                self.cursor = None;
+                self.wanted_cursor = CursorShown::Off;
+                self.committed_cursor = CursorShown::Unknown;
+            }
+        }
+    }
+
     /// Another session had the display: what is committed and shown is not
     /// known, and set again in full with the next frame.
     pub fn taken_back(&mut self) {
@@ -772,7 +849,9 @@ impl Screen {
                     Some(ended)
                 }
                 Err(error) => {
-                    warn!("{} could not be drawn: {error}", self.output.name());
+                    if !error.is_device_lost() {
+                        warn!("{} could not be drawn: {error}", self.output.name());
+                    }
                     self.damage.reset();
                     return false;
                 }
@@ -905,7 +984,9 @@ impl Screen {
         let ended = match rendered {
             Ok(ended) => ended,
             Err(error) => {
-                warn!("{} could not be drawn: {error}", self.output.name());
+                if !error.is_device_lost() {
+                    warn!("{} could not be drawn: {error}", self.output.name());
+                }
                 self.damage.reset();
                 return false;
             }
@@ -1700,11 +1781,14 @@ impl Screen {
             let Some((slot, _)) = cursor.swapchain.acquire() else {
                 return false;
             };
+            let Some(target) = cursor.targets.get(slot) else {
+                return false;
+            };
             // Drawn from the elements as painted, which keep the
             // buffers they show until the GPU is done with them.
             let drawn = scene::draw_into(
                 &mut gpu.renderer,
-                &cursor.targets[slot],
+                target,
                 shown
                     .iter()
                     .map(|element| element.clone().moved(origin))
@@ -1716,7 +1800,9 @@ impl Screen {
             match drawn {
                 Ok(ended) => cursor.fence = Some(ended),
                 Err(error) => {
-                    warn!("the cursor could not be drawn: {error}");
+                    if !error.is_device_lost() {
+                        warn!("the cursor could not be drawn: {error}");
+                    }
                     return false;
                 }
             }
@@ -1994,7 +2080,11 @@ fn copied(
         return true;
     };
     copy_out(gpu, target, swapchain, slot, damage)
-        .inspect_err(|error| warn!("{} could not be handed its frame: {error:#}", output.name()))
+        .inspect_err(|error| {
+            if !gpu.renderer.device_lost() {
+                warn!("{} could not be handed its frame: {error:#}", output.name());
+            }
+        })
         .is_ok()
 }
 
