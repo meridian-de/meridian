@@ -636,6 +636,16 @@ pub const ICONS: &[(&str, &str, &str)] = &[
         r##"<g fill="none" stroke="#2e3436" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M1.25 8L14.75 1.5L11.75 14.5L7.75 10.5L3.75 8ZM14.75 1.5L7.75 10.5" /></g>"##,
     ),
     (
+        "actions",
+        "camera-switch",
+        r##"<g fill="none" stroke="#2e3436" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M1.25 5.75A1.5 2 0 0 1 2.75 3.75H4.25L5.75 2.25H10.25L11.75 3.75H13.25A1.5 2 0 0 1 14.75 5.75V12.25A1.5 1.5 0 0 1 13.25 13.75H2.75A1.5 1.5 0 0 1 1.25 12.25Z" /></g><g fill="none" stroke="#2e3436" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 7.75A3 2.5 0 0 1 10.5 7.75M9.25 7.75H10.5V6.5M10.5 9.75A3 2.5 0 0 1 5.5 9.75M6.75 9.75H5.5V11" /></g>"##,
+    ),
+    (
+        "actions",
+        "external-link",
+        r##"<g fill="none" stroke="#2e3436" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7.25 3.25H3.5A1.75 1.75 0 0 0 1.75 5V12.5A1.75 1.75 0 0 0 3.5 14.25H11A1.75 1.75 0 0 0 12.75 12.5V8.75" /><path d="M8.25 7.75L14.25 1.75M10.25 1.75H14.25V5.75" /></g>"##,
+    ),
+    (
         "status",
         "audio-volume-muted",
         r##"<g fill="none" stroke="#2e3436" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M1.25 6.25V9.75H3.75L6.5 12.5V3.5L3.75 6.25Z" /><path d="M9.5 5.75A3.146 3.146 0 0 1 9.5 10.25" /><path d="M12.25 3.75A6.03 6.03 0 0 1 12.25 12.25" /></g><g fill="none" stroke="#2e3436" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path id="slash" d="M2.25 1.75l11.5 12.5"/></g>"##,
@@ -659,6 +669,26 @@ pub const ICONS: &[(&str, &str, &str)] = &[
         "status",
         "microphone-disabled",
         r##"<g fill="none" stroke="#2e3436" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="6.25" y="1.25" width="3.5" height="7.5" rx="1.89" /><path d="M3.25 7.5A4.59 4.59 0 0 0 12.75 7.5M8 12.25V14.75" /></g><g fill="none" stroke="#2e3436" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path id="slash" d="M2.25 1.75l11.5 12.5"/></g>"##,
+    ),
+    (
+        "status",
+        "camera-disabled",
+        r##"<g fill="none" stroke="#2e3436" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M1.25 5.75A1.5 2 0 0 1 2.75 3.75H4.25L5.75 2.25H10.25L11.75 3.75H13.25A1.5 2 0 0 1 14.75 5.75V12.25A1.5 1.5 0 0 1 13.25 13.75H2.75A1.5 1.5 0 0 1 1.25 12.25Z" /><circle cx="8" cy="8.5" r="2.25" /></g><g fill="none" stroke="#2e3436" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path id="slash" d="M2.25 1.75l11.5 12.5"/></g>"##,
+    ),
+    (
+        "status",
+        "camera-flash",
+        r##"<g fill="none" stroke="#2e3436" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9.25 1.25L3.25 9H8L6.75 14.75L12.75 7H8Z" /></g>"##,
+    ),
+    (
+        "status",
+        "camera-flash-auto",
+        r##"<g fill="none" stroke="#2e3436" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 1.25L2 8.75H6.25L5.25 14.75L10.75 7.25H6.5Z" /></g><g fill="none" stroke="#2e3436" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M10.75 14.5L12.5 10L14.25 14.5M11.25 13.25H13.75" /></g>"##,
+    ),
+    (
+        "status",
+        "camera-flash-off",
+        r##"<g fill="none" stroke="#2e3436" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9.25 1.25L3.25 9H8L6.75 14.75L12.75 7H8Z" /></g><g fill="none" stroke="#2e3436" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path id="slash" d="M2.25 1.75l11.5 12.5"/></g>"##,
     ),
     (
         "status",
