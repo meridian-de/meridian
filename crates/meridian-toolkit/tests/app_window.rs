@@ -506,7 +506,7 @@ fn a_sidebar_hides_by_its_key_and_floats_over_a_narrow_window() {
         compositor.tap("F9");
         run_until("the sidebar back again", || blue(side(&at)));
 
-        compositor.resize_window(id, 600, 600);
+        compositor.resize_window(id, 560, 600);
         run_until("narrow", || app.with(|shown| shown.app().narrow.get()));
         let at = compositor.window(id);
         run_until("the sidebar hidden", || green(side(&at)));
@@ -521,7 +521,7 @@ fn a_sidebar_hides_by_its_key_and_floats_over_a_narrow_window() {
 fn a_narrow_window_s_toolbar_has_a_button_bringing_the_sidebar_over_the_page() {
     sided(false, false, |compositor, app| {
         let id = compositor.windows()[0].id;
-        compositor.resize_window(id, 600, 600);
+        compositor.resize_window(id, 560, 600);
         run_until("narrow", || app.with(|shown| shown.app().narrow.get()));
         let at = compositor.window(id);
         let side = || compositor.screenshot().pixel(at.x + 100, at.y + 300);
@@ -537,7 +537,7 @@ fn a_finger_swiped_in_from_a_narrow_window_s_start_brings_the_sidebar_and_swiped
 {
     sided_touched(|compositor, app| {
         let id = compositor.windows()[0].id;
-        compositor.resize_window(id, 600, 600);
+        compositor.resize_window(id, 560, 600);
         run_until("narrow", || app.with(|shown| shown.app().narrow.get()));
         let at = compositor.window(id);
         let side = || compositor.screenshot().pixel(at.x + 100, at.y + 300);
@@ -605,17 +605,16 @@ fn a_docked_sidebar_casts_a_shadow_on_the_page_beside_it() {
 fn the_window_menu_shows_the_sidebar_and_the_details_on_a_narrow_window() {
     sided(false, true, |compositor, app| {
         let id = compositor.windows()[0].id;
-        // Both sidebars docked keep the window wider than 600 at first.
-        compositor.resize_window(id, 600, 600);
-        run_until("narrow", || app.with(|shown| shown.app().narrow.get()));
-        run_until("600 wide", || {
-            compositor.resize_window(id, 600, 600);
-            compositor.window(id).width == 600
+        // Both sidebars docked keep the window wider than 560 at first; once
+        // the info sidebar floats it narrows past SPLIT_WIDTH.
+        run_until("narrow at 560 wide", || {
+            compositor.resize_window(id, 560, 600);
+            app.with(|shown| shown.app().narrow.get()) && compositor.window(id).width == 560
         });
         let at = compositor.window(id);
         let pixel = |x: i32| compositor.screenshot().pixel(at.x + x, at.y + 300);
         run_until("both sidebars hidden", || {
-            green(pixel(100)) && green(pixel(500))
+            green(pixel(100)) && green(pixel(460))
         });
         // Show Sidebar, then Show Details, under the page's items.
         compositor.tap("F10");
@@ -626,7 +625,7 @@ fn the_window_menu_shows_the_sidebar_and_the_details_on_a_narrow_window() {
         compositor.tap("F10");
         compositor.tap("Down");
         compositor.tap("Return");
-        run_until("the details over the page", || red(pixel(500)));
+        run_until("the details over the page", || red(pixel(460)));
     });
 }
 
@@ -669,24 +668,22 @@ fn an_info_sidebar_docks_at_the_other_side_hides_by_its_key_and_floats_over_a_na
         compositor.tap("F8");
         run_until("the info sidebar back", || red(pixel(width - 100, 300)));
 
-        // Both sidebars docked keep the window wider than 600 at first; once
-        // it is narrow the left one floats and it can narrow further.
-        compositor.resize_window(id, 600, 600);
-        run_until("narrow", || app.with(|shown| shown.app().narrow.get()));
-        run_until("600 wide", || {
-            compositor.resize_window(id, 600, 600);
-            compositor.window(id).width == 600
+        // Both sidebars docked keep the window wider than 560 at first; once
+        // the info sidebar floats it narrows past SPLIT_WIDTH and the left one floats too.
+        run_until("narrow at 560 wide", || {
+            compositor.resize_window(id, 560, 600);
+            app.with(|shown| shown.app().narrow.get()) && compositor.window(id).width == 560
         });
-        run_until("the info sidebar hidden", || green(pixel(500, 300)));
+        run_until("the info sidebar hidden", || green(pixel(460, 300)));
         compositor.tap("F8");
-        run_until("the info sidebar over the page", || red(pixel(500, 300)));
+        run_until("the info sidebar over the page", || red(pixel(460, 300)));
         compositor.tap("F9");
         run_until("the sidebar over the page in its place", || {
-            blue(pixel(100, 300)) && !red(pixel(500, 300))
+            blue(pixel(100, 300)) && !red(pixel(460, 300))
         });
         compositor.tap("Escape");
         run_until("both gone again", || {
-            !blue(pixel(100, 300)) && !red(pixel(500, 300))
+            !blue(pixel(100, 300)) && !red(pixel(460, 300))
         });
     });
 }
@@ -702,7 +699,7 @@ fn a_list_is_a_narrow_windows_first_page_and_what_opens_goes_back_to_it_keeping_
         run_until("the list beside what is open", || {
             blue(pixel(100, 300)) && green(pixel(700, 300))
         });
-        compositor.resize_window(id, 600, 600);
+        compositor.resize_window(id, 560, 600);
         run_until("what is open over the list", || {
             app.with(|shown| shown.app().narrow.get()) && green(pixel(100, 300))
         });

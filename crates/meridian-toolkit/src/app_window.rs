@@ -42,7 +42,7 @@ use crate::{
 
 /// How tall the toolbar over a page is at the default corner size.
 pub const TOOLBAR: f32 = navigation::CAPSULE + 2.0 * INSET;
-pub(crate) const SPLIT_WIDTH: f32 = 720.0;
+pub(crate) const SPLIT_WIDTH: f32 = 600.0;
 #[cfg(test)]
 pub(crate) const TOOLBAR_SIDES: f32 = INSET;
 pub(crate) const TOOLBAR_SPACING: f32 = 8.0;
@@ -77,7 +77,7 @@ pub(crate) const SIDEBAR_SHARE: f32 = 0.25;
 pub(crate) const SIDEBAR_LEAST: f32 = 200.0;
 pub(crate) const SIDEBAR_MOST: f32 = 280.0;
 pub(crate) const LIST_SHARE: f32 = 0.3;
-pub(crate) const LIST_LEAST: f32 = 280.0;
+pub(crate) const LIST_LEAST: f32 = 240.0;
 pub(crate) const LIST_MOST: f32 = 380.0;
 pub(crate) const PAGE_LEAST: f32 = 400.0;
 pub(crate) const SLIDE: Spring = Spring::QUICK;

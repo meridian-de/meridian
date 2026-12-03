@@ -146,7 +146,7 @@ ANCHOR: toolbar-middle-least
 240 px
 ANCHOR_END: toolbar-middle-least
 ANCHOR: split-width
-720 px
+600 px
 ANCHOR_END: split-width
 ANCHOR: panel-inset
 5 px
@@ -158,7 +158,7 @@ ANCHOR: panel-widths
 | Panel | Share of the window | Least | Most |
 | --- | --- | --- | --- |
 | Sidebar | 25% | 200 px | 280 px |
-| List | 30% | 280 px | 380 px |
+| List | 30% | 240 px | 380 px |
 ANCHOR_END: panel-widths
 ANCHOR: page-least
 400 px
