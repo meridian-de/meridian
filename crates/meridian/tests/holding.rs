@@ -3,13 +3,15 @@
 //! corner leave the overview and the workspaces as they are.
 
 use crate::support;
-use meridian::control::{KeyAction, PointerAction, Request, Response};
+use meridian::control::{Fake, KeyAction, PointerAction, Request, Response, TouchAction};
+use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_protocols_wlr::layer_shell::v1::client::{
     zwlr_layer_shell_v1::Layer, zwlr_layer_surface_v1::KeyboardInteractivity,
 };
 
 use support::{
     Heard, Session, Solid,
+    dnd::{self, Dragged},
     solid::{Layered, Running, relayer},
 };
 
@@ -181,4 +183,97 @@ fn a_click_off_a_menu_only_closes_it() {
     beside
         .heard()
         .wait_for("the click", |heard| matches!(heard, Heard::Pressed { .. }));
+}
+
+fn surface(client: &Running) -> WlSurface {
+    match client
+        .heard()
+        .wait_for("the window", |heard| matches!(heard, Heard::Opened { .. }))
+    {
+        Heard::Opened { surface, .. } => surface,
+        _ => unreachable!(),
+    }
+}
+
+#[test]
+fn starting_a_touch_drag_dismisses_open_menus() {
+    let session = Session::start();
+    session.request(Request::Fake(Fake::Touchscreen(true)));
+    let (client, window) =
+        session.open_window(Solid::new("app", 0xFF0000).size(300, 200).with_menu());
+    session.move_window(window.id, 100, 100);
+    session.settle();
+    let (x, y) = session.window(window.id).center();
+    session.click(x, y);
+    client
+        .heard()
+        .wait_for("the menu", |heard| *heard == Heard::PopupShown);
+    let mark = client.heard().mark();
+    session.request(Request::Touch(TouchAction::Down {
+        finger: 1,
+        x: f64::from(x),
+        y: f64::from(y),
+    }));
+    let Heard::Touched { serial } = client.heard().wait_since(mark, "the touch down", |heard| {
+        matches!(heard, Heard::Touched { .. })
+    }) else {
+        unreachable!()
+    };
+    let dragging = dnd::drag(&surface(&client), serial, "carried", None);
+    client
+        .heard()
+        .wait_since(mark, "the menu dismissed on drag", |heard| {
+            *heard == Heard::PopupDismissed
+        });
+    session.request(Request::Touch(TouchAction::Move {
+        finger: 1,
+        x: 20.0,
+        y: 20.0,
+    }));
+    session.request(Request::Touch(TouchAction::Up { finger: 1 }));
+    dragging.wait_for("the drag cancelled", |heard| *heard == Dragged::Cancelled);
+    session.settle();
+    assert_eq!(try_everything(&session).len(), 5);
+}
+
+#[test]
+fn a_menu_grab_is_dismissed_while_a_touch_drag_is_active() {
+    let session = Session::start();
+    session.request(Request::Fake(Fake::Touchscreen(true)));
+    let (client, window) =
+        session.open_window(Solid::new("app", 0xFF0000).size(300, 200).with_menu());
+    session.move_window(window.id, 100, 100);
+    session.settle();
+    let (x, y) = session.window(window.id).center();
+    let mark = client.heard().mark();
+    session.request(Request::Touch(TouchAction::Down {
+        finger: 1,
+        x: f64::from(x),
+        y: f64::from(y),
+    }));
+    let Heard::Touched { serial } = client.heard().wait_since(mark, "the touch down", |heard| {
+        matches!(heard, Heard::Touched { .. })
+    }) else {
+        unreachable!()
+    };
+    let dragging = dnd::drag(&surface(&client), serial, "carried", None);
+    session.settle();
+
+    let popup_mark = client.heard().mark();
+    session.click(x, y);
+    client
+        .heard()
+        .wait_since(popup_mark, "menu rejected during touch drag", |heard| {
+            *heard == Heard::PopupDismissed
+        });
+
+    session.request(Request::Touch(TouchAction::Move {
+        finger: 1,
+        x: 20.0,
+        y: 20.0,
+    }));
+    session.request(Request::Touch(TouchAction::Up { finger: 1 }));
+    dragging.wait_for("the drag cancelled", |heard| *heard == Dragged::Cancelled);
+    session.settle();
+    assert_eq!(try_everything(&session).len(), 5);
 }

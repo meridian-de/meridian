@@ -371,6 +371,7 @@ impl State {
     }
 
     fn hold_drag(&mut self, held: Held, start: Start, keep: Option<SurfaceHit>, serial: Serial) {
+        self.release_menus(InputTime::now());
         let drags = &mut self.selections.drags;
         drags.next += 1;
         let id = drags.next;

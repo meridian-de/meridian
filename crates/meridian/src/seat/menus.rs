@@ -101,8 +101,13 @@ impl State {
                 .is_some_and(|menus| menus.serials.contains(&serial));
         let held = matches!(
             self.seat.pointer.grab(),
-            Some(PointerGrab::Move(_) | PointerGrab::Resize(_) | PointerGrab::Pick(_))
-        );
+            Some(
+                PointerGrab::Move(_)
+                    | PointerGrab::Resize(_)
+                    | PointerGrab::Pick(_)
+                    | PointerGrab::Drag(_)
+            )
+        ) || self.seat.touch.grab().is_some();
         // Layer surfaces are the desktop's own, unsandboxed only, which open
         // menus for input the compositor took, as a gesture or the window
         // menu's click, and so have no serial of it.
@@ -129,10 +134,7 @@ impl State {
                 held: None,
             });
         }
-        if !matches!(
-            self.seat.pointer.grab(),
-            Some(PointerGrab::Menus | PointerGrab::Drag(_))
-        ) {
+        if !matches!(self.seat.pointer.grab(), Some(PointerGrab::Menus)) {
             self.set_pointer_grab(PointerGrab::Menus, serial, false);
         }
         self.update_keyboard_focus();
