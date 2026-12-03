@@ -47,6 +47,8 @@ pub struct Desktop {
     /// Displays that have a variable refresh rate turned on use it all the
     /// time, not only while a window fills them.
     pub variable_refresh_rate_always: bool,
+    /// Opt-in: lower a display's refresh rate seamlessly while static.
+    pub idle_refresh_step_down: bool,
     /// The pointer is shown as it moves over a window the refresh rate
     /// follows, decoupled from the window's frame rate.
     pub full_rate_pointer: bool,

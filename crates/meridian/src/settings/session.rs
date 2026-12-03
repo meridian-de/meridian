@@ -291,8 +291,9 @@ impl Store {
             desktop.behaviour.on_screen_keyboard_pinned = toggles.on_screen_keyboard_pinned;
             read_windows(&mut desktop.behaviour, &config.get());
             desktop.window_rules = super::rules::read_window_rules(&config.get());
-            desktop.behaviour.power_button =
-                config.get::<meridian_config::groups::Power>().power_button;
+            let power = config.get::<meridian_config::groups::Power>();
+            desktop.behaviour.power_button = power.power_button;
+            desktop.idle_refresh_step_down = power.idle_refresh_step_down;
             let workspaces = config.get::<meridian_config::groups::Workspaces>();
             if !workspaces.dynamic {
                 desktop.workspaces =

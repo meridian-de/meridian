@@ -496,6 +496,10 @@ pub struct Power {
     /// compositor does on the login screen; logind's own setting applies
     /// otherwise. Should logind refuse, the displays go dark instead.
     pub power_button: PowerButton,
+    /// Step a display's refresh rate down seamlessly while the screen stays
+    /// still, restoring it on input or a new frame. Off by default because
+    /// some panels shift brightness across refresh rates.
+    pub idle_refresh_step_down: bool,
 }
 
 impl Power {
@@ -513,6 +517,7 @@ impl Default for Power {
             critical_battery_level: 5,
             low_battery_power_saver: true,
             power_button: PowerButton::Suspend,
+            idle_refresh_step_down: false,
         }
     }
 }

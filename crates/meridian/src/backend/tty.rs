@@ -10,6 +10,7 @@ mod motor;
 mod overlay;
 mod pacing;
 mod picture;
+mod refresh;
 mod screen;
 mod session;
 mod virtual_display;
@@ -127,6 +128,9 @@ pub struct Tty {
     last_ticket: Option<u64>,
     leases: Leases,
     failed: Sender<Failed>,
+    /// Whether the system power profile is `power-saver` (caps refresh <= 60 Hz seamlessly).
+    power_saver: bool,
+    idle_refresh_armed: bool,
 }
 
 struct RenderPass {
@@ -539,6 +543,13 @@ impl Tty {
                 state.tty_failed(&failed);
             }
         })?;
+        let (power_tx, power_rx) = channel::channel();
+        crate::cpu::watch_power_saver(move |saving| power_tx.send(saving).is_ok());
+        insert(handle, power_rx, |event, (), state| {
+            if let channel::Event::Msg(saving) = event {
+                state.tty_power_saver(saving);
+            }
+        })?;
         watch_seat(handle, &session, woken, &libinput, node.dev_id())?;
 
         Ok(Self {
@@ -566,6 +577,8 @@ impl Tty {
             last_ticket: None,
             leases: Leases::new(display, &path),
             failed,
+            power_saver: false,
+            idle_refresh_armed: false,
         })
     }
 
@@ -773,9 +786,13 @@ impl Tty {
             .ok_or_else(|| anyhow!("{} does not list that mode", output.name()))?;
         let before = screen.wanted.mode;
         screen.wanted.mode = Some(listed);
+        screen.refresh_policy.set_configured(listed);
         let fourccs = fourccs_for(screen.ten_bit == Some(true));
         if let Err(error) = screen.make_swapchain(&self.device, &mut self.gpu, fourccs, ask) {
             screen.wanted.mode = before;
+            if let Some(previous) = before {
+                screen.refresh_policy.set_configured(previous);
+            }
             return Err(error);
         }
         Ok(())
@@ -1366,9 +1383,18 @@ impl Tty {
                 return ScreenOutcome::default();
             }
         }
+        if ctx.asked.first.is_some() || ctx.animating || ctx.pointing.moved {
+            screen.refresh_policy.note_activity();
+        }
+        screen.apply_refresh_policy(
+            &self.device,
+            self.power_saver,
+            shell.desktop.idle_refresh_step_down,
+            ctx.now,
+        );
         let started = Instant::now();
         let clear = screen.target.color(shell.desktop.look.wallpaper.primary);
-        let period = refresh_period(&screen.output).unwrap_or(FRAME);
+        let period = screen.period();
         let (lead, at) = target_show_time(screen, ahead, ctx.draws, &self.wake, ctx.now, period);
         let painted = self.gpu.output_elements(
             &screen.output,
@@ -2098,6 +2124,7 @@ impl State {
                 let objects = tty.device.objects().ok();
                 for screen in &mut tty.screens {
                     screen.taken_back();
+                    screen.refresh_policy.invalidate_probe();
                     if let Some(objects) = &objects {
                         screen.read_again(objects);
                     }
@@ -2140,6 +2167,92 @@ impl State {
         );
         screen.forget_queued();
         self.queue_frame();
+    }
+
+    fn tty_power_saver(&mut self, saving: bool) {
+        let Some(tty) = self.tty() else {
+            return;
+        };
+        if tty.power_saver == saving {
+            return;
+        }
+        tty.power_saver = saving;
+        self.tty_refresh_policy();
+    }
+
+    pub(crate) fn tty_refresh_policy(&mut self) {
+        let idle_enabled = self.shell.desktop.idle_refresh_step_down;
+        let now = Instant::now();
+        let Some(tty) = self.tty() else {
+            return;
+        };
+        let saving = tty.power_saver;
+        let mut changed = false;
+        for screen in &mut tty.screens {
+            changed |= screen.apply_refresh_policy(&tty.device, saving, idle_enabled, now);
+        }
+        if changed {
+            self.queue_frame();
+        }
+    }
+
+    fn arm_tty_idle_refresh(&mut self, now: Instant) {
+        let Some(tty) = self.tty() else {
+            return;
+        };
+        let mut any_idle = false;
+        for screen in &mut tty.screens {
+            if !screen.queued && !screen.dark {
+                screen.refresh_policy.note_idle(now);
+                any_idle = true;
+            }
+        }
+        if !any_idle || tty.idle_refresh_armed {
+            return;
+        }
+        tty.idle_refresh_armed = true;
+        let _ =
+            tty.handle
+                .insert_source(Timer::from_duration(refresh::IDLE_DWELL), |_, (), state| {
+                    state.tty_idle_refresh();
+                    TimeoutAction::Drop
+                });
+    }
+
+    fn tty_idle_refresh(&mut self) {
+        let idle_enabled = self.shell.desktop.idle_refresh_step_down;
+        let animating = self.shell.animating();
+        let now = Instant::now();
+        let Some(tty) = self.tty() else {
+            return;
+        };
+        tty.idle_refresh_armed = false;
+        if !idle_enabled || animating {
+            return;
+        }
+        let saving = tty.power_saver;
+        let mut changed = false;
+        let mut next_due: Option<Duration> = None;
+        for screen in &mut tty.screens {
+            if !screen.queued && !screen.dark {
+                changed |= screen.apply_refresh_policy(&tty.device, saving, true, now);
+                if let Some(remaining) = screen.refresh_policy.idle_remaining(now) {
+                    next_due = Some(next_due.map_or(remaining, |best| best.min(remaining)));
+                }
+            }
+        }
+        if let Some(delay) = next_due {
+            tty.idle_refresh_armed = true;
+            let _ = tty
+                .handle
+                .insert_source(Timer::from_duration(delay), |_, (), state| {
+                    state.tty_idle_refresh();
+                    TimeoutAction::Drop
+                });
+        }
+        if changed {
+            self.queue_frame();
+        }
     }
 
     fn tty_flips(&mut self) {
@@ -2219,7 +2332,7 @@ impl State {
             } else {
                 now
             };
-            let period = refresh_period(&screen.output).unwrap_or(FRAME);
+            let period = screen.period();
             screen.refreshed = if screen.following() {
                 screen.grid.forget();
                 stamped
@@ -2276,6 +2389,9 @@ impl State {
         }
         if let Some((drawn, refreshed, late, hitch, followed)) = shown {
             self.shell.performance.shown(drawn, refreshed, late, hitch);
+            if !followed && self.shell.desktop.idle_refresh_step_down && !self.shell.animating() {
+                self.arm_tty_idle_refresh(refreshed);
+            }
             // Its commit held back, the cursor goes where the pointer is.
             if followed {
                 let leads = self.cursor_leads();

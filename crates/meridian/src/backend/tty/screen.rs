@@ -29,7 +29,7 @@ use super::{
     overlay::{OnPlane, Overlay, Promotions},
     pacing::{DrawnFor, Grid, direct_lead, fence_deadline},
     picture::{Picture, unchanged},
-    yuv,
+    refresh, yuv,
 };
 use crate::{
     color::Description,
@@ -258,6 +258,8 @@ pub(super) struct Screen {
     pub pointing: Pointing,
     pub wanted: Signal,
     committed: Option<Signal>,
+    /// Seamless refresh-rate policy for power-saver and opt-in idle step-down.
+    pub refresh_policy: refresh::Policy,
     /// A frame is waiting for the display to show it.
     pub queued: bool,
     /// What that frame carries, to tell what held it up if it never shows.
@@ -369,6 +371,7 @@ impl Screen {
                 ..Signal::default()
             },
             committed: None,
+            refresh_policy: refresh::Policy::new(mode),
             queued: false,
             pending: None,
             feedback: None,
@@ -416,13 +419,51 @@ impl Screen {
         self.torn || self.committed.as_ref().is_some_and(|signal| signal.vrr)
     }
 
+    /// Active refresh period of the display, reflecting any seamless refresh
+    /// cap or step-down without perturbing client `wl_output` mode events.
+    pub fn period(&self) -> Duration {
+        if let Some(mode) = self.wanted.mode {
+            let mhz = refresh::mode_millihertz(mode);
+            if mhz > 0 {
+                return Duration::from_nanos(1_000_000_000_000 / u64::from(mhz.cast_unsigned()));
+            }
+        }
+        refresh_period(&self.output).unwrap_or(FRAME)
+    }
+
     pub fn refresh(&self) -> Refresh {
-        let period = refresh_period(&self.output).unwrap_or(FRAME);
+        let period = self.period();
         if self.following() {
             Refresh::Variable(period)
         } else {
             Refresh::Fixed(period)
         }
+    }
+
+    /// Probes seamless modes once lit and applies the current power-saver /
+    /// idle refresh policy. Returns `true` when `wanted.mode` changed.
+    pub fn apply_refresh_policy(
+        &mut self,
+        device: &Device,
+        power_saver: bool,
+        idle_enabled: bool,
+        now: Instant,
+    ) -> bool {
+        if self.committed.is_none() || self.dark {
+            return false;
+        }
+        if !self.refresh_policy.probed() {
+            self.refresh_policy.probe(device, &self.crtc, &self.modes);
+        }
+        let target = self
+            .refresh_policy
+            .target_mode(power_saver, idle_enabled, now);
+        if self.wanted.mode == Some(target) {
+            return false;
+        }
+        self.wanted.mode = Some(target);
+        self.grid.forget();
+        true
     }
 
     /// The fourcc of its frames, once it has a swapchain.
@@ -1398,9 +1439,24 @@ impl Screen {
     }
 
     fn modeset(&self) -> bool {
-        self.committed
-            .as_ref()
-            .is_none_or(|committed| self.wanted.modeset_from(committed))
+        let Some(committed) = &self.committed else {
+            return true;
+        };
+        if !self.wanted.modeset_from(committed) {
+            return false;
+        }
+        if self.wanted.colorspace != committed.colorspace
+            || self.wanted.metadata != committed.metadata
+            || self.wanted.max_bpc != committed.max_bpc
+        {
+            return true;
+        }
+        match (committed.mode, self.wanted.mode) {
+            (Some(before), Some(after)) => {
+                before.size() != after.size() || !self.refresh_policy.is_seamless(after)
+            }
+            _ => true,
+        }
     }
 
     fn commit(
@@ -1441,22 +1497,7 @@ impl Screen {
         {
             fences.push(("cursor", fence));
         }
-        let what = format!(
-            "primary={} cursor={} overlays={} signal={} modeset={} immediate={}",
-            match primary {
-                Primary::Kept => "kept",
-                Primary::Slot(_) => "drawn",
-                Primary::Client(_) => "client",
-            },
-            if cursor_changed { "changed" } else { "kept" },
-            self.overlays
-                .iter()
-                .filter(|overlay| overlay.changed())
-                .count(),
-            u8::from(self.committed.as_ref() != Some(&self.wanted)),
-            u8::from(modeset),
-            u8::from(immediate),
-        );
+        let what = self.describe_commit(primary, cursor_changed, modeset, immediate);
         let mut request = Request::new();
         let before = self.committed.as_ref().filter(|_| !modeset);
         // The thread commits it after this returns, with a fence of its own.
@@ -1482,7 +1523,20 @@ impl Screen {
         };
         let hold = self.held_back(&mut request, shown, modeset || immediate)?;
         // Refused here, the caller can still show the frame otherwise.
-        device.check(&request, how)?;
+        if let Err(error) = device.check(&request, how) {
+            if !modeset
+                && self.retry_without_seamless_mode(
+                    device,
+                    primary,
+                    fence.as_ref().map(AsFd::as_fd),
+                    immediate,
+                    shown,
+                )
+            {
+                return Ok(());
+            }
+            return Err(error);
+        }
         if hold.is_some()
             && let Some(fence) = &fence
             && let Some(by) = self.fence_deadline()
@@ -1512,6 +1566,63 @@ impl Screen {
             Primary::Client(scanned) => Queued::Client(scanned.clone()),
         };
         Ok(())
+    }
+
+    fn describe_commit(
+        &self,
+        primary: &Primary,
+        cursor_changed: bool,
+        modeset: bool,
+        immediate: bool,
+    ) -> String {
+        format!(
+            "primary={} cursor={} overlays={} signal={} modeset={} immediate={}",
+            match primary {
+                Primary::Kept => "kept",
+                Primary::Slot(_) => "drawn",
+                Primary::Client(_) => "client",
+            },
+            if cursor_changed { "changed" } else { "kept" },
+            self.overlays
+                .iter()
+                .filter(|overlay| overlay.changed())
+                .count(),
+            u8::from(self.committed.as_ref() != Some(&self.wanted)),
+            u8::from(modeset),
+            u8::from(immediate),
+        )
+    }
+
+    /// Retries a rejected flip with the previously committed mode. Rejects the
+    /// candidate mode only if reverting it makes the commit pass, avoiding
+    /// false blacklisting when an overlay or direct-scanout plane caused the failure.
+    fn retry_without_seamless_mode(
+        &mut self,
+        device: &Device,
+        primary: &Primary,
+        fence: Option<BorrowedFd<'_>>,
+        immediate: bool,
+        shown: Option<Instant>,
+    ) -> bool {
+        let Some((previous, rejected)) = self
+            .committed
+            .as_ref()
+            .and_then(|before| before.mode)
+            .zip(self.wanted.mode)
+            .filter(|(previous, next)| previous != next)
+        else {
+            return false;
+        };
+        self.wanted.mode = Some(previous);
+        if self
+            .commit(device, primary, fence, false, immediate, shown)
+            .is_ok()
+        {
+            self.refresh_policy.reject(rejected);
+            return true;
+        }
+        self.wanted.mode = Some(rejected);
+        false
     }
 
     fn held_back(
@@ -1559,7 +1670,7 @@ impl Screen {
 
     fn fence_deadline(&self) -> Option<Instant> {
         let mode = self.wanted.mode?;
-        let period = refresh_period(&self.output)?;
+        let period = self.period();
         let (_, active) = mode.size();
         let (sync_start, _, lines) = mode.vsync();
         Some(fence_deadline(
@@ -1883,6 +1994,10 @@ impl Screen {
                 request.set(plane.handle, &plane.props, "FB_ID", 0)?;
                 request.set(plane.handle, &plane.props, "CRTC_ID", 0)?;
             }
+        } else if before.is_some_and(|before| before.mode != wanted.mode) {
+            let blob = device.blob_of(&mode)?;
+            request.set(crtc, crtc_props, "MODE_ID", blob.id())?;
+            blobs.push(blob);
         }
         blobs.extend(self.build_signal(request, device, before)?);
         let Some((framebuffer, (width, height))) = framebuffer else {

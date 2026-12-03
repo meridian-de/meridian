@@ -211,41 +211,71 @@ impl Teller {
 }
 
 fn follow_profile(bus: &Connection, teller: mpsc::Sender<Event>) {
-    let changes = PropertiesProxy::builder(bus)
-        .destination(PROFILES)
-        .and_then(|builder| builder.path(PROFILES_PATH))
-        .and_then(proxy::Builder::build)
-        .and_then(|proxy| proxy.receive_properties_changed());
-    let changes = match changes {
-        Ok(changes) => changes,
-        Err(error) => {
-            warn!("the power profile is not followed: {error}");
-            return;
-        }
+    let Some(changes) = profile_changes(bus) else {
+        return;
     };
     let followed = thread::Builder::new()
         .name("cpu profile".to_owned())
         .spawn(move || {
-            for change in changes {
-                let saving = change
-                    .args()
-                    .ok()
-                    .filter(|args| args.interface_name() == PROFILES)
-                    .and_then(|args| {
-                        args.changed_properties()
-                            .get("ActiveProfile")
-                            .and_then(|value| <&str>::try_from(value).ok())
-                            .map(|profile| profile == "power-saver")
-                    });
-                if let Some(saving) = saving
-                    && teller.send(Event::Saving(saving)).is_err()
-                {
-                    return;
-                }
-            }
+            forward_profile_changes(changes, |saving| teller.send(Event::Saving(saving)).is_ok());
         });
     if let Err(error) = followed {
         warn!("the power profile is not followed: {error}");
+    }
+}
+
+/// Watches the system power profile on a background thread and invokes
+/// `on_change` initially and whenever `ActiveProfile` enters or leaves
+/// `power-saver`. Stops when `on_change` returns `false`.
+pub fn watch_power_saver(mut on_change: impl FnMut(bool) -> bool + Send + 'static) {
+    let spawned = thread::Builder::new()
+        .name("power profile".to_owned())
+        .spawn(move || {
+            let Some(bus) = session::system_bus(None) else {
+                return;
+            };
+            if !on_change(power_saver(&bus)) {
+                return;
+            }
+            if let Some(changes) = profile_changes(&bus) {
+                forward_profile_changes(changes, on_change);
+            }
+        });
+    if let Err(error) = spawned {
+        warn!("the display power profile is not followed: {error}");
+    }
+}
+
+fn profile_changes(bus: &Connection) -> Option<zbus::blocking::fdo::PropertiesChangedIterator> {
+    PropertiesProxy::builder(bus)
+        .destination(PROFILES)
+        .and_then(|builder| builder.path(PROFILES_PATH))
+        .and_then(proxy::Builder::build)
+        .and_then(|proxy| proxy.receive_properties_changed())
+        .inspect_err(|error| warn!("the power profile is not followed: {error}"))
+        .ok()
+}
+
+fn forward_profile_changes(
+    changes: zbus::blocking::fdo::PropertiesChangedIterator,
+    mut on_change: impl FnMut(bool) -> bool,
+) {
+    for change in changes {
+        let saving = change
+            .args()
+            .ok()
+            .filter(|args| args.interface_name() == PROFILES)
+            .and_then(|args| {
+                args.changed_properties()
+                    .get("ActiveProfile")
+                    .and_then(|value| <&str>::try_from(value).ok())
+                    .map(|profile| profile == "power-saver")
+            });
+        if let Some(saving) = saving
+            && !on_change(saving)
+        {
+            return;
+        }
     }
 }
 

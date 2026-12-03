@@ -136,6 +136,9 @@ impl State {
         if previous.behaviour.rotation_locked != self.shell.desktop.behaviour.rotation_locked {
             self.reconsider_rotation();
         }
+        if previous.idle_refresh_step_down != self.shell.desktop.idle_refresh_step_down {
+            self.tty_refresh_policy();
+        }
         if previous.behaviour.screen_time && !self.shell.desktop.behaviour.screen_time {
             self.shell.screen_time.forget(&mut self.shell.disk);
         }

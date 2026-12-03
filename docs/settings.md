@@ -187,7 +187,8 @@ the battery's percentage, world clocks and week numbers in the calendar),
 frame rate overlay, and the CPU and VRAM kept for the app in use), `power`
 (how long without input before the screen blanks, and before suspending
 on battery and plugged in, the low and critical battery levels, Power Saver
-on a low battery, what the power button does), `privacy` (the automatic
+on a low battery, what the power button does, and opt-in seamless idle
+refresh-rate step-down), `privacy` (the automatic
 screen lock and its delay, locking when switching away, screen time and the
 clipboard history), `screenshots` (where screenshots and
 recordings are saved, how they are compressed and how good recordings
