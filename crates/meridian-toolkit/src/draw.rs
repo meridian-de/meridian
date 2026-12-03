@@ -947,6 +947,7 @@ impl Drawing<'_> {
             self.animate_from(slot, Channel::Translation, target, velocity, curve, cookie);
         }
         if drawn
+            && look.refusals != 0
             && node.sent.refusals != look.refusals
             && let Some(target) = group.channel(Channel::Translation)
         {
@@ -981,14 +982,22 @@ impl Drawing<'_> {
         node.sent.sunk = sunk;
         node.sent.held = held;
         node.sent.insensitive = insensitive;
-        let group = if sinking {
+        let opacity_glide = ending_phased_pulse || toggling_enabled;
+        let group = if sinking && opacity_glide {
+            self.send_gliding(
+                &mut node.sent.group,
+                group,
+                Some(Spring::QUICK),
+                &[Channel::Translation, Channel::Scale, Channel::Opacity],
+            )
+        } else if sinking {
             self.send_gliding(
                 &mut node.sent.group,
                 group,
                 Some(Spring::QUICK),
                 &SUNK_CHANNELS,
             )
-        } else if ending_phased_pulse || toggling_enabled {
+        } else if opacity_glide {
             self.send_gliding(
                 &mut node.sent.group,
                 group,
@@ -5208,6 +5217,53 @@ mod tests {
             "settled attention overlay is destroyed"
         );
         assert!(canvas.root.sent.attention_node.is_none());
+
+        // Resetting attention back to 0 must not trigger a second pulse.
+        let cleared = canvas.draw(Some(view(0)));
+        assert!(
+            animations(&cleared).is_empty(),
+            "resetting attention to 0 must not pulse: {cleared:?}"
+        );
+        assert!(canvas.root.sent.attention_node.is_none());
+
+        // Setting a fresh non-zero counter after 0 triggers again.
+        let retriggered = canvas.draw(Some(view(3)));
+        assert!(
+            animations(&retriggered)
+                .iter()
+                .any(|a| a.channel == Channel::Color
+                    && matches!(a.curve, Curve::Leap { leaps: 1, .. })),
+            "re-triggering attention after reset pulses again: {retriggered:?}"
+        );
+    }
+
+    #[test]
+    fn refused_reset_to_zero_does_not_shake() {
+        let view = |count: u32| -> View<()> { empty().min_size(80.0, 32.0).refused(count) };
+        let mut canvas = Canvas::new(view(0));
+        assert!(animations(&canvas.draw(None)).is_empty());
+
+        let first = animations(&canvas.draw(Some(view(1))));
+        assert!(
+            first.iter().any(
+                |a| a.channel == Channel::Translation && matches!(a.curve, Curve::Shake { .. })
+            ),
+            "incrementing refused shakes: {first:?}"
+        );
+
+        let cleared = animations(&canvas.draw(Some(view(0))));
+        assert!(
+            cleared.is_empty(),
+            "resetting refused back to 0 must not shake: {cleared:?}"
+        );
+
+        let second = animations(&canvas.draw(Some(view(2))));
+        assert!(
+            second.iter().any(
+                |a| a.channel == Channel::Translation && matches!(a.curve, Curve::Shake { .. })
+            ),
+            "subsequent non-zero refusal shakes again: {second:?}"
+        );
     }
 
     #[test]
@@ -5388,9 +5444,30 @@ mod tests {
                 Some(chosen),
             )
         };
+        // Verify toggle_group does not claim spare space in an expanding column or row.
+        let mut boxed = Canvas::new(
+            crate::column![group(0).key("tg"), empty().expand()]
+                .expand()
+                .into(),
+        );
+        boxed.width = 400.0;
+        let _ = boxed.draw(None);
+        let tg = &boxed.root.children[0];
+        assert!(
+            tg.place.height < 48.0,
+            "toggle_group keeps compact natural height in expanding column, got {}",
+            tg.place.height
+        );
+
         let mut canvas = Canvas::new(group(0));
         canvas.width = 240.0;
         let _ = canvas.draw(None);
+        let track = &canvas.root.children[0];
+        let thumb_h = track.children[0].place.height;
+        assert!(
+            thumb_h >= 24.0,
+            "toggle_group thumb fills segment height without expand(), got {thumb_h}"
+        );
 
         let switched = canvas.draw(Some(group(1)));
         assert!(
@@ -5416,9 +5493,15 @@ mod tests {
             }
             crate::overlay(layers).into()
         };
-        let mut canvas = Canvas::new(with_lightbox(true));
+        let mut canvas = Canvas::new(with_lightbox(false));
         canvas.width = 400.0;
         let _ = canvas.draw(None);
+
+        // Opening the lightbox runs coordinated opacity, scale, and chrome slide animations.
+        let opening = animations(&canvas.draw(Some(with_lightbox(true))));
+        assert!(opening.iter().any(|a| a.channel == Channel::Opacity));
+        assert!(opening.iter().any(|a| a.channel == Channel::Scale));
+        assert!(opening.iter().any(|a| a.channel == Channel::Translation));
 
         // Escape shortcut dismisses the lightbox.
         let mut focus = crate::focus::Focus::default();
@@ -5467,5 +5550,139 @@ mod tests {
         assert!(closing.iter().any(|a| a.channel == Channel::Opacity));
         assert!(closing.iter().any(|a| a.channel == Channel::Scale));
         assert!(closing.iter().any(|a| a.channel == Channel::Translation));
+    }
+
+    #[test]
+    fn pinned_search_bar_glides_scroll_cut_and_content_on_open_and_close() {
+        let view = |open: bool| -> View<()> {
+            let rows = (0..6).map(|i| empty().min_size(120.0, 40.0).key(("row", i)));
+            crate::scroll(crate::Axis::Down, crate::column(rows))
+                .scroll_insets(32.0, 0.0)
+                .pinned_header(crate::search_bar(
+                    open,
+                    crate::search_entry("", "Find", |_| ()),
+                ))
+                .into()
+        };
+        let mut canvas = Canvas::new(view(false));
+        let _ = canvas.draw(None);
+        let cut_id = canvas.root.sent.cut.as_ref().expect("scroll cut").0;
+        let content_id = group_of(&canvas.root.children[0]);
+
+        let opened = animations(&canvas.draw(Some(view(true))));
+        assert!(
+            opened
+                .iter()
+                .any(|a| a.node == cut_id && a.channel == Channel::Bounds),
+            "opening pinned search_bar glides scroll cut clip bounds: {opened:?}"
+        );
+        assert!(
+            opened
+                .iter()
+                .any(|a| a.node == content_id && a.channel == Channel::Translation),
+            "opening pinned search_bar glides scrolled content down: {opened:?}"
+        );
+        let Shown::Scroll(scrolled) = &canvas.root.shown else {
+            unreachable!("root is scroll");
+        };
+        assert!(
+            scrolled.covered > 32.0,
+            "pinned search_bar expands top covered inset above base_covered"
+        );
+
+        canvas.now += Duration::from_millis(Spring::SWIFT.settled_millis() + 10);
+        let _ = canvas.draw(None);
+
+        let closed = animations(&canvas.draw(Some(view(false))));
+        assert!(
+            closed
+                .iter()
+                .any(|a| a.node == cut_id && a.channel == Channel::Bounds),
+            "closing pinned search_bar glides scroll cut clip bounds back: {closed:?}"
+        );
+        let Shown::Scroll(scrolled) = &canvas.root.shown else {
+            unreachable!("root is scroll");
+        };
+        assert_eq!(scrolled.covered, 32.0);
+    }
+
+    #[test]
+    fn touch_overscroll_damps_past_bounds_and_springs_back_on_release() {
+        let rows = (0..10).map(|i| empty().min_size(120.0, 30.0).key(("row", i)));
+        let view: View<()> = crate::scroll(crate::Axis::Down, crate::column(rows)).into();
+        let mut canvas = Canvas::new(view);
+        let _ = canvas.draw(None);
+
+        let mut fingers = crate::input::Fingers::default();
+        let touch = crate::Finger::Touch(1);
+        let mut told = Vec::new();
+        let mut changed = Vec::new();
+        let t0 = canvas.now;
+        for (dt_ms, input) in [
+            (
+                0,
+                crate::seat::Input::Down {
+                    by: touch,
+                    x: 50.0,
+                    y: 20.0,
+                    keys: crate::view::Modifiers::default(),
+                },
+            ),
+            (
+                16,
+                crate::seat::Input::Moved {
+                    by: touch,
+                    x: 50.0,
+                    y: 40.0,
+                },
+            ),
+            (
+                32,
+                crate::seat::Input::Moved {
+                    by: touch,
+                    x: 50.0,
+                    y: 120.0,
+                },
+            ),
+        ] {
+            let at = t0 + Duration::from_millis(dt_ms);
+            fingers.take(&mut canvas.root, &input, at, at, &mut told, &mut changed);
+        }
+
+        let Shown::Scroll(scrolled) = &canvas.root.shown else {
+            unreachable!("root is scroll");
+        };
+        assert_eq!(scrolled.offset, 0.0, "logical scroll offset stays clamped");
+        assert!(
+            scrolled.overscroll < -10.0 && scrolled.overscroll > -96.0,
+            "overscroll is damped negative displacement, got {}",
+            scrolled.overscroll
+        );
+
+        let _ = canvas.draw(None);
+        let t_up = t0 + Duration::from_millis(48);
+        fingers.take(
+            &mut canvas.root,
+            &crate::seat::Input::Up { by: touch },
+            t_up,
+            t_up,
+            &mut told,
+            &mut changed,
+        );
+        let Shown::Scroll(scrolled) = &canvas.root.shown else {
+            unreachable!("root is scroll");
+        };
+        assert_eq!(scrolled.overscroll, 0.0);
+        assert!(
+            matches!(
+                scrolled.glide,
+                Some(crate::tree::Glide {
+                    curve: Curve::Spring { .. },
+                    to,
+                    ..
+                }) if to == 0.0
+            ),
+            "releasing overscroll starts spring back to clamped offset"
+        );
     }
 }

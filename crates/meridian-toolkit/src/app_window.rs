@@ -272,8 +272,8 @@ impl<M> Page<M> {
         }
     }
 
-    /// Identifies this page across updates so split-view detail switches
-    /// crossfade cleanly on [`Spring::QUICK`].
+    /// Identifies this page across updates so single-page and split-view
+    /// detail switches crossfade cleanly on [`Spring::QUICK`].
     #[must_use]
     pub fn key(mut self, key: impl Hash) -> Self {
         self.key = Some(crate::view::Key::of(key));
@@ -986,6 +986,20 @@ struct Chrome<'a, M> {
     show_window_menu: bool,
 }
 
+fn crossfade_keyed_page<M>(
+    view: View<M>,
+    page_key: Option<crate::view::Key>,
+    stack_key: &'static str,
+) -> View<M> {
+    match page_key {
+        Some(key) => crate::stack(key, [view.key(key)])
+            .crossfade(Spring::QUICK)
+            .key(stack_key)
+            .into(),
+        None => view,
+    }
+}
+
 impl<M: Clone + 'static> Chrome<'_, M> {
     #[track_caller]
     fn circles(&self, buttons: &[WindowButton]) -> Option<View<M>> {
@@ -1647,13 +1661,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             let detail = page.unwrap_or_else(|| Page::new(empty()));
             let page_key = detail.key;
             let detail = self.page(detail, !docked, None, true, false);
-            let detail = match page_key {
-                Some(key) => crate::stack(key, [detail.key(key)])
-                    .crossfade(Spring::QUICK)
-                    .key("detail-stack")
-                    .into(),
-                None => detail,
-            };
+            let detail = crossfade_keyed_page(detail, page_key, "detail-stack");
             (detail, list, top)
         };
         let panel = Self::panel_of(top, panel_content, width, false, true, inset);
@@ -2417,7 +2425,9 @@ impl AppWindow {
         let main = match panel {
             None => {
                 let page = page.unwrap_or_else(|| Page::new(empty()));
-                chrome.page(page, true, None, true, false)
+                let page_key = page.key;
+                let view = chrome.page(page, true, None, true, false);
+                crossfade_keyed_page(view, page_key, "page-stack")
             }
             Some(Panel::Sidebar(sidebar)) => {
                 let page = page.unwrap_or_else(|| Page::new(empty()));
@@ -3750,6 +3760,72 @@ mod tests {
                 }) if target[0] > 50.0
             )),
             "clearing Body::info while open slides sidebar out horizontally"
+        );
+    }
+
+    #[test]
+    fn body_page_crossfades_when_page_key_changes() {
+        let _loop = meridian_loop::Loop::new().expect("loop");
+        let style = meridian_style::Style::new(meridian_style::Choices::default());
+        let mut win = AppWindow::on_run(None, About::default(), &noop_run());
+        win.update(AppWindowMessage::Sized(800.0, 600.0));
+
+        let build = |win: &mut AppWindow, page: Page<&'static str>| {
+            win.managed_window(
+                "main",
+                WindowOptions::default(),
+                Body::page(page),
+                noop_run(),
+                Rc::new(|| {}),
+                1.0,
+            )
+            .into_root()
+            .styled_in(&style)
+        };
+
+        let mut node = crate::tree::Node::new(build(
+            &mut win,
+            Page::new(label("unlocking")).key("unlocking"),
+        ));
+        let mut typesetter = meridian_text::Typesetter::default();
+        let mut ids = crate::draw::Ids::default();
+        let mut draw_next = |node: &mut crate::tree::Node<&'static str>,
+                             next: Option<View<&'static str>>| {
+            let mut gone = Vec::new();
+            if let Some(view) = next {
+                node.update(view, &mut gone);
+            }
+            node.allocate_root(
+                crate::tree::Place {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 800.0,
+                    height: 600.0,
+                },
+                &mut typesetter,
+            );
+            let mut edits = Vec::new();
+            crate::draw::drawn_with(node, &mut typesetter, &mut ids, &mut edits);
+            edits
+        };
+
+        let _ = draw_next(&mut node, None);
+        let switched = draw_next(
+            &mut node,
+            Some(build(
+                &mut win,
+                Page::scrolled(label("locked")).key("locked"),
+            )),
+        );
+        assert!(
+            switched.iter().any(|edit| matches!(
+                edit,
+                meridian_canvas::Edit::Animate(meridian_canvas::Animation {
+                    channel: meridian_canvas::Channel::Opacity,
+                    ..
+                })
+            )),
+            "changing Page::key on Body::page crossfades across Page::new and Page::scrolled"
         );
     }
 }

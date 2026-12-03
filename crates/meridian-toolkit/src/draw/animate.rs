@@ -358,7 +358,8 @@ impl Drawing<'_> {
         drawn: bool,
         children: &mut Vec<NodeId>,
     ) {
-        let triggered = drawn && node.sent.attention != node.look.attention;
+        let triggered =
+            drawn && node.look.attention != 0 && node.sent.attention != node.look.attention;
         node.sent.attention = node.look.attention;
         if triggered {
             let [r, g, b, _] = self.default_link;
@@ -400,6 +401,12 @@ impl Drawing<'_> {
 pub(super) fn starting_fold_spring<M>(node: &Node<M>, drawn: bool) -> Option<Spring> {
     if !drawn {
         return None;
+    }
+    if matches!(node.shown, Shown::Scroll(_)) {
+        return node
+            .children
+            .get(1)
+            .and_then(|pinned| descendant_starting_fold(pinned, false));
     }
     if !matches!(
         node.shown,

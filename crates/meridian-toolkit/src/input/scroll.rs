@@ -22,10 +22,14 @@ pub(super) fn stop_glides<M>(node: &mut Node<M>, parent: Frame, at: (f32, f32), 
     // Pages turning go on to their page, but for what moves them.
     if let Shown::Scroll(scrolled) = &mut node.shown
         && scrolled.paged.is_none()
-        && let Some(glide) = scrolled.glide.take()
+        && let Some(glide) = scrolled.glide
     {
-        scrolled.offset = glide.at(now).clamp(0.0, scrolled.most);
-        scrolled.overscroll = 0.0;
+        let at = glide.at(now);
+        if (0.0..=scrolled.most).contains(&at) {
+            scrolled.glide = None;
+            scrolled.offset = at;
+            scrolled.overscroll = 0.0;
+        }
     }
     let is_scroll = matches!(node.shown, Shown::Scroll(_));
     let scrolled = frame.within(node);

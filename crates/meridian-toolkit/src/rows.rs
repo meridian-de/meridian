@@ -2146,6 +2146,33 @@ impl<M> Toggle<M> {
     }
 }
 
+fn toggle_track<M: Clone>(count: usize, chosen: Option<usize>, raised: Paint) -> View<M> {
+    let slots = (0..count).map(|slot| {
+        if chosen == Some(slot) {
+            empty()
+                .radius_within(TOGGLE_RADIUS, TOGGLE_PADDING)
+                .background(raised)
+                .animate(Spring::QUICK)
+                .fade_transition(Spring::QUICK)
+                .key("thumb")
+                .styled(|look, style| {
+                    if style.shadows_enabled {
+                        look.box_shadow = Some(BoxShadow {
+                            offset: Point { x: 0.0, y: 1.0 },
+                            blur: 3.0,
+                            spread: 1.0,
+                            color: [0.0, 0.0, 0.024, 0.07],
+                            inset: false,
+                        });
+                    }
+                })
+        } else {
+            empty().key(("gap", slot))
+        }
+    });
+    row(slots).homogeneous().key("track").into()
+}
+
 /// A toggle group: a few `toggles` side by side in a faint pill, the
 /// one `chosen` raised on a card that glides between segments; each tells
 /// its message as it is pressed.
@@ -2162,33 +2189,7 @@ pub fn toggle_group<M: Clone>(
             Scheme::Dark => [1.0, 1.0, 1.0, 0.2],
         })
     });
-    let mut track_slots: Vec<View<M>> = Vec::with_capacity(count);
-    for slot in 0..count {
-        if chosen == Some(slot) {
-            let thumb = empty()
-                .expand()
-                .radius_within(TOGGLE_RADIUS, TOGGLE_PADDING)
-                .background(raised)
-                .animate(Spring::QUICK)
-                .fade_transition(Spring::QUICK)
-                .key("thumb")
-                .styled(|look, style| {
-                    if style.shadows_enabled {
-                        look.box_shadow = Some(BoxShadow {
-                            offset: Point { x: 0.0, y: 1.0 },
-                            blur: 3.0,
-                            spread: 1.0,
-                            color: [0.0, 0.0, 0.024, 0.07],
-                            inset: false,
-                        });
-                    }
-                });
-            track_slots.push(thumb);
-        } else {
-            track_slots.push(empty().expand().key(("gap", slot)));
-        }
-    }
-    let track = row(track_slots).homogeneous().key("track");
+    let track = toggle_track(count, chosen, raised);
     let buttons = row(items.into_iter().enumerate().map(
         |(
             at,

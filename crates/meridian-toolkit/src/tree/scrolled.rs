@@ -149,14 +149,14 @@ impl Scrolled {
     }
 
     pub(crate) fn layout_settled(&self) -> bool {
-        self.offset.round().to_bits() == self.laid.to_bits()
+        (self.offset + self.overscroll).round().to_bits() == self.laid.to_bits()
             && self.glide_bits() == self.laid_glide
             && self.page_state() == self.laid_page
             && !self.has_pending_target()
     }
 
     pub(crate) fn record_laid(&mut self) {
-        self.laid = self.offset.round();
+        self.laid = (self.offset + self.overscroll).round();
         self.laid_glide = self.glide_bits();
         self.laid_page = self.page_state();
     }
