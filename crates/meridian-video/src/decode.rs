@@ -1,23 +1,59 @@
-//! Turning a stream's pictures back into buffers a surface shows, with
-//! whatever the machine decodes on.
+//! Turning encoded H.264 and H.265 pictures back into buffers a surface or
+//! widget shows, with whichever backend the machine offers (V4L2 M2M, Vulkan
+//! Video, or CPU via openh264 / libde265).
 
 pub mod cpu;
 pub mod v4l2;
 mod vulkan;
 
-use std::os::fd::{BorrowedFd, OwnedFd};
+use std::{
+    io,
+    os::fd::{AsFd, BorrowedFd, OwnedFd},
+};
 
-use meridian_video::{
+use crate::{
     cpu::CpuError,
+    de265::De265Error,
     gpu::{GpuError, Planes},
 };
 
-/// A shared-memory XRGB8888 buffer holding a decoded picture.
+/// A shared-memory XRGB8888 (BGRX in memory) buffer holding a decoded picture.
 pub struct ShmBuffer {
     pub fd: OwnedFd,
     pub width: u32,
     pub height: u32,
     pub stride: u32,
+}
+
+impl ShmBuffer {
+    /// Reads the buffer's XRGB8888 rows starting at offset 0 into `dst`.
+    ///
+    /// # Errors
+    /// When `dst` is shorter than `stride * height` or `pread` fails.
+    pub fn read_into(&self, dst: &mut [u8]) -> io::Result<()> {
+        let total = (self.stride as usize)
+            .checked_mul(self.height as usize)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "buffer size overflow"))?;
+        if dst.len() < total {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "destination slice smaller than decoded frame",
+            ));
+        }
+        let mut offset = 0usize;
+        while offset < total {
+            let read = rustix::io::pread(self.fd.as_fd(), &mut dst[offset..total], offset as u64)
+                .map_err(io::Error::from)?;
+            if read == 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "short read from decoded shm buffer",
+                ));
+            }
+            offset += read;
+        }
+        Ok(())
+    }
 }
 
 /// The buffers a decoder decodes into.
@@ -35,11 +71,13 @@ pub enum DecodeError {
     Gpu(#[from] GpuError),
     #[error(transparent)]
     Cpu(#[from] CpuError),
+    #[error(transparent)]
+    De265(#[from] De265Error),
     #[error("{what} on {device}: {error}")]
     Device {
         what: &'static str,
         device: String,
-        error: std::io::Error,
+        error: io::Error,
     },
     #[error("a picture of {0} bytes does not fit the decoder's {1}")]
     TooLarge(usize, usize),
@@ -89,4 +127,13 @@ pub trait Decoder {
     /// # Errors
     /// When the decoder fails.
     fn give_back(&mut self, buffer: usize) -> Result<(), DecodeError>;
+
+    /// Signals end of input so buffered reordered pictures can be drained via
+    /// [`Decoder::take`].
+    ///
+    /// # Errors
+    /// When the decoder refuses the drain request.
+    fn flush(&mut self) -> Result<(), DecodeError> {
+        Ok(())
+    }
 }

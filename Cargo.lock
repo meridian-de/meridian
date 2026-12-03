@@ -3946,10 +3946,14 @@ name = "meridian-video"
 version = "0.1.0"
 dependencies = [
  "ash",
+ "libc",
  "libloading",
  "meridian-glsl",
+ "meridian-pipewire",
  "meridian-vulkan",
  "openh264",
+ "opus",
+ "pipewire",
  "rustix 1.1.6",
  "thiserror",
  "tracing",

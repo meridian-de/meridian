@@ -45,6 +45,7 @@ struct Api {
     chroma_format: unsafe extern "C" fn(*const Image) -> c_int,
     bits_per_pixel: unsafe extern "C" fn(*const Image, c_int) -> c_int,
     plane: unsafe extern "C" fn(*const Image, c_int, *mut c_int) -> *const u8,
+    pts: unsafe extern "C" fn(*const Image) -> i64,
     colour: Option<ColourApi>,
     _library: libloading::Library,
 }
@@ -68,6 +69,11 @@ fn api() -> Result<&'static Api, De265Error> {
 /// When the library is not on this machine, or lacks what is called.
 pub fn load() -> Result<(), De265Error> {
     api().map(|_| ())
+}
+
+/// Whether `libde265.so.0` can be loaded on this machine.
+pub fn available() -> bool {
+    load().is_ok()
 }
 
 fn load_api() -> Result<Api, De265Error> {
@@ -109,6 +115,7 @@ fn load_api() -> Result<Api, De265Error> {
             chroma_format: *library.get(b"de265_get_chroma_format\0").map_err(failed)?,
             bits_per_pixel: *library.get(b"de265_get_bits_per_pixel\0").map_err(failed)?,
             plane: *library.get(b"de265_get_image_plane\0").map_err(failed)?,
+            pts: *library.get(b"de265_get_image_PTS\0").map_err(failed)?,
             colour,
             _library: library,
         };
@@ -151,6 +158,15 @@ impl De265 {
     /// # Errors
     /// When the unit is too long to tell libde265 or it refuses it.
     pub fn push(&mut self, unit: &[u8]) -> Result<(), De265Error> {
+        self.push_pts(unit, 0)
+    }
+
+    /// Takes one NAL unit with a presentation timestamp carried through to
+    /// [`De265Picture::pts`].
+    ///
+    /// # Errors
+    /// When the unit is too long to tell libde265 or it refuses it.
+    pub fn push_pts(&mut self, unit: &[u8], pts: i64) -> Result<(), De265Error> {
         let length = c_int::try_from(unit.len())
             .map_err(|_| De265Error::Decode(format!("a unit of {} bytes", unit.len())))?;
         // SAFETY: libde265 copies the unit before it returns.
@@ -159,7 +175,7 @@ impl De265 {
                 self.context.as_ptr(),
                 unit.as_ptr().cast(),
                 length,
-                0,
+                pts,
                 std::ptr::null_mut(),
             )
         };
@@ -225,6 +241,12 @@ pub struct De265Picture<'a> {
 impl De265Picture<'_> {
     fn image(&self) -> *const Image {
         self.image.as_ptr()
+    }
+
+    /// Presentation timestamp pushed with the NAL unit that produced this picture.
+    pub fn pts(&self) -> i64 {
+        // SAFETY: the image is held until this picture is dropped.
+        unsafe { (self.decoder.api.pts)(self.image()) }
     }
 
     /// Its planes, held until it is dropped.

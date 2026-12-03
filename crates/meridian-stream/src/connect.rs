@@ -18,7 +18,10 @@ use std::{
 };
 
 use meridian_paired::{List, Machine};
-use meridian_video::nal;
+use meridian_video::{
+    decode::{DecodeError, Decoder, Fed},
+    nal,
+};
 use rustix::{
     event::{EventfdFlags, PollFd, PollFlags, eventfd, poll},
     io::Errno,
@@ -28,9 +31,7 @@ use wayland_client::protocol::wl_output::Transform;
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
-    ConnectArgs,
-    decode::{DecodeError, Decoder, Fed},
-    degrees,
+    ConnectArgs, degrees,
     hands::{self, FromPc, Link, PeerEvents, Way},
     levels::{self, Setter},
     lines::{self, Command},

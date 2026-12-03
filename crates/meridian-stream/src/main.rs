@@ -3,7 +3,6 @@
 mod arrivals;
 mod at_pc;
 mod connect;
-mod decode;
 mod display_brightness;
 mod emulate;
 mod encode;

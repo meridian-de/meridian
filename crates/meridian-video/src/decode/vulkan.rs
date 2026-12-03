@@ -3,8 +3,9 @@
 
 use std::os::fd::BorrowedFd;
 
-use meridian_video::video_decode::{DecodeStatus, VideoDecoder};
 use rustix::event::PollFlags;
+
+use crate::video_decode::{DecodeStatus, VideoDecoder};
 
 use super::{DecodeBuffers, DecodeError, Decoder, Fed};
 
@@ -35,6 +36,11 @@ impl Decoder for VideoDecoder {
 
     fn give_back(&mut self, buffer: usize) -> Result<(), DecodeError> {
         VideoDecoder::give_back(self, buffer);
+        Ok(())
+    }
+
+    fn flush(&mut self) -> Result<(), DecodeError> {
+        VideoDecoder::flush(self);
         Ok(())
     }
 }

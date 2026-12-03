@@ -1,0 +1,1070 @@
+//! Parsing `moov` track tables, codec configuration records, and `moof`
+//! fragments into flat sample indices.
+
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
+
+use crate::nal::{Codec, ParameterSets};
+
+use super::{
+    AudioCodec, AudioSample, AudioTrack, Mp4Error, Orientation, VideoSample, VideoTrack,
+    boxes::Cursor,
+};
+
+/// Maximum samples indexed per track (~9 hours at 60 fps).
+const MAX_TRACK_SAMPLES: usize = 2_000_000;
+/// Maximum codec configuration payload (64 KiB).
+const MAX_CONFIG_BYTES: usize = 64 << 10;
+/// Maximum descriptor nesting depth in `esds` to prevent stack overflow.
+const MAX_DESCRIPTOR_DEPTH: usize = 16;
+const ANNEX_B_START_CODE: [u8; 4] = [0, 0, 0, 1];
+
+#[derive(Default, Clone, Copy)]
+pub(crate) struct TrexDefaults {
+    pub sample_duration: u32,
+    pub sample_size: u32,
+    pub sample_flags: u32,
+}
+
+pub(crate) struct ParsedTrack {
+    pub id: u32,
+    pub timescale: u32,
+    pub orientation: Orientation,
+    pub kind: TrackKind,
+    pub stbl_samples: Vec<RawSample>,
+    pub next_decode_time: u64,
+}
+
+pub(crate) enum TrackKind {
+    Video(VideoDescriptor),
+    Audio(AudioDescriptor),
+    Other,
+}
+
+pub(crate) struct VideoDescriptor {
+    pub codec: Codec,
+    pub width: u32,
+    pub height: u32,
+    pub nal_length_size: u8,
+    pub parameter_sets: ParameterSets,
+    pub parameter_sets_annex_b: Vec<u8>,
+}
+
+pub(crate) struct AudioDescriptor {
+    pub codec: AudioCodec,
+    pub sample_rate: u32,
+    pub channels: u8,
+    pub pre_skip: u16,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct RawSample {
+    pub offset: u64,
+    pub size: u32,
+    pub dts: i64,
+    pub pts: i64,
+    pub duration: u32,
+    pub keyframe: bool,
+}
+
+pub(crate) fn parse_moov(
+    body: &[u8],
+) -> Result<(Vec<ParsedTrack>, HashMap<u32, TrexDefaults>), Mp4Error> {
+    let mut cursor = Cursor::new(body);
+    let mut tracks = Vec::new();
+    let mut defaults = HashMap::new();
+    while let Some((kind, child)) = cursor.next_child()? {
+        match &kind {
+            b"trak" => {
+                if let Some(track) = parse_trak(child)? {
+                    tracks.push(track);
+                }
+            }
+            b"mvex" => parse_mvex(child, &mut defaults)?,
+            _ => {}
+        }
+    }
+    Ok((tracks, defaults))
+}
+
+fn parse_mvex(body: &[u8], defaults: &mut HashMap<u32, TrexDefaults>) -> Result<(), Mp4Error> {
+    let mut cursor = Cursor::new(body);
+    while let Some((kind, child)) = cursor.next_child()? {
+        if &kind == b"trex" {
+            let mut trex = Cursor::new(child);
+            let _ = trex.full_box()?;
+            let track_id = trex.u32()?;
+            let _desc = trex.u32()?;
+            let sample_duration = trex.u32()?;
+            let sample_size = trex.u32()?;
+            let sample_flags = trex.u32()?;
+            defaults.insert(
+                track_id,
+                TrexDefaults {
+                    sample_duration,
+                    sample_size,
+                    sample_flags,
+                },
+            );
+        }
+    }
+    Ok(())
+}
+
+fn parse_trak(body: &[u8]) -> Result<Option<ParsedTrack>, Mp4Error> {
+    let mut cursor = Cursor::new(body);
+    let mut id = 0u32;
+    let mut orientation = Orientation::Normal;
+    let mut mdia = None;
+    while let Some((kind, child)) = cursor.next_child()? {
+        match &kind {
+            b"tkhd" => (id, orientation) = parse_tkhd(child)?,
+            b"mdia" => mdia = Some(child),
+            _ => {}
+        }
+    }
+    let Some(mdia) = mdia else {
+        return Ok(None);
+    };
+    let (timescale, kind, stbl_samples) = parse_mdia(mdia)?;
+    let next_decode_time = stbl_samples.last().map_or(0, |s| {
+        (s.dts.max(0) as u64).saturating_add(u64::from(s.duration))
+    });
+    Ok(Some(ParsedTrack {
+        id,
+        timescale,
+        orientation,
+        kind,
+        stbl_samples,
+        next_decode_time,
+    }))
+}
+
+fn parse_tkhd(body: &[u8]) -> Result<(u32, Orientation), Mp4Error> {
+    let mut cursor = Cursor::new(body);
+    let (version, _) = cursor.full_box()?;
+    let track_id = if version == 1 {
+        cursor.skip(16)?;
+        let id = cursor.u32()?;
+        cursor.skip(12)?;
+        id
+    } else {
+        cursor.skip(8)?;
+        let id = cursor.u32()?;
+        cursor.skip(8)?;
+        id
+    };
+    cursor.skip(16)?;
+    let mut matrix = [0i32; 9];
+    for entry in &mut matrix {
+        *entry = cursor.i32()?;
+    }
+    Ok((track_id, orientation_from_matrix(matrix)))
+}
+
+pub(crate) fn orientation_from_matrix(matrix: [i32; 9]) -> Orientation {
+    let sign = |value: i32| -> i8 {
+        if value > 0x4000 {
+            1
+        } else if value < -0x4000 {
+            -1
+        } else {
+            0
+        }
+    };
+    match (
+        sign(matrix[0]),
+        sign(matrix[1]),
+        sign(matrix[3]),
+        sign(matrix[4]),
+    ) {
+        (0, 1, -1, 0) => Orientation::Rotate90,
+        (-1, 0, 0, -1) => Orientation::Rotate180,
+        (0, -1, 1, 0) => Orientation::Rotate270,
+        (-1, 0, 0, 1) => Orientation::Flipped,
+        (0, 1, 1, 0) => Orientation::Flipped90,
+        (1, 0, 0, -1) => Orientation::Flipped180,
+        (0, -1, -1, 0) => Orientation::Flipped270,
+        _ => Orientation::Normal,
+    }
+}
+
+fn parse_mdia(body: &[u8]) -> Result<(u32, TrackKind, Vec<RawSample>), Mp4Error> {
+    let mut cursor = Cursor::new(body);
+    let mut timescale = 0u32;
+    let mut handler = [0u8; 4];
+    let mut minf = None;
+    while let Some((kind, child)) = cursor.next_child()? {
+        match &kind {
+            b"mdhd" => timescale = parse_mdhd(child)?,
+            b"hdlr" => handler = parse_hdlr(child)?,
+            b"minf" => minf = Some(child),
+            _ => {}
+        }
+    }
+    if timescale == 0 {
+        timescale = 1;
+    }
+    let Some(minf) = minf else {
+        return Ok((timescale, TrackKind::Other, Vec::new()));
+    };
+    let mut minf_cursor = Cursor::new(minf);
+    let mut stbl = None;
+    while let Some((kind, child)) = minf_cursor.next_child()? {
+        if &kind == b"stbl" {
+            stbl = Some(child);
+        }
+    }
+    let Some(stbl) = stbl else {
+        return Ok((timescale, TrackKind::Other, Vec::new()));
+    };
+    parse_stbl(stbl, handler, timescale)
+}
+
+fn parse_mdhd(body: &[u8]) -> Result<u32, Mp4Error> {
+    let mut cursor = Cursor::new(body);
+    let (version, _) = cursor.full_box()?;
+    if version == 1 {
+        cursor.skip(16)?;
+    } else {
+        cursor.skip(8)?;
+    }
+    cursor.u32()
+}
+
+fn parse_hdlr(body: &[u8]) -> Result<[u8; 4], Mp4Error> {
+    let mut cursor = Cursor::new(body);
+    let _ = cursor.full_box()?;
+    cursor.skip(4)?;
+    let bytes = cursor.take(4)?;
+    Ok([bytes[0], bytes[1], bytes[2], bytes[3]])
+}
+
+#[derive(Default)]
+struct SampleTable {
+    stts: Vec<(u32, u32)>,
+    ctts: Vec<(u32, i64)>,
+    stss: Option<HashSet<u32>>,
+    stsc: Vec<(u32, u32)>,
+    sizes: Vec<u32>,
+    uniform_size: u32,
+    sample_count: usize,
+    chunks: Vec<u64>,
+}
+
+fn parse_stbl(
+    body: &[u8],
+    handler: [u8; 4],
+    timescale: u32,
+) -> Result<(u32, TrackKind, Vec<RawSample>), Mp4Error> {
+    let mut cursor = Cursor::new(body);
+    let mut track_kind = TrackKind::Other;
+    let mut table = SampleTable::default();
+    while let Some((kind, child)) = cursor.next_child()? {
+        match &kind {
+            b"stsd" => track_kind = parse_stsd(child, handler)?,
+            b"stts" => parse_stts(child, &mut table.stts)?,
+            b"ctts" => parse_ctts(child, &mut table.ctts)?,
+            b"stss" => table.stss = Some(parse_stss(child)?),
+            b"stsc" => parse_stsc(child, &mut table.stsc)?,
+            b"stsz" => parse_stsz(child, &mut table)?,
+            b"stco" => parse_stco(child, &mut table.chunks)?,
+            b"co64" => parse_co64(child, &mut table.chunks)?,
+            _ => {}
+        }
+    }
+    let samples = build_stbl_samples(&table, matches!(track_kind, TrackKind::Audio(_)))?;
+    Ok((timescale, track_kind, samples))
+}
+
+fn parse_stsd(body: &[u8], handler: [u8; 4]) -> Result<TrackKind, Mp4Error> {
+    let mut cursor = Cursor::new(body);
+    let _ = cursor.full_box()?;
+    let count = cursor.u32()?;
+    if count == 0 {
+        return Ok(TrackKind::Other);
+    }
+    let Some((entry_kind, entry_body)) = cursor.next_child()? else {
+        return Ok(TrackKind::Other);
+    };
+    match &handler {
+        b"vide" => parse_video_entry(entry_kind, entry_body),
+        b"soun" => parse_audio_entry(entry_kind, entry_body),
+        _ => Ok(TrackKind::Other),
+    }
+}
+
+fn parse_video_entry(kind: [u8; 4], body: &[u8]) -> Result<TrackKind, Mp4Error> {
+    let codec = match &kind {
+        b"avc1" | b"avc3" => Codec::H264,
+        b"hvc1" | b"hev1" => Codec::H265,
+        _ => return Ok(TrackKind::Other),
+    };
+    let mut cursor = Cursor::new(body);
+    cursor.skip(24)?;
+    let width = u32::from(cursor.u16()?);
+    let height = u32::from(cursor.u16()?);
+    cursor.skip(50)?;
+    let mut nal_length_size = 4u8;
+    let mut parameter_sets = ParameterSets::default();
+    let mut parameter_sets_annex_b = Vec::new();
+    while let Some((child_kind, child_body)) = cursor.next_child()? {
+        match (codec, &child_kind) {
+            (Codec::H264, b"avcC") => {
+                (nal_length_size, parameter_sets, parameter_sets_annex_b) = parse_avcc(child_body)?;
+            }
+            (Codec::H265, b"hvcC") => {
+                (nal_length_size, parameter_sets, parameter_sets_annex_b) = parse_hvcc(child_body)?;
+            }
+            _ => {}
+        }
+    }
+    let (width, height) = if width == 0 || height == 0 {
+        parameter_sets
+            .sps
+            .as_deref()
+            .and_then(|sps| crate::nal::size(codec, sps))
+            .unwrap_or((width, height))
+    } else {
+        (width, height)
+    };
+    Ok(TrackKind::Video(VideoDescriptor {
+        codec,
+        width,
+        height,
+        nal_length_size,
+        parameter_sets,
+        parameter_sets_annex_b,
+    }))
+}
+
+fn parse_avcc(body: &[u8]) -> Result<(u8, ParameterSets, Vec<u8>), Mp4Error> {
+    let mut cursor = Cursor::new(body);
+    cursor.skip(4)?;
+    let length_size = (cursor.u8()? & 0x03) + 1;
+    let sps_count = cursor.u8()? & 0x1f;
+    let mut sets = ParameterSets::default();
+    let mut annex_b = Vec::new();
+    for _ in 0..sps_count {
+        let len = usize::from(cursor.u16()?);
+        let sps = cursor.take(len)?;
+        if sets.sps.is_none() {
+            sets.sps = Some(sps.to_vec());
+        }
+        append_param_unit(&mut annex_b, sps)?;
+    }
+    if cursor.remaining() > 0 {
+        let pps_count = cursor.u8()?;
+        for _ in 0..pps_count {
+            let len = usize::from(cursor.u16()?);
+            let pps = cursor.take(len)?;
+            if sets.pps.is_none() {
+                sets.pps = Some(pps.to_vec());
+            }
+            append_param_unit(&mut annex_b, pps)?;
+        }
+    }
+    Ok((length_size, sets, annex_b))
+}
+
+fn parse_hvcc(body: &[u8]) -> Result<(u8, ParameterSets, Vec<u8>), Mp4Error> {
+    let mut cursor = Cursor::new(body);
+    cursor.skip(21)?;
+    let length_size = (cursor.u8()? & 0x03) + 1;
+    let arrays = cursor.u8()?;
+    let mut sets = ParameterSets::default();
+    let mut annex_b = Vec::new();
+    for _ in 0..arrays {
+        let nal_type = cursor.u8()? & 0x3f;
+        let count = cursor.u16()?;
+        for _ in 0..count {
+            let len = usize::from(cursor.u16()?);
+            let unit = cursor.take(len)?;
+            match nal_type {
+                32 => {
+                    if sets.vps.is_none() {
+                        sets.vps = Some(unit.to_vec());
+                    }
+                    append_param_unit(&mut annex_b, unit)?;
+                }
+                33 => {
+                    if sets.sps.is_none() {
+                        sets.sps = Some(unit.to_vec());
+                    }
+                    append_param_unit(&mut annex_b, unit)?;
+                }
+                34 => {
+                    if sets.pps.is_none() {
+                        sets.pps = Some(unit.to_vec());
+                    }
+                    append_param_unit(&mut annex_b, unit)?;
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok((length_size, sets, annex_b))
+}
+
+fn append_param_unit(out: &mut Vec<u8>, unit: &[u8]) -> Result<(), Mp4Error> {
+    if out.len().saturating_add(4 + unit.len()) > MAX_CONFIG_BYTES {
+        return Err(Mp4Error::Limit("video parameter sets exceed 64 KiB limit"));
+    }
+    out.extend_from_slice(&ANNEX_B_START_CODE);
+    out.extend_from_slice(unit);
+    Ok(())
+}
+
+fn parse_audio_entry(kind: [u8; 4], body: &[u8]) -> Result<TrackKind, Mp4Error> {
+    let mut cursor = Cursor::new(body);
+    cursor.skip(8)?;
+    let version = cursor.u16()?;
+    cursor.skip(6)?;
+    let channels = u8::try_from(cursor.u16()?.clamp(1, 8)).unwrap_or(2);
+    cursor.skip(6)?;
+    let sample_rate = cursor.u32()? >> 16;
+    match version {
+        1 => cursor.skip(16)?,
+        2 => cursor.skip(36)?,
+        _ => {}
+    }
+    match &kind {
+        b"mp4a" => parse_mp4a_children(&mut cursor, sample_rate, channels),
+        b"Opus" => parse_opus_children(&mut cursor, sample_rate, channels),
+        _ => Ok(TrackKind::Other),
+    }
+}
+
+fn parse_mp4a_children(
+    cursor: &mut Cursor<'_>,
+    sample_rate: u32,
+    channels: u8,
+) -> Result<TrackKind, Mp4Error> {
+    let mut asc = None;
+    while let Some((child_kind, child_body)) = cursor.next_child()? {
+        if &child_kind == b"esds" {
+            asc = parse_esds(child_body)?;
+        }
+    }
+    let Some(config) = asc else {
+        return Ok(TrackKind::Other);
+    };
+    Ok(TrackKind::Audio(AudioDescriptor {
+        codec: AudioCodec::Aac { config },
+        sample_rate,
+        channels,
+        pre_skip: 0,
+    }))
+}
+
+fn parse_opus_children(
+    cursor: &mut Cursor<'_>,
+    sample_rate: u32,
+    channels: u8,
+) -> Result<TrackKind, Mp4Error> {
+    let mut out_channels = channels;
+    let mut pre_skip = 0u16;
+    while let Some((child_kind, child_body)) = cursor.next_child()? {
+        if &child_kind == b"dOps" && child_body.len() >= 11 {
+            let mut dops = Cursor::new(child_body);
+            let _version = dops.u8()?;
+            out_channels = dops.u8()?.clamp(1, 8);
+            pre_skip = dops.u16()?;
+        }
+    }
+    Ok(TrackKind::Audio(AudioDescriptor {
+        codec: AudioCodec::Opus,
+        sample_rate: if sample_rate == 0 {
+            48_000
+        } else {
+            sample_rate
+        },
+        channels: out_channels,
+        pre_skip,
+    }))
+}
+
+fn parse_esds(body: &[u8]) -> Result<Option<Vec<u8>>, Mp4Error> {
+    let mut cursor = Cursor::new(body);
+    let _ = cursor.full_box()?;
+    extract_decoder_specific_info(&mut cursor, 0)
+}
+
+fn read_descriptor_len(cursor: &mut Cursor<'_>) -> Result<usize, Mp4Error> {
+    let mut len = 0usize;
+    for _ in 0..4 {
+        let byte = cursor.u8()?;
+        len = (len << 7) | usize::from(byte & 0x7f);
+        if byte & 0x80 == 0 {
+            break;
+        }
+    }
+    Ok(len)
+}
+
+fn extract_decoder_specific_info(
+    cursor: &mut Cursor<'_>,
+    depth: usize,
+) -> Result<Option<Vec<u8>>, Mp4Error> {
+    if depth >= MAX_DESCRIPTOR_DEPTH {
+        return Err(Mp4Error::Limit("esds descriptor nesting exceeds limit"));
+    }
+    while cursor.remaining() >= 2 {
+        let tag = cursor.u8()?;
+        let len = read_descriptor_len(cursor)?;
+        let payload = cursor.take(len.min(cursor.remaining()))?;
+        let mut inner = Cursor::new(payload);
+        match tag {
+            0x03 => {
+                inner.skip(2)?;
+                let flags = inner.u8()?;
+                if flags & 0x80 != 0 {
+                    inner.skip(2)?;
+                }
+                if flags & 0x40 != 0 {
+                    let url_len = usize::from(inner.u8()?);
+                    inner.skip(url_len)?;
+                }
+                if flags & 0x20 != 0 {
+                    inner.skip(2)?;
+                }
+                if let Some(config) = extract_decoder_specific_info(&mut inner, depth + 1)? {
+                    return Ok(Some(config));
+                }
+            }
+            0x04 => {
+                inner.skip(13)?;
+                if let Some(config) = extract_decoder_specific_info(&mut inner, depth + 1)? {
+                    return Ok(Some(config));
+                }
+            }
+            0x05 => {
+                if payload.len() > MAX_CONFIG_BYTES {
+                    return Err(Mp4Error::Limit("AAC AudioSpecificConfig too large"));
+                }
+                return Ok(Some(payload.to_vec()));
+            }
+            _ => {}
+        }
+    }
+    Ok(None)
+}
+
+fn parse_stts(body: &[u8], out: &mut Vec<(u32, u32)>) -> Result<(), Mp4Error> {
+    let mut cursor = Cursor::new(body);
+    let _ = cursor.full_box()?;
+    let count = read_table_count(&mut cursor, 8)?;
+    out.clear();
+    out.reserve(count);
+    for _ in 0..count {
+        out.push((cursor.u32()?, cursor.u32()?));
+    }
+    Ok(())
+}
+
+fn parse_ctts(body: &[u8], out: &mut Vec<(u32, i64)>) -> Result<(), Mp4Error> {
+    let mut cursor = Cursor::new(body);
+    let (version, _) = cursor.full_box()?;
+    let count = read_table_count(&mut cursor, 8)?;
+    out.clear();
+    out.reserve(count);
+    for _ in 0..count {
+        let sample_count = cursor.u32()?;
+        let offset = if version == 0 {
+            i64::from(cursor.u32()?)
+        } else {
+            i64::from(cursor.i32()?)
+        };
+        out.push((sample_count, offset));
+    }
+    Ok(())
+}
+
+fn parse_stss(body: &[u8]) -> Result<HashSet<u32>, Mp4Error> {
+    let mut cursor = Cursor::new(body);
+    let _ = cursor.full_box()?;
+    let count = read_table_count(&mut cursor, 4)?;
+    let mut sync = HashSet::with_capacity(count);
+    for _ in 0..count {
+        sync.insert(cursor.u32()?);
+    }
+    Ok(sync)
+}
+
+fn parse_stsc(body: &[u8], out: &mut Vec<(u32, u32)>) -> Result<(), Mp4Error> {
+    let mut cursor = Cursor::new(body);
+    let _ = cursor.full_box()?;
+    let count = read_table_count(&mut cursor, 12)?;
+    out.clear();
+    out.reserve(count);
+    for _ in 0..count {
+        let first_chunk = cursor.u32()?;
+        let samples_per_chunk = cursor.u32()?;
+        let _desc = cursor.u32()?;
+        out.push((first_chunk, samples_per_chunk));
+    }
+    Ok(())
+}
+
+fn parse_stsz(body: &[u8], table: &mut SampleTable) -> Result<(), Mp4Error> {
+    let mut cursor = Cursor::new(body);
+    let _ = cursor.full_box()?;
+    table.uniform_size = cursor.u32()?;
+    table.sizes.clear();
+    table.sample_count = if table.uniform_size == 0 {
+        let count = read_table_count(&mut cursor, 4)?;
+        table.sizes.reserve(count);
+        for _ in 0..count {
+            table.sizes.push(cursor.u32()?);
+        }
+        count
+    } else {
+        checked_count(cursor.u32()?)?
+    };
+    Ok(())
+}
+
+fn parse_stco(body: &[u8], out: &mut Vec<u64>) -> Result<(), Mp4Error> {
+    let mut cursor = Cursor::new(body);
+    let _ = cursor.full_box()?;
+    let count = read_table_count(&mut cursor, 4)?;
+    out.clear();
+    out.reserve(count);
+    for _ in 0..count {
+        out.push(u64::from(cursor.u32()?));
+    }
+    Ok(())
+}
+
+fn parse_co64(body: &[u8], out: &mut Vec<u64>) -> Result<(), Mp4Error> {
+    let mut cursor = Cursor::new(body);
+    let _ = cursor.full_box()?;
+    let count = read_table_count(&mut cursor, 8)?;
+    out.clear();
+    out.reserve(count);
+    for _ in 0..count {
+        out.push(cursor.u64()?);
+    }
+    Ok(())
+}
+
+fn checked_count(count: u32) -> Result<usize, Mp4Error> {
+    let count =
+        usize::try_from(count).map_err(|_| Mp4Error::Limit("table entry count overflow"))?;
+    if count > MAX_TRACK_SAMPLES {
+        return Err(Mp4Error::Limit("track sample table exceeds limit"));
+    }
+    Ok(count)
+}
+
+fn read_table_count(cursor: &mut Cursor<'_>, entry_bytes: usize) -> Result<usize, Mp4Error> {
+    let raw = cursor.u32()?;
+    let count = checked_count(raw)?;
+    let needed = count
+        .checked_mul(entry_bytes)
+        .ok_or(Mp4Error::Malformed("sample table size overflow"))?;
+    if needed > cursor.remaining() {
+        return Err(Mp4Error::Malformed("truncated sample table"));
+    }
+    Ok(count)
+}
+
+fn build_stbl_samples(table: &SampleTable, all_sync: bool) -> Result<Vec<RawSample>, Mp4Error> {
+    if table.sample_count == 0 {
+        return Ok(Vec::new());
+    }
+    let durations = expand_runs(&table.stts, table.sample_count, 0);
+    let cts_offsets = expand_runs(&table.ctts, table.sample_count, 0);
+    let offsets = compute_sample_offsets(table)?;
+    let mut samples = Vec::with_capacity(table.sample_count);
+    let mut dts = 0i64;
+    for index in 0..table.sample_count {
+        let size = if table.uniform_size != 0 {
+            table.uniform_size
+        } else {
+            table.sizes[index]
+        };
+        let duration = durations[index];
+        let pts = dts.saturating_add(cts_offsets[index]);
+        let sample_number = u32::try_from(index + 1).unwrap_or(u32::MAX);
+        let keyframe = all_sync
+            || table
+                .stss
+                .as_ref()
+                .is_none_or(|sync| sync.contains(&sample_number));
+        samples.push(RawSample {
+            offset: offsets[index],
+            size,
+            dts,
+            pts,
+            duration,
+            keyframe,
+        });
+        dts = dts.saturating_add(i64::from(duration));
+    }
+    Ok(samples)
+}
+
+fn expand_runs<T: Copy>(runs: &[(u32, T)], total: usize, default: T) -> Vec<T> {
+    let mut out = Vec::with_capacity(total);
+    for &(count, value) in runs {
+        let take = (count as usize).min(total.saturating_sub(out.len()));
+        out.resize(out.len() + take, value);
+        if out.len() == total {
+            break;
+        }
+    }
+    if out.len() < total {
+        out.resize(total, default);
+    }
+    out
+}
+
+fn compute_sample_offsets(table: &SampleTable) -> Result<Vec<u64>, Mp4Error> {
+    let mut offsets = Vec::with_capacity(table.sample_count);
+    let mut stsc_index = 0usize;
+    for (chunk_idx, &chunk_offset) in table.chunks.iter().enumerate() {
+        let chunk_number = u32::try_from(chunk_idx + 1).unwrap_or(u32::MAX);
+        while stsc_index + 1 < table.stsc.len() && table.stsc[stsc_index + 1].0 <= chunk_number {
+            stsc_index += 1;
+        }
+        let per_chunk = table.stsc.get(stsc_index).map_or(0, |entry| entry.1);
+        let mut cursor = chunk_offset;
+        for _ in 0..per_chunk {
+            if offsets.len() == table.sample_count {
+                return Ok(offsets);
+            }
+            let size = if table.uniform_size != 0 {
+                table.uniform_size
+            } else {
+                *table
+                    .sizes
+                    .get(offsets.len())
+                    .ok_or(Mp4Error::Malformed("stsz shorter than stsc"))?
+            };
+            offsets.push(cursor);
+            cursor = cursor
+                .checked_add(u64::from(size))
+                .ok_or(Mp4Error::Malformed("sample file offset overflow"))?;
+        }
+    }
+    if offsets.len() < table.sample_count {
+        return Err(Mp4Error::Malformed("chunk table shorter than sample count"));
+    }
+    Ok(offsets)
+}
+
+pub(crate) fn parse_moof(
+    body: &[u8],
+    moof_offset: u64,
+    tracks: &mut [ParsedTrack],
+    defaults: &HashMap<u32, TrexDefaults>,
+) -> Result<(), Mp4Error> {
+    let mut cursor = Cursor::new(body);
+    while let Some((kind, child)) = cursor.next_child()? {
+        if &kind == b"traf" {
+            parse_traf(child, moof_offset, tracks, defaults)?;
+        }
+    }
+    Ok(())
+}
+
+struct Tfhd {
+    track_id: u32,
+    base_data_offset: Option<u64>,
+    default_duration: Option<u32>,
+    default_size: Option<u32>,
+    default_flags: Option<u32>,
+}
+
+fn parse_traf(
+    body: &[u8],
+    moof_offset: u64,
+    tracks: &mut [ParsedTrack],
+    defaults: &HashMap<u32, TrexDefaults>,
+) -> Result<(), Mp4Error> {
+    let mut cursor = Cursor::new(body);
+    let mut tfhd = None;
+    let mut tfdt = None;
+    let mut truns = Vec::new();
+    while let Some((kind, child)) = cursor.next_child()? {
+        match &kind {
+            b"tfhd" => tfhd = Some(parse_tfhd(child)?),
+            b"tfdt" => tfdt = Some(parse_tfdt(child)?),
+            b"trun" => truns.push(child),
+            _ => {}
+        }
+    }
+    let Some(tfhd) = tfhd else {
+        return Ok(());
+    };
+    let Some(track) = tracks.iter_mut().find(|t| t.id == tfhd.track_id) else {
+        return Ok(());
+    };
+    let trex = defaults.get(&tfhd.track_id).copied().unwrap_or_default();
+    let base_offset = tfhd.base_data_offset.unwrap_or(moof_offset);
+    if let Some(decode_time) = tfdt {
+        track.next_decode_time = decode_time;
+    }
+    let mut running_offset = base_offset;
+    for trun in truns {
+        running_offset = parse_trun(trun, &tfhd, trex, base_offset, running_offset, track)?;
+    }
+    Ok(())
+}
+
+fn parse_tfhd(body: &[u8]) -> Result<Tfhd, Mp4Error> {
+    let mut cursor = Cursor::new(body);
+    let (_, flags) = cursor.full_box()?;
+    let track_id = cursor.u32()?;
+    let base_data_offset = if flags & 0x0001 != 0 {
+        Some(cursor.u64()?)
+    } else {
+        None
+    };
+    if flags & 0x0002 != 0 {
+        let _ = cursor.u32()?;
+    }
+    let default_duration = if flags & 0x0008 != 0 {
+        Some(cursor.u32()?)
+    } else {
+        None
+    };
+    let default_size = if flags & 0x0010 != 0 {
+        Some(cursor.u32()?)
+    } else {
+        None
+    };
+    let default_flags = if flags & 0x0020 != 0 {
+        Some(cursor.u32()?)
+    } else {
+        None
+    };
+    Ok(Tfhd {
+        track_id,
+        base_data_offset,
+        default_duration,
+        default_size,
+        default_flags,
+    })
+}
+
+fn parse_tfdt(body: &[u8]) -> Result<u64, Mp4Error> {
+    let mut cursor = Cursor::new(body);
+    let (version, _) = cursor.full_box()?;
+    if version == 1 {
+        cursor.u64()
+    } else {
+        Ok(u64::from(cursor.u32()?))
+    }
+}
+
+fn parse_trun(
+    body: &[u8],
+    tfhd: &Tfhd,
+    trex: TrexDefaults,
+    base_offset: u64,
+    running_offset: u64,
+    track: &mut ParsedTrack,
+) -> Result<u64, Mp4Error> {
+    let mut cursor = Cursor::new(body);
+    let (version, flags) = cursor.full_box()?;
+    let count = checked_count(cursor.u32()?)?;
+    if track.stbl_samples.len().saturating_add(count) > MAX_TRACK_SAMPLES {
+        return Err(Mp4Error::Limit(
+            "fragmented track sample count exceeds limit",
+        ));
+    }
+    let mut offset = if flags & 0x0001 != 0 {
+        let rel = cursor.i32()?;
+        base_offset
+            .checked_add_signed(i64::from(rel))
+            .ok_or(Mp4Error::Malformed("negative fragment sample offset"))?
+    } else {
+        running_offset
+    };
+    let first_flags = if flags & 0x0004 != 0 {
+        Some(cursor.u32()?)
+    } else {
+        None
+    };
+    let default_duration = tfhd.default_duration.unwrap_or(trex.sample_duration);
+    let default_size = tfhd.default_size.unwrap_or(trex.sample_size);
+    let default_flags = tfhd.default_flags.unwrap_or(trex.sample_flags);
+    let is_audio = matches!(track.kind, TrackKind::Audio(_));
+    for index in 0..count {
+        let duration = if flags & 0x0100 != 0 {
+            cursor.u32()?
+        } else {
+            default_duration
+        };
+        let size = if flags & 0x0200 != 0 {
+            cursor.u32()?
+        } else {
+            default_size
+        };
+        let sample_flags = if flags & 0x0400 != 0 {
+            cursor.u32()?
+        } else if index == 0 {
+            first_flags.unwrap_or(default_flags)
+        } else {
+            default_flags
+        };
+        let cts = if flags & 0x0800 != 0 {
+            if version == 0 {
+                i64::from(cursor.u32()?)
+            } else {
+                i64::from(cursor.i32()?)
+            }
+        } else {
+            0
+        };
+        let dts = i64::try_from(track.next_decode_time).unwrap_or(i64::MAX);
+        let pts = dts.saturating_add(cts);
+        let has_flags = (flags & 0x0400) != 0
+            || (index == 0 && first_flags.is_some())
+            || tfhd.default_flags.is_some()
+            || trex.sample_flags != 0;
+        let non_sync = (sample_flags & 0x0001_0000) != 0;
+        let depends_on_others = (sample_flags & 0x0300_0000) == 0x0100_0000;
+        let keyframe = is_audio
+            || (has_flags && !non_sync && !depends_on_others)
+            || (!has_flags && index == 0);
+        track.stbl_samples.push(RawSample {
+            offset,
+            size,
+            dts,
+            pts,
+            duration,
+            keyframe,
+        });
+        track.next_decode_time = track.next_decode_time.saturating_add(u64::from(duration));
+        offset = offset
+            .checked_add(u64::from(size))
+            .ok_or(Mp4Error::Malformed("fragment sample offset overflow"))?;
+    }
+    Ok(offset)
+}
+
+pub(crate) fn finalize_tracks(
+    tracks: Vec<ParsedTrack>,
+) -> Result<(VideoTrack, Option<AudioTrack>), Mp4Error> {
+    let mut video_raw = None;
+    let mut audio_raw = None;
+    for track in tracks {
+        match track.kind {
+            TrackKind::Video(desc) if video_raw.is_none() => {
+                video_raw = Some((desc, track.timescale, track.orientation, track.stbl_samples));
+            }
+            TrackKind::Audio(desc) if audio_raw.is_none() => {
+                audio_raw = Some((desc, track.timescale, track.stbl_samples));
+            }
+            _ => {}
+        }
+    }
+    let (v_desc, v_scale, v_orient, v_samples) = video_raw.ok_or(Mp4Error::NoVideoTrack)?;
+    // Use a single shared presentation origin across video and audio so any
+    // start-time offset between the two tracks is preserved for A/V sync.
+    let v_min = min_pts_nanos(&v_samples, v_scale);
+    let a_min = audio_raw
+        .as_ref()
+        .and_then(|(_, scale, samples)| min_pts_nanos(samples, *scale));
+    let origin_nanos = match (v_min, a_min) {
+        (Some(v), Some(a)) => v.min(a),
+        (Some(v), None) => v,
+        (None, Some(a)) => a,
+        (None, None) => 0,
+    };
+    let video = build_video_track(v_desc, v_scale, v_orient, &v_samples, origin_nanos);
+    let audio = audio_raw
+        .map(|(desc, scale, samples)| build_audio_track(desc, scale, &samples, origin_nanos));
+    Ok((video, audio))
+}
+
+fn min_pts_nanos(raw: &[RawSample], timescale: u32) -> Option<i128> {
+    raw.iter()
+        .map(|s| signed_ticks_to_nanos(s.pts, timescale))
+        .min()
+}
+
+fn build_video_track(
+    desc: VideoDescriptor,
+    timescale: u32,
+    orientation: Orientation,
+    raw: &[RawSample],
+    origin_nanos: i128,
+) -> VideoTrack {
+    let samples: Vec<VideoSample> = raw
+        .iter()
+        .map(|s| VideoSample {
+            offset: s.offset,
+            size: s.size,
+            dts: shifted_duration(s.dts, timescale, origin_nanos),
+            pts: shifted_duration(s.pts, timescale, origin_nanos),
+            duration: ticks_to_duration(u64::from(s.duration), timescale),
+            keyframe: s.keyframe,
+        })
+        .collect();
+    let duration = samples
+        .iter()
+        .map(|s| s.pts.saturating_add(s.duration))
+        .max()
+        .unwrap_or(Duration::ZERO);
+    VideoTrack {
+        codec: desc.codec,
+        width: desc.width,
+        height: desc.height,
+        orientation,
+        nal_length_size: desc.nal_length_size,
+        parameter_sets: desc.parameter_sets,
+        parameter_sets_annex_b: desc.parameter_sets_annex_b,
+        timescale,
+        duration,
+        samples,
+    }
+}
+
+fn build_audio_track(
+    desc: AudioDescriptor,
+    timescale: u32,
+    raw: &[RawSample],
+    origin_nanos: i128,
+) -> AudioTrack {
+    let samples: Vec<AudioSample> = raw
+        .iter()
+        .map(|s| AudioSample {
+            offset: s.offset,
+            size: s.size,
+            pts: shifted_duration(s.pts, timescale, origin_nanos),
+            duration: ticks_to_duration(u64::from(s.duration), timescale),
+        })
+        .collect();
+    AudioTrack {
+        codec: desc.codec,
+        sample_rate: desc.sample_rate,
+        channels: desc.channels,
+        pre_skip: desc.pre_skip,
+        timescale,
+        samples,
+    }
+}
+
+fn signed_ticks_to_nanos(ticks: i64, timescale: u32) -> i128 {
+    let scale = i128::from(timescale.max(1));
+    (i128::from(ticks) * 1_000_000_000) / scale
+}
+
+fn shifted_duration(ticks: i64, timescale: u32, origin_nanos: i128) -> Duration {
+    let nanos = signed_ticks_to_nanos(ticks, timescale)
+        .saturating_sub(origin_nanos)
+        .max(0);
+    Duration::from_nanos(u64::try_from(nanos).unwrap_or(u64::MAX))
+}
+
+fn ticks_to_duration(ticks: u64, timescale: u32) -> Duration {
+    let scale = u128::from(timescale.max(1));
+    let nanos = (u128::from(ticks) * 1_000_000_000) / scale;
+    Duration::from_nanos(u64::try_from(nanos).unwrap_or(u64::MAX))
+}

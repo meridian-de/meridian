@@ -9,20 +9,25 @@ repository.workspace = true
 publish = false
 autotests = false
 
+[features]
+audio = ["dep:meridian-pipewire", "dep:opus", "dep:pipewire"]
+
 [dependencies]
 ash.workspace = true
+libc.workspace = true
+meridian-pipewire = { workspace = true, optional = true }
 meridian-vulkan.workspace = true
 openh264.workspace = true
+opus = { workspace = true, optional = true }
+pipewire = { workspace = true, features = ["v1_2_0"], optional = true }
 libloading = "0.8"
+rustix = { workspace = true, features = ["event", "fs"] }
 thiserror.workspace = true
 tracing.workspace = true
 wayland-client.workspace = true
 
 [build-dependencies]
 meridian-glsl.workspace = true
-
-[dev-dependencies]
-rustix = { workspace = true, features = ["fs"] }
 
 [lints]
 workspace = true

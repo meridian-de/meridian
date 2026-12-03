@@ -10,6 +10,7 @@ use std::{
 };
 
 use meridian_video::{
+    decode::{DecodeError, Decoder, Fed, cpu::CpuDecoder, v4l2::V4l2},
     gpu::Gpu,
     nal,
     video_decode::{Output, VideoDecoder},
@@ -17,7 +18,6 @@ use meridian_video::{
 use wayland_client::protocol::wl_output::Transform;
 
 use crate::{
-    decode::{DecodeError, Decoder, Fed, cpu::CpuDecoder, v4l2::V4l2},
     net::wire,
     window::{Presented, Window, WindowError},
 };

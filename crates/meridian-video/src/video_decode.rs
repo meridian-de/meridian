@@ -489,6 +489,7 @@ pub struct VideoDecoder {
     planes: Vec<Planes>,
     free: Vec<usize>,
     done: VecDeque<(usize, u64)>,
+    reorder: ReorderQueue,
     converting: Option<(Exported, ToRgb)>,
     started: bool,
     lost: bool,
@@ -563,7 +564,11 @@ impl VideoDecoder {
             .map(|()| session)
         })?;
         let layout = Layout::of(&sps);
-        let (outputs, planes, converting) = make_outputs(gpu, layout, output, sps.signal)?;
+        let reorder_depth =
+            usize::from(sps.buffering.max_reorder[usize::from(sps.sub_layers_minus1)]).min(16);
+        let output_count = OUTPUTS + reorder_depth;
+        let (outputs, planes, converting) =
+            make_outputs(gpu, layout, output, sps.signal, output_count)?;
         let bitstream_size = largest.next_multiple_of(4096) + 4096;
         let mut decoder = Self {
             gpu: Rc::clone(gpu),
@@ -587,6 +592,7 @@ impl VideoDecoder {
             outputs,
             planes,
             done: VecDeque::new(),
+            reorder: ReorderQueue::new(reorder_depth),
             converting,
             started: false,
             lost: false,
@@ -708,7 +714,14 @@ impl VideoDecoder {
 
     /// Lets a buffer taken be decoded into again.
     pub fn give_back(&mut self, buffer: usize) {
-        self.free.push(buffer);
+        if buffer < self.outputs.len() && !self.free.contains(&buffer) {
+            self.free.push(buffer);
+        }
+    }
+
+    /// Drains any buffered B-frames into the output queue in POC order.
+    pub fn flush(&mut self) {
+        self.reorder.drain_into(&mut self.done);
     }
 
     /// Decodes picture `number` with the parameter sets before it, if any, and
@@ -769,7 +782,11 @@ impl VideoDecoder {
         self.record_copying(usize::from(references.slot), output)?;
         self.copying.wait()?;
         self.decoding.wait()?;
-        self.done.push_back((output, number));
+        if header.is_irap() {
+            self.reorder.drain_into(&mut self.done);
+        }
+        self.reorder
+            .push(output, number, references.poc, &mut self.done);
         Ok(DecodeStatus::Accepted)
     }
 
@@ -1212,6 +1229,7 @@ fn make_outputs(
     layout: Layout,
     output: Output,
     signal: h265::Signal,
+    count: usize,
 ) -> Result<Outputs, GpuError> {
     let (width, height) = layout.shown;
     let rgb_stride = (width * 4).next_multiple_of(ROW_ALIGNMENT);
@@ -1222,9 +1240,9 @@ fn make_outputs(
             vk::BufferUsageFlags::STORAGE_BUFFER,
         ),
     };
-    let mut outputs = Vec::with_capacity(OUTPUTS);
-    let mut buffers = Vec::with_capacity(OUTPUTS);
-    for _ in 0..OUTPUTS {
+    let mut outputs = Vec::with_capacity(count);
+    let mut buffers = Vec::with_capacity(count);
+    for _ in 0..count {
         let (exported, fd) = Exported::new(gpu, size, usage, true)?;
         let fd = fd.ok_or(GpuError::NoMemory("a decoded picture"))?;
         let cloned = |fd: &OwnedFd| {
@@ -1277,4 +1295,67 @@ fn make_outputs(
         }
     };
     Ok((outputs, buffers, converting))
+}
+
+struct ReorderQueue {
+    depth: usize,
+    pending: Vec<(usize, u64, i32)>,
+}
+
+impl ReorderQueue {
+    fn new(depth: usize) -> Self {
+        Self {
+            depth,
+            pending: Vec::with_capacity(depth + 1),
+        }
+    }
+
+    fn push(&mut self, slot: usize, number: u64, poc: i32, out: &mut VecDeque<(usize, u64)>) {
+        if self.depth == 0 {
+            out.push_back((slot, number));
+            return;
+        }
+        self.pending.push((slot, number, poc));
+        while self.pending.len() > self.depth {
+            if let Some((min_idx, _)) = self
+                .pending
+                .iter()
+                .enumerate()
+                .min_by_key(|&(_, &(_, _, p))| p)
+            {
+                let (slot, number, _) = self.pending.swap_remove(min_idx);
+                out.push_back((slot, number));
+            }
+        }
+    }
+
+    fn drain_into(&mut self, out: &mut VecDeque<(usize, u64)>) {
+        self.pending.sort_by_key(|&(_, _, poc)| poc);
+        for (slot, number, _) in self.pending.drain(..) {
+            out.push_back((slot, number));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reorder_queue_emits_b_frames_in_poc_order_and_drains_on_flush() {
+        let mut queue = ReorderQueue::new(2);
+        let mut out = VecDeque::new();
+        // Decode order: I(0), P(3), B(1), B(2)
+        queue.push(0, 0, 0, &mut out);
+        queue.push(1, 90, 3, &mut out);
+        assert!(out.is_empty());
+        queue.push(2, 30, 1, &mut out);
+        assert_eq!(out.pop_front(), Some((0, 0)));
+        queue.push(3, 60, 2, &mut out);
+        assert_eq!(out.pop_front(), Some((2, 30)));
+        queue.drain_into(&mut out);
+        assert_eq!(out.pop_front(), Some((3, 60)));
+        assert_eq!(out.pop_front(), Some((1, 90)));
+        assert!(out.is_empty());
+    }
 }

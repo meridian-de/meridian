@@ -18,10 +18,11 @@ use std::{
     ptr,
 };
 
-use meridian_video::{gpu::Planes, nal::Codec};
 use rustix::{event::PollFlags, ioctl::opcode};
 
-use super::{DecodeBuffers, DecodeError, Decoder};
+use crate::{gpu::Planes, nal::Codec};
+
+use super::{DecodeBuffers, DecodeError, Decoder, Fed};
 
 const CAPTURE: u32 = 9;
 const OUTPUT: u32 = 10;
@@ -32,6 +33,7 @@ const CAP_DEVICE_CAPS: u32 = 0x8000_0000;
 const EVENT_SOURCE_CHANGE: u32 = 5;
 const CID_MIN_BUFFERS_FOR_CAPTURE: u32 = 0x0098_0927;
 const SEL_TGT_COMPOSE: u32 = 0x0100;
+const DEC_CMD_STOP: u32 = 1;
 const HEVC: u32 = u32::from_le_bytes(*b"HEVC");
 const H264: u32 = u32::from_le_bytes(*b"H264");
 const NV12: u32 = u32::from_le_bytes(*b"NV12");
@@ -188,6 +190,14 @@ struct Selection {
     reserved: [u32; 9],
 }
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct DecoderCmd {
+    cmd: u32,
+    flags: u32,
+    raw: [u32; 16],
+}
+
 // As the kernel lays them out on 64-bit machines, the only ones with these
 // decoders: its ioctl numbers are made from these sizes.
 const _: () = {
@@ -213,6 +223,7 @@ const _: () = {
     assert!(size_of::<Event>() == 136);
     assert!(size_of::<Control>() == 8);
     assert!(size_of::<Selection>() == 64);
+    assert!(size_of::<DecoderCmd>() == 72);
 };
 
 #[cfg_attr(
@@ -241,6 +252,7 @@ const G_CTRL: libc::Ioctl = request(opcode::read_write::<Control>(b'V', 27));
 const DQEVENT: libc::Ioctl = request(opcode::read::<Event>(b'V', 89));
 const SUBSCRIBE_EVENT: libc::Ioctl = request(opcode::write::<EventSubscription>(b'V', 90));
 const G_SELECTION: libc::Ioctl = request(opcode::read_write::<Selection>(b'V', 94));
+const DECODER_CMD: libc::Ioctl = request(opcode::read_write::<DecoderCmd>(b'V', 96));
 
 fn zeroed<T>() -> T {
     // SAFETY: only used for the plain structures above, of integers and a
@@ -286,6 +298,7 @@ calls! {
     dequeue_event: DQEVENT, Event;
     subscribe_event: SUBSCRIBE_EVENT, EventSubscription;
     get_selection: G_SELECTION, Selection;
+    decoder_cmd: DECODER_CMD, DecoderCmd;
 }
 
 fn buffer_call(
@@ -640,10 +653,10 @@ impl Decoder for V4l2 {
         PollFlags::IN | PollFlags::PRI
     }
 
-    fn feed(&mut self, number: u64, picture: &[u8]) -> Result<super::Fed, DecodeError> {
+    fn feed(&mut self, number: u64, picture: &[u8]) -> Result<Fed, DecodeError> {
         self.reclaim_output()?;
         let Some(index) = self.output_free.pop() else {
-            return Ok(super::Fed::Full);
+            return Ok(Fed::Full);
         };
         let target = &self.output[index as usize];
         if picture.len() > target.length {
@@ -670,7 +683,7 @@ impl Decoder for V4l2 {
         // SAFETY: QBUF takes a buffer whose planes point at as many as its
         // length, alive through the call.
         unsafe { ioctl(file, QBUF, &mut buffer) }.map_err(self.failed("feeding a picture"))?;
-        Ok(super::Fed::Accepted)
+        Ok(Fed::Accepted)
     }
 
     fn buffers(&self) -> DecodeBuffers<'_> {
@@ -697,6 +710,7 @@ impl Decoder for V4l2 {
                     return Ok(Some((buffer.index as usize, number)));
                 }
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => return Ok(None),
+                Err(error) if error.raw_os_error() == Some(libc::EPIPE) => return Ok(None),
                 Err(error) => return Err(self.failed("taking a decoded picture")(error)),
             }
         }
@@ -704,6 +718,25 @@ impl Decoder for V4l2 {
 
     fn give_back(&mut self, buffer: usize) -> Result<(), DecodeError> {
         self.queue_capture(u32::try_from(buffer).unwrap_or(u32::MAX))
+    }
+
+    fn flush(&mut self) -> Result<(), DecodeError> {
+        let mut command = DecoderCmd {
+            cmd: DEC_CMD_STOP,
+            ..zeroed()
+        };
+        match decoder_cmd(&self.file, &mut command) {
+            Ok(()) => Ok(()),
+            Err(error)
+                if matches!(
+                    error.raw_os_error(),
+                    Some(libc::EINVAL | libc::ENOTTY | libc::EPIPE)
+                ) =>
+            {
+                Ok(())
+            }
+            Err(error) => Err(self.failed("draining the decoder")(error)),
+        }
     }
 }
 

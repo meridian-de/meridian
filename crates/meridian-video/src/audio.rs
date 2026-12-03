@@ -1,0 +1,786 @@
+//! Audio decoding (Opus + runtime-loaded `libfdk-aac.so.2`) and PipeWire F32LE
+//! playback sink with a sample-counted master clock for A/V sync.
+
+#![expect(
+    unsafe_code,
+    reason = "libfdk-aac is loaded dynamically from the system's shared library"
+)]
+
+use std::{
+    collections::VecDeque,
+    ffi::{c_int, c_uint, c_void},
+    ptr::NonNull,
+    sync::{
+        Arc, Mutex, OnceLock, PoisonError,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    thread,
+    time::Duration,
+};
+
+use pipewire::{
+    context::ContextRc,
+    keys,
+    main_loop::MainLoopRc,
+    properties::properties,
+    spa::{pod::Pod, sys as spa_sys, utils::Direction},
+    stream::{StreamFlags, StreamRc},
+};
+
+use crate::mp4::{AudioCodec, AudioTrack};
+
+const FDK_LIBRARY: &str = "libfdk-aac.so.2";
+const TT_MP4_RAW: c_int = 0;
+const AAC_DEC_OK: c_int = 0;
+const AAC_DEC_NOT_ENOUGH_BITS: c_int = 0x1002;
+const AAC_PCM_MAX_OUTPUT_CHANNELS: c_int = 0x0102;
+const AAC_TPDEC_CLEAR_BUFFER: c_int = 0x0603;
+const AAC_MAX_CHANNELS: usize = 8;
+const OUTPUT_MAX_CHANNELS: usize = 2;
+const AAC_MAX_FRAME_SAMPLES: usize = 4096 * AAC_MAX_CHANNELS;
+const OPUS_RATE: u32 = 48_000;
+const OPUS_MAX_FRAME: usize = 5760;
+const MAX_QUEUED_MILLIS: usize = 500;
+const PLAYBACK_QUANTUM: usize = 1024;
+
+#[derive(Debug, thiserror::Error)]
+pub enum AudioError {
+    #[error("AAC decoder library {FDK_LIBRARY} is not available: {0}")]
+    AacUnavailable(String),
+    #[error("AAC decode error (code 0x{0:x})")]
+    AacDecode(c_int),
+    #[error("Opus error: {0}")]
+    Opus(#[from] opus::Error),
+    #[error("PipeWire error: {0}")]
+    PipeWire(#[from] pipewire::Error),
+    #[error("audio thread error: {0}")]
+    Thread(#[from] std::io::Error),
+    #[error("unsupported channel count: {0}")]
+    Channels(u8),
+}
+
+#[repr(C)]
+struct FdkStreamInfoHead {
+    sample_rate: c_int,
+    frame_size: c_int,
+    num_channels: c_int,
+}
+
+type HandleAacDecoder = *mut c_void;
+
+struct FdkApi {
+    open: unsafe extern "C" fn(c_int, c_uint) -> HandleAacDecoder,
+    close: unsafe extern "C" fn(HandleAacDecoder),
+    config_raw: unsafe extern "C" fn(HandleAacDecoder, *mut *mut u8, *const c_uint) -> c_int,
+    fill: unsafe extern "C" fn(HandleAacDecoder, *mut *mut u8, *const c_uint, *mut c_uint) -> c_int,
+    decode_frame: unsafe extern "C" fn(HandleAacDecoder, *mut i16, c_int, c_uint) -> c_int,
+    get_stream_info: unsafe extern "C" fn(HandleAacDecoder) -> *const FdkStreamInfoHead,
+    set_param: unsafe extern "C" fn(HandleAacDecoder, c_int, c_int) -> c_int,
+    _library: libloading::Library,
+}
+
+fn fdk_api() -> Result<&'static FdkApi, AudioError> {
+    static API: OnceLock<Result<FdkApi, String>> = OnceLock::new();
+    API.get_or_init(load_fdk_api)
+        .as_ref()
+        .map_err(|err| AudioError::AacUnavailable(err.clone()))
+}
+
+fn load_fdk_api() -> Result<FdkApi, String> {
+    let failed = |err: libloading::Error| err.to_string();
+    // SAFETY: libfdk-aac has no unsafe static initialization side effects.
+    let library = unsafe { libloading::Library::new(FDK_LIBRARY) }.map_err(failed)?;
+    // SAFETY: symbol signatures match `fdk-aac/aacdecoder_lib.h` (ABI 2); the
+    // `Library` is kept alive beside the function pointers in `FdkApi`.
+    unsafe {
+        Ok(FdkApi {
+            open: *library.get(b"aacDecoder_Open\0").map_err(failed)?,
+            close: *library.get(b"aacDecoder_Close\0").map_err(failed)?,
+            config_raw: *library.get(b"aacDecoder_ConfigRaw\0").map_err(failed)?,
+            fill: *library.get(b"aacDecoder_Fill\0").map_err(failed)?,
+            decode_frame: *library.get(b"aacDecoder_DecodeFrame\0").map_err(failed)?,
+            get_stream_info: *library.get(b"aacDecoder_GetStreamInfo\0").map_err(failed)?,
+            set_param: *library.get(b"aacDecoder_SetParam\0").map_err(failed)?,
+            _library: library,
+        })
+    }
+}
+
+/// Whether `libfdk-aac.so.2` can be loaded on this machine.
+pub fn aac_available() -> bool {
+    fdk_api().is_ok()
+}
+
+struct AacDecoder {
+    api: &'static FdkApi,
+    handle: NonNull<c_void>,
+    pcm_i16: Vec<i16>,
+    sample_rate: u32,
+    channels: usize,
+}
+
+// SAFETY: `HANDLE_AACDECODER` is owned exclusively by this struct and only accessed
+// through `&mut self`.
+unsafe impl Send for AacDecoder {}
+
+impl AacDecoder {
+    fn new(config: &[u8], sample_rate: u32, channels: u8) -> Result<Self, AudioError> {
+        let api = fdk_api()?;
+        // SAFETY: `TT_MP4_RAW` and 1 layer are valid arguments to `aacDecoder_Open`.
+        let raw = unsafe { (api.open)(TT_MP4_RAW, 1) };
+        let handle = NonNull::new(raw).ok_or_else(|| {
+            AudioError::AacUnavailable("aacDecoder_Open returned null".to_owned())
+        })?;
+        let mut decoder = Self {
+            api,
+            handle,
+            pcm_i16: vec![0i16; AAC_MAX_FRAME_SAMPLES],
+            sample_rate: sample_rate.max(8_000),
+            channels: usize::from(channels.clamp(1, 2)),
+        };
+        // Downmix multichannel streams (5.1/7.1) to stereo inside libfdk-aac so
+        // output channel layout matches the stereo PipeWire sink.
+        // SAFETY: handle is valid; `AAC_PCM_MAX_OUTPUT_CHANNELS` accepts `0..=8`.
+        unsafe {
+            (api.set_param)(
+                decoder.handle.as_ptr(),
+                AAC_PCM_MAX_OUTPUT_CHANNELS,
+                c_int::try_from(OUTPUT_MAX_CHANNELS).unwrap_or(2),
+            );
+        }
+        let mut conf_buf = config.to_vec();
+        let mut conf_ptr = conf_buf.as_mut_ptr();
+        let conf_len = u32::try_from(conf_buf.len()).unwrap_or(u32::MAX);
+        // SAFETY: `conf_ptr` points to `conf_len` readable bytes for the duration of the call.
+        let status = unsafe {
+            (api.config_raw)(
+                decoder.handle.as_ptr(),
+                &raw mut conf_ptr,
+                &raw const conf_len,
+            )
+        };
+        if status != AAC_DEC_OK {
+            return Err(AudioError::AacDecode(status));
+        }
+        decoder.refresh_stream_info();
+        Ok(decoder)
+    }
+
+    fn refresh_stream_info(&mut self) {
+        // SAFETY: handle is valid; returned pointer is owned by the decoder.
+        let info = unsafe { (self.api.get_stream_info)(self.handle.as_ptr()) };
+        if info.is_null() {
+            return;
+        }
+        // SAFETY: `FdkStreamInfoHead` matches the leading three `INT` fields of `CStreamInfo`.
+        let head = unsafe { &*info };
+        if head.sample_rate > 0 {
+            self.sample_rate = head.sample_rate.cast_unsigned();
+        }
+        if head.num_channels > 0 {
+            self.channels = (head.num_channels as usize).clamp(1, OUTPUT_MAX_CHANNELS);
+        }
+    }
+
+    fn decode(&mut self, packet: &[u8], out: &mut Vec<f32>) -> Result<(), AudioError> {
+        if packet.is_empty() {
+            return Ok(());
+        }
+        let mut input = packet.to_vec();
+        let mut ptr = input.as_mut_ptr();
+        let size = u32::try_from(input.len()).unwrap_or(u32::MAX);
+        let mut valid = size;
+        // SAFETY: `ptr` points to `size` bytes; `valid` starts at `size`.
+        let filled = unsafe {
+            (self.api.fill)(
+                self.handle.as_ptr(),
+                &raw mut ptr,
+                &raw const size,
+                &raw mut valid,
+            )
+        };
+        if filled != AAC_DEC_OK {
+            return Err(AudioError::AacDecode(filled));
+        }
+        // SAFETY: `pcm_i16` has room for `pcm_i16.len()` `i16` samples.
+        let decoded = unsafe {
+            (self.api.decode_frame)(
+                self.handle.as_ptr(),
+                self.pcm_i16.as_mut_ptr(),
+                c_int::try_from(self.pcm_i16.len()).unwrap_or(c_int::MAX),
+                0,
+            )
+        };
+        if decoded == AAC_DEC_NOT_ENOUGH_BITS {
+            return Ok(());
+        }
+        if decoded != AAC_DEC_OK {
+            return Err(AudioError::AacDecode(decoded));
+        }
+        // SAFETY: handle is valid; returned pointer is owned by the decoder.
+        let info = unsafe { (self.api.get_stream_info)(self.handle.as_ptr()) };
+        if info.is_null() {
+            return Ok(());
+        }
+        // SAFETY: leading three fields of `CStreamInfo`.
+        let head = unsafe { &*info };
+        if head.sample_rate > 0 {
+            self.sample_rate = head.sample_rate.cast_unsigned();
+        }
+        let decoded_channels = (head.num_channels.max(1) as usize).min(AAC_MAX_CHANNELS);
+        let out_channels = decoded_channels.min(OUTPUT_MAX_CHANNELS);
+        self.channels = out_channels;
+        let frames = (head.frame_size.max(0) as usize).min(self.pcm_i16.len() / decoded_channels);
+        let pcm = &self.pcm_i16[..frames * decoded_channels];
+        append_pcm_i16_downmixed(pcm, decoded_channels, out);
+        Ok(())
+    }
+
+    fn reset(&mut self) {
+        // SAFETY: handle is valid; clears internal bitstream buffer on seek.
+        unsafe {
+            (self.api.set_param)(self.handle.as_ptr(), AAC_TPDEC_CLEAR_BUFFER, 1);
+        }
+    }
+}
+
+impl Drop for AacDecoder {
+    fn drop(&mut self) {
+        // SAFETY: handle was allocated by `aacDecoder_Open` and is freed once.
+        unsafe { (self.api.close)(self.handle.as_ptr()) };
+    }
+}
+
+fn append_pcm_i16_downmixed(pcm: &[i16], channels: usize, out: &mut Vec<f32>) {
+    if channels <= OUTPUT_MAX_CHANNELS {
+        out.reserve(pcm.len());
+        for &sample in pcm {
+            out.push(f32::from(sample) / 32768.0);
+        }
+        return;
+    }
+    let frames = pcm.len() / channels;
+    out.reserve(frames * OUTPUT_MAX_CHANNELS);
+    for frame in pcm.chunks_exact(channels) {
+        // Fold multichannel layouts (typically C, L, R, Ls, Rs, LFE) into stereo.
+        let mut left = f32::from(frame[0]);
+        let mut right = f32::from(frame[1]);
+        if channels >= 3 {
+            let center = f32::from(frame[2]) * 0.707;
+            left += center;
+            right += center;
+        }
+        for pair in frame[3..].chunks(2) {
+            left += f32::from(pair[0]) * 0.5;
+            if let Some(&r) = pair.get(1) {
+                right += f32::from(r) * 0.5;
+            }
+        }
+        out.push((left / 32768.0).clamp(-1.0, 1.0));
+        out.push((right / 32768.0).clamp(-1.0, 1.0));
+    }
+}
+
+/// Decodes MP4 audio packets (Opus or AAC) into interleaved `f32` PCM.
+pub struct AudioDecoder(AudioDecoderInner);
+
+enum AudioDecoderInner {
+    Opus {
+        decoder: opus::Decoder,
+        channels: usize,
+        skip_remaining: usize,
+        pre_skip: usize,
+        scratch: Vec<f32>,
+    },
+    Aac(Box<AacDecoder>),
+}
+
+impl AudioDecoder {
+    /// Opens a decoder for `track`.
+    ///
+    /// # Errors
+    /// When the codec library is unavailable or rejects the track parameters.
+    pub fn open(track: &AudioTrack) -> Result<Self, AudioError> {
+        let inner = match &track.codec {
+            AudioCodec::Opus => {
+                let opus_channels = match track.channels {
+                    1 => opus::Channels::Mono,
+                    2 => opus::Channels::Stereo,
+                    other => return Err(AudioError::Channels(other)),
+                };
+                let channels = usize::from(track.channels);
+                let decoder = opus::Decoder::new(OPUS_RATE, opus_channels)?;
+                let pre_skip = usize::from(track.pre_skip);
+                AudioDecoderInner::Opus {
+                    decoder,
+                    channels,
+                    skip_remaining: pre_skip,
+                    pre_skip,
+                    scratch: vec![0.0f32; OPUS_MAX_FRAME * channels],
+                }
+            }
+            AudioCodec::Aac { config } => AudioDecoderInner::Aac(Box::new(AacDecoder::new(
+                config,
+                track.sample_rate,
+                track.channels,
+            )?)),
+        };
+        Ok(Self(inner))
+    }
+
+    pub fn sample_rate(&self) -> u32 {
+        match &self.0 {
+            AudioDecoderInner::Opus { .. } => OPUS_RATE,
+            AudioDecoderInner::Aac(decoder) => decoder.sample_rate,
+        }
+    }
+
+    pub fn channels(&self) -> usize {
+        match &self.0 {
+            AudioDecoderInner::Opus { channels, .. } => *channels,
+            AudioDecoderInner::Aac(decoder) => decoder.channels,
+        }
+    }
+
+    /// Decodes one compressed packet and appends interleaved `f32` samples to `out`.
+    ///
+    /// # Errors
+    /// When decoding fails.
+    pub fn decode(&mut self, packet: &[u8], out: &mut Vec<f32>) -> Result<(), AudioError> {
+        match &mut self.0 {
+            AudioDecoderInner::Opus {
+                decoder,
+                channels,
+                skip_remaining,
+                scratch,
+                ..
+            } => {
+                let frames = decoder.decode_float(packet, scratch, false)?;
+                let skip = (*skip_remaining).min(frames);
+                *skip_remaining -= skip;
+                let start = skip * *channels;
+                let end = frames * *channels;
+                out.extend_from_slice(&scratch[start..end]);
+                Ok(())
+            }
+            AudioDecoderInner::Aac(decoder) => decoder.decode(packet, out),
+        }
+    }
+
+    /// Clears internal decoder history after a seek.
+    pub fn reset(&mut self) {
+        match &mut self.0 {
+            AudioDecoderInner::Opus {
+                decoder,
+                skip_remaining,
+                pre_skip,
+                ..
+            } => {
+                let _ = decoder.reset_state();
+                *skip_remaining = *pre_skip;
+            }
+            AudioDecoderInner::Aac(decoder) => decoder.reset(),
+        }
+    }
+}
+
+struct AudioBuffer {
+    ring: VecDeque<f32>,
+    played_frames: u64,
+    origin_nanos: u64,
+}
+
+struct SharedAudio {
+    buffer: Mutex<AudioBuffer>,
+    sample_rate: u32,
+    channels: usize,
+    paused: AtomicBool,
+    muted: AtomicBool,
+    alive: AtomicBool,
+}
+
+impl SharedAudio {
+    fn max_samples(&self) -> usize {
+        let max_frames = ((self.sample_rate as usize).saturating_mul(MAX_QUEUED_MILLIS) / 1000)
+            .max(PLAYBACK_QUANTUM);
+        max_frames.saturating_mul(self.channels)
+    }
+
+    fn pull(&self, out: &mut [f32]) {
+        if self.paused.load(Ordering::Acquire) {
+            out.fill(0.0);
+            return;
+        }
+        let muted = self.muted.load(Ordering::Acquire);
+        // Never block the PipeWire RT callback on the decode thread's mutex.
+        let Ok(mut state) = self.buffer.try_lock() else {
+            out.fill(0.0);
+            return;
+        };
+        let mut pulled = 0usize;
+        for slot in out.iter_mut() {
+            if let Some(sample) = state.ring.pop_front() {
+                *slot = if muted { 0.0 } else { sample };
+                pulled += 1;
+            } else {
+                *slot = 0.0;
+            }
+        }
+        if pulled > 0 {
+            let frames = (pulled / self.channels.max(1)) as u64;
+            state.played_frames = state.played_frames.saturating_add(frames);
+        }
+    }
+}
+
+enum Control {
+    SetActive(bool),
+    Stop,
+}
+
+/// PipeWire F32LE audio playback sink with sample-counted clock for A/V sync.
+pub struct AudioOutput {
+    shared: Arc<SharedAudio>,
+    control: pipewire::channel::Sender<Control>,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+impl AudioOutput {
+    /// Starts a PipeWire audio playback stream for `sample_rate` Hz and `channels`.
+    ///
+    /// # Errors
+    /// When the playback thread cannot be spawned or PipeWire cannot connect.
+    pub fn start(
+        media_name: &str,
+        sample_rate: u32,
+        channels: usize,
+        start_paused: bool,
+    ) -> Result<Self, AudioError> {
+        let channels = channels.clamp(1, OUTPUT_MAX_CHANNELS);
+        let shared = Arc::new(SharedAudio {
+            buffer: Mutex::new(AudioBuffer {
+                ring: VecDeque::new(),
+                played_frames: 0,
+                origin_nanos: 0,
+            }),
+            sample_rate: sample_rate.max(8_000),
+            channels,
+            paused: AtomicBool::new(start_paused),
+            muted: AtomicBool::new(false),
+            alive: AtomicBool::new(false),
+        });
+        let (control, receiver) = pipewire::channel::channel();
+        let (ready_tx, ready_rx) = mpsc::sync_channel(1);
+        let thread_shared = Arc::clone(&shared);
+        let name = media_name.to_owned();
+        let thread = thread::Builder::new()
+            .name("video-audio".to_owned())
+            .spawn(move || {
+                run_pipewire(&thread_shared, receiver, &name, start_paused, &ready_tx);
+                thread_shared.alive.store(false, Ordering::Release);
+            })?;
+        match ready_rx.recv() {
+            Ok(Ok(())) => Ok(Self {
+                shared,
+                control,
+                thread: Some(thread),
+            }),
+            Ok(Err(error)) => {
+                let _ = thread.join();
+                Err(error)
+            }
+            Err(_) => {
+                let _ = thread.join();
+                Err(AudioError::PipeWire(pipewire::Error::CreationFailed))
+            }
+        }
+    }
+
+    /// Whether the PipeWire playback stream is still running.
+    pub fn is_alive(&self) -> bool {
+        self.shared.alive.load(Ordering::Acquire)
+    }
+
+    /// Pushes interleaved `f32` samples into the playback buffer, keeping whole
+    /// multi-channel frames intact.
+    pub fn push(&self, samples: &[f32]) {
+        let channels = self.shared.channels.max(1);
+        let cap = self.shared.max_samples();
+        let mut state = self
+            .shared
+            .buffer
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let room = cap.saturating_sub(state.ring.len());
+        let aligned = samples.len().min(room);
+        let aligned = aligned - (aligned % channels);
+        state.ring.extend(samples[..aligned].iter().copied());
+    }
+
+    /// Duration of decoded audio currently buffered waiting to play.
+    pub fn queued_duration(&self) -> Duration {
+        let samples = self
+            .shared
+            .buffer
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .ring
+            .len();
+        frames_to_duration(
+            (samples / self.shared.channels.max(1)) as u64,
+            self.shared.sample_rate,
+        )
+    }
+
+    /// Resets queued audio and sets the master clock origin after a seek.
+    pub fn reset(&self, position: Duration) {
+        let mut state = self
+            .shared
+            .buffer
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        state.ring.clear();
+        state.played_frames = 0;
+        state.origin_nanos = u64::try_from(position.as_nanos()).unwrap_or(u64::MAX);
+    }
+
+    pub fn set_paused(&self, paused: bool) {
+        self.shared.paused.store(paused, Ordering::Release);
+        let _ = self.control.send(Control::SetActive(!paused));
+    }
+
+    pub fn set_muted(&self, muted: bool) {
+        self.shared.muted.store(muted, Ordering::Release);
+    }
+
+    /// Current playback position measured by samples consumed by PipeWire.
+    pub fn position(&self) -> Duration {
+        let state = self
+            .shared
+            .buffer
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let origin = Duration::from_nanos(state.origin_nanos);
+        let played = frames_to_duration(state.played_frames, self.shared.sample_rate);
+        origin.saturating_add(played)
+    }
+}
+
+impl Drop for AudioOutput {
+    fn drop(&mut self) {
+        let _ = self.control.send(Control::Stop);
+        if let Some(handle) = self.thread.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+fn frames_to_duration(frames: u64, sample_rate: u32) -> Duration {
+    let nanos = (u128::from(frames) * 1_000_000_000) / u128::from(sample_rate.max(1));
+    Duration::from_nanos(u64::try_from(nanos).unwrap_or(u64::MAX))
+}
+
+fn channel_positions(channels: usize) -> &'static [u32] {
+    if channels == 1 {
+        &[spa_sys::SPA_AUDIO_CHANNEL_MONO]
+    } else {
+        &[spa_sys::SPA_AUDIO_CHANNEL_FL, spa_sys::SPA_AUDIO_CHANNEL_FR]
+    }
+}
+
+fn run_pipewire(
+    shared: &Arc<SharedAudio>,
+    receiver: pipewire::channel::Receiver<Control>,
+    media_name: &str,
+    start_paused: bool,
+    ready: &mpsc::SyncSender<Result<(), AudioError>>,
+) {
+    let connected = setup_pipewire(shared, media_name, start_paused);
+    let (main_loop, stream, _listener) = match connected {
+        Ok(parts) => {
+            shared.alive.store(true, Ordering::Release);
+            let _ = ready.send(Ok(()));
+            parts
+        }
+        Err(error) => {
+            tracing::warn!("video audio playback unavailable: {error}");
+            let _ = ready.send(Err(error));
+            return;
+        }
+    };
+    let loop_ref = main_loop.clone();
+    let stream_ref = stream.clone();
+    let _receiver = receiver.attach(main_loop.loop_(), move |message| match message {
+        Control::SetActive(active) => {
+            let _ = stream_ref.set_active(active);
+        }
+        Control::Stop => loop_ref.quit(),
+    });
+    main_loop.run();
+}
+
+fn setup_pipewire(
+    shared: &Arc<SharedAudio>,
+    media_name: &str,
+    start_paused: bool,
+) -> Result<(MainLoopRc, StreamRc, pipewire::stream::StreamListener<()>), AudioError> {
+    pipewire::init();
+    let main_loop = MainLoopRc::new(None)?;
+    let context = ContextRc::new(&main_loop, None)?;
+    let core = context.connect_rc(None)?;
+    let latency = format!("{PLAYBACK_QUANTUM}/{}", shared.sample_rate);
+    let stream = StreamRc::new(
+        core,
+        "meridian-video",
+        properties! {
+            *keys::MEDIA_TYPE => "Audio",
+            *keys::MEDIA_CATEGORY => "Playback",
+            *keys::MEDIA_ROLE => "Movie",
+            *keys::MEDIA_NAME => media_name,
+            *keys::NODE_LATENCY => latency.as_str(),
+        },
+    )?;
+    let channels = shared.channels;
+    let stride = i32::try_from(channels * size_of::<f32>()).unwrap_or(8);
+    let mut scratch = vec![0.0f32; PLAYBACK_QUANTUM * 4 * channels];
+    let pulled = Arc::clone(shared);
+    let listener = stream
+        .add_local_listener()
+        .process(move |stream, ()| {
+            let Some(mut buffer) = stream.dequeue_buffer() else {
+                return;
+            };
+            let stride_usize = stride.cast_unsigned() as usize;
+            let requested = match buffer.requested() {
+                0 => PLAYBACK_QUANTUM,
+                count => usize::try_from(count).unwrap_or(PLAYBACK_QUANTUM),
+            };
+            let Some(data) = buffer.datas_mut().first_mut() else {
+                return;
+            };
+            let Some(bytes) = data.data() else {
+                return;
+            };
+            let frames = (bytes.len() / stride_usize)
+                .min(requested)
+                .min(PLAYBACK_QUANTUM * 4);
+            let samples = &mut scratch[..frames * channels];
+            pulled.pull(samples);
+            for (dst, sample) in bytes.chunks_exact_mut(size_of::<f32>()).zip(samples.iter()) {
+                dst.copy_from_slice(&sample.to_le_bytes());
+            }
+            let chunk = data.chunk_mut();
+            *chunk.offset_mut() = 0;
+            *chunk.stride_mut() = stride;
+            *chunk.size_mut() = (frames * stride_usize) as u32;
+        })
+        .register()?;
+    let format = meridian_pipewire::f32_format(shared.sample_rate, channel_positions(channels));
+    let pod = Pod::from_bytes(&format).ok_or(pipewire::Error::CreationFailed)?;
+    let mut flags = StreamFlags::AUTOCONNECT | StreamFlags::MAP_BUFFERS | StreamFlags::RT_PROCESS;
+    if start_paused {
+        flags |= StreamFlags::INACTIVE;
+    }
+    stream.connect(Direction::Output, None, flags, &mut [pod])?;
+    Ok((main_loop, stream, listener))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opus_decoder_decodes_encoded_silence_and_applies_pre_skip() {
+        let mut encoder =
+            opus::Encoder::new(48_000, opus::Channels::Stereo, opus::Application::Audio)
+                .expect("opus encoder");
+        let silence = vec![0.0f32; 960 * 2];
+        let mut packet = vec![0u8; 512];
+        let len = encoder
+            .encode_float(&silence, &mut packet)
+            .expect("encoded packet");
+        packet.truncate(len);
+
+        let track = AudioTrack {
+            codec: AudioCodec::Opus,
+            sample_rate: 48_000,
+            channels: 2,
+            pre_skip: 120,
+            timescale: 48_000,
+            samples: Vec::new(),
+        };
+        let mut decoder = AudioDecoder::open(&track).expect("opus decoder");
+        let mut pcm = Vec::new();
+        decoder.decode(&packet, &mut pcm).expect("decoded");
+        assert_eq!(pcm.len(), (960 - 120) * 2);
+    }
+
+    #[test]
+    fn shared_audio_clock_advances_only_when_playing_and_while_muted() {
+        let shared = SharedAudio {
+            buffer: Mutex::new(AudioBuffer {
+                ring: VecDeque::from(vec![0.5f32; 480 * 2]),
+                played_frames: 0,
+                origin_nanos: 0,
+            }),
+            sample_rate: 48_000,
+            channels: 2,
+            paused: AtomicBool::new(true),
+            muted: AtomicBool::new(false),
+            alive: AtomicBool::new(true),
+        };
+        let mut buf = vec![1.0f32; 240 * 2];
+        shared.pull(&mut buf);
+        assert!(buf.iter().all(|&s| s == 0.0));
+        assert_eq!(shared.buffer.lock().unwrap().played_frames, 0);
+
+        shared.paused.store(false, Ordering::Release);
+        shared.muted.store(true, Ordering::Release);
+        shared.pull(&mut buf);
+        assert!(buf.iter().all(|&s| s == 0.0));
+        assert_eq!(shared.buffer.lock().unwrap().played_frames, 240);
+        assert_eq!(frames_to_duration(240, 48_000), Duration::from_millis(5));
+    }
+
+    #[test]
+    fn max_samples_is_channel_aligned_and_multichannel_pcm_downmixes_to_stereo() {
+        let shared = SharedAudio {
+            buffer: Mutex::new(AudioBuffer {
+                ring: VecDeque::new(),
+                played_frames: 0,
+                origin_nanos: 0,
+            }),
+            sample_rate: 11_025,
+            channels: 2,
+            paused: AtomicBool::new(false),
+            muted: AtomicBool::new(false),
+            alive: AtomicBool::new(true),
+        };
+        assert_eq!(shared.max_samples() % 2, 0);
+
+        // One 6-channel frame downmixes to 2 stereo samples.
+        let six_ch = [8192i16, -8192, 4096, 0, 0, 0];
+        let mut out = Vec::new();
+        append_pcm_i16_downmixed(&six_ch, 6, &mut out);
+        assert_eq!(out.len(), 2);
+        assert!(out[0] > 0.25);
+        assert!(out[1] < 0.0);
+    }
+
+    #[test]
+    fn rejects_unsupported_opus_channel_count() {
+        let track = AudioTrack {
+            codec: AudioCodec::Opus,
+            sample_rate: 48_000,
+            channels: 6,
+            pre_skip: 0,
+            timescale: 48_000,
+            samples: Vec::new(),
+        };
+        assert!(matches!(
+            AudioDecoder::open(&track),
+            Err(AudioError::Channels(6))
+        ));
+    }
+}
