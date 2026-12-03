@@ -127,6 +127,8 @@ pub enum AppWindowMessage {
     ToastAway,
     /// How many of its buffers' pixels a logical pixel of the window is.
     Scale(f32),
+    /// The display output the window is currently on, or `None` if unentered.
+    Output(Option<crate::Output>),
     /// The toolbar of the page of this title, as above, left these of its
     /// actions out for want of room, by their place among them.
     ActionsLeftOut(String, Vec<usize>),
@@ -466,12 +468,14 @@ enum Panel<M> {
     },
 }
 
-/// Logical dimensions and compositor state reported by [`Body::on_window_change`].
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// Logical dimensions, compositor state, and active output reported by
+/// [`Body::on_window_change`].
+#[derive(Debug, Clone, PartialEq)]
 pub struct WindowGeometry {
     pub width: f32,
     pub height: f32,
     pub state: WindowState,
+    pub output: Option<crate::Output>,
 }
 
 /// What an app's window shows.
@@ -845,6 +849,7 @@ pub struct AppWindow {
     inset: Cell<f32>,
     shown: Option<Shown>,
     scale: f32,
+    output: Option<crate::Output>,
     left_out: HashMap<String, Vec<usize>>,
     toast: Option<ActiveToast>,
     toast_gen: u64,
@@ -1881,6 +1886,7 @@ impl AppWindow {
             inset: Cell::new(INSET),
             shown: None,
             scale: 1.0,
+            output: None,
             left_out: HashMap::new(),
             toast: None,
             toast_gen: 0,
@@ -2090,6 +2096,11 @@ impl AppWindow {
                 self.scale = scale;
                 changed
             }
+            AppWindowMessage::Output(output) => {
+                let changed = self.output != output;
+                self.output = output;
+                changed
+            }
             AppWindowMessage::ActionsLeftOut(title, actions) => {
                 let changed = self.left_out.get(&title) != Some(&actions);
                 self.left_out.insert(title, actions);
@@ -2216,6 +2227,7 @@ impl AppWindow {
             width,
             height,
             state: self.state,
+            output: self.output.clone(),
         })
     }
 
@@ -2234,6 +2246,7 @@ impl AppWindow {
             scale: self.scale,
             size: self.width.zip(self.height),
             state: self.state,
+            output: self.output.clone(),
             sidebar_open: if narrow {
                 self.sidebar_out
             } else {
@@ -2500,14 +2513,18 @@ impl AppWindow {
         let window = match told {
             Dispatch::Tell(told) => {
                 let state = Rc::clone(&told);
+                let output = Rc::clone(&told);
                 window
                     .on_window_state(move |changed| state(AppWindowMessage::State(changed)))
+                    .on_output_info(move |info| output(AppWindowMessage::Output(info)))
                     .on_scale(move |scale| told(AppWindowMessage::Scale(scale)))
             }
             Dispatch::Run(run) => {
                 let state = Rc::clone(&run);
+                let output = Rc::clone(&run);
                 window
                     .on_window_state_run(move |changed| state(AppWindowMessage::State(changed)))
+                    .on_output_info_run(move |info| output(AppWindowMessage::Output(info)))
                     .on_scale_run(move |scale| run(AppWindowMessage::Scale(scale)))
             }
         };

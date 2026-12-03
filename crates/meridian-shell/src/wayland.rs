@@ -581,17 +581,21 @@ fn live_image(
     buffer: &Arc<PictureBuffer>,
     release: impl FnOnce() + Send + 'static,
 ) -> Option<Image> {
-    let plane = Dmabuf {
+    let planes = [meridian_toolkit::DmabufPlane {
         fd: std::os::fd::AsFd::as_fd(&buffer.fd),
+        offset: buffer.offset,
+        stride: buffer.stride,
+    }];
+    let dmabuf = Dmabuf {
         width: u32::try_from(buffer.width).ok()?,
         height: u32::try_from(buffer.height).ok()?,
         fourcc: buffer.fourcc,
         modifier: buffer.modifier,
-        stride: buffer.stride,
-        offset: buffer.offset,
+        planes: &planes,
+        encoding: meridian_toolkit::ColorEncoding::default(),
     };
     let kept = Arc::clone(buffer);
-    display.image_from_dmabuf(plane, move || {
+    display.image_from_dmabuf(dmabuf, move || {
         release();
         drop(kept);
     })

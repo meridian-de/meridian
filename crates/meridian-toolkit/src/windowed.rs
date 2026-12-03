@@ -4,7 +4,7 @@
 //! keys closing it) kept by the toolkit.
 
 use std::{
-    cell::{Cell, RefCell},
+    cell::RefCell,
     collections::{HashMap, HashSet},
     hash::Hash,
     rc::Rc,
@@ -162,6 +162,7 @@ pub(crate) struct Made {
 }
 
 type OnWindowChange<M> = Rc<dyn Fn(WindowGeometry) -> M>;
+type GeometryKey = (u32, u32, WindowState, Option<crate::Output>);
 
 /// An app in its main window (and any secondary windows), run as a
 /// component: what [`Program::show_on`](crate::Program::show_on) shows and
@@ -180,7 +181,7 @@ pub struct Windowed<A: App> {
     options: WindowOptions,
     closed: bool,
     window_change: RefCell<Option<OnWindowChange<A::Message>>>,
-    reported_geometry: Cell<Option<(u32, u32, WindowState)>>,
+    reported_geometry: RefCell<Option<GeometryKey>>,
 }
 
 impl<A: App> Windowed<A> {
@@ -251,7 +252,7 @@ impl<A: App> Windowed<A> {
             options: made.options,
             closed: false,
             window_change: RefCell::default(),
-            reported_geometry: Cell::new(None),
+            reported_geometry: RefCell::new(None),
         }
     }
 
@@ -261,12 +262,13 @@ impl<A: App> Windowed<A> {
             geometry.width.to_bits(),
             geometry.height.to_bits(),
             geometry.state,
+            geometry.output.clone(),
         );
-        if self.reported_geometry.get() == Some(key) {
+        if self.reported_geometry.borrow().as_ref() == Some(&key) {
             return None;
         }
         let handler = self.window_change.borrow().clone()?;
-        self.reported_geometry.set(Some(key));
+        *self.reported_geometry.borrow_mut() = Some(key);
         Some(handler(geometry))
     }
 
@@ -725,8 +727,61 @@ mod tests {
             2,
             "batched State + Sized must emit one combined geometry instead of an intermediate pair"
         );
-        let latest = driver.with(|w| *w.app().changes.last().expect("latest geometry"));
+        let latest = driver.with(|w| w.app().changes.last().expect("latest geometry").clone());
         assert_eq!((latest.width, latest.height), (1920.0, 1080.0));
         assert!(latest.state.maximized);
+    }
+
+    #[test]
+    fn output_and_transform_changes_notify_on_window_change() {
+        let mut driver = Driver::new(|sender| {
+            Windowed::new(
+                &sender,
+                None,
+                Made {
+                    options: WindowOptions::default(),
+                    about: About::default(),
+                    shortcuts: Vec::new(),
+                    keeps_running: false,
+                },
+                |_| GeometryApp {
+                    changes: Vec::new(),
+                },
+            )
+        });
+        assert_eq!(driver.with(|w| w.app().changes.len()), 1);
+        assert!(driver.with(|w| w.app().changes[0].output.is_none()));
+
+        let panel = crate::Output {
+            name: "DSI-1".to_owned(),
+            description: String::new(),
+            x: 0,
+            y: 0,
+            width: 1440,
+            height: 900,
+            transform: crate::Transform::_270,
+            mode: Some((1800, 2880)),
+        };
+        driver.with(|w| w.send_window_message(AppWindowMessage::Output(Some(panel.clone()))));
+        driver.settle();
+        assert_eq!(driver.with(|w| w.app().changes.len()), 2);
+        assert_eq!(
+            driver.with(|w| w.app().changes[1].output.clone()),
+            Some(panel.clone())
+        );
+
+        let rotated = crate::Output {
+            transform: crate::Transform::Normal,
+            width: 900,
+            height: 1440,
+            ..panel
+        };
+        driver.with(|w| w.send_window_message(AppWindowMessage::Output(Some(rotated.clone()))));
+        driver.settle();
+        assert_eq!(driver.with(|w| w.app().changes.len()), 3);
+        assert_eq!(
+            driver.with(|w| w.app().changes[2].output.clone()),
+            Some(rotated)
+        );
     }
 }

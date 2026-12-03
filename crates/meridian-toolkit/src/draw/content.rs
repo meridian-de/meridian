@@ -2,7 +2,7 @@
 
 use meridian_canvas::{
     Cap, Color, FillRule, Glyph, Icon, Image, Join, NodeData, PathElement, Point, Rect, Rectangle,
-    Spinner, Stroke, Text,
+    Spinner, Stroke, Text, Transform,
 };
 use meridian_style::alpha;
 use meridian_text::{Set, Spot};
@@ -47,10 +47,13 @@ impl Drawing<'_> {
                 };
                 let room = (place.width * self.scale, place.height * self.scale);
                 match pictured {
-                    Pictured::File(path) => self
-                        .pictures
-                        .picture(path, room, true)
-                        .map(|(image, size)| (image, covered(size, place), whole, 0)),
+                    Pictured::File(path) => {
+                        self.pictures
+                            .picture(path, room, true)
+                            .map(|(image, size)| {
+                                (image, covered(size, place), whole, 0, Transform::Normal)
+                            })
+                    }
                     Pictured::Whole(path) => self
                         .pictures
                         .picture(path, room, false)
@@ -62,12 +65,14 @@ impl Drawing<'_> {
                                 width: width as f32,
                                 height: height as f32,
                             };
-                            (image, source, fitted(source, place), 0)
+                            (image, source, fitted(source, place), 0, Transform::Normal)
                         }),
                     Pictured::Thumbnail { path, max_side } => self
                         .pictures
                         .thumbnail(path, *max_side)
-                        .map(|(image, size)| (image, covered(size, place), whole, 0)),
+                        .map(|(image, size)| {
+                            (image, covered(size, place), whole, 0, Transform::Normal)
+                        }),
                     Pictured::Bytes {
                         bytes,
                         fitted: fit_whole,
@@ -84,35 +89,28 @@ impl Drawing<'_> {
                                     width: size.0 as f32,
                                     height: size.1 as f32,
                                 };
-                                (image, source, fitted(source, place), 0)
+                                (image, source, fitted(source, place), 0, Transform::Normal)
                             } else {
-                                (image, covered(size, place), whole, 0)
+                                (image, covered(size, place), whole, 0, Transform::Normal)
                             }
                         }),
-                    Pictured::Live { sink, fit, .. } => {
+                    Pictured::Live {
+                        sink,
+                        fit,
+                        transform,
+                        ..
+                    } => {
                         if let Some(surface) = &self.surface {
                             sink.attach_surface(surface);
                         }
-                        sink.current().map(|(image, size)| match fit {
-                            view::FrameFit::Cover => (image, covered(size, place), whole, 0),
-                            view::FrameFit::Exact => {
-                                let dst_w = room.0.min(size.0 as f32).max(0.0);
-                                let dst_h = room.1.min(size.1 as f32).max(0.0);
-                                let source = Rect {
-                                    x: 0.0,
-                                    y: 0.0,
-                                    width: dst_w,
-                                    height: dst_h,
-                                };
-                                let rect = Rect {
-                                    x: 0.0,
-                                    y: 0.0,
-                                    width: dst_w / self.scale,
-                                    height: dst_h / self.scale,
-                                };
-                                (image, source, rect, 0)
-                            }
-                        })
+                        let transform = *transform;
+                        sink.current()
+                            .filter(|&(_, (w, h))| w > 0 && h > 0)
+                            .map(|(image, size)| {
+                                let (source, rect) =
+                                    live_placement(size, place, room, self.scale, *fit, transform);
+                                (image, source, rect, 0, transform)
+                            })
                     }
                     Pictured::Held {
                         image,
@@ -129,7 +127,13 @@ impl Drawing<'_> {
                                     width: size.0 as f32,
                                     height: size.1 as f32,
                                 };
-                                (image.id(), source, fitted(source, place), *blocks)
+                                (
+                                    image.id(),
+                                    source,
+                                    fitted(source, place),
+                                    *blocks,
+                                    Transform::Normal,
+                                )
                             })
                         } else {
                             Some((
@@ -145,18 +149,20 @@ impl Drawing<'_> {
                                 ),
                                 whole,
                                 *blocks,
+                                Transform::Normal,
                             ))
                         }
                     }
                 }
                 .filter(|_| place.width > 0.0 && place.height > 0.0)
-                .map(|(image, source, rect, blocks)| {
+                .map(|(image, source, rect, blocks, transform)| {
                     NodeData::Image(Image {
                         rect,
                         image,
                         source: Some(source),
                         radii: node.look.drawn_radii(rect.width, rect.height),
                         blocks,
+                        transform,
                     })
                 })
                 .into_iter()
@@ -522,6 +528,79 @@ impl Drawing<'_> {
     }
 }
 
+fn live_placement(
+    size: (u32, u32),
+    place: Place,
+    room: (f32, f32),
+    scale: f32,
+    fit: view::FrameFit,
+    transform: Transform,
+) -> (Rect, Rect) {
+    let whole = Rect {
+        x: 0.0,
+        y: 0.0,
+        width: place.width,
+        height: place.height,
+    };
+    let (disp_w, disp_h) = if transform.swaps_axes() {
+        (size.1 as f32, size.0 as f32)
+    } else {
+        (size.0 as f32, size.1 as f32)
+    };
+    match fit {
+        view::FrameFit::Cover => {
+            let target = if transform.swaps_axes() {
+                Place {
+                    width: place.height,
+                    height: place.width,
+                    ..place
+                }
+            } else {
+                place
+            };
+            (covered(size, target), whole)
+        }
+        view::FrameFit::Contain => {
+            let source = Rect {
+                x: 0.0,
+                y: 0.0,
+                width: size.0 as f32,
+                height: size.1 as f32,
+            };
+            let displayed = Rect {
+                x: 0.0,
+                y: 0.0,
+                width: disp_w,
+                height: disp_h,
+            };
+            (source, fitted(displayed, place))
+        }
+        view::FrameFit::Exact => {
+            let dst_w = room.0.min(disp_w).max(0.0);
+            let dst_h = room.1.min(disp_h).max(0.0);
+            let (src_w, src_h) = if transform.swaps_axes() {
+                (dst_h, dst_w)
+            } else {
+                (dst_w, dst_h)
+            };
+            (
+                Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: src_w,
+                    height: src_h,
+                },
+                Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: dst_w / scale,
+                    height: dst_h / scale,
+                },
+            )
+        }
+    }
+}
+
 fn fitted(source: Rect, place: Place) -> Rect {
     let scale = (place.width / source.width).min(place.height / source.height);
     let (width, height) = (
@@ -730,4 +809,48 @@ fn partition_runs(set: &Set, lines: &[SpotLine], bucket_count: usize) -> (Set, V
         }
     }
     (plain, colored)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frame_fit_contain_accounts_for_quarter_turn_axis_swap() {
+        let place = Place {
+            x: 0.0,
+            y: 0.0,
+            width: 400.0,
+            height: 800.0,
+        };
+        // 1920x1080 landscape sensor rotated 90 degrees -> 1080x1920 portrait aspect.
+        let (src, dst) = live_placement(
+            (1920, 1080),
+            place,
+            (400.0, 800.0),
+            1.0,
+            view::FrameFit::Contain,
+            Transform::_90,
+        );
+        assert!((src.width - 1920.0).abs() <= 0.01);
+        assert!((src.height - 1080.0).abs() <= 0.01);
+        assert!((dst.width - 400.0).abs() <= 0.01);
+        assert!((dst.height - 711.0).abs() <= 1.0, "height {}", dst.height);
+        assert!(dst.x.abs() <= 0.01);
+        assert!((dst.y - 44.0).abs() <= 1.0, "y {}", dst.y);
+
+        // Same buffer unrotated in 400x800 fits width 400 -> height 225, vertically centered.
+        let (_, flat_dst) = live_placement(
+            (1920, 1080),
+            place,
+            (400.0, 800.0),
+            1.0,
+            view::FrameFit::Contain,
+            Transform::Normal,
+        );
+        assert!((flat_dst.width - 400.0).abs() <= 0.01);
+        assert!((flat_dst.height - 225.0).abs() <= 0.01);
+        assert!(flat_dst.x.abs() <= 0.01);
+        assert!((flat_dst.y - 288.0).abs() <= 1.0, "y {}", flat_dst.y);
+    }
 }

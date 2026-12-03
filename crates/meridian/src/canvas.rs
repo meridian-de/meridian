@@ -65,7 +65,7 @@ use crate::render::{
     },
 };
 
-const VERSION: u32 = 9;
+const VERSION: u32 = 10;
 
 pub fn create_global(display: &DisplayHandle) {
     display.create_global::<State, MeridianCanvasManagerV1, _>(VERSION, ManagerGlobal);
@@ -596,7 +596,32 @@ impl Requests<MeridianCanvasManagerV1> for Manager {
                 self.open_font(state, &object, handle, asked);
             }
             meridian_canvas_manager_v1::Request::CreateImage { id, handle, buffer } => {
-                self.create_image(state, resource, (id, handle), &buffer, data_init);
+                self.create_image(
+                    state,
+                    resource,
+                    (id, handle),
+                    &buffer,
+                    meridian_vulkan::Encoding::default(),
+                    data_init,
+                );
+            }
+            meridian_canvas_manager_v1::Request::CreateEncodedImage {
+                id,
+                handle,
+                buffer,
+                matrix,
+                full_range,
+            } => {
+                let matrix = match matrix {
+                    1 => meridian_vulkan::Matrix::Bt601,
+                    2 => meridian_vulkan::Matrix::Bt2020,
+                    _ => meridian_vulkan::Matrix::Bt709,
+                };
+                let encoding = meridian_vulkan::Encoding {
+                    matrix,
+                    full_range: full_range != 0,
+                };
+                self.create_image(state, resource, (id, handle), &buffer, encoding, data_init);
             }
             meridian_canvas_manager_v1::Request::CaptureOutput {
                 id,
@@ -657,6 +682,7 @@ impl Manager {
         resource: &MeridianCanvasManagerV1,
         (id, handle): (New<MeridianCanvasImageV1>, u32),
         buffer: &WlBuffer,
+        encoding: meridian_vulkan::Encoding,
         data_init: &mut DataInit<'_, State>,
     ) {
         if self.0.get().borrow().image_handle_used(handle) {
@@ -666,7 +692,7 @@ impl Manager {
             );
             return;
         }
-        let image = match picture(state, buffer) {
+        let image = match picture(state, buffer, encoding) {
             Ok(Some(image)) => Ok(image),
             Ok(None) => {
                 resource.post_error(
@@ -780,10 +806,14 @@ impl Manager {
     }
 }
 
-fn picture(state: &mut State, buffer: &WlBuffer) -> Result<Option<Image>, VulkanError> {
+fn picture(
+    state: &mut State,
+    buffer: &WlBuffer,
+    encoding: meridian_vulkan::Encoding,
+) -> Result<Option<Image>, VulkanError> {
     let renderer = &mut state.backend.gpu_mut().renderer;
     if let Some(dmabuf) = crate::dmabuf::dmabuf_of(buffer) {
-        let texture = crate::renderer::import_dmabuf(renderer, dmabuf, false)?;
+        let texture = crate::renderer::import_encoded(renderer, dmabuf, false, encoding)?;
         let held = scene::Held::new(scene::ClientBuffer::of(buffer.clone(), dmabuf.clone()));
         return Ok(Some(Image {
             texture,

@@ -524,19 +524,29 @@ impl<M> Node<M> {
                 Shown::Picture(Pictured::Live {
                     sink: old_sink,
                     fit: old_fit,
+                    transform: old_transform,
                     measured,
                 }),
                 Shown::Picture(Pictured::Live {
                     sink: new_sink,
                     fit: new_fit,
+                    transform: new_transform,
                     ..
                 }),
             ) => {
-                let current = new_sink.size();
+                let current = new_sink.size().map(|(w, h)| {
+                    if new_transform.swaps_axes() {
+                        (h, w)
+                    } else {
+                        (w, h)
+                    }
+                });
                 let size_changed = self.layout.aspect_fit.is_some() && *measured != current;
-                let drawn_changed = *old_sink != new_sink || *old_fit != new_fit;
+                let drawn_changed =
+                    *old_sink != new_sink || *old_fit != new_fit || *old_transform != new_transform;
                 *old_sink = new_sink;
                 *old_fit = new_fit;
+                *old_transform = new_transform;
                 if size_changed {
                     *measured = current;
                 }

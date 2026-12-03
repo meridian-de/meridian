@@ -454,6 +454,7 @@ fn shapes() -> Vec<(u32, NodeData)> {
                 source: None,
                 radii: [0.0; 4],
                 blocks: 0,
+                transform: meridian_canvas::Transform::Normal,
             }),
         ),
         (

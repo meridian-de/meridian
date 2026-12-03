@@ -802,6 +802,7 @@ impl Pictures {
         let (width, height, stride) = (pixels.width, pixels.height, pixels.stride);
         let manager = match &self.canvases {
             Canvases::Compositor(manager) => manager.clone(),
+            #[cfg(feature = "own-drawing")]
             Canvases::Own(drawing) => {
                 let drawing = Rc::clone(drawing);
                 let id = self.next_handle()?;

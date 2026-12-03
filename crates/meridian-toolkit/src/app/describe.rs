@@ -106,6 +106,8 @@ pub(super) fn describe<M: 'static>(
             told_gone: described.gone,
             told_output: described.output,
             output: None,
+            told_output_info: described.output_info,
+            active_output: None,
             told_scale: described.scale,
             scale: None,
             told_covered: described.covered,

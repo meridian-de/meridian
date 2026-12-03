@@ -3898,6 +3898,7 @@ dependencies = [
  "meridian-style",
  "meridian-testing",
  "meridian-text",
+ "meridian-video",
  "meridian-vulkan",
  "png",
  "rustix 1.1.6",

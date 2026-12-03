@@ -251,6 +251,35 @@ pub trait WidgetLook: Widget {
             view
         })
     }
+
+    /// Applies an orthogonal GPU [`meridian_canvas::Transform`] when sampling a
+    /// live [`crate::FrameSink`] view, without an offscreen pass.
+    #[must_use]
+    fn image_transform(self, transform: meridian_canvas::Transform) -> Self {
+        self.with_view(move |mut view| {
+            if let super::super::Kind::Picture(super::super::Pictured::Live {
+                transform: slot,
+                ..
+            }) = &mut view.kind
+            {
+                *slot = transform;
+            }
+            view
+        })
+    }
+
+    /// Sets how a live [`crate::FrameSink`] view maps its buffer into bounds.
+    #[must_use]
+    fn frame_fit(self, fit: super::super::FrameFit) -> Self {
+        self.with_view(move |mut view| {
+            if let super::super::Kind::Picture(super::super::Pictured::Live { fit: slot, .. }) =
+                &mut view.kind
+            {
+                *slot = fit;
+            }
+            view
+        })
+    }
 }
 
 impl<W: Widget> WidgetLook for W {}

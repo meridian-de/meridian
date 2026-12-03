@@ -29,6 +29,15 @@ The toolkit brings the main loop it runs on. An app that keeps preferences
 or files of its own adds `serde` for its preferences' types, as the address
 book does later in the book.
 
+Two Cargo features control optional dependency boundaries:
+
+- `own-drawing` (enabled by default): builds the Vulkan canvas renderer used
+  when an app runs sandboxed or on another Wayland compositor. Apps that only
+  render through Meridian's compositor canvas protocol can disable default
+  features (`default-features = false`).
+- `video` (opt-in): enables MP4 playback (`VideoPlayer`, `video_player`, and
+  `extract_poster`) backed by `meridian-video` and PipeWire audio.
+
 ## An app id
 
 Every app has an id, a reversed domain name such as `com.example.Counter`.

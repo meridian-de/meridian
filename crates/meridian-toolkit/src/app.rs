@@ -37,6 +37,7 @@ use crate::{
     image::Pixels,
     input::{Fingers, Lift},
     lock::SessionLock,
+    outputs::Output,
     picture,
     sender::Wake,
     subscription::{Subscribed, Subscription},
@@ -89,12 +90,13 @@ pub struct Context {
     pub(crate) size_read: Cell<bool>,
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 pub(crate) struct WindowFacts {
     pub(crate) narrow: bool,
     pub(crate) scale: f32,
     pub(crate) size: Option<(f32, f32)>,
     pub(crate) state: WindowState,
+    pub(crate) output: Option<Output>,
     pub(crate) sidebar_open: bool,
     pub(crate) sidebar_floating: bool,
     pub(crate) info_open: bool,
@@ -119,25 +121,35 @@ impl Context {
     /// page, which then shows one of them at a time; false for a
     /// component.
     pub fn narrow(&self) -> bool {
-        self.window.is_some_and(|window| window.narrow)
+        self.window.as_ref().is_some_and(|window| window.narrow)
     }
 
     /// How many of its buffers' pixels a logical pixel of an app's window
     /// is, as the compositor last said; 1 before it says.
     pub fn scale(&self) -> f32 {
-        self.window.map_or(1.0, |window| window.scale)
+        self.window.as_ref().map_or(1.0, |window| window.scale)
     }
 
     /// How wide and tall an app's window was last laid out, once it
     /// has been.
     pub fn size(&self) -> Option<(f32, f32)> {
         self.size_read.set(true);
-        self.window.and_then(|window| window.size)
+        self.window.as_ref().and_then(|window| window.size)
     }
 
     /// The compositor-reported state of an app's window.
     pub fn window_state(&self) -> WindowState {
-        self.window.map(|window| window.state).unwrap_or_default()
+        self.window
+            .as_ref()
+            .map(|window| window.state)
+            .unwrap_or_default()
+    }
+
+    /// The display output the app's window is currently on, if known.
+    pub fn output(&self) -> Option<&Output> {
+        self.window
+            .as_ref()
+            .and_then(|window| window.output.as_ref())
     }
 
     /// Whether the compositor reports the window as suspended (hidden,
@@ -163,22 +175,28 @@ impl Context {
 
     /// Whether the leading sidebar is currently visible.
     pub fn sidebar_open(&self) -> bool {
-        self.window.is_some_and(|window| window.sidebar_open)
+        self.window
+            .as_ref()
+            .is_some_and(|window| window.sidebar_open)
     }
 
     /// Whether the leading sidebar overlays the page (false when docked beside it).
     pub fn sidebar_floating(&self) -> bool {
-        self.window.is_some_and(|window| window.sidebar_floating)
+        self.window
+            .as_ref()
+            .is_some_and(|window| window.sidebar_floating)
     }
 
     /// Whether the trailing info sidebar is currently visible.
     pub fn info_open(&self) -> bool {
-        self.window.is_some_and(|window| window.info_open)
+        self.window.as_ref().is_some_and(|window| window.info_open)
     }
 
     /// Whether the trailing info sidebar overlays the page (false when docked beside it).
     pub fn info_floating(&self) -> bool {
-        self.window.is_some_and(|window| window.info_floating)
+        self.window
+            .as_ref()
+            .is_some_and(|window| window.info_floating)
     }
 }
 
@@ -187,6 +205,7 @@ struct SurfaceRuns {
     close: Option<Rc<dyn Fn()>>,
     state: Option<Rc<dyn Fn(WindowState)>>,
     scale: Option<Rc<dyn Fn(f32)>>,
+    output_info: Option<Rc<dyn Fn(Option<Output>)>>,
     made: Option<Box<dyn Fn(WlSurface)>>,
 }
 
@@ -199,6 +218,7 @@ pub struct Surface<M> {
     shown: Option<M>,
     gone: Option<M>,
     output: Option<OnOutput<M>>,
+    output_info: Option<OnOutputInfo<M>>,
     scale: Option<OnScale<M>>,
     covered: Option<OnCovered<M>>,
     behind: Option<OnBehind<M>>,
@@ -219,6 +239,7 @@ type OnTakenBack<M> = Rc<dyn Fn(Modifiers) -> M>;
 type OnCopied<M> = Rc<dyn Fn(Result<Pixels, CopyError>) -> M>;
 
 type OnOutput<M> = Rc<dyn Fn(String) -> M>;
+type OnOutputInfo<M> = Rc<dyn Fn(Option<Output>) -> M>;
 type OnScale<M> = Rc<dyn Fn(f32) -> M>;
 type OnCovered<M> = Rc<dyn Fn(bool) -> M>;
 type OnBehind<M> = Rc<dyn Fn(f32) -> M>;
@@ -319,6 +340,14 @@ impl<M> Surface<M> {
         self
     }
 
+    /// Has the component told what `changed` makes of the window's active
+    /// [`Output`], whenever it enters another output or that output changes.
+    #[must_use]
+    pub fn on_output_info(mut self, changed: impl Fn(Option<Output>) -> M + 'static) -> Self {
+        self.output_info = Some(Rc::new(changed));
+        self
+    }
+
     /// Has the component told how many of its buffers' pixels a logical
     /// pixel of the surface is, once it shows and each time that changes.
     #[must_use]
@@ -369,6 +398,11 @@ impl<M> Surface<M> {
         self
     }
 
+    pub(crate) fn on_output_info_run(mut self, run: impl Fn(Option<Output>) + 'static) -> Self {
+        self.runs.output_info = Some(Rc::new(run));
+        self
+    }
+
     pub(crate) fn on_made_run(mut self, run: impl Fn(WlSurface) + 'static) -> Self {
         self.runs.made = Some(Box::new(run));
         self
@@ -395,6 +429,7 @@ pub fn layer<M>(key: impl Hash, options: LayerOptions, root: impl IntoView<M>) -
         shown: None,
         gone: None,
         output: None,
+        output_info: None,
         scale: None,
         covered: None,
         behind: None,
@@ -431,6 +466,7 @@ pub fn copy<M>(
         shown: None,
         gone: None,
         output: None,
+        output_info: None,
         scale: None,
         covered: None,
         behind: None,
@@ -499,6 +535,7 @@ pub fn window<M>(key: impl Hash, options: WindowOptions, root: impl IntoView<M>)
         shown: None,
         gone: None,
         output: None,
+        output_info: None,
         scale: None,
         covered: None,
         behind: None,
@@ -531,6 +568,7 @@ pub fn lock_surface<M>(
         shown: None,
         gone: None,
         output: None,
+        output_info: None,
         scale: None,
         covered: None,
         behind: None,
@@ -708,6 +746,8 @@ struct Shown<M> {
     told_gone: Option<M>,
     told_output: Option<OnOutput<M>>,
     output: Option<String>,
+    told_output_info: Option<OnOutputInfo<M>>,
+    active_output: Option<Output>,
     told_scale: Option<OnScale<M>>,
     scale: Option<f32>,
     told_covered: Option<OnCovered<M>>,

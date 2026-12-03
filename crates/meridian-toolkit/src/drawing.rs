@@ -41,12 +41,11 @@ use meridian_renderer::{
 };
 use meridian_style::WindowShadow;
 use meridian_text::FontData;
-use meridian_vulkan::{Encoding, Ended, Plane, Region, Renderer, Texture, VulkanError, vk};
+use meridian_vulkan::{Encoding, Ended, Matrix, Plane, Region, Renderer, Texture, VulkanError, vk};
 use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle,
     protocol::{
-        wl_buffer::WlBuffer, wl_compositor::WlCompositor, wl_output::WlOutput, wl_shm::WlShm,
-        wl_surface::WlSurface,
+        wl_buffer::WlBuffer, wl_compositor::WlCompositor, wl_shm::WlShm, wl_surface::WlSurface,
     },
 };
 use wayland_protocols::ext::background_effect::v1::client::{
@@ -70,13 +69,13 @@ use wayland_protocols::wp::{
 mod buffers;
 mod effects;
 mod presented;
-pub(crate) mod syncobj;
 
 use crate::{
     display::Heard,
     image::{Dmabuf, Pixels},
     outputs,
     surface::{Seen, Shared as Told},
+    syncobj,
 };
 
 const CLEAR: [f32; 4] = [0.0; 4];
@@ -345,24 +344,8 @@ impl OwnDrawing {
         Ok(())
     }
 
-    pub(crate) fn image_of_dmabuf(&self, id: u32, plane: Dmabuf<'_>) -> Result<(), VulkanError> {
-        let planes = [Plane {
-            fd: plane.fd,
-            offset: plane.offset,
-            stride: plane.stride,
-        }];
-        let texture = self.renderer.borrow_mut().import_dmabuf(
-            &meridian_vulkan::Dmabuf {
-                width: plane.width,
-                height: plane.height,
-                fourcc: plane.fourcc,
-                modifier: plane.modifier,
-                planes: &planes,
-                encoding: Encoding::default(),
-            },
-            false,
-            false,
-        )?;
+    pub(crate) fn image_of_dmabuf(&self, id: u32, dmabuf: Dmabuf<'_>) -> Result<(), VulkanError> {
+        let texture = self.import_dmabuf_texture(dmabuf)?;
         self.resources.borrow_mut().set_image(
             id,
             Image {
@@ -406,20 +389,33 @@ impl OwnDrawing {
         self.resources.borrow_mut().create_image_slot(id);
     }
 
-    pub(crate) fn import_dmabuf_texture(&self, plane: Dmabuf<'_>) -> Result<Texture, VulkanError> {
-        let planes = [Plane {
-            fd: plane.fd,
-            offset: plane.offset,
-            stride: plane.stride,
-        }];
+    pub(crate) fn import_dmabuf_texture(&self, dmabuf: Dmabuf<'_>) -> Result<Texture, VulkanError> {
+        let planes: Vec<Plane<'_>> = dmabuf
+            .planes
+            .iter()
+            .map(|plane| Plane {
+                fd: plane.fd,
+                offset: plane.offset,
+                stride: plane.stride,
+            })
+            .collect();
+        let matrix = match dmabuf.encoding.matrix {
+            crate::image::YuvMatrix::Bt709 => Matrix::Bt709,
+            crate::image::YuvMatrix::Bt601 => Matrix::Bt601,
+            crate::image::YuvMatrix::Bt2020 => Matrix::Bt2020,
+        };
+        let encoding = Encoding {
+            matrix,
+            full_range: dmabuf.encoding.full_range,
+        };
         self.renderer.borrow_mut().import_dmabuf(
             &meridian_vulkan::Dmabuf {
-                width: plane.width,
-                height: plane.height,
-                fourcc: plane.fourcc,
-                modifier: plane.modifier,
+                width: dmabuf.width,
+                height: dmabuf.height,
+                fourcc: dmabuf.fourcc,
+                modifier: dmabuf.modifier,
                 planes: &planes,
-                encoding: Encoding::default(),
+                encoding,
             },
             false,
             false,
@@ -792,7 +788,7 @@ impl OwnCanvas {
         let whole = told.preferred_scale.unwrap_or_else(|| {
             told.entered
                 .iter()
-                .filter_map(output_scale)
+                .filter_map(outputs::output_scale)
                 .max()
                 .unwrap_or(1)
         });
@@ -1113,11 +1109,6 @@ impl Drop for OwnCanvas {
             viewport.destroy();
         }
     }
-}
-
-pub(crate) fn output_scale(output: &WlOutput) -> Option<i32> {
-    let told = output.data::<Mutex<outputs::Told>>()?;
-    Some(told.lock().unwrap_or_else(PoisonError::into_inner).scale)
 }
 
 impl Dispatch<WpFractionalScaleV1, Told> for Heard {

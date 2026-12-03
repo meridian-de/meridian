@@ -18,17 +18,10 @@ use drm_fourcc::DrmFourcc;
 use meridian_renderer::geometry::{Buffer, Physical, Rectangle, Size};
 use meridian_vulkan::{Region, Renderer, Texture, VulkanError};
 use rustix::fs::MemfdFlags;
-use wayland_client::{
-    Connection, Dispatch, QueueHandle,
-    protocol::{
-        wl_buffer::{self, WlBuffer},
-        wl_shm,
-    },
-};
+use wayland_client::protocol::wl_shm;
 use wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_buffer_params_v1::Flags as DmabufFlags;
 
 use super::{CanvasBuffer, DrawError, MAX_BUFFERS, Memory, OwnCanvas, presented};
-use crate::display::Heard;
 
 impl OwnCanvas {
     pub(super) fn copy_behind(
@@ -287,20 +280,5 @@ impl CanvasBuffer {
 impl Drop for CanvasBuffer {
     fn drop(&mut self) {
         self.buffer.destroy();
-    }
-}
-
-impl Dispatch<WlBuffer, Arc<AtomicBool>> for Heard {
-    fn event(
-        _: &mut Self,
-        _: &WlBuffer,
-        event: wl_buffer::Event,
-        busy: &Arc<AtomicBool>,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        if let wl_buffer::Event::Release = event {
-            busy.store(false, Ordering::Relaxed);
-        }
     }
 }

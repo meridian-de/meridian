@@ -4,7 +4,7 @@ use meridian_canvas::{
     Animation, Border, Cap, Channel, Clip, Contrast, Curve, Decoder, DropShadow, Edit, Effect,
     FillRule, Filter, FontId, Glass, Glyph, Group, Icon, Image, ImageId, Invalid, Join, Motion,
     NodeData, NodeId, Paint, Path, PathElement, Point, Rect, Rectangle, Shadow, Sine, Spinner,
-    Sticky, Stroke, Text, Tree, limits,
+    Sticky, Stroke, Text, Transform, Tree, limits,
 };
 
 fn id(n: u32) -> NodeId {
@@ -129,6 +129,7 @@ fn every_kind() -> Vec<Edit> {
             }),
             radii: [6.0; 4],
             blocks: 5,
+            transform: Transform::Flipped90,
         }),
         NodeData::Path(Path {
             elements: vec![
@@ -422,6 +423,7 @@ fn past_their_limits() -> Vec<Edit> {
             source: Some(rect),
             radii: [-1.0; 4],
             blocks: limits::BLOCKS + 9,
+            transform: Transform::_270,
         }),
         NodeData::Path(Path {
             elements: vec![PathElement::Line(Point { x: nan, y: 1.0e9 })],
@@ -603,12 +605,56 @@ fn blocks_wider_than_the_limit_are_malformed() {
                 source: None,
                 radii: [0.0; 4],
                 blocks,
+                transform: Transform::Normal,
             }),
         }])
     };
     assert!(decoded(&image(limits::BLOCKS)).is_ok());
     let error = decoded(&image(limits::BLOCKS + 1)).expect_err("too wide");
     assert_eq!(error.what, "blocks are too wide");
+}
+
+#[test]
+fn image_transforms_round_trip_and_invalid_wire_byte_is_rejected() {
+    let all = [
+        Transform::Normal,
+        Transform::_90,
+        Transform::_180,
+        Transform::_270,
+        Transform::Flipped,
+        Transform::Flipped90,
+        Transform::Flipped180,
+        Transform::Flipped270,
+    ];
+    for transform in all {
+        let edit = Edit::Node {
+            id: id(1),
+            node: NodeData::Image(Image {
+                rect: RECT,
+                image: ImageId(1),
+                source: None,
+                radii: [0.0; 4],
+                blocks: 0,
+                transform,
+            }),
+        };
+        let encoded = bytes(std::slice::from_ref(&edit));
+        assert_eq!(decoded(&encoded).unwrap(), vec![edit]);
+    }
+    let mut bad = bytes(&[Edit::Node {
+        id: id(1),
+        node: NodeData::Image(Image {
+            rect: RECT,
+            image: ImageId(1),
+            source: None,
+            radii: [0.0; 4],
+            blocks: 0,
+            transform: Transform::Normal,
+        }),
+    }]);
+    *bad.last_mut().expect("transform byte") = 8;
+    let error = decoded(&bad).expect_err("invalid transform");
+    assert_eq!(error.what, "no transform has this byte");
 }
 
 #[test]

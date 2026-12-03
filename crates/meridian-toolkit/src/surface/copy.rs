@@ -15,7 +15,9 @@ use wayland_client::{
     protocol::{wl_buffer::WlBuffer, wl_shm, wl_surface::WlSurface},
 };
 
-use super::{Canvas, CopyError, CopySurface, CopyTold, Painted, Showing};
+#[cfg(feature = "own-drawing")]
+use super::Canvas;
+use super::{CopyError, CopySurface, CopyTold, Painted, Showing};
 use crate::{
     display::{Display, Heard},
     image::Pixels,
@@ -32,6 +34,7 @@ pub(super) enum Copying {
         pixels: (u32, u32, u32),
         told: CopyTold,
     },
+    #[cfg(feature = "own-drawing")]
     Drawn(Option<Result<Pixels, CopyError>>),
 }
 
@@ -80,6 +83,7 @@ impl CopySurface {
         ) else {
             return Err(too_large());
         };
+        #[cfg(feature = "own-drawing")]
         if let Some(Canvas::Own(canvas)) = &self.painted.canvas {
             let drawn = canvas
                 .pixels(self.scale, self.size)
@@ -130,6 +134,7 @@ impl CopySurface {
             Copying::Asked {
                 file, pixels, told, ..
             } => (file, *pixels, told),
+            #[cfg(feature = "own-drawing")]
             Copying::Drawn(drawn) => return drawn.take(),
         };
         let told = told.lock().unwrap_or_else(PoisonError::into_inner).take()?;
@@ -149,6 +154,13 @@ impl CopySurface {
 
 impl Drop for Copying {
     fn drop(&mut self) {
+        #[cfg_attr(
+            not(feature = "own-drawing"),
+            expect(
+                irrefutable_let_patterns,
+                reason = "only Asked exists without own-drawing"
+            )
+        )]
         if let Self::Asked { object, buffer, .. } = self {
             object.destroy();
             buffer.destroy();

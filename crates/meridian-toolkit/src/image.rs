@@ -3,9 +3,11 @@
 //! canvas of the connection draws one while a view shows it, for as long
 //! as the program holds it.
 
+#[cfg(feature = "own-drawing")]
+use std::{any::Any, rc::Weak};
 use std::{
-    any::Any,
     cell::RefCell,
+    collections::HashMap,
     fmt,
     fs::File,
     io,
@@ -13,18 +15,20 @@ use std::{
         fd::{AsFd, BorrowedFd, OwnedFd},
         unix::fs::FileExt,
     },
-    rc::{Rc, Weak},
+    rc::Rc,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 
 use meridian_canvas::ImageId;
+#[cfg(feature = "own-drawing")]
 use meridian_renderer::{
     geometry::{Buffer, Rectangle},
     scene,
 };
+#[cfg(feature = "own-drawing")]
 use meridian_vulkan::{Fenced, Texture, vk};
 use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle,
@@ -38,15 +42,17 @@ use wayland_protocols::wp::linux_dmabuf::zv1::client::{
     zwp_linux_dmabuf_v1::{self, ZwpLinuxDmabufV1},
 };
 
+#[cfg(feature = "own-drawing")]
+use crate::drawing::OwnDrawing;
 use crate::{
     display::{Canvases, Display, Heard},
-    drawing::{OwnDrawing, syncobj},
     picture::Picturing,
     protocol::{
         meridian_canvas_image_v1::{self, MeridianCanvasImageV1},
         meridian_canvas_manager_v1::MeridianCanvasManagerV1,
         meridian_canvas_timeline_v1::MeridianCanvasTimelineV1,
     },
+    syncobj,
 };
 
 /// A picture held for views to show; let go of as the last clone of it
@@ -63,6 +69,7 @@ struct Held {
 
 pub(crate) enum Handed {
     Compositor(MeridianCanvasImageV1),
+    #[cfg(feature = "own-drawing")]
     Own {
         id: u32,
         drawing: Weak<OwnDrawing>,
@@ -74,6 +81,7 @@ impl Handed {
     pub(crate) fn destroy(&self) {
         match self {
             Self::Compositor(object) => object.destroy(),
+            #[cfg(feature = "own-drawing")]
             Self::Own {
                 id,
                 drawing,
@@ -136,6 +144,7 @@ pub struct DamageRect {
 /// Errors returned when importing or presenting frames into a [`FrameSink`].
 #[derive(Debug, thiserror::Error)]
 pub enum FrameError {
+    #[cfg(feature = "own-drawing")]
     #[error(transparent)]
     Gpu(#[from] meridian_vulkan::VulkanError),
     #[error(transparent)]
@@ -157,22 +166,29 @@ enum FrameSlotInner {
         release: RefCell<Option<CompositorTimeline>>,
         connection: Connection,
     },
-    Own {
-        size: (u32, u32),
-        texture: Texture,
-    },
+    #[cfg(feature = "own-drawing")]
+    Own { size: (u32, u32), texture: Texture },
 }
 
 impl FrameSlot {
     pub fn size(&self) -> (u32, u32) {
         match &self.0 {
-            FrameSlotInner::Compositor { size, .. } | FrameSlotInner::Own { size, .. } => *size,
+            FrameSlotInner::Compositor { size, .. } => *size,
+            #[cfg(feature = "own-drawing")]
+            FrameSlotInner::Own { size, .. } => *size,
         }
     }
 }
 
 impl Drop for FrameSlot {
     fn drop(&mut self) {
+        #[cfg_attr(
+            not(feature = "own-drawing"),
+            expect(
+                irrefutable_let_patterns,
+                reason = "only Compositor exists without own-drawing"
+            )
+        )]
         if let FrameSlotInner::Compositor {
             object,
             buffer,
@@ -191,11 +207,13 @@ impl Drop for FrameSlot {
     }
 }
 
+#[cfg(feature = "own-drawing")]
 struct OwnRelease {
     released: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     last_fence: Mutex<Option<OwnedFd>>,
 }
 
+#[cfg(feature = "own-drawing")]
 impl OwnRelease {
     fn new(released: Box<dyn FnOnce() + Send>) -> Self {
         Self {
@@ -205,6 +223,7 @@ impl OwnRelease {
     }
 }
 
+#[cfg(feature = "own-drawing")]
 impl Fenced for OwnRelease {
     fn fenced(&self, sync_file: BorrowedFd<'_>) -> bool {
         let Ok(fd) = sync_file.try_clone_to_owned() else {
@@ -219,6 +238,7 @@ impl Fenced for OwnRelease {
     }
 }
 
+#[cfg(feature = "own-drawing")]
 impl Drop for OwnRelease {
     fn drop(&mut self) {
         let cb = self.released.lock().ok().and_then(|mut guard| guard.take());
@@ -285,6 +305,7 @@ impl Drop for CompositorTimeline {
 #[derive(Clone)]
 pub struct FrameSink(Rc<RefCell<LiveFrame>>);
 
+#[cfg(feature = "own-drawing")]
 type OwnLive = (ImageId, Weak<OwnDrawing>);
 
 type ReleaseCallback = Box<dyn FnOnce() + Send + 'static>;
@@ -325,23 +346,135 @@ impl Drop for ShmStaging {
     }
 }
 
-struct PendingFrame {
-    width: u32,
-    height: u32,
-    stride: u32,
-    pixels: Vec<u8>,
-    damage: Vec<DamageRect>,
-    clear: bool,
+const MAX_DMABUF_PLANES: usize = 4;
+const MAX_PUSHED_DMABUF_SLOTS: usize = 16;
+
+/// YUV-to-RGB color matrix used when sampling multi-plane YUV dmabufs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum YuvMatrix {
+    #[default]
+    Bt709,
+    Bt601,
+    Bt2020,
 }
 
-/// Thread-safe handle that delivers pixel frames to a [`FrameSink`] on the
-/// main loop without sending component messages or rebuilding the view tree.
+impl YuvMatrix {
+    const fn wire(self) -> u32 {
+        match self {
+            Self::Bt709 => 0,
+            Self::Bt601 => 1,
+            Self::Bt2020 => 2,
+        }
+    }
+}
+
+/// Color matrix and range for sampling YUV dmabufs (ignored for RGB formats).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct ColorEncoding {
+    pub matrix: YuvMatrix,
+    pub full_range: bool,
+}
+
+impl ColorEncoding {
+    /// Limited-range BT.709 (standard HD video recordings).
+    pub const LIMITED_BT709: Self = Self {
+        matrix: YuvMatrix::Bt709,
+        full_range: false,
+    };
+    /// Full-range BT.601 (typical JPEG / camera sensor YUV output).
+    pub const FULL_BT601: Self = Self {
+        matrix: YuvMatrix::Bt601,
+        full_range: true,
+    };
+    /// Full-range BT.709 (full-range camera / capture YUV output).
+    pub const FULL_BT709: Self = Self {
+        matrix: YuvMatrix::Bt709,
+        full_range: true,
+    };
+    /// Limited-range BT.2020 (HDR / 10-bit video).
+    pub const LIMITED_BT2020: Self = Self {
+        matrix: YuvMatrix::Bt2020,
+        full_range: false,
+    };
+}
+
+/// One plane of a borrowed [`Dmabuf`].
+#[derive(Debug, Clone, Copy)]
+pub struct DmabufPlane<'a> {
+    pub fd: BorrowedFd<'a>,
+    pub offset: u32,
+    pub stride: u32,
+}
+
+/// One plane of an owned [`OwnedDmabuf`] sent across threads via [`FramePusher`].
+#[derive(Debug)]
+pub struct OwnedDmabufPlane {
+    pub fd: OwnedFd,
+    pub offset: u32,
+    pub stride: u32,
+}
+
+/// Owned multi-plane GPU dmabuf (`1..=4` planes) that can be sent from
+/// background capture or decode threads to a [`FrameSink`] via [`FramePusher`].
+#[derive(Debug)]
+pub struct OwnedDmabuf {
+    pub width: u32,
+    pub height: u32,
+    pub fourcc: u32,
+    pub modifier: u64,
+    pub planes: Vec<OwnedDmabufPlane>,
+    pub encoding: ColorEncoding,
+}
+
+impl OwnedDmabuf {
+    fn borrowed_planes(&self) -> Vec<DmabufPlane<'_>> {
+        self.planes
+            .iter()
+            .map(|plane| DmabufPlane {
+                fd: plane.fd.as_fd(),
+                offset: plane.offset,
+                stride: plane.stride,
+            })
+            .collect()
+    }
+}
+
+struct PendingDmabuf {
+    slot_key: Option<u64>,
+    dmabuf: OwnedDmabuf,
+    acquire_sync_file: Option<OwnedFd>,
+    released: Option<ReleaseCallback>,
+}
+
+impl Drop for PendingDmabuf {
+    fn drop(&mut self) {
+        if let Some(released) = self.released.take() {
+            released();
+        }
+    }
+}
+
+enum PendingFrame {
+    Pixels {
+        width: u32,
+        height: u32,
+        stride: u32,
+        pixels: Vec<u8>,
+        damage: Vec<DamageRect>,
+    },
+    Dmabuf(PendingDmabuf),
+    Clear,
+}
+
+/// Thread-safe handle that delivers pixel or dmabuf frames to a [`FrameSink`]
+/// on the main loop without sending component messages or rebuilding the view tree.
 ///
 /// Only the latest undelivered frame is retained per sink so producers faster
 /// than the display coalesce automatically without unbounded queueing.
 #[derive(Clone)]
 pub struct FramePusher {
     slot: Arc<Mutex<Option<PendingFrame>>>,
+    slot_epoch: Arc<AtomicU64>,
     wake: async_channel::Sender<()>,
 }
 
@@ -381,15 +514,18 @@ impl FramePusher {
         // dimensions match; otherwise collapse to a full upload so coalesced
         // frames never leave stale regions behind.
         let merged_damage = match slot.as_ref() {
-            Some(prev)
-                if !prev.clear
-                    && prev.width == width
-                    && prev.height == height
-                    && !prev.damage.is_empty()
-                    && !damage.is_empty()
-                    && prev.damage.len() + damage.len() <= MAX_PENDING_DAMAGE_RECTS =>
+            Some(PendingFrame::Pixels {
+                width: prev_w,
+                height: prev_h,
+                damage: prev_damage,
+                ..
+            }) if *prev_w == width
+                && *prev_h == height
+                && !prev_damage.is_empty()
+                && !damage.is_empty()
+                && prev_damage.len() + damage.len() <= MAX_PENDING_DAMAGE_RECTS =>
             {
-                let mut combined = prev.damage.clone();
+                let mut combined = prev_damage.clone();
                 combined.extend(damage);
                 combined
             }
@@ -397,19 +533,80 @@ impl FramePusher {
             None if damage.len() > MAX_PENDING_DAMAGE_RECTS => Vec::new(),
             None => damage,
         };
-        *slot = Some(PendingFrame {
+        *slot = Some(PendingFrame::Pixels {
             width,
             height,
             stride,
             pixels,
             damage: merged_damage,
-            clear: false,
         });
         drop(slot);
-        match self.wake.try_send(()) {
-            Ok(()) | Err(async_channel::TrySendError::Full(())) => true,
-            Err(async_channel::TrySendError::Closed(())) => false,
+        self.notify_main()
+    }
+
+    /// Queues a multi-plane GPU [`OwnedDmabuf`] frame for main-loop presentation.
+    ///
+    /// `released` always runs once the frame is superseded, dropped, or no
+    /// longer read by the GPU/compositor. Returns `false` if the sink was dropped.
+    pub fn push_dmabuf(
+        &self,
+        dmabuf: OwnedDmabuf,
+        acquire_sync_file: Option<OwnedFd>,
+        released: impl FnOnce() + Send + 'static,
+    ) -> bool {
+        self.queue_dmabuf(None, dmabuf, acquire_sync_file, Box::new(released))
+    }
+
+    /// Queues a pooled multi-plane GPU [`OwnedDmabuf`] identified by `slot_key`
+    /// (for example a camera or V4L2 ring-buffer index).
+    ///
+    /// The sink caches the imported [`FrameSlot`] per `slot_key` across frames
+    /// to avoid per-frame dmabuf import overhead. `released` always runs once
+    /// the frame is superseded, dropped, or no longer read.
+    pub fn push_dmabuf_slot(
+        &self,
+        slot_key: u64,
+        dmabuf: OwnedDmabuf,
+        acquire_sync_file: Option<OwnedFd>,
+        released: impl FnOnce() + Send + 'static,
+    ) -> bool {
+        self.queue_dmabuf(
+            Some(slot_key),
+            dmabuf,
+            acquire_sync_file,
+            Box::new(released),
+        )
+    }
+
+    fn queue_dmabuf(
+        &self,
+        slot_key: Option<u64>,
+        dmabuf: OwnedDmabuf,
+        acquire_sync_file: Option<OwnedFd>,
+        released: ReleaseCallback,
+    ) -> bool {
+        let pending = PendingDmabuf {
+            slot_key,
+            dmabuf,
+            acquire_sync_file,
+            released: Some(released),
+        };
+        if self.wake.is_closed() {
+            return false;
         }
+        let Ok(mut slot) = self.slot.lock() else {
+            return false;
+        };
+        *slot = Some(PendingFrame::Dmabuf(pending));
+        drop(slot);
+        self.notify_main()
+    }
+
+    /// Clears cached pre-imported dmabuf slots on the next main-loop delivery
+    /// (for example when a decoder or capture ring buffer reallocates its pool).
+    pub fn invalidate_slots(&self) {
+        self.slot_epoch.fetch_add(1, Ordering::Release);
+        let _ = self.notify_main();
     }
 
     /// Clears the sink's current frame on the main loop. Returns `false` if
@@ -421,15 +618,12 @@ impl FramePusher {
         let Ok(mut slot) = self.slot.lock() else {
             return false;
         };
-        *slot = Some(PendingFrame {
-            width: 0,
-            height: 0,
-            stride: 0,
-            pixels: Vec::new(),
-            damage: Vec::new(),
-            clear: true,
-        });
+        *slot = Some(PendingFrame::Clear);
         drop(slot);
+        self.notify_main()
+    }
+
+    fn notify_main(&self) -> bool {
         match self.wake.try_send(()) {
             Ok(()) | Err(async_channel::TrySendError::Full(())) => true,
             Err(async_channel::TrySendError::Closed(())) => false,
@@ -453,8 +647,51 @@ struct PendingLegacyWatch {
     released: Arc<Mutex<Option<ReleaseCallback>>>,
 }
 
+struct CachedPushedSlot {
+    width: u32,
+    height: u32,
+    fourcc: u32,
+    modifier: u64,
+    encoding: ColorEncoding,
+    plane_ids: Vec<(u64, u64)>,
+    slot: FrameSlot,
+}
+
+fn dmabuf_plane_ids(dmabuf: &OwnedDmabuf) -> Option<Vec<(u64, u64)>> {
+    dmabuf
+        .planes
+        .iter()
+        .map(|plane| {
+            rustix::fs::fstat(&plane.fd)
+                .ok()
+                .map(|stat| (stat.st_dev, stat.st_ino))
+        })
+        .collect()
+}
+
+struct ReleaseGuard(Option<ReleaseCallback>);
+
+impl ReleaseGuard {
+    fn new(cb: Option<ReleaseCallback>) -> Self {
+        Self(cb)
+    }
+
+    fn take(&mut self) -> Option<ReleaseCallback> {
+        self.0.take()
+    }
+}
+
+impl Drop for ReleaseGuard {
+    fn drop(&mut self) {
+        if let Some(cb) = self.0.take() {
+            cb();
+        }
+    }
+}
+
 struct LiveFrame {
     display: Option<Display>,
+    #[cfg(feature = "own-drawing")]
     own: Option<OwnLive>,
     compositor: Option<Image>,
     compositor_slot: Option<(ImageId, MeridianCanvasImageV1)>,
@@ -463,6 +700,9 @@ struct LiveFrame {
     legacy_generation: u64,
     pending_legacy_watch: Option<PendingLegacyWatch>,
     shm_staging: Option<ShmStaging>,
+    pushed_slots: HashMap<u64, CachedPushedSlot>,
+    pushed_slot_epoch: u64,
+    ephemeral_slot: Option<FrameSlot>,
     drm_device: Option<Rc<OwnedFd>>,
     compositor_acquire: Option<CompositorTimeline>,
     surface: Option<wayland_client::backend::ObjectId>,
@@ -510,6 +750,7 @@ fn fire_callbacks(callbacks: Vec<ReleaseCallback>) {
 
 impl Drop for LiveFrame {
     fn drop(&mut self) {
+        #[cfg(feature = "own-drawing")]
         if let Some((id, drawing)) = self.own.take()
             && let Some(drawing) = drawing.upgrade()
         {
@@ -520,6 +761,8 @@ impl Drop for LiveFrame {
         }
         let callbacks = self.cancel_legacy();
         self.shm_staging = None;
+        self.pushed_slots.clear();
+        self.ephemeral_slot = None;
         self.compositor_acquire = None;
         self.drm_device = None;
         fire_callbacks(callbacks);
@@ -545,6 +788,7 @@ impl FrameSink {
     pub(crate) fn headless() -> Self {
         Self(Rc::new(RefCell::new(LiveFrame {
             display: None,
+            #[cfg(feature = "own-drawing")]
             own: None,
             compositor: None,
             compositor_slot: None,
@@ -553,6 +797,9 @@ impl FrameSink {
             legacy_generation: 0,
             pending_legacy_watch: None,
             shm_staging: None,
+            pushed_slots: HashMap::new(),
+            pushed_slot_epoch: 0,
+            ephemeral_slot: None,
             drm_device: None,
             compositor_acquire: None,
             surface: None,
@@ -575,9 +822,11 @@ impl FrameSink {
             return relay.pusher.clone();
         }
         let slot: Arc<Mutex<Option<PendingFrame>>> = Arc::new(Mutex::new(None));
+        let slot_epoch = Arc::new(AtomicU64::new(0));
         let (wake, woken) = async_channel::bounded::<()>(1);
         let pusher = FramePusher {
             slot: Arc::clone(&slot),
+            slot_epoch: Arc::clone(&slot_epoch),
             wake,
         };
         let weak = Rc::downgrade(&self.0);
@@ -586,21 +835,33 @@ impl FrameSink {
                 let Some(rc) = weak.upgrade() else {
                     break;
                 };
+                let epoch = slot_epoch.load(Ordering::Acquire);
+                {
+                    let mut live = rc.borrow_mut();
+                    if live.pushed_slot_epoch != epoch {
+                        live.pushed_slots.clear();
+                        live.pushed_slot_epoch = epoch;
+                    }
+                }
                 let frame = slot.lock().ok().and_then(|mut guard| guard.take());
                 let Some(frame) = frame else {
                     continue;
                 };
                 let sink = FrameSink(rc);
-                if frame.clear {
-                    sink.clear();
-                } else {
-                    sink.update_pixels_damaged(
-                        frame.width,
-                        frame.height,
-                        frame.stride,
-                        &frame.pixels,
-                        &frame.damage,
-                    );
+                match frame {
+                    PendingFrame::Clear => sink.clear(),
+                    PendingFrame::Pixels {
+                        width,
+                        height,
+                        stride,
+                        pixels,
+                        damage,
+                    } => {
+                        sink.update_pixels_damaged(width, height, stride, &pixels, &damage);
+                    }
+                    PendingFrame::Dmabuf(pending) => {
+                        sink.deliver_pushed_dmabuf(pending);
+                    }
                 }
             }
         });
@@ -611,60 +872,181 @@ impl FrameSink {
         pusher
     }
 
-    /// Pre-imports a GPU dmabuf plane for zero-overhead presentation via
+    fn deliver_pushed_dmabuf(&self, mut pending: PendingDmabuf) {
+        let Some(released) = pending.released.take() else {
+            return;
+        };
+        let dmabuf = &pending.dmabuf;
+        if dmabuf.width == 0
+            || dmabuf.height == 0
+            || dmabuf.planes.is_empty()
+            || dmabuf.planes.len() > MAX_DMABUF_PLANES
+        {
+            released();
+            return;
+        }
+        if self.0.borrow().display.is_none() {
+            self.0.borrow_mut().size = Some((dmabuf.width, dmabuf.height));
+            released();
+            return;
+        }
+        let acquire = pending.acquire_sync_file.take();
+        if let Some(slot_key) = pending.slot_key {
+            self.deliver_pushed_dmabuf_slot(slot_key, dmabuf, acquire, released);
+            return;
+        }
+        let borrowed = dmabuf.borrowed_planes();
+        let desc = Dmabuf {
+            width: dmabuf.width,
+            height: dmabuf.height,
+            fourcc: dmabuf.fourcc,
+            modifier: dmabuf.modifier,
+            planes: &borrowed,
+            encoding: dmabuf.encoding,
+        };
+        if acquire.is_some() {
+            match self.import_dmabuf(desc) {
+                Ok(slot) => {
+                    if let Err(error) = self.present(&slot, &[], acquire, Some(released)) {
+                        tracing::warn!("cannot present pushed dmabuf: {error}");
+                    } else {
+                        self.0.borrow_mut().ephemeral_slot = Some(slot);
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!("cannot import pushed dmabuf: {error}");
+                    released();
+                }
+            }
+            return;
+        }
+        self.0.borrow_mut().ephemeral_slot = None;
+        if !self.update_dmabuf(desc, released) {
+            tracing::warn!("cannot update frame sink from pushed dmabuf");
+        }
+    }
+
+    fn deliver_pushed_dmabuf_slot(
+        &self,
+        slot_key: u64,
+        dmabuf: &OwnedDmabuf,
+        acquire: Option<OwnedFd>,
+        released: ReleaseCallback,
+    ) {
+        let plane_ids = dmabuf_plane_ids(dmabuf);
+        let matches_cache = plane_ids.as_ref().is_some_and(|ids| {
+            self.0
+                .borrow()
+                .pushed_slots
+                .get(&slot_key)
+                .is_some_and(|c| {
+                    c.width == dmabuf.width
+                        && c.height == dmabuf.height
+                        && c.fourcc == dmabuf.fourcc
+                        && c.modifier == dmabuf.modifier
+                        && c.encoding == dmabuf.encoding
+                        && c.plane_ids == *ids
+                })
+        });
+        if !matches_cache {
+            let borrowed = dmabuf.borrowed_planes();
+            let desc = Dmabuf {
+                width: dmabuf.width,
+                height: dmabuf.height,
+                fourcc: dmabuf.fourcc,
+                modifier: dmabuf.modifier,
+                planes: &borrowed,
+                encoding: dmabuf.encoding,
+            };
+            match self.import_dmabuf(desc) {
+                Ok(imported) => {
+                    let mut live = self.0.borrow_mut();
+                    if live.pushed_slots.len() >= MAX_PUSHED_DMABUF_SLOTS
+                        && !live.pushed_slots.contains_key(&slot_key)
+                    {
+                        live.pushed_slots.clear();
+                    }
+                    live.pushed_slots.insert(
+                        slot_key,
+                        CachedPushedSlot {
+                            width: dmabuf.width,
+                            height: dmabuf.height,
+                            fourcc: dmabuf.fourcc,
+                            modifier: dmabuf.modifier,
+                            encoding: dmabuf.encoding,
+                            plane_ids: plane_ids.unwrap_or_default(),
+                            slot: imported,
+                        },
+                    );
+                }
+                Err(error) => {
+                    tracing::warn!("cannot import pushed dmabuf slot {slot_key}: {error}");
+                    released();
+                    return;
+                }
+            }
+        }
+        // Temporarily extract the cached slot to avoid holding a `RefCell`
+        // borrow across `FrameSink::present`.
+        if let Some(cached) = self.0.borrow_mut().pushed_slots.remove(&slot_key) {
+            let result = self.present(&cached.slot, &[], acquire, Some(released));
+            self.0.borrow_mut().pushed_slots.insert(slot_key, cached);
+            if let Err(error) = result {
+                tracing::warn!("cannot present pushed dmabuf slot {slot_key}: {error}");
+            }
+        } else {
+            released();
+        }
+    }
+
+    /// Pre-imports a 1..=4 plane GPU dmabuf for zero-overhead presentation via
     /// [`Self::present`].
     ///
     /// # Errors
     /// Returns [`FrameError`] if dmabuf import or Wayland buffer creation fails.
-    pub fn import_dmabuf(&self, plane: Dmabuf<'_>) -> Result<FrameSlot, FrameError> {
+    pub fn import_dmabuf(&self, dmabuf: Dmabuf<'_>) -> Result<FrameSlot, FrameError> {
+        validate_dmabuf_planes(dmabuf)?;
         let live = self.0.borrow();
         let display = live.display()?;
+        #[cfg(feature = "own-drawing")]
         if let Canvases::Own(drawing) = &display.0.globals.canvases {
-            let texture = drawing.import_dmabuf_texture(plane)?;
+            let texture = drawing.import_dmabuf_texture(dmabuf)?;
             return Ok(FrameSlot(FrameSlotInner::Own {
-                size: (plane.width, plane.height),
+                size: (dmabuf.width, dmabuf.height),
                 texture,
             }));
         }
         let mut pictures = display.0.pictures.borrow_mut();
+        #[cfg_attr(
+            not(feature = "own-drawing"),
+            expect(
+                irrefutable_let_patterns,
+                reason = "only Compositor variant exists without own-drawing"
+            )
+        )]
         let Canvases::Compositor(manager) = pictures.canvases.clone() else {
             return Err(FrameError::Unsupported("compositor draws no canvases"));
         };
-        let dmabuf = pictures
+        let dmabuf_global = pictures
             .dmabuf
             .as_ref()
             .ok_or(FrameError::Unsupported("no zwp_linux_dmabuf_v1"))?;
-        let width = i32::try_from(plane.width)
-            .map_err(|_| io::Error::other("dmabuf width out of range"))?;
-        let height = i32::try_from(plane.height)
-            .map_err(|_| io::Error::other("dmabuf height out of range"))?;
-        let params = dmabuf.create_params(&pictures.handle, ());
-        params.add(
-            plane.fd,
-            0,
-            plane.offset,
-            plane.stride,
-            (plane.modifier >> 32) as u32,
-            (plane.modifier & 0xffff_ffff) as u32,
-        );
         let released: Released = Mutex::new(None);
-        let buffer = params.create_immed(
-            width,
-            height,
-            plane.fourcc,
-            zwp_linux_buffer_params_v1::Flags::empty(),
-            &pictures.handle,
-            released,
-        );
-        params.destroy();
+        let buffer = create_dmabuf_wl_buffer(dmabuf_global, &pictures.handle, dmabuf, released)?;
         let id = pictures.next_handle().map_err(io::Error::other)?;
-        let object =
-            manager.create_image(id.0, &buffer, &pictures.handle, (plane.width, plane.height));
+        let object = create_canvas_image(
+            &manager,
+            id.0,
+            &buffer,
+            dmabuf.encoding,
+            &pictures.handle,
+            (dmabuf.width, dmabuf.height),
+        );
         let connection = display.0.connection.clone();
         let _ = connection.flush();
         Ok(FrameSlot(FrameSlotInner::Compositor {
             id,
-            size: (plane.width, plane.height),
+            size: (dmabuf.width, dmabuf.height),
             object,
             buffer: Some(buffer),
             release: RefCell::new(None),
@@ -677,6 +1059,7 @@ impl FrameSink {
     ///
     /// # Errors
     /// Returns [`FrameError::Unsupported`] when not running under `OwnDrawing`.
+    #[cfg(feature = "own-drawing")]
     #[expect(
         clippy::too_many_arguments,
         reason = "external Vulkan image import takes raw handles and metadata"
@@ -735,9 +1118,11 @@ impl FrameSink {
         acquire_sync_file: Option<OwnedFd>,
         released: Option<Box<dyn FnOnce() + Send + 'static>>,
     ) -> Result<(), FrameError> {
+        let mut released = ReleaseGuard::new(released);
         let live = self.0.borrow_mut();
         let backend = live.display()?.0.globals.canvases.clone();
         match (backend, &slot.0) {
+            #[cfg(feature = "own-drawing")]
             (Canvases::Own(drawing), FrameSlotInner::Own { size, texture }) => present_own(
                 live,
                 &drawing,
@@ -745,7 +1130,7 @@ impl FrameSink {
                 texture,
                 damage,
                 acquire_sync_file,
-                released,
+                &mut released,
             ),
             (
                 Canvases::Compositor(manager),
@@ -763,7 +1148,7 @@ impl FrameSink {
                         *source_id,
                         *size,
                         acquire_sync_file,
-                        released,
+                        released.take(),
                     );
                     return Ok(());
                 }
@@ -775,45 +1160,58 @@ impl FrameSink {
                     slot_release,
                     damage,
                     acquire_sync_file,
-                    released,
+                    &mut released,
                 )
             }
+            #[cfg(feature = "own-drawing")]
             _ => Err(FrameError::Unsupported(
                 "frame slot does not match display backend",
             )),
         }
     }
 
-    /// Replaces the frame with a GPU dmabuf plane without rebuilding the view
-    /// tree. Invokes `released` once the previous or replaced buffer is no
+    /// Replaces the frame with a 1..=4 plane GPU dmabuf without rebuilding the
+    /// view tree. Invokes `released` once the previous or replaced buffer is no
     /// longer in use.
     pub fn update_dmabuf(
         &self,
-        plane: Dmabuf<'_>,
+        dmabuf: Dmabuf<'_>,
         released: impl FnOnce() + Send + 'static,
     ) -> bool {
+        if validate_dmabuf_planes(dmabuf).is_err() {
+            released();
+            return false;
+        }
+        #[cfg_attr(
+            not(feature = "own-drawing"),
+            expect(unused_mut, reason = "mut needed only by own-drawing")
+        )]
         let mut live = self.0.borrow_mut();
         let Some(display) = live.display.clone() else {
+            released();
             return false;
         };
+        #[cfg(feature = "own-drawing")]
         if let Canvases::Own(drawing) = &display.0.globals.canvases {
             let drawing = Rc::clone(drawing);
             let id = if let Some((id, _)) = &live.own {
                 *id
             } else {
                 let Ok(id) = display.0.pictures.borrow_mut().next_handle() else {
+                    released();
                     return false;
                 };
                 drawing.create_image_slot(id.0);
                 id
             };
-            let Ok(texture) = drawing.import_dmabuf_texture(plane) else {
+            let Ok(texture) = drawing.import_dmabuf_texture(dmabuf) else {
+                released();
                 return false;
             };
             let held = Some(scene::Held::new(OwnRelease::new(Box::new(released))));
             drawing.update_slot_texture(id.0, texture, held, Vec::new());
             live.own = Some((id, Rc::downgrade(&drawing)));
-            live.size = Some((plane.width, plane.height));
+            live.size = Some((dmabuf.width, dmabuf.height));
             drawing.all_due();
             display.0.heard.borrow_mut().changed = true;
             drop(live);
@@ -821,7 +1219,7 @@ impl FrameSink {
             return true;
         }
         drop(live);
-        let Some(image) = display.image_from_dmabuf(plane, released) else {
+        let Some(image) = display.image_from_dmabuf(dmabuf, released) else {
             return false;
         };
         let mut live = self.0.borrow_mut();
@@ -858,6 +1256,10 @@ impl FrameSink {
         damage: &[DamageRect],
     ) -> bool {
         let mut live = self.0.borrow_mut();
+        #[cfg_attr(
+            not(feature = "own-drawing"),
+            expect(unused_variables, reason = "display used directly only by own-drawing")
+        )]
         let Some(display) = live.display.clone() else {
             if validate_shm_geometry(width, height, stride).is_err()
                 || pixels.len() < (stride as usize).saturating_mul(height as usize)
@@ -867,6 +1269,7 @@ impl FrameSink {
             live.size = Some((width, height));
             return true;
         };
+        #[cfg(feature = "own-drawing")]
         if let Canvases::Own(drawing) = &display.0.globals.canvases {
             let drawing = Rc::clone(drawing);
             let id = if let Some((id, _)) = &live.own {
@@ -899,6 +1302,7 @@ impl FrameSink {
     /// another frame arrives.
     pub fn clear(&self) {
         let mut live = self.0.borrow_mut();
+        #[cfg(feature = "own-drawing")]
         if let Some((id, drawing)) = live.own.take()
             && let Some(drawing) = drawing.upgrade()
         {
@@ -911,6 +1315,8 @@ impl FrameSink {
         live.pending_v9_source = None;
         let callbacks = live.cancel_legacy();
         live.shm_staging = None;
+        live.pushed_slots.clear();
+        live.ephemeral_slot = None;
         live.compositor = None;
         live.size = None;
         let display = live.display.clone();
@@ -928,6 +1334,7 @@ impl FrameSink {
     pub(crate) fn current(&self) -> Option<(ImageId, (u32, u32))> {
         let live = self.0.borrow();
         let size = live.size?;
+        #[cfg(feature = "own-drawing")]
         if let Some((id, _)) = &live.own {
             return Some((*id, size));
         }
@@ -1127,6 +1534,7 @@ fn commit_shm_image(
             prev.destroy();
         }
         let dummy_release = RefCell::new(None);
+        let mut no_release = ReleaseGuard::new(None);
         let ok = present_compositor(
             live,
             manager,
@@ -1135,7 +1543,7 @@ fn commit_shm_image(
             &dummy_release,
             damage,
             None,
-            None,
+            &mut no_release,
         )
         .is_ok();
         fire_callbacks(callbacks);
@@ -1175,6 +1583,13 @@ fn update_compositor_pixels_damaged(
     let Some(display) = live.display.clone() else {
         return false;
     };
+    #[cfg_attr(
+        not(feature = "own-drawing"),
+        expect(
+            irrefutable_let_patterns,
+            reason = "only Compositor variant exists without own-drawing"
+        )
+    )]
     let Canvases::Compositor(manager) = display.0.globals.canvases.clone() else {
         return false;
     };
@@ -1339,6 +1754,7 @@ fn commit_legacy_present(
     }
 }
 
+#[cfg(feature = "own-drawing")]
 fn present_own(
     mut live: std::cell::RefMut<'_, LiveFrame>,
     drawing: &Rc<OwnDrawing>,
@@ -1346,7 +1762,7 @@ fn present_own(
     texture: &Texture,
     damage: &[DamageRect],
     acquire_sync_file: Option<OwnedFd>,
-    released: Option<Box<dyn FnOnce() + Send + 'static>>,
+    released: &mut ReleaseGuard,
 ) -> Result<(), FrameError> {
     let display = live.display()?.clone();
     let first_or_resized = live.own.is_none() || live.size != Some(size);
@@ -1365,7 +1781,9 @@ fn present_own(
     if let Some(acquire) = acquire_sync_file {
         drawing.wait_on_canvas(live.surface.as_ref(), acquire);
     }
-    let held = released.map(|cb| scene::Held::new(OwnRelease::new(cb)));
+    let held = released
+        .take()
+        .map(|cb| scene::Held::new(OwnRelease::new(cb)));
     let buf_damage = damage
         .iter()
         .filter(|r| r.width > 0 && r.height > 0)
@@ -1395,7 +1813,7 @@ fn present_compositor(
     slot_release: &RefCell<Option<CompositorTimeline>>,
     damage: &[DamageRect],
     acquire_sync_file: Option<OwnedFd>,
-    released: Option<Box<dyn FnOnce() + Send + 'static>>,
+    released: &mut ReleaseGuard,
 ) -> Result<(), FrameError> {
     if manager.version() < 9 {
         return Err(FrameError::Unsupported(
@@ -1416,7 +1834,7 @@ fn present_compositor(
         live.size = Some(size);
         display.0.heard.borrow_mut().changed = true;
         drop(live);
-        if let Some(cb) = released {
+        if let Some(cb) = released.take() {
             cb();
         }
         display.flush();
@@ -1501,11 +1919,11 @@ fn attach_release_sync(
     live: &mut LiveFrame,
     manager: &MeridianCanvasManagerV1,
     slot_release: &RefCell<Option<CompositorTimeline>>,
-    released: Option<Box<dyn FnOnce() + Send + 'static>>,
+    released: &mut ReleaseGuard,
 ) -> Result<(Option<MeridianCanvasTimelineV1>, u64), FrameError> {
-    let Some(cb) = released else {
+    if released.0.is_none() {
         return Ok((None, 0));
-    };
+    }
     let mut rel_guard = slot_release.borrow_mut();
     if rel_guard.is_none()
         && let Some(dev) = live.drm_device()
@@ -1514,13 +1932,15 @@ fn attach_release_sync(
         *rel_guard = CompositorTimeline::new(&dev, manager, &display.0.handle);
     }
     let Some(rel) = rel_guard.as_mut() else {
-        cb();
+        if let Some(cb) = released.take() {
+            cb();
+        }
         return Ok((None, 0));
     };
     rel.next_point += 1;
     let pt = rel.next_point;
     let evfd = rel.syncobj.eventfd(pt)?;
-    let cb_slot = Arc::new(Mutex::new(Some(cb)));
+    let cb_slot = Arc::new(Mutex::new(released.take()));
     let watch_slot = Arc::clone(&cb_slot);
     if let Ok(source) = meridian_loop::readable(evfd, move || {
         if let Ok(mut guard) = watch_slot.lock()
@@ -1660,17 +2080,93 @@ impl fmt::Debug for Pixels {
     }
 }
 
-/// One plane of a buffer on the GPU: a DRM fourcc and modifier, and where
-/// its rows lie in the file.
+/// A 1..=4 plane buffer on the GPU: a DRM fourcc and modifier, plane
+/// descriptors, and optional YUV color encoding.
 #[derive(Debug, Clone, Copy)]
 pub struct Dmabuf<'a> {
-    pub fd: BorrowedFd<'a>,
     pub width: u32,
     pub height: u32,
     pub fourcc: u32,
     pub modifier: u64,
-    pub stride: u32,
-    pub offset: u32,
+    pub planes: &'a [DmabufPlane<'a>],
+    pub encoding: ColorEncoding,
+}
+
+fn validate_dmabuf_planes(dmabuf: Dmabuf<'_>) -> io::Result<()> {
+    if dmabuf.width == 0 || dmabuf.height == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("empty dmabuf {}x{}", dmabuf.width, dmabuf.height),
+        ));
+    }
+    if dmabuf.planes.is_empty() || dmabuf.planes.len() > MAX_DMABUF_PLANES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!(
+                "dmabuf plane count {} outside 1..={MAX_DMABUF_PLANES}",
+                dmabuf.planes.len()
+            ),
+        ));
+    }
+    Ok(())
+}
+
+fn create_dmabuf_wl_buffer(
+    dmabuf_global: &ZwpLinuxDmabufV1,
+    handle: &QueueHandle<Heard>,
+    dmabuf: Dmabuf<'_>,
+    released: Released,
+) -> io::Result<WlBuffer> {
+    validate_dmabuf_planes(dmabuf)?;
+    let width =
+        i32::try_from(dmabuf.width).map_err(|_| io::Error::other("dmabuf width out of range"))?;
+    let height =
+        i32::try_from(dmabuf.height).map_err(|_| io::Error::other("dmabuf height out of range"))?;
+    let params = dmabuf_global.create_params(handle, ());
+    let mod_hi = (dmabuf.modifier >> 32) as u32;
+    let mod_lo = (dmabuf.modifier & 0xffff_ffff) as u32;
+    for (index, plane) in dmabuf.planes.iter().enumerate() {
+        params.add(
+            plane.fd,
+            u32::try_from(index).unwrap_or(0),
+            plane.offset,
+            plane.stride,
+            mod_hi,
+            mod_lo,
+        );
+    }
+    let buffer = params.create_immed(
+        width,
+        height,
+        dmabuf.fourcc,
+        zwp_linux_buffer_params_v1::Flags::empty(),
+        handle,
+        released,
+    );
+    params.destroy();
+    Ok(buffer)
+}
+
+fn create_canvas_image(
+    manager: &MeridianCanvasManagerV1,
+    id: u32,
+    buffer: &WlBuffer,
+    encoding: ColorEncoding,
+    handle: &QueueHandle<Heard>,
+    size: (u32, u32),
+) -> MeridianCanvasImageV1 {
+    if manager.version() >= 10 && encoding != ColorEncoding::default() {
+        manager.create_encoded_image(
+            id,
+            buffer,
+            encoding.matrix.wire(),
+            u32::from(encoding.full_range),
+            handle,
+            size,
+        )
+    } else {
+        manager.create_image(id, buffer, handle, size)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1687,6 +2183,7 @@ impl Display {
     pub fn frame_sink(&self) -> FrameSink {
         FrameSink(Rc::new(RefCell::new(LiveFrame {
             display: Some(self.clone()),
+            #[cfg(feature = "own-drawing")]
             own: None,
             compositor: None,
             compositor_slot: None,
@@ -1695,6 +2192,9 @@ impl Display {
             legacy_generation: 0,
             pending_legacy_watch: None,
             shm_staging: None,
+            pushed_slots: HashMap::new(),
+            pushed_slot_epoch: 0,
+            ephemeral_slot: None,
             drm_device: None,
             compositor_acquire: None,
             surface: None,
@@ -1713,6 +2213,7 @@ impl Display {
         stride: u32,
         pixels: &[u8],
     ) -> Option<Image> {
+        #[cfg(feature = "own-drawing")]
         if let Canvases::Own(drawing) = &self.0.globals.canvases {
             return self.own_image(
                 drawing,
@@ -1721,59 +2222,49 @@ impl Display {
                 None,
             );
         }
-        self.hand_over(width, height, |pictures| {
+        self.hand_over(width, height, ColorEncoding::default(), |pictures| {
             let buffer = pictures.shm_buffer("image", width, height, stride, pixels)?;
             Ok((buffer, Kept::Copied))
         })
     }
 
-    /// An image the compositor reads from `plane` for as long as it is
-    /// held or drawn; `released` is told once it is done with it, when
+    /// An image the compositor reads from `dmabuf` (1..=4 planes) for as long as
+    /// it is held or drawn; `released` is told once it is done with it, when
     /// what is in the buffer may change. None when the compositor cannot
     /// take buffers on the GPU.
     pub fn image_from_dmabuf(
         &self,
-        plane: Dmabuf<'_>,
+        dmabuf: Dmabuf<'_>,
         released: impl FnOnce() + Send + 'static,
     ) -> Option<Image> {
+        if validate_dmabuf_planes(dmabuf).is_err() {
+            released();
+            return None;
+        }
+        #[cfg(feature = "own-drawing")]
         if let Canvases::Own(drawing) = &self.0.globals.canvases {
             return self.own_image(
                 drawing,
-                (plane.width, plane.height),
-                |drawing, id| drawing.image_of_dmabuf(id, plane),
+                (dmabuf.width, dmabuf.height),
+                |drawing, id| drawing.image_of_dmabuf(id, dmabuf),
                 Some(Box::new(released)),
             );
         }
         let released: Released = Mutex::new(Some(Box::new(released)));
-        self.hand_over(plane.width, plane.height, move |pictures| {
-            let dmabuf = pictures
-                .dmabuf
-                .as_ref()
-                .ok_or_else(|| io::Error::other("no zwp_linux_dmabuf_v1"))?;
-            let (Ok(width), Ok(height)) = (i32::try_from(plane.width), i32::try_from(plane.height))
-            else {
-                return Err(io::Error::other("too large"));
-            };
-            let params = dmabuf.create_params(&pictures.handle, ());
-            params.add(
-                plane.fd,
-                0,
-                plane.offset,
-                plane.stride,
-                (plane.modifier >> 32) as u32,
-                (plane.modifier & 0xffff_ffff) as u32,
-            );
-            let buffer = params.create_immed(
-                width,
-                height,
-                plane.fourcc,
-                zwp_linux_buffer_params_v1::Flags::empty(),
-                &pictures.handle,
-                released,
-            );
-            params.destroy();
-            Ok((buffer, Kept::UntilReleased))
-        })
+        self.hand_over(
+            dmabuf.width,
+            dmabuf.height,
+            dmabuf.encoding,
+            move |pictures| {
+                let dmabuf_global = pictures
+                    .dmabuf
+                    .as_ref()
+                    .ok_or_else(|| io::Error::other("no zwp_linux_dmabuf_v1"))?;
+                let buffer =
+                    create_dmabuf_wl_buffer(dmabuf_global, &pictures.handle, dmabuf, released)?;
+                Ok((buffer, Kept::UntilReleased))
+            },
+        )
     }
 
     pub(crate) fn hand_out_pictured(&self) {
@@ -1804,18 +2295,28 @@ impl Display {
         &self,
         width: u32,
         height: u32,
+        encoding: ColorEncoding,
         make: impl FnOnce(&crate::picture::Pictures) -> io::Result<(WlBuffer, Kept)>,
     ) -> Option<Image> {
         let handed = {
             let mut pictures = self.0.pictures.borrow_mut();
             make(&pictures).and_then(|(buffer, kept)| {
+                #[cfg_attr(
+                    not(feature = "own-drawing"),
+                    expect(
+                        irrefutable_let_patterns,
+                        reason = "only Compositor variant exists without own-drawing"
+                    )
+                )]
                 let Canvases::Compositor(manager) = pictures.canvases.clone() else {
                     return Err(io::Error::other("the compositor draws no canvases"));
                 };
                 let id = pictures.next_handle()?;
-                let object = Handed::Compositor(manager.create_image(
+                let object = Handed::Compositor(create_canvas_image(
+                    &manager,
                     id.0,
                     &buffer,
+                    encoding,
                     &pictures.handle,
                     (width, height),
                 ));
@@ -1837,6 +2338,7 @@ impl Display {
         })))
     }
 
+    #[cfg(feature = "own-drawing")]
     fn own_image(
         &self,
         drawing: &Rc<OwnDrawing>,
@@ -1878,6 +2380,21 @@ impl Dispatch<ZwpLinuxDmabufV1, ()> for Heard {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+    }
+}
+
+impl Dispatch<WlBuffer, Arc<AtomicBool>> for Heard {
+    fn event(
+        _: &mut Self,
+        _: &WlBuffer,
+        event: wl_buffer::Event,
+        busy: &Arc<AtomicBool>,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_buffer::Event::Release = event {
+            busy.store(false, Ordering::Release);
+        }
     }
 }
 
@@ -1948,7 +2465,12 @@ impl crate::meridian::OutputPictures for Display {
             let mut pictures = self.0.pictures.borrow_mut();
             let manager = match &pictures.canvases {
                 Canvases::Compositor(manager) if manager.version() >= 2 => manager.clone(),
-                _ => {
+                Canvases::Compositor(_) => {
+                    tracing::warn!("the compositor pictures no outputs");
+                    return None;
+                }
+                #[cfg(feature = "own-drawing")]
+                Canvases::Own(_) => {
                     tracing::warn!("the compositor pictures no outputs");
                     return None;
                 }
@@ -1996,6 +2518,7 @@ mod tests {
         assert_eq!(Pixels::from_png(&png).unwrap(), pixels);
     }
 
+    #[cfg(feature = "own-drawing")]
     #[test]
     fn own_release_defers_until_drop_after_fenced() {
         use meridian_vulkan::Fenced;
@@ -2173,5 +2696,181 @@ mod tests {
             "dropping FrameSink must disconnect FramePusher"
         );
         assert!(!pusher.push_pixels(2, 2, 8, vec![0; 16]));
+    }
+
+    #[test]
+    fn dmabuf_plane_validation_enforces_bounds_and_accepts_multiplane_nv12() {
+        use std::os::fd::AsFd;
+
+        let fd = rustix::fs::memfd_create("nv12-test", rustix::fs::MemfdFlags::CLOEXEC).unwrap();
+        let one = super::DmabufPlane {
+            fd: fd.as_fd(),
+            offset: 0,
+            stride: 64,
+        };
+        let two = [
+            one,
+            super::DmabufPlane {
+                fd: fd.as_fd(),
+                offset: 64 * 32,
+                stride: 64,
+            },
+        ];
+        let five = [one, one, one, one, one];
+
+        let valid = super::Dmabuf {
+            width: 64,
+            height: 32,
+            fourcc: drm_fourcc::DrmFourcc::Nv12 as u32,
+            modifier: 0,
+            planes: &two,
+            encoding: super::ColorEncoding::FULL_BT601,
+        };
+        assert!(super::validate_dmabuf_planes(valid).is_ok());
+
+        let empty_planes = super::Dmabuf {
+            planes: &[],
+            ..valid
+        };
+        assert!(super::validate_dmabuf_planes(empty_planes).is_err());
+
+        let too_many_planes = super::Dmabuf {
+            planes: &five,
+            ..valid
+        };
+        assert!(super::validate_dmabuf_planes(too_many_planes).is_err());
+
+        let zero_size = super::Dmabuf { width: 0, ..valid };
+        assert!(super::validate_dmabuf_planes(zero_size).is_err());
+    }
+
+    #[test]
+    fn frame_pusher_dmabuf_coalesces_and_releases_every_frame_without_rebuilds() {
+        use std::{
+            cell::Cell,
+            sync::{
+                Arc,
+                atomic::{AtomicUsize, Ordering},
+            },
+        };
+
+        struct Camera {
+            sink: super::FrameSink,
+            builds: Cell<usize>,
+        }
+        impl crate::App for Camera {
+            type Message = ();
+            fn update(&mut self, (): ()) {}
+            fn body(&self, _: &crate::Context) -> crate::Body<()> {
+                self.builds.set(self.builds.get() + 1);
+                crate::Body::page(crate::Page::new(crate::frame_sink_contain(&self.sink)))
+            }
+        }
+
+        let make_nv12 = |width, height| {
+            let y =
+                rustix::fs::memfd_create("y", rustix::fs::MemfdFlags::CLOEXEC).expect("memfd y");
+            let uv =
+                rustix::fs::memfd_create("uv", rustix::fs::MemfdFlags::CLOEXEC).expect("memfd uv");
+            super::OwnedDmabuf {
+                width,
+                height,
+                fourcc: drm_fourcc::DrmFourcc::Nv12 as u32,
+                modifier: 0,
+                planes: vec![
+                    super::OwnedDmabufPlane {
+                        fd: y,
+                        offset: 0,
+                        stride: width,
+                    },
+                    super::OwnedDmabufPlane {
+                        fd: uv,
+                        offset: 0,
+                        stride: width,
+                    },
+                ],
+                encoding: super::ColorEncoding::FULL_BT709,
+            }
+        };
+
+        let mut driver = crate::testing::AppDriver::new(|sender| Camera {
+            sink: sender.frame_sink(),
+            builds: Cell::new(0),
+        });
+        let initial_builds = driver.with(|app| app.builds.get());
+        let pusher = driver.with(|app| app.sink.pusher());
+        let released = Arc::new(AtomicUsize::new(0));
+
+        let worker = pusher.clone();
+        let r1 = Arc::clone(&released);
+        let r2 = Arc::clone(&released);
+        std::thread::spawn(move || {
+            assert!(worker.push_dmabuf(make_nv12(320, 240), None, move || {
+                r1.fetch_add(1, Ordering::SeqCst);
+            }));
+            assert!(
+                worker.push_dmabuf_slot(0, make_nv12(640, 480), None, move || {
+                    r2.fetch_add(1, Ordering::SeqCst);
+                })
+            );
+        })
+        .join()
+        .expect("worker thread");
+
+        driver.run_until("pushed dmabuf reaches sink", |d| {
+            d.with(|app| app.sink.size()) == Some((640, 480))
+        });
+        assert_eq!(released.load(Ordering::SeqCst), 2);
+        assert_eq!(driver.with(|app| app.builds.get()), initial_builds);
+
+        drop(driver);
+        let r3 = Arc::clone(&released);
+        assert!(!pusher.push_dmabuf(make_nv12(160, 120), None, move || {
+            r3.fetch_add(1, Ordering::SeqCst);
+        }));
+        assert_eq!(
+            released.load(Ordering::SeqCst),
+            3,
+            "disconnected push must still release caller buffer"
+        );
+    }
+
+    #[test]
+    fn dmabuf_plane_ids_distinguish_reallocated_fds_and_release_guard_runs_on_drop() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+
+        let make = || {
+            let fd = rustix::fs::memfd_create("slot-id", rustix::fs::MemfdFlags::CLOEXEC)
+                .expect("memfd");
+            super::OwnedDmabuf {
+                width: 64,
+                height: 64,
+                fourcc: drm_fourcc::DrmFourcc::Nv12 as u32,
+                modifier: 0,
+                planes: vec![super::OwnedDmabufPlane {
+                    fd,
+                    offset: 0,
+                    stride: 64,
+                }],
+                encoding: super::ColorEncoding::LIMITED_BT709,
+            }
+        };
+        let first = make();
+        let second = make();
+        let id1 = super::dmabuf_plane_ids(&first).expect("fstat first");
+        let id2 = super::dmabuf_plane_ids(&second).expect("fstat second");
+        assert_ne!(id1, id2);
+
+        let fired = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&fired);
+        {
+            let _guard = super::ReleaseGuard::new(Some(Box::new(move || {
+                flag.store(true, Ordering::SeqCst);
+            })));
+        }
+        assert!(fired.load(Ordering::SeqCst));
     }
 }

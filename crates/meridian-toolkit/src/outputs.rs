@@ -3,8 +3,9 @@
 
 use std::sync::{Mutex, PoisonError};
 
+use meridian_canvas::Transform;
 use wayland_client::{
-    Connection, Dispatch, Proxy, QueueHandle,
+    Connection, Dispatch, Proxy, QueueHandle, WEnum,
     protocol::{
         wl_output::{self, WlOutput},
         wl_registry::WlRegistry,
@@ -31,6 +32,10 @@ pub struct Output {
     pub y: i32,
     pub width: i32,
     pub height: i32,
+    /// Orthogonal transform reported by `wl_output::Event::Geometry`.
+    pub transform: Transform,
+    /// Current physical mode `(width, height)` in pixels, once reported.
+    pub mode: Option<(i32, i32)>,
 }
 
 /// What an output was told last, and what of it is in effect since the
@@ -42,6 +47,8 @@ pub(crate) struct Told {
     description: String,
     position: (i32, i32),
     size: Option<(i32, i32)>,
+    transform: Transform,
+    mode: Option<(i32, i32)>,
     pub(crate) scale: i32,
     pub(crate) current: Option<Output>,
 }
@@ -119,10 +126,14 @@ impl Outputs {
     }
 
     pub(crate) fn name_of(&self, output: &WlOutput) -> Option<String> {
+        self.output_of(output).map(|told| told.name)
+    }
+
+    pub(crate) fn output_of(&self, output: &WlOutput) -> Option<Output> {
         self.bound
             .iter()
             .find(|bound| bound.output == *output)
-            .and_then(|bound| bound.told().current.as_ref().map(|told| told.name.clone()))
+            .and_then(|bound| bound.told().current.clone())
     }
 
     pub(crate) fn named(&self, name: &str) -> Option<WlOutput> {
@@ -139,6 +150,11 @@ impl Outputs {
     }
 }
 
+pub(crate) fn output_scale(output: &WlOutput) -> Option<i32> {
+    let told = output.data::<Mutex<Told>>()?;
+    Some(told.lock().unwrap_or_else(PoisonError::into_inner).scale)
+}
+
 impl Dispatch<WlOutput, Mutex<Told>> for Heard {
     fn event(
         heard: &mut Self,
@@ -153,6 +169,18 @@ impl Dispatch<WlOutput, Mutex<Told>> for Heard {
             wl_output::Event::Name { name } => told.name = Some(name),
             wl_output::Event::Description { description } => told.description = description,
             wl_output::Event::Scale { factor } => told.scale = factor,
+            wl_output::Event::Geometry {
+                transform: WEnum::Value(transform),
+                ..
+            } => told.transform = transform_from_wl(transform),
+            wl_output::Event::Mode {
+                flags: WEnum::Value(flags),
+                width,
+                height,
+                ..
+            } if flags.contains(wl_output::Mode::Current) => {
+                told.mode = Some((width, height));
+            }
             wl_output::Event::Done => {
                 let (Some(name), Some((width, height))) = (told.name.clone(), told.size) else {
                     return;
@@ -165,14 +193,30 @@ impl Dispatch<WlOutput, Mutex<Told>> for Heard {
                     y,
                     width,
                     height,
+                    transform: told.transform,
+                    mode: told.mode,
                 });
                 if told.current != now {
                     told.current = now;
                     heard.outputs_changed = true;
+                    heard.changed = true;
                 }
             }
             _ => {}
         }
+    }
+}
+
+fn transform_from_wl(transform: wl_output::Transform) -> Transform {
+    match transform {
+        wl_output::Transform::_90 => Transform::_90,
+        wl_output::Transform::_180 => Transform::_180,
+        wl_output::Transform::_270 => Transform::_270,
+        wl_output::Transform::Flipped => Transform::Flipped,
+        wl_output::Transform::Flipped90 => Transform::Flipped90,
+        wl_output::Transform::Flipped180 => Transform::Flipped180,
+        wl_output::Transform::Flipped270 => Transform::Flipped270,
+        _ => Transform::Normal,
     }
 }
 

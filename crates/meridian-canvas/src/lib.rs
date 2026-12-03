@@ -363,6 +363,84 @@ pub struct Spinner {
     pub color: Color,
 }
 
+/// Orthogonal orientation applied when sampling an image or reporting a
+/// display output's rotation, matching `wl_output::Transform`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum Transform {
+    #[default]
+    Normal,
+    _90,
+    _180,
+    _270,
+    Flipped,
+    Flipped90,
+    Flipped180,
+    Flipped270,
+}
+
+impl Transform {
+    /// Its wire value in `wl_output::Transform` and the canvas wire format.
+    #[must_use]
+    pub const fn wire(self) -> u8 {
+        match self {
+            Self::Normal => 0,
+            Self::_90 => 1,
+            Self::_180 => 2,
+            Self::_270 => 3,
+            Self::Flipped => 4,
+            Self::Flipped90 => 5,
+            Self::Flipped180 => 6,
+            Self::Flipped270 => 7,
+        }
+    }
+
+    /// Decodes a wire value (`0..=7`).
+    #[must_use]
+    pub const fn from_wire(wire: u8) -> Option<Self> {
+        match wire {
+            0 => Some(Self::Normal),
+            1 => Some(Self::_90),
+            2 => Some(Self::_180),
+            3 => Some(Self::_270),
+            4 => Some(Self::Flipped),
+            5 => Some(Self::Flipped90),
+            6 => Some(Self::Flipped180),
+            7 => Some(Self::Flipped270),
+            _ => None,
+        }
+    }
+
+    /// Whether this transform swaps width and height.
+    #[must_use]
+    pub const fn swaps_axes(self) -> bool {
+        matches!(
+            self,
+            Self::_90 | Self::_270 | Self::Flipped90 | Self::Flipped270
+        )
+    }
+
+    /// Whether this transform mirrors horizontally.
+    #[must_use]
+    pub const fn flipped(self) -> bool {
+        matches!(
+            self,
+            Self::Flipped | Self::Flipped90 | Self::Flipped180 | Self::Flipped270
+        )
+    }
+
+    /// Rotation in degrees (`0`, `90`, `180`, or `270`) applied to buffer
+    /// content when shown (clockwise on screen, matching `wl_output::Transform`).
+    #[must_use]
+    pub const fn degrees(self) -> u32 {
+        match self {
+            Self::Normal | Self::Flipped => 0,
+            Self::_90 | Self::Flipped90 => 90,
+            Self::_180 | Self::Flipped180 => 180,
+            Self::_270 | Self::Flipped270 => 270,
+        }
+    }
+}
+
 /// An image stretched over its rectangle, the part of it given by the
 /// source in its pixels, or all of it. With blocks, it is drawn in squares
 /// that many of its pixels a side from the source's top left, each the
@@ -374,6 +452,7 @@ pub struct Image {
     pub source: Option<Rect>,
     pub radii: Radii,
     pub blocks: u8,
+    pub transform: Transform,
 }
 
 #[derive(Debug, Clone, PartialEq)]

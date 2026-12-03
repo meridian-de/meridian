@@ -8,7 +8,7 @@ use crate::{
     Animation, Border, Cap, Channel, Clip, Color, Contrast, Curve, DropShadow, Edit, FillRule,
     Filter, FontId, Glass, Glyph, Group, Icon, Image, ImageId, Join, NodeData, NodeId, Paint, Path,
     PathElement, Point, Radii, Rect, Rectangle, Shadow, Sine, Spinner, Sticky, Stroke, Text,
-    limits,
+    Transform, limits,
 };
 
 const SIZE: u8 = 1;
@@ -461,6 +461,7 @@ impl Writer<'_> {
                 } else {
                     image.blocks
                 });
+                self.u8(image.transform.wire());
             }
             NodeData::Spinner(spinner) => {
                 self.u8(SPINNER);
@@ -794,6 +795,8 @@ impl Reader<'_, '_> {
                     },
                     radii: self.radii()?,
                     blocks: self.blocks()?,
+                    transform: Transform::from_wire(self.u8()?)
+                        .ok_or("no transform has this byte")?,
                 }),
             },
             PATH => Edit::Node {

@@ -8,10 +8,11 @@ mod painted;
 mod popup;
 mod window;
 
+#[cfg(feature = "own-drawing")]
+use std::rc::Rc;
 use std::{
     cell::{Cell, RefCell},
     io,
-    rc::Rc,
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -51,9 +52,10 @@ pub use wayland_protocols_wlr::layer_shell::v1::client::{
 };
 
 use self::copy::Copying;
+#[cfg(feature = "own-drawing")]
+use crate::drawing::OwnCanvas;
 use crate::{
     display::{Display, Heard},
-    drawing::OwnCanvas,
     lock::SessionLock,
     protocol::meridian_canvas_v1::{self, MeridianCanvasV1},
     seat::Input,
@@ -66,6 +68,7 @@ const CHUNK: usize = 3000;
 
 /// The room round a window the toolkit frames itself, for its shadow and
 /// to be resized by, in logical pixels: as far as the shadow reaches.
+#[cfg(feature = "own-drawing")]
 const FRAME_ROOM: u32 = 24;
 
 const CORNER_REACH: f32 = 24.0;
@@ -196,6 +199,7 @@ impl Told {
         (self.configure.is_some() && (!self.resizing || self.suspended)) || self.uncommitted
     }
 
+    #[cfg(feature = "own-drawing")]
     pub(crate) fn suspended(&self) -> bool {
         self.suspended
     }
@@ -291,6 +295,7 @@ struct Painted {
 
 enum Canvas {
     Compositor(MeridianCanvasV1),
+    #[cfg(feature = "own-drawing")]
     Own(Rc<OwnCanvas>),
 }
 
@@ -317,7 +322,7 @@ pub(crate) trait Showing {
         }
         let whole = told.preferred_scale.unwrap_or_else(|| {
             (told.entered.iter())
-                .filter_map(crate::drawing::output_scale)
+                .filter_map(crate::outputs::output_scale)
                 .max()
                 .unwrap_or(1)
         });

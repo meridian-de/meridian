@@ -22,13 +22,13 @@ use wayland_protocols::{
     },
 };
 
-use super::{
-    CORNER_REACH, Canvas, FRAME_ROOM, Painted, Shared, Showing, WindowOptions, WindowState,
-    WindowSurface,
-};
+use super::{CORNER_REACH, Painted, Shared, Showing, WindowOptions, WindowState, WindowSurface};
+#[cfg(feature = "own-drawing")]
+use super::{Canvas, FRAME_ROOM};
+#[cfg(feature = "own-drawing")]
+use crate::drawing::Frame;
 use crate::{
     display::{Display, Heard},
-    drawing::Frame,
     seat::Input,
     view::{Cursor, Finger, Modifiers},
 };
@@ -94,6 +94,7 @@ impl Showing for WindowSurface {
     }
 
     fn edit(&self, edits: &[Edit]) {
+        #[cfg(feature = "own-drawing")]
         if let Some(Canvas::Own(canvas)) = &self.painted.canvas {
             canvas.set_frame(self.frame());
             self.set_geometry(self.content.get());
@@ -123,6 +124,10 @@ impl Showing for WindowSurface {
 impl WindowSurface {
     pub(crate) fn toplevel(&self) -> &XdgToplevel {
         &self.toplevel
+    }
+
+    pub(crate) fn output(&self) -> Option<wayland_client::protocol::wl_output::WlOutput> {
+        self.painted.output()
     }
 
     pub(crate) fn new(
@@ -192,17 +197,29 @@ impl WindowSurface {
         }
     }
 
+    #[cfg_attr(
+        not(feature = "own-drawing"),
+        expect(clippy::unused_self, reason = "uses self when own-drawing is enabled")
+    )]
     pub(crate) fn frame_room(&self) -> u32 {
-        let own = matches!(self.painted.canvas, Some(Canvas::Own(_)));
-        let told = self.painted.told();
-        let state = told.window.unwrap_or_default();
-        if own && !told.tiled && !state.maximized && !state.fullscreen {
-            FRAME_ROOM
-        } else {
+        #[cfg(feature = "own-drawing")]
+        {
+            let own = matches!(self.painted.canvas, Some(Canvas::Own(_)));
+            let told = self.painted.told();
+            let state = told.window.unwrap_or_default();
+            if own && !told.tiled && !state.maximized && !state.fullscreen {
+                FRAME_ROOM
+            } else {
+                0
+            }
+        }
+        #[cfg(not(feature = "own-drawing"))]
+        {
             0
         }
     }
 
+    #[cfg(feature = "own-drawing")]
     fn frame(&self) -> Option<Frame> {
         let room = self.frame_room();
         (room > 0).then(|| Frame {
@@ -215,15 +232,26 @@ impl WindowSurface {
         })
     }
 
+    #[cfg_attr(
+        not(feature = "own-drawing"),
+        expect(clippy::unused_self, reason = "uses self when own-drawing is enabled")
+    )]
     fn corner_reach(&self) -> f32 {
-        let radius = self
-            .frame()
-            .zip(match &self.painted.canvas {
-                Some(Canvas::Own(canvas)) => Some(canvas.corner_scale()),
-                _ => None,
-            })
-            .map_or(0.0, |(frame, scale)| frame.radius * scale);
-        CORNER_REACH.max(radius)
+        #[cfg(feature = "own-drawing")]
+        {
+            let radius = self
+                .frame()
+                .zip(match &self.painted.canvas {
+                    Some(Canvas::Own(canvas)) => Some(canvas.corner_scale()),
+                    _ => None,
+                })
+                .map_or(0.0, |(frame, scale)| frame.radius * scale);
+            CORNER_REACH.max(radius)
+        }
+        #[cfg(not(feature = "own-drawing"))]
+        {
+            CORNER_REACH
+        }
     }
 
     fn edge_at(&self, (x, y): (f32, f32)) -> Option<xdg_toplevel::ResizeEdge> {

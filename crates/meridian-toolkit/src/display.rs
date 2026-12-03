@@ -1,6 +1,8 @@
 //! The connection to Meridian, read on the thread's loop as its events
 //! come.
 
+#[cfg(feature = "own-drawing")]
+use std::time::{Duration, Instant};
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
@@ -13,7 +15,6 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     task::Poll,
-    time::{Duration, Instant},
 };
 
 use meridian_canvas::{FontId, ImageId};
@@ -63,12 +64,12 @@ use wayland_protocols::{
 };
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::ZwlrLayerShellV1;
 
+#[cfg(feature = "own-drawing")]
+use crate::drawing::{self, OwnDrawing};
 use crate::{
     carry::Taking,
     clipboard::Clipboard,
-    draw,
-    drawing::{self, OwnDrawing},
-    lock,
+    draw, lock,
     outputs::{Output, Outputs},
     picture::Pictures,
     protocol::{
@@ -97,11 +98,13 @@ pub struct DmabufFeedback {
 }
 
 /// Shared Vulkan device used by the toolkit when drawing canvases itself.
+#[cfg(feature = "own-drawing")]
 #[derive(Clone)]
 pub struct SharedVulkan {
     device: Arc<meridian_vulkan::Device>,
 }
 
+#[cfg(feature = "own-drawing")]
 impl SharedVulkan {
     pub fn device(&self) -> &Arc<meridian_vulkan::Device> {
         &self.device
@@ -119,6 +122,7 @@ pub enum Error {
     Missing(&'static str),
     #[error("the compositor did not answer: {0}")]
     Unanswered(#[from] DispatchError),
+    #[cfg(feature = "own-drawing")]
     #[error("cannot draw: {0}")]
     Drawing(#[from] meridian_vulkan::VulkanError),
 }
@@ -146,6 +150,7 @@ pub(crate) struct Shared {
     lost: Cell<bool>,
     lost_told: RefCell<Vec<Box<dyn Fn()>>>,
     repeat: RefCell<Option<meridian_loop::Source>>,
+    #[cfg(feature = "own-drawing")]
     resting: RefCell<Option<meridian_loop::Source>>,
     reading: RefCell<Option<meridian_loop::Source>>,
     canvases: RefCell<HashMap<ObjectId, (WlSurface, MeridianCanvasV1)>>,
@@ -162,6 +167,7 @@ pub(crate) struct Globals {
 #[derive(Clone)]
 pub(crate) enum Canvases {
     Compositor(MeridianCanvasManagerV1),
+    #[cfg(feature = "own-drawing")]
     Own(Rc<OwnDrawing>),
 }
 
@@ -209,6 +215,7 @@ impl draw::Fonts for Fonts {
                     ),
                 )
             }
+            #[cfg(feature = "own-drawing")]
             Canvases::Own(drawing) => {
                 if !drawing.font(id, font, coords) {
                     return None;
@@ -289,6 +296,10 @@ impl Display {
         reason = "binds Wayland globals and initializes display state"
     )]
     fn on(connection: Connection) -> Result<Self, Error> {
+        #[cfg_attr(
+            not(feature = "own-drawing"),
+            expect(unused_mut, reason = "mut needed only by own_drawing")
+        )]
         let (globals, mut queue) = registry_queue_init::<Heard>(&connection)?;
         let handle = queue.handle();
         let compositor = globals
@@ -298,7 +309,7 @@ impl Display {
         let wm_base = globals
             .bind(&handle, 3..=7, ())
             .map_err(|_| Error::Missing("xdg_wm_base"))?;
-        let manager: Option<MeridianCanvasManagerV1> = globals.bind(&handle, 1..=9, ()).ok();
+        let manager: Option<MeridianCanvasManagerV1> = globals.bind(&handle, 1..=10, ()).ok();
         let shm: Option<WlShm> = globals.bind(&handle, 1..=1, ()).ok();
         let dmabuf: Option<ZwpLinuxDmabufV1> = globals.bind(&handle, 3..=5, ()).ok();
         let mut heard = Heard::with_globals(&globals, &handle);
@@ -324,14 +335,21 @@ impl Display {
         let canvases = if let Some(manager) = manager {
             Canvases::Compositor(manager)
         } else {
-            Canvases::Own(Rc::new(own_drawing(
-                &globals,
-                &compositor,
-                &mut queue,
-                &mut heard,
-                dmabuf.as_ref(),
-                shm.as_ref(),
-            )?))
+            #[cfg(feature = "own-drawing")]
+            {
+                Canvases::Own(Rc::new(own_drawing(
+                    &globals,
+                    &compositor,
+                    &mut queue,
+                    &mut heard,
+                    dmabuf.as_ref(),
+                    shm.as_ref(),
+                )?))
+            }
+            #[cfg(not(feature = "own-drawing"))]
+            {
+                return Err(Error::Missing("meridian_canvas_manager_v1"));
+            }
         };
         let bound = Globals {
             compositor,
@@ -368,11 +386,13 @@ impl Display {
             lost: Cell::new(false),
             lost_told: RefCell::default(),
             repeat: RefCell::default(),
+            #[cfg(feature = "own-drawing")]
             resting: RefCell::default(),
             reading: RefCell::default(),
             canvases: RefCell::default(),
             dmabuf_feedback: RefCell::default(),
         }));
+        #[cfg(feature = "own-drawing")]
         if let Canvases::Own(drawing) = &display.0.globals.canvases {
             let weak = Rc::downgrade(&display.0);
             drawing.wake_on_icons(move || {
@@ -406,8 +426,22 @@ impl Display {
         &self.0
     }
 
+    #[cfg_attr(
+        not(feature = "own-drawing"),
+        expect(
+            clippy::unused_self,
+            reason = "inspects self when own-drawing is enabled"
+        )
+    )]
     pub(crate) fn draws_itself(&self) -> bool {
-        matches!(self.0.globals.canvases, Canvases::Own(_))
+        #[cfg(feature = "own-drawing")]
+        {
+            matches!(self.0.globals.canvases, Canvases::Own(_))
+        }
+        #[cfg(not(feature = "own-drawing"))]
+        {
+            false
+        }
     }
 
     /// Default dmabuf feedback advertised by the compositor, when available.
@@ -417,6 +451,7 @@ impl Display {
 
     /// Shared Vulkan device when the toolkit draws canvases itself; `None`
     /// when the compositor draws them.
+    #[cfg(feature = "own-drawing")]
     pub fn shared_vulkan(&self) -> Option<SharedVulkan> {
         match &self.0.globals.canvases {
             Canvases::Own(drawing) => Some(SharedVulkan {
@@ -448,12 +483,38 @@ impl Display {
             .flatten()
     }
 
+    #[cfg_attr(
+        not(feature = "own-drawing"),
+        expect(clippy::unused_self, reason = "uses self when own-drawing is enabled")
+    )]
     pub(crate) fn follow_rendering(
         &self,
+        #[cfg_attr(
+            not(feature = "own-drawing"),
+            expect(
+                unused_variables,
+                reason = "only own-drawing uses local rendering look"
+            )
+        )]
         rendering: &meridian_style::Rendering,
+        #[cfg_attr(
+            not(feature = "own-drawing"),
+            expect(
+                unused_variables,
+                reason = "only own-drawing uses local rendering look"
+            )
+        )]
         glass: [f32; 4],
+        #[cfg_attr(
+            not(feature = "own-drawing"),
+            expect(
+                unused_variables,
+                reason = "only own-drawing uses local rendering look"
+            )
+        )]
         choices: &meridian_style::Choices,
     ) {
+        #[cfg(feature = "own-drawing")]
         if let Canvases::Own(drawing) = &self.0.globals.canvases
             && drawing.set_look(drawing::Look::of(rendering, glass, choices))
         {
@@ -546,6 +607,11 @@ impl Display {
     /// The name of `output`, once the compositor told it.
     pub fn output_name(&self, output: &WlOutput) -> Option<String> {
         self.0.heard.borrow().outputs.name_of(output)
+    }
+
+    /// The current metadata of `output`, once the compositor told it.
+    pub fn output_info(&self, output: &WlOutput) -> Option<Output> {
+        self.0.heard.borrow().outputs.output_of(output)
     }
 
     /// The connection, for a program to bind what else it needs of the
@@ -795,12 +861,18 @@ impl Display {
         self.tell();
     }
 
+    #[cfg_attr(
+        not(feature = "own-drawing"),
+        expect(clippy::unused_self, reason = "uses self when own-drawing is enabled")
+    )]
     pub(crate) fn redraw_due(&self) {
+        #[cfg(feature = "own-drawing")]
         if let Canvases::Own(drawing) = &self.0.globals.canvases {
             self.redraw_own(drawing);
         }
     }
 
+    #[cfg(feature = "own-drawing")]
     fn redraw_own(&self, drawing: &OwnDrawing) {
         let settled = drawing.redraw(Instant::now());
         self.flush();
@@ -810,6 +882,7 @@ impl Display {
         self.wake_at_rest(drawing.rests_at());
     }
 
+    #[cfg(feature = "own-drawing")]
     fn wake_at_rest(&self, at: Option<Instant>) {
         self.0.resting.take();
         let Some(at) = at else {
@@ -831,6 +904,7 @@ impl Display {
 
     pub(crate) fn tell(&self) {
         self.read_dropped();
+        #[cfg(feature = "own-drawing")]
         if let Canvases::Own(drawing) = &self.0.globals.canvases {
             self.redraw_own(drawing);
         }
@@ -914,6 +988,7 @@ fn connection_lost(error: &WaylandError) -> bool {
     }
 }
 
+#[cfg(feature = "own-drawing")]
 fn own_drawing(
     globals: &GlobalList,
     compositor: &WlCompositor,

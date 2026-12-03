@@ -17,6 +17,7 @@ mod density;
 mod dialog;
 mod display;
 mod draw;
+#[cfg(feature = "own-drawing")]
 mod drawing;
 mod entry;
 mod export;
@@ -62,11 +63,14 @@ pub mod settings;
 mod shortcuts;
 pub mod subscription;
 mod surface;
+mod syncobj;
 mod table;
 pub mod testing;
 mod text_input;
 pub mod tray;
 mod tree;
+#[cfg(feature = "video")]
+pub mod video;
 mod view;
 pub mod wallpaper;
 mod widgets;
@@ -96,15 +100,20 @@ pub use dialog::{
     Toast, alert, banner, busy_dialog, color_chooser, color_of, dialog, form_dialog, hex, lightbox,
     parse_hex, scrim, toast,
 };
-pub use display::{Display, DmabufFeedback, DmabufTranche, Error, SharedVulkan};
+#[cfg(feature = "own-drawing")]
+pub use display::SharedVulkan;
+pub use display::{Display, DmabufFeedback, DmabufTranche, Error};
 pub use export::Exported;
 pub use haptics::Haptic;
-pub use image::{DamageRect, Dmabuf, FrameError, FramePusher, FrameSink, FrameSlot, Image, Pixels};
+pub use image::{
+    ColorEncoding, DamageRect, Dmabuf, DmabufPlane, FrameError, FramePusher, FrameSink, FrameSlot,
+    Image, OwnedDmabuf, OwnedDmabufPlane, Pixels, YuvMatrix,
+};
 pub use lock::{Locking, SessionLock};
 pub use menu::{
     MenuItem, PADDING as MENU_PADDING, fitted, headed_menu, menu, menu_at, menu_card, submenu,
 };
-pub use meridian_canvas as canvas;
+pub use meridian_canvas::{self as canvas, Transform};
 pub use meridian_motion::Spring;
 pub use meridian_style as style;
 pub use meridian_text::{Font, Weight};
@@ -137,6 +146,10 @@ pub use surface::{
     WindowState,
 };
 pub use table::{ColumnResize, Sorted, Table, TableColumn, TreeRow, table};
+#[cfg(feature = "video")]
+pub use video::{
+    PosterFrame, VideoError, VideoEvent, VideoPlayer, VideoState, extract_poster, video_player,
+};
 pub use view::{
     Align, Axis, Band, BoxShadow, Cursor, CursorHandle, Drag, DragData, DragPhase, DragPreview,
     DropAction, DropData, DropEvent, DropPhase, Fellow, Fill, Finger, FrameFit, Glass, ImeEvent,
@@ -145,10 +158,10 @@ pub use view::{
     Side, TextPurpose, TextSpan, Touch, Trace, View, Widget, WidgetAccess, WidgetInput,
     WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion, WindowControl, carousel, centered_row,
     column, columns, desktop_icon, empty, entry, first_fitting, fitted_image, fitted_picture,
-    fitted_picture_bytes, frame_sink, frame_sink_exact, grid, icon, image, image_part, into_view,
-    label, lazy_grid, lazy_list, marquee, memo, overlay, password_entry, path, picture,
-    picture_bytes, responsive, row, scroll, spinner, stack, themed_icon, thumbnail, with_style,
-    wrap_box,
+    fitted_picture_bytes, frame_sink, frame_sink_contain, frame_sink_exact, frame_sink_with, grid,
+    icon, image, image_part, into_view, label, lazy_grid, lazy_list, marquee, memo, overlay,
+    password_entry, path, picture, picture_bytes, responsive, row, scroll, spinner, stack,
+    themed_icon, thumbnail, with_style, wrap_box,
 };
 pub use wayland_client::protocol::wl_surface::WlSurface;
 pub use widgets::{

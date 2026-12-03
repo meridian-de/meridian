@@ -1,9 +1,8 @@
 //! A surface's canvas and the buffers it is painted into.
 
-use std::{
-    sync::{Arc, PoisonError},
-    time::Instant,
-};
+use std::sync::{Arc, PoisonError};
+#[cfg(feature = "own-drawing")]
+use std::time::Instant;
 
 use meridian_canvas::Edit;
 use wayland_client::{Proxy, protocol::wl_output::WlOutput};
@@ -41,6 +40,7 @@ impl Painted {
     /// component to draw.
     pub(super) fn take_frame(&self) -> bool {
         match &self.canvas {
+            #[cfg(feature = "own-drawing")]
             Some(Canvas::Own(canvas)) => canvas.take_frame(),
             _ => self.seen.take_shown(),
         }
@@ -48,6 +48,7 @@ impl Painted {
 
     pub(super) fn await_frame(&self) {
         match &self.canvas {
+            #[cfg(feature = "own-drawing")]
             Some(Canvas::Own(canvas)) => canvas.await_frame(),
             _ => self.seen.await_shown(),
         }
@@ -73,6 +74,7 @@ impl Painted {
                 self.display.register_canvas(&self.surface, &canvas);
                 Canvas::Compositor(canvas)
             }
+            #[cfg(feature = "own-drawing")]
             Canvases::Own(drawing) => {
                 Canvas::Own(drawing.canvas(&self.surface, Arc::clone(&self.told), shown))
             }
@@ -134,6 +136,7 @@ impl Painted {
                     self.seen.ask(&self.surface, &self.display.shared().handle);
                 }
             }
+            #[cfg(feature = "own-drawing")]
             Some(Canvas::Own(canvas)) => {
                 let now = Instant::now();
                 canvas.apply(&bytes, now);

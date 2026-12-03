@@ -22,7 +22,7 @@
     DEALINGS IN THE SOFTWARE.
   </copyright>
 
-  <interface name="meridian_canvas_manager_v1" version="9">
+  <interface name="meridian_canvas_manager_v1" version="10">
     <description summary="surfaces drawn by the compositor from a tree of nodes">
       A canvas gives a surface its content as a tree of nodes the compositor
       keeps and draws: rectangles, shadows, glass, text, icons, images and
@@ -114,6 +114,20 @@
       </description>
       <arg name="id" type="new_id" interface="meridian_canvas_image_v1"/>
       <arg name="handle" type="uint"/>
+    </request>
+
+    <request name="create_encoded_image" since="10">
+      <description summary="a YUV or custom-range picture from a buffer">
+        As create_image, specifying the YUV color matrix (0 = BT.709,
+        1 = BT.601, 2 = BT.2020) and range (0 = limited, 1 = full) used
+        when sampling multi-plane YUV dmabufs such as camera NV12 or video
+        P010.
+      </description>
+      <arg name="id" type="new_id" interface="meridian_canvas_image_v1"/>
+      <arg name="handle" type="uint"/>
+      <arg name="buffer" type="object" interface="wl_buffer"/>
+      <arg name="matrix" type="uint"/>
+      <arg name="full_range" type="uint"/>
     </request>
 
     <enum name="error">

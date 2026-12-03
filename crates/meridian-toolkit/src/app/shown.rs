@@ -124,9 +124,33 @@ impl<M: 'static> Shown<M> {
         Some(tell(name))
     }
 
+    fn output_info_told(&mut self, display: &Display) -> Option<M> {
+        if self.told_output_info.is_none() && self.runs.output_info.is_none() {
+            return None;
+        }
+        let info = match &self.surface {
+            Shell::Window { surface, .. } => {
+                surface.output().and_then(|out| display.output_info(&out))
+            }
+            Shell::Layer { surface, .. } => {
+                surface.output().and_then(|out| display.output_info(&out))
+            }
+            _ => return None,
+        };
+        if self.active_output == info {
+            return None;
+        }
+        self.active_output.clone_from(&info);
+        if let Some(run) = &self.runs.output_info {
+            run(info.clone());
+        }
+        self.told_output_info.as_ref().map(|tell| tell(info))
+    }
+
     pub(super) fn output_told(&mut self, display: &Display) -> impl Iterator<Item = M> + use<M> {
         let went = self.went_on(display);
-        went.into_iter().chain(self.scale_told())
+        let info = self.output_info_told(display);
+        went.into_iter().chain(info).chain(self.scale_told())
     }
 
     fn scale_told(&mut self) -> Option<M> {
@@ -228,6 +252,7 @@ impl<M: 'static> Shown<M> {
         }
         self.told_gone = described.gone;
         self.told_output = described.output;
+        self.told_output_info = described.output_info;
         self.told_scale = described.scale;
         self.told_covered = described.covered;
         self.told_behind = described.behind;

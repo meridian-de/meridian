@@ -471,20 +471,47 @@ pub fn thumbnail<M>(path: impl Into<PathBuf>, max_side: u32) -> View<M> {
 /// rebuilding the component's view tree.
 #[track_caller]
 pub fn frame_sink<M>(sink: &FrameSink) -> View<M> {
-    view(Kind::Picture(Pictured::Live {
-        sink: sink.clone(),
-        fit: crate::view::FrameFit::Cover,
-        measured: None,
-    }))
+    frame_sink_with(
+        sink,
+        crate::view::FrameFit::Cover,
+        meridian_canvas::Transform::Normal,
+    )
+}
+
+/// Live video or camera surface backed by `sink`, aspect-fitted whole and
+/// centered inside its bounds without cropping.
+#[track_caller]
+pub fn frame_sink_contain<M>(sink: &FrameSink) -> View<M> {
+    frame_sink_with(
+        sink,
+        crate::view::FrameFit::Contain,
+        meridian_canvas::Transform::Normal,
+    )
 }
 
 /// Live surface backed by `sink`, mapped 1:1 in physical device pixels
 /// without stretching.
 #[track_caller]
 pub fn frame_sink_exact<M>(sink: &FrameSink) -> View<M> {
+    frame_sink_with(
+        sink,
+        crate::view::FrameFit::Exact,
+        meridian_canvas::Transform::Normal,
+    )
+}
+
+/// Live surface backed by `sink` with explicit [`FrameFit`](crate::view::FrameFit)
+/// and orthogonal GPU [`Transform`](meridian_canvas::Transform).
+#[track_caller]
+pub fn frame_sink_with<M>(
+    sink: &FrameSink,
+    fit: crate::view::FrameFit,
+    transform: meridian_canvas::Transform,
+) -> View<M> {
     view(Kind::Picture(Pictured::Live {
         sink: sink.clone(),
-        fit: crate::view::FrameFit::Exact,
+        fit,
+        transform,
         measured: None,
     }))
 }

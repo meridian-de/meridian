@@ -10,10 +10,10 @@ mod widget;
 pub(crate) use build::{NARROW, WIDE, form, form_row, owned_stack, owned_tabs_stack};
 pub use build::{
     carousel, centered_row, column, columns, desktop_icon, empty, entry, first_fitting,
-    fitted_image, fitted_picture, fitted_picture_bytes, frame_sink, frame_sink_exact, grid, icon,
-    image, image_part, label, lazy_grid, lazy_list, marquee, memo, overlay, password_entry, path,
-    picture, picture_bytes, responsive, row, scroll, spinner, stack, themed_icon, thumbnail,
-    with_style, wrap_box,
+    fitted_image, fitted_picture, fitted_picture_bytes, frame_sink, frame_sink_contain,
+    frame_sink_exact, frame_sink_with, grid, icon, image, image_part, label, lazy_grid, lazy_list,
+    marquee, memo, overlay, password_entry, path, picture, picture_bytes, responsive, row, scroll,
+    spinner, stack, themed_icon, thumbnail, with_style, wrap_box,
 };
 pub(crate) use events::Carry;
 pub use events::{
@@ -1231,6 +1231,7 @@ pub(crate) enum Pictured {
     Live {
         sink: FrameSink,
         fit: FrameFit,
+        transform: meridian_canvas::Transform,
         measured: Option<(u32, u32)>,
     },
 }
@@ -1243,7 +1244,15 @@ impl Pictured {
                 || image.size(),
                 |(_, _, w, h)| (w.max(0.0).round() as u32, h.max(0.0).round() as u32),
             )),
-            Self::Live { sink, .. } => sink.size(),
+            Self::Live {
+                sink, transform, ..
+            } => sink.size().map(|(w, h)| {
+                if transform.swaps_axes() {
+                    (h, w)
+                } else {
+                    (w, h)
+                }
+            }),
             Self::File(_) | Self::Whole(_) | Self::Thumbnail { .. } => None,
         }
     }
@@ -1291,12 +1300,18 @@ impl PartialEq for Pictured {
             ) => a == b && pa == pb && ba == bb && fa == fb,
             (
                 Self::Live {
-                    sink: a, fit: fa, ..
+                    sink: a,
+                    fit: fa,
+                    transform: ta,
+                    ..
                 },
                 Self::Live {
-                    sink: b, fit: fb, ..
+                    sink: b,
+                    fit: fb,
+                    transform: tb,
+                    ..
                 },
-            ) => a == b && fa == fb,
+            ) => a == b && fa == fb && ta == tb,
             _ => false,
         }
     }
@@ -1317,6 +1332,8 @@ pub struct ScrollBounds {
 pub enum FrameFit {
     #[default]
     Cover,
+    /// Aspect-fits the whole frame centered inside the widget bounds without cropping.
+    Contain,
     /// Maps 1:1 in physical device pixels without stretching.
     Exact,
 }

@@ -3,8 +3,9 @@
 //! point of a timeline of its own, as the compositor may give buffers back
 //! out of order.
 
+#[cfg(feature = "own-drawing")]
+use std::cell::Cell;
 use std::{
-    cell::Cell,
     io,
     os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd},
     path::Path,
@@ -16,31 +17,36 @@ use rustix::{
     fs::{FileType, Mode, OFlags},
     ioctl::{Updater, ioctl, opcode},
 };
+#[cfg(feature = "own-drawing")]
 use wayland_client::{QueueHandle, protocol::wl_surface::WlSurface};
+#[cfg(feature = "own-drawing")]
 use wayland_protocols::wp::linux_drm_syncobj::v1::client::{
     wp_linux_drm_syncobj_manager_v1::WpLinuxDrmSyncobjManagerV1,
     wp_linux_drm_syncobj_surface_v1::WpLinuxDrmSyncobjSurfaceV1,
     wp_linux_drm_syncobj_timeline_v1::WpLinuxDrmSyncobjTimelineV1,
 };
 
+#[cfg(feature = "own-drawing")]
 use crate::display::Heard;
 
 const FD_TO_HANDLE: rustix::ioctl::Opcode =
     opcode::read_write::<drm_ffi::drm_syncobj_handle>(b'd', 0xC2);
 
-pub(super) struct Explicit {
+#[cfg(feature = "own-drawing")]
+pub(crate) struct Explicit {
     device: Rc<OwnedFd>,
     manager: WpLinuxDrmSyncobjManagerV1,
     acquire: Timeline,
     acquired: Cell<u64>,
 }
 
+#[cfg(feature = "own-drawing")]
 impl Explicit {
     /// Explicit sync on the render node `node`.
     ///
     /// # Errors
     /// When the node does not open, or its kernel has no timelines.
-    pub(super) fn new(
+    pub(crate) fn new(
         manager: WpLinuxDrmSyncobjManagerV1,
         node: u64,
         handle: &QueueHandle<Heard>,
@@ -60,14 +66,14 @@ impl Explicit {
         })
     }
 
-    pub(super) fn release(&self, handle: &QueueHandle<Heard>) -> io::Result<Release> {
+    pub(crate) fn release(&self, handle: &QueueHandle<Heard>) -> io::Result<Release> {
         Ok(Release {
             timeline: Timeline::new(&self.device, &self.manager, handle)?,
             point: 0,
         })
     }
 
-    pub(super) fn surface(
+    pub(crate) fn surface(
         &self,
         surface: &WlSurface,
         handle: &QueueHandle<Heard>,
@@ -81,7 +87,7 @@ impl Explicit {
     ///
     /// # Errors
     /// When the kernel does not take the fence in.
-    pub(super) fn sync(
+    pub(crate) fn sync(
         &self,
         synced: &WpLinuxDrmSyncobjSurfaceV1,
         release: &mut Release,
@@ -103,13 +109,15 @@ impl Explicit {
     }
 }
 
-pub(super) struct Release {
+#[cfg(feature = "own-drawing")]
+pub(crate) struct Release {
     timeline: Timeline,
     point: u64,
 }
 
+#[cfg(feature = "own-drawing")]
 impl Release {
-    pub(super) fn given_back(&self) -> bool {
+    pub(crate) fn given_back(&self) -> bool {
         self.timeline
             .syncobj
             .reached(self.point)
@@ -121,11 +129,13 @@ impl Release {
     }
 }
 
+#[cfg(feature = "own-drawing")]
 struct Timeline {
     syncobj: Syncobj,
     proxy: WpLinuxDrmSyncobjTimelineV1,
 }
 
+#[cfg(feature = "own-drawing")]
 impl Timeline {
     fn new(
         device: &Rc<OwnedFd>,
@@ -139,6 +149,7 @@ impl Timeline {
     }
 }
 
+#[cfg(feature = "own-drawing")]
 impl Drop for Timeline {
     fn drop(&mut self) {
         self.proxy.destroy();
@@ -167,6 +178,7 @@ impl Syncobj {
         Ok(unsafe { OwnedFd::from_raw_fd(shared.fd) })
     }
 
+    #[cfg(feature = "own-drawing")]
     pub(crate) fn signal(&self, point: u64) -> io::Result<()> {
         drm_ffi::syncobj::timeline_signal(self.device.as_fd(), &[self.handle], &[point])?;
         Ok(())
@@ -201,6 +213,7 @@ impl Syncobj {
         Ok(fd)
     }
 
+    #[cfg(feature = "own-drawing")]
     fn reached(&self, point: u64) -> io::Result<bool> {
         let mut signalled = [0];
         drm_ffi::syncobj::query(self.device.as_fd(), &[self.handle], &mut signalled, false)?;
@@ -239,6 +252,9 @@ pub(crate) fn open_node(node: u64) -> io::Result<OwnedFd> {
     ))
 }
 
+#[cfg(feature = "own-drawing")]
 wayland_client::delegate_noop!(Heard: ignore WpLinuxDrmSyncobjManagerV1);
+#[cfg(feature = "own-drawing")]
 wayland_client::delegate_noop!(Heard: ignore WpLinuxDrmSyncobjSurfaceV1);
+#[cfg(feature = "own-drawing")]
 wayland_client::delegate_noop!(Heard: ignore WpLinuxDrmSyncobjTimelineV1);

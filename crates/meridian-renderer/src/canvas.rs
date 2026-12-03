@@ -1866,7 +1866,7 @@ fn picture(
     let sampled: Sampled<Texture> = Sampled {
         image: picture.texture.clone(),
         src,
-        transform: crate::geometry::Transform::Normal,
+        transform: crate::geometry::Transform::of_wire(u32::from(image.transform.wire())),
         content: picture.content,
     };
     let draw = if image.blocks > 0 {
@@ -3182,6 +3182,7 @@ mod tests {
             source: None,
             radii: [0.0; 4],
             blocks: 0,
+            transform: meridian_canvas::Transform::Normal,
         });
         let filled =
             |renderer: &mut Renderer, resources: &mut Resources, [blue, green, red]: [u8; 3]| {
