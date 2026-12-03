@@ -345,8 +345,12 @@ impl Panel {
     }
 
     fn card_top(&self, x: i32) -> Option<i32> {
+        self.card_top_below(x, self.usable_top())
+    }
+
+    fn card_top_below(&self, x: i32, start: i32) -> Option<i32> {
         let image = self.screenshot();
-        (self.usable_top()..i32::try_from(image.height).expect("a height"))
+        (start..i32::try_from(image.height).expect("a height"))
             .find(|&y| Self::on_card(&image, x, y))
     }
 
@@ -481,8 +485,12 @@ impl Panel {
     }
 
     fn card_lines(&self, x: i32) -> Vec<i32> {
+        self.card_lines_below(x, self.usable_top())
+    }
+
+    fn card_lines_below(&self, x: i32, start: i32) -> Vec<i32> {
         let image = self.screenshot();
-        let top = self.card_top(x).expect("a card");
+        let top = self.card_top_below(x, start).expect("a card");
         let height = i32::try_from(image.height).expect("a height");
         let bottom = (top..height)
             .rev()
@@ -2288,6 +2296,32 @@ fn tray_icons_show_in_the_bar_with_their_menus_on_a_card() {
 }
 
 #[test]
+fn a_tray_menu_fits_short_labels() {
+    let panel = Panel::start();
+    let _app = tray_app(&panel, &["Open", "Quit"]);
+    let compositor = panel.session.compositor();
+    let bar = 0..panel.usable_top();
+    let mut icon = None;
+    wait_until("the icon in the bar", || {
+        icon = panel.red_icon(bar.clone());
+        icon.is_some()
+    });
+    let (x, y) = icon.expect("the icon");
+    compositor.right_click(x, y);
+    wait_until("the menu to open", || panel.card_top(x).is_some());
+    compositor.settle();
+    let lines = panel.card_lines(x);
+    assert_eq!(lines.len(), 3, "the menu has lines at {lines:?}");
+    let (left, right) = panel.card_ends(lines[0]);
+    let width = right - left + 1;
+    assert!(
+        width < TRAY_MENU_WIDTH / 2,
+        "a menu of short labels is {width} wide, expected narrower than {}",
+        TRAY_MENU_WIDTH / 2
+    );
+}
+
+#[test]
 fn a_finger_held_on_a_tray_icon_opens_its_menu() {
     let panel = Panel::start();
     let app = tray_app(&panel, &["Open"]);
@@ -2555,22 +2589,31 @@ fn a_tray_icon_goes_behind_the_chevron_and_back() {
     });
     compositor.settle();
     let (x, y) = behind.expect("the icon");
+    let before = panel.screenshot();
+    let height = i32::try_from(before.height).expect("a height");
+    let chevron_bottom = (y + 12..height)
+        .find(|&row| !Panel::on_card(&before, x, row))
+        .expect("the chevron's card to end");
     compositor.right_click(x, y);
-    // Its menu is wider than the chevron's card, and clear of it there.
-    let aside = x - 60;
-    wait_until("its menu to open", || panel.card_top(aside).is_some());
+    wait_until("its menu to open", || {
+        panel.card_top_below(x, chevron_bottom).is_some()
+    });
     compositor.settle();
     let image = panel.screenshot();
-    let top = panel.card_top(aside).expect("a menu");
+    let top = panel.card_top_below(x, chevron_bottom).expect("a menu");
     // Under the icon's button, the chevron's card ends and what is behind
     // shows before the menu.
     assert!(
         (y + 12..top).any(|row| image.pixel(x, row).iter().all(|&channel| channel > 0x70)),
         "the menu at {top} covers the chevron's card"
     );
-    let lines = panel.card_lines(aside);
+    let lines = panel.card_lines_below(x, chevron_bottom);
     let (left, right) = panel.card_ends(lines[0]);
-    assert_menu_width(left, right);
+    let width = right - left + 1;
+    assert!(
+        width < TRAY_MENU_WIDTH / 2,
+        "a menu of short labels is {width} wide"
+    );
     let show = *lines.last().expect("a line");
     compositor.click(panel.card_middle(show), show);
     wait_until("the icon back in the bar", || {

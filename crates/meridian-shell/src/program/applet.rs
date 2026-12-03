@@ -572,11 +572,12 @@ impl<M: Clone + 'static> Applet<M> {
 }
 
 /// The menu `items` describe, or the submenu at `shown` in its place, what
-/// is done with them told as `picked` makes it; `width` wide when given.
+/// is done with them told as `picked` makes it; at most `max_width` wide
+/// when given.
 pub fn described_menu<M: Clone + 'static>(
     items: &[Value],
     shown: &[usize],
-    width: Option<f32>,
+    max_width: Option<f32>,
     picked: &dyn Fn(Picked) -> M,
 ) -> View<M> {
     let mut items = items;
@@ -595,7 +596,7 @@ pub fn described_menu<M: Clone + 'static>(
         path.push(at);
     }
     let mut sections = described_sections(items, &path, picked);
-    if let Some(width) = width {
+    if let Some(width) = max_width {
         sections = fitted(width, sections);
     }
     let shown = match title {
@@ -605,8 +606,8 @@ pub fn described_menu<M: Clone + 'static>(
         }
         None => menu(sections),
     };
-    match width {
-        Some(width) => shown.min_size(width, 0.0),
+    match max_width {
+        Some(width) => shown.max_width(width),
         None => shown,
     }
 }

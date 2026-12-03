@@ -62,6 +62,7 @@ const INTROSPECTION: &str = r#"<node>
   </interface>
 </node>"#;
 const TIMEOUT: Duration = Duration::from_secs(2);
+/// The widest an icon's menu gets before long labels are cut short.
 const MENU_WIDTH: f32 = 260.0;
 const CHEVRON_ITEM: &str = "chevron";
 /// How large icons are looked for: large enough for a display at twice the
