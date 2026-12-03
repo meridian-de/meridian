@@ -744,7 +744,7 @@ fn ended<M: Clone>(
         let speed = if cancelled { 0.0 } else { speed(recent, at) };
         if scrolled(root, *scroll).is_some_and(|scrolled| scrolled.paged.is_some()) {
             rest(root, *scroll, speed, now);
-        } else if speed != 0.0 {
+        } else {
             fling(root, *scroll, speed, now);
         }
         return pressed;

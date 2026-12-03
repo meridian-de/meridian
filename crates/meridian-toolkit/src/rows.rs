@@ -2147,19 +2147,49 @@ impl<M> Toggle<M> {
 }
 
 /// A toggle group: a few `toggles` side by side in a faint pill, the
-/// one `chosen` raised on a card; each tells its message as it is pressed.
+/// one `chosen` raised on a card that glides between segments; each tells
+/// its message as it is pressed.
 #[track_caller]
 pub fn toggle_group<M: Clone>(
     toggles: impl IntoIterator<Item = Toggle<M>>,
     chosen: Option<usize>,
 ) -> View<M> {
+    let items: Vec<Toggle<M>> = toggles.into_iter().collect();
+    let count = items.len();
     let raised = Paint::styled(|style| {
         Paint::Color(match style.scheme {
             Scheme::Light => [1.0, 1.0, 1.0, 1.0],
             Scheme::Dark => [1.0, 1.0, 1.0, 0.2],
         })
     });
-    row(toggles.into_iter().enumerate().map(
+    let mut track_slots: Vec<View<M>> = Vec::with_capacity(count);
+    for slot in 0..count {
+        if chosen == Some(slot) {
+            let thumb = empty()
+                .expand()
+                .radius_within(TOGGLE_RADIUS, TOGGLE_PADDING)
+                .background(raised)
+                .animate(Spring::QUICK)
+                .fade_transition(Spring::QUICK)
+                .key("thumb")
+                .styled(|look, style| {
+                    if style.shadows_enabled {
+                        look.box_shadow = Some(BoxShadow {
+                            offset: Point { x: 0.0, y: 1.0 },
+                            blur: 3.0,
+                            spread: 1.0,
+                            color: [0.0, 0.0, 0.024, 0.07],
+                            inset: false,
+                        });
+                    }
+                });
+            track_slots.push(thumb);
+        } else {
+            track_slots.push(empty().expand().key(("gap", slot)));
+        }
+    }
+    let track = row(track_slots).homogeneous().key("track");
+    let buttons = row(items.into_iter().enumerate().map(
         |(
             at,
             Toggle {
@@ -2193,17 +2223,7 @@ pub fn toggle_group<M: Clone>(
                 toggle.tooltip(tooltip)
             };
             if chosen == Some(at) {
-                View::from(toggle.background(raised)).styled(|look, style| {
-                    if style.shadows_enabled {
-                        look.box_shadow = Some(BoxShadow {
-                            offset: Point { x: 0.0, y: 1.0 },
-                            blur: 3.0,
-                            spread: 1.0,
-                            color: [0.0, 0.0, 0.024, 0.07],
-                            inset: false,
-                        });
-                    }
-                })
+                View::from(toggle)
             } else {
                 View::from(
                     toggle
@@ -2213,12 +2233,15 @@ pub fn toggle_group<M: Clone>(
             }
         },
     ))
-    .margin(Insets::all(TOGGLE_PADDING))
-    .radius(TOGGLE_RADIUS)
-    .background(Paint::Foreground(0.1))
-    .align(Align::Center, Align::Center)
-    .role(Role::RadioGroup)
-    .into()
+    .homogeneous()
+    .key("buttons");
+    crate::overlay![track, buttons]
+        .margin(Insets::all(TOGGLE_PADDING))
+        .radius(TOGGLE_RADIUS)
+        .background(Paint::Foreground(0.1))
+        .align(Align::Center, Align::Center)
+        .role(Role::RadioGroup)
+        .into()
 }
 
 #[cfg(test)]

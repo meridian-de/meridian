@@ -235,6 +235,7 @@ pub struct Page<M> {
     pill: Option<View<M>>,
     over: Vec<View<M>>,
     background: Option<Color>,
+    key: Option<crate::view::Key>,
 }
 
 struct Submenu<M> {
@@ -267,7 +268,16 @@ impl<M> Page<M> {
             pill: None,
             over: Vec::new(),
             background: None,
+            key: None,
         }
+    }
+
+    /// Identifies this page across updates so split-view detail switches
+    /// crossfade cleanly on [`Spring::QUICK`].
+    #[must_use]
+    pub fn key(mut self, key: impl Hash) -> Self {
+        self.key = Some(crate::view::Key::of(key));
+        self
     }
 
     /// A page scrolling `content`, which starts clear of the toolbar while
@@ -753,6 +763,7 @@ impl<M: 'static> Page<M> {
     fn mapped<N: 'static>(self, told: &Rc<dyn Fn(M) -> N>) -> Page<N> {
         Page {
             content: self.content.mapped(told),
+            key: self.key,
             scrolled: self.scrolled,
             under_toolbar: self.under_toolbar,
             toolbar_hidden: self.toolbar_hidden,
@@ -1634,7 +1645,15 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         } else {
             let top = self.panel_top();
             let detail = page.unwrap_or_else(|| Page::new(empty()));
+            let page_key = detail.key;
             let detail = self.page(detail, !docked, None, true, false);
+            let detail = match page_key {
+                Some(key) => crate::stack(key, [detail.key(key)])
+                    .crossfade(Spring::QUICK)
+                    .key("detail-stack")
+                    .into(),
+                None => detail,
+            };
             (detail, list, top)
         };
         let panel = Self::panel_of(top, panel_content, width, false, true, inset);
@@ -1708,6 +1727,11 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             inset,
         );
         let panel = slid(panel, shown, width + inset);
+        let panel = if shown {
+            panel.slide_fade_transition(SLIDE, width + inset, 0.0)
+        } else {
+            panel
+        };
         let panel = if out {
             let panel = away.clone().attach_shortcut(panel, "Escape");
             let panel = away.clone().attach_shortcut(panel, INFO_KEY);
@@ -3649,5 +3673,83 @@ mod tests {
                 info_scrolled.bar_ends
             );
         }
+    }
+
+    #[test]
+    fn body_list_crossfades_keyed_detail_page_and_slides_out_info_sidebar_when_cleared() {
+        let _loop = meridian_loop::Loop::new().expect("loop");
+        let style = meridian_style::Style::new(meridian_style::Choices::default());
+        let mut win = AppWindow::on_run(None, About::default(), &noop_run());
+        win.update(AppWindowMessage::Sized(1100.0, 600.0));
+
+        let build = |win: &mut AppWindow, detail_key: &'static str, with_info: bool| {
+            let mut body = Body::list(
+                empty().min_size(100.0, 200.0),
+                Some(Page::new(label(detail_key)).key(detail_key)),
+                "back",
+            );
+            if with_info {
+                body = body.info(empty().min_size(180.0, 200.0));
+            }
+            win.managed_window(
+                "main",
+                WindowOptions::default(),
+                body,
+                noop_run(),
+                Rc::new(|| {}),
+                1.0,
+            )
+            .into_root()
+            .styled_in(&style)
+        };
+
+        let mut node = crate::tree::Node::new(build(&mut win, "one", true));
+        let mut typesetter = meridian_text::Typesetter::default();
+        let mut ids = crate::draw::Ids::default();
+        let mut draw_next = |node: &mut crate::tree::Node<&'static str>,
+                             next: Option<View<&'static str>>| {
+            let mut gone = Vec::new();
+            if let Some(view) = next {
+                node.update(view, &mut gone);
+            }
+            node.allocate_root(
+                crate::tree::Place {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 1100.0,
+                    height: 600.0,
+                },
+                &mut typesetter,
+            );
+            let mut edits = Vec::new();
+            crate::draw::drawn_with(node, &mut typesetter, &mut ids, &mut edits);
+            edits
+        };
+
+        let _ = draw_next(&mut node, None);
+        let switched = draw_next(&mut node, Some(build(&mut win, "two", true)));
+        assert!(
+            switched.iter().any(|edit| matches!(
+                edit,
+                meridian_canvas::Edit::Animate(meridian_canvas::Animation {
+                    channel: meridian_canvas::Channel::Opacity,
+                    ..
+                })
+            )),
+            "changing Page::key crossfades wide detail pane"
+        );
+
+        let cleared = draw_next(&mut node, Some(build(&mut win, "two", false)));
+        assert!(
+            cleared.iter().any(|edit| matches!(
+                edit,
+                meridian_canvas::Edit::Animate(meridian_canvas::Animation {
+                    channel: meridian_canvas::Channel::Translation,
+                    target,
+                    ..
+                }) if target[0] > 50.0
+            )),
+            "clearing Body::info while open slides sidebar out horizontally"
+        );
     }
 }

@@ -146,12 +146,17 @@ fn group_of<M>(node: &Node<M>, whole: Rect, keep_pivot: bool) -> NodeData {
     };
     let held = look.held_scale.filter(|_| node.touched.held).unwrap_or(1.0);
     let (translation, scale) = posed(look, node.place, sunk * held);
-    let opacity = if node.handlers.insensitive() {
+    let base_opacity = if node.handlers.insensitive() {
         look.opacity * INSENSITIVE
     } else if dims_text_only(node) {
         1.0
     } else {
         look.opacity
+    };
+    let opacity = if look.pulse && look.pulse_phase.is_some() {
+        base_opacity * (1.0 - PULSE_DIMS / 2.0)
+    } else {
+        base_opacity
     };
     let turn = effective_turn(node);
     NodeData::Group(Group {
@@ -253,8 +258,72 @@ fn casts_out<M>(node: &Node<M>) -> bool {
         )
 }
 
-fn unfolds<M>(node: &Node<M>) -> bool {
+pub(super) fn unfolds<M>(node: &Node<M>) -> bool {
     node.look.folds && node.look.spring.is_some() && node.sent.group.is_none()
+}
+
+const STACK_SLIDE: f32 = 24.0;
+
+fn stack_slide_offset(axis: Axis, dir: f32) -> Point {
+    match axis {
+        Axis::Across => Point {
+            x: dir * STACK_SLIDE,
+            y: 0.0,
+        },
+        Axis::Down => Point {
+            x: 0.0,
+            y: dir * STACK_SLIDE,
+        },
+    }
+}
+
+struct StackTransitions {
+    enter: Option<(Spring, Point)>,
+    leave: Option<(Spring, Point)>,
+}
+
+fn stack_transitions<M>(node: &mut Node<M>) -> StackTransitions {
+    let Shown::Stack {
+        crossfade,
+        slide: slide_cfg,
+        ..
+    } = node.shown
+    else {
+        return StackTransitions {
+            enter: None,
+            leave: None,
+        };
+    };
+    if let Some((spring, axis)) = slide_cfg {
+        let active_idx = node
+            .children
+            .iter()
+            .position(|child| node.shown.shows(child));
+        if let Some(next) = active_idx {
+            if let Some(prev) = node.sent.stack_shown
+                && prev != next
+            {
+                node.sent.stack_slide_dir = if next > prev { 1.0 } else { -1.0 };
+            } else if node.sent.stack_slide_dir == 0.0 {
+                node.sent.stack_slide_dir = 1.0;
+            }
+            node.sent.stack_shown = Some(next);
+        }
+        let dir = if node.sent.stack_slide_dir == 0.0 {
+            1.0
+        } else {
+            node.sent.stack_slide_dir
+        };
+        return StackTransitions {
+            enter: Some((spring, stack_slide_offset(axis, dir))),
+            leave: Some((spring, stack_slide_offset(axis, -dir))),
+        };
+    }
+    let fade = crossfade.map(|spring| (spring, Point::default()));
+    StackTransitions {
+        enter: fade,
+        leave: fade,
+    }
 }
 
 fn entering_fade<M>(
@@ -262,7 +331,7 @@ fn entering_fade<M>(
     drawn: bool,
     attached: bool,
     is_stack: bool,
-    crossfade: Option<Spring>,
+    stack_in: Option<(Spring, Point)>,
     parent_fade: Option<ParentFade>,
     folds: &Folds,
 ) -> Option<Fade> {
@@ -271,9 +340,9 @@ fn entering_fade<M>(
             .then_some(child.look.spring)
             .flatten()
             .map(|spring| Fade::Unfold(spring, Point::default()));
-    let crossfading = crossfade
+    let stack_entering = stack_in
         .filter(|_| drawn && (!attached || child.leaving.is_some()))
-        .map(|spring| Fade::In(spring, None, Point::default()));
+        .map(|(spring, offset)| Fade::In(spring, None, offset));
     let unfolding = (drawn && unfolds(child))
         .then_some(child.look.spring)
         .flatten()
@@ -309,7 +378,7 @@ fn entering_fade<M>(
         }
     });
     stack_unfolding
-        .or(crossfading)
+        .or(stack_entering)
         .or(unfolding)
         .or(fading)
         .or(nested_pose)
@@ -513,11 +582,12 @@ fn steady<M>(node: &Node<M>) -> bool {
 }
 
 fn transition_settled<M>(node: &Node<M>) -> bool {
-    match (node.look.transition, node.sent.transition) {
+    let explicit = match (node.look.transition, node.sent.transition) {
         (None, None) => true,
         (Some((_, key)), Some((was, None))) => was == key,
         _ => false,
-    }
+    };
+    explicit && node.sent.fold_transition.is_none()
 }
 
 /// How much of the accent a band drawn over a lazy grid is filled with,
@@ -573,6 +643,11 @@ impl Drawing<'_> {
     /// Drops active fade-out and crossfade children so a scheme switch does
     /// not leave old-scheme text fading behind the new scheme.
     pub(crate) fn cancel_transitions<M>(&mut self, node: &mut Node<M>) {
+        node.sent.fold_transition = None;
+        node.sent.attention_cookie = None;
+        if let Some((id, _)) = node.sent.attention_node.take() {
+            self.destroy(id);
+        }
         for departing in node.departing.drain(..) {
             self.forget(departing.node);
         }
@@ -625,6 +700,7 @@ impl Drawing<'_> {
             == DrawnFrom::of(node, self.foreground, self.link, self.recolor, self.held)
             && transition_settled(node)
             && self.transition.is_none()
+            && animate::starting_fold_spring(node, true).is_none()
             && node.glide.is_none()
             && node.dropped.is_empty()
             && node.departing.is_empty()
@@ -894,16 +970,30 @@ impl Drawing<'_> {
         // Only sinking and held-scale changes glide, not moving elsewhere.
         let sunk = look.sinks && node.touched.pressed;
         let held = look.held_scale.is_some() && node.touched.held;
+        let insensitive = node.handlers.insensitive();
         let sinking =
             spring.is_none() && drawn && (node.sent.sunk != sunk || node.sent.held != held);
+        let toggling_enabled = spring.is_none() && drawn && node.sent.insensitive != insensitive;
+        let ending_phased_pulse = spring.is_none()
+            && drawn
+            && node.sent.pulse.is_some_and(|(_, phase)| phase.is_some())
+            && !look.pulse;
         node.sent.sunk = sunk;
         node.sent.held = held;
+        node.sent.insensitive = insensitive;
         let group = if sinking {
             self.send_gliding(
                 &mut node.sent.group,
                 group,
                 Some(Spring::QUICK),
                 &SUNK_CHANNELS,
+            )
+        } else if ending_phased_pulse || toggling_enabled {
+            self.send_gliding(
+                &mut node.sent.group,
+                group,
+                Some(Spring::QUICK),
+                &[Channel::Opacity],
             )
         } else if let (None, Some(cut)) = (spring, node.cut_spring) {
             self.send_gliding(&mut node.sent.group, group, Some(cut), &[Channel::Bounds])
@@ -916,6 +1006,27 @@ impl Drawing<'_> {
         node.sent.slide = node.slide;
         let mut children = Vec::new();
         let cut = self.own_cut(node, drawn, &mut children);
+        if matches!(node.shown, Shown::Picture(_)) {
+            let loaded = !node.sent.content.is_empty();
+            if drawn
+                && loaded
+                && !node.sent.picture_loaded
+                && let Some(fade_spring) = node.look.fade_on_load
+                && let Some((_, mut current)) = node.sent.group.clone()
+            {
+                let target_opacity = current.channel(Channel::Opacity).unwrap_or(opacity);
+                current.set_channel(Channel::Opacity, [0.0; 4]);
+                self.send(&mut node.sent.group, current);
+                self.animate(
+                    &mut node.sent.group,
+                    Channel::Opacity,
+                    target_opacity,
+                    curve(fade_spring),
+                    0,
+                );
+            }
+            node.sent.picture_loaded = loaded;
+        }
         self.parent_fade = match fade {
             Some(Fade::In(..)) => Some(ParentFade::PoseIn),
             Some(Fade::Out(..)) => Some(ParentFade::PoseOut),
@@ -937,6 +1048,7 @@ impl Drawing<'_> {
         );
         let faded = faded || children_out == Some(None);
         self.focus_ring(node, whole, drawn, &mut children);
+        self.attention(node, whole, drawn, &mut children);
         let band = self.band(node);
         self.send_some(&mut node.sent.band, band, None, &mut children);
         if node.sent.children != children {
@@ -1392,10 +1504,10 @@ impl Drawing<'_> {
         folds: &Folds,
         ids: &mut Vec<NodeId>,
     ) {
-        let crossfade = match node.shown {
-            Shown::Stack { crossfade, .. } => crossfade,
-            _ => None,
-        };
+        let StackTransitions {
+            enter: stack_in,
+            leave: stack_out,
+        } = stack_transitions(node);
         // A scroll view's content is cut to its room, which glides as the
         // view does, for what folds or glides in it not to be cut short.
         let cut_spring = node
@@ -1453,7 +1565,7 @@ impl Drawing<'_> {
                     drawn,
                     attached,
                     is_stack,
-                    crossfade,
+                    stack_in,
                     parent_fade,
                     folds,
                 );
@@ -1473,13 +1585,11 @@ impl Drawing<'_> {
                     ids.push(id);
                     child.sent.listed = true;
                 }
-            } else if let Some(crossfade) = crossfade.filter(|_| attached) {
+            } else if let Some((spring, leave_offset)) = stack_out.filter(|_| attached) {
                 let starting = child.leaving.is_none();
                 let cookie = *child.leaving.get_or_insert_with(|| self.ids.cookie());
-                let (id, faded) = self.node(
-                    child,
-                    Some(Fade::Out(crossfade, cookie, None, Point::default())),
-                );
+                let (id, faded) =
+                    self.node(child, Some(Fade::Out(spring, cookie, None, leave_offset)));
                 if starting && !faded {
                     child.leaving = None;
                 } else {
@@ -1559,6 +1669,7 @@ impl Drawing<'_> {
             content,
             ring_group,
             ring,
+            attention_node,
             cut,
             bar,
             ..
@@ -1570,6 +1681,7 @@ impl Drawing<'_> {
             .chain(background)
             .chain(ring_group)
             .chain(ring)
+            .chain(attention_node)
             .chain(cut)
             .chain(bar.group)
             .chain(bar.fill);
@@ -1868,6 +1980,14 @@ mod tests {
         }
 
         fn draw(&mut self, view: Option<View<()>>) -> Vec<Edit> {
+            self.draw_with_pictures(view, &mut super::Framed)
+        }
+
+        fn draw_with_pictures(
+            &mut self,
+            view: Option<View<()>>,
+            pictures: &mut dyn super::Pictures,
+        ) -> Vec<Edit> {
             let mut gone = std::mem::take(&mut self.gone);
             if let Some(view) = view {
                 let view = view.styled_in(&Style::new(Choices::default()));
@@ -1884,7 +2004,7 @@ mod tests {
             let mut drawing = Drawing {
                 typesetter: &mut self.typesetter,
                 fonts: &mut self.fonts,
-                pictures: &mut super::Framed,
+                pictures,
                 ids: &mut self.ids,
                 edits: &mut edits,
                 signals: SIGNALS,
@@ -3978,7 +4098,11 @@ mod tests {
         };
         let mut canvas = Canvas::new(list());
         let _ = canvas.draw(None);
-        assert!(canvas.root.reveal_keyed(crate::view::Key::of("bottom")));
+        assert!(
+            canvas
+                .root
+                .reveal_keyed(crate::view::Key::of("bottom"), false)
+        );
         let _ = canvas.draw(None);
         let Shown::Scroll(scrolled) = &canvas.root.shown else {
             panic!("expected scroll node");
@@ -4936,5 +5060,412 @@ mod tests {
         .chosen(false)
         .into();
         assert_eq!(link_colors(&draw_styled(overridden)), vec![yellow]);
+    }
+
+    #[test]
+    fn search_bar_and_revealer_glide_siblings_below_on_open_and_close() {
+        let view = |open: bool| -> View<()> {
+            crate::column![
+                crate::search_bar(open, crate::search_entry("", "Find", |_| ())).key("search"),
+                label("Below").key("below"),
+            ]
+            .into()
+        };
+        let mut canvas = Canvas::new(view(false));
+        let _ = canvas.draw(None);
+        let below_id = group_of(&canvas.root.children[1]);
+
+        let opened = canvas.draw(Some(view(true)));
+        assert!(
+            animations(&opened).iter().any(|a| {
+                a.node == below_id && a.channel == Channel::Translation && a.target[1] > 0.0
+            }),
+            "opening search_bar glides sibling below instead of snapping"
+        );
+
+        canvas.now += Duration::from_millis(Spring::SWIFT.settled_millis() + 10);
+        let _ = canvas.draw(None);
+
+        let closed = canvas.draw(Some(view(false)));
+        assert!(
+            animations(&closed).iter().any(|a| {
+                a.node == below_id && a.channel == Channel::Translation && a.target[1] == 0.0
+            }),
+            "closing search_bar glides sibling back up instead of snapping"
+        );
+    }
+
+    #[test]
+    fn animated_card_list_glides_outer_card_bounds_and_expander_siblings() {
+        let list = |expanded: bool, third: bool| -> View<()> {
+            let mut rows: Vec<View<()>> = vec![
+                crate::expander_row("Section", [crate::list_row("Nested")])
+                    .expanded(expanded, ())
+                    .key("exp")
+                    .into(),
+                crate::list_row("Second").key("second").into(),
+            ];
+            if third {
+                rows.push(crate::list_row("Third").key("third").into());
+            }
+            crate::column![crate::card_list(rows).animated().key("card")].into()
+        };
+        let mut canvas = Canvas::new(list(false, false));
+        let _ = canvas.draw(None);
+        let card = &canvas.root.children[0];
+        let card_bg = card.sent.background.as_ref().expect("card bg").0;
+        let second_group = group_of(&card.children[1]);
+
+        let expanded = canvas.draw(Some(list(true, false)));
+        assert!(
+            animations(&expanded)
+                .iter()
+                .any(|a| a.node == card_bg && a.channel == Channel::Bounds),
+            "expanding ExpanderRow glides outer CardList background bounds"
+        );
+        assert!(
+            animations(&expanded)
+                .iter()
+                .any(|a| a.node == second_group && a.channel == Channel::Translation),
+            "expanding ExpanderRow glides sibling row below"
+        );
+
+        canvas.now += Duration::from_millis(Spring::SWIFT.settled_millis() + 10);
+        let _ = canvas.draw(None);
+
+        let added = canvas.draw(Some(list(true, true)));
+        assert!(
+            animations(&added)
+                .iter()
+                .any(|a| a.node == card_bg && a.channel == Channel::Bounds),
+            "inserting row into animated CardList glides outer card background bounds"
+        );
+    }
+
+    #[test]
+    fn phased_pulse_uses_sine_wave_and_springs_back_when_stopped() {
+        let dot = |on: bool| -> View<()> { empty().min_size(6.0, 6.0).pulses_phased(on, 2.0) };
+        let mut canvas = Canvas::new(dot(true));
+        let edits = animations(&canvas.draw(None));
+        assert!(
+            matches!(
+                &edits[..],
+                [Animation {
+                    channel: Channel::Opacity,
+                    curve: Curve::Wave { sines, .. },
+                    ..
+                }] if (sines[0].phase - 2.0).abs() < 1e-6
+            ),
+            "{edits:?}"
+        );
+        assert_eq!(canvas.draw(Some(dot(true))), []);
+
+        let stopped = animations(&canvas.draw(Some(dot(false))));
+        assert!(
+            matches!(
+                &stopped[..],
+                [Animation {
+                    channel: Channel::Opacity,
+                    target,
+                    curve: Curve::Spring { .. },
+                    ..
+                }] if (target[0] - 1.0).abs() < 1e-6
+            ),
+            "{stopped:?}"
+        );
+    }
+
+    #[test]
+    fn attention_pulses_accent_overlay_on_counter_change_and_cleans_up_on_settle() {
+        let view = |count: u32| -> View<()> { empty().min_size(40.0, 20.0).attention(count) };
+        let mut canvas = Canvas::new(view(1));
+        assert!(
+            animations(&canvas.draw(None)).is_empty(),
+            "first draw does not fire attention pulse"
+        );
+
+        let pulsed = canvas.draw(Some(view(2)));
+        let cookie = animations(&pulsed)
+            .into_iter()
+            .find_map(|a| {
+                (a.channel == Channel::Color && matches!(a.curve, Curve::Leap { leaps: 1, .. }))
+                    .then_some(a.cookie)
+            })
+            .expect("attention emits one-shot Color leap animation");
+        assert!(cookie != 0);
+        let overlay_id = canvas
+            .root
+            .sent
+            .attention_node
+            .as_ref()
+            .expect("attention overlay node created")
+            .0;
+
+        canvas.settle(cookie);
+        let settled = canvas.draw(None);
+        assert!(
+            settled.contains(&Edit::Destroy(overlay_id)),
+            "settled attention overlay is destroyed"
+        );
+        assert!(canvas.root.sent.attention_node.is_none());
+    }
+
+    #[test]
+    fn scroll_insets_clips_both_top_and_bottom_and_reveal_centered_centers_in_visible_band() {
+        let view = || -> View<()> {
+            let rows = (0..10).map(|i| empty().min_size(100.0, 20.0).key(("row", i)));
+            crate::scroll(crate::Axis::Down, crate::column(rows))
+                .scroll_insets(10.0, 20.0)
+                .radius(12.0)
+                .into()
+        };
+        let mut canvas = Canvas::new(view());
+        let edits = canvas.draw(None);
+        let cut_clip = edits.iter().find_map(|edit| match edit {
+            Edit::Node {
+                node: NodeData::Group(group),
+                ..
+            } => group.clip.filter(|clip| clip.fade.y > 0.0),
+            _ => None,
+        });
+        let clip = cut_clip.expect("scroll cut group has vertical fade clip");
+        assert_eq!(clip.rect.y, 10.0);
+        assert_eq!(clip.rect.height, 70.0);
+        assert_eq!(clip.radii, [0.0; 4]);
+
+        // Row 5 spans y = 10 (top inset) + 100..120 -> center = 120.
+        // Visible band is [10..80], visible center = 45 -> target offset = 75.
+        assert!(
+            canvas
+                .root
+                .reveal_keyed(crate::view::Key::of(("row", 5)), true)
+        );
+        let _ = canvas.draw(None);
+        let Shown::Scroll(scrolled) = &canvas.root.shown else {
+            unreachable!("root is scroll");
+        };
+        assert!(
+            (scrolled.offset - 75.0).abs() < 1.0,
+            "expected centered offset ~75, got {}",
+            scrolled.offset
+        );
+    }
+
+    #[test]
+    fn enabled_toggle_glides_opacity_on_quick_spring() {
+        use crate::view::WidgetInput;
+
+        let view = |enabled: bool| -> View<()> {
+            empty()
+                .min_size(60.0, 24.0)
+                .background([0.2, 0.4, 0.8, 1.0])
+                .enabled(enabled)
+        };
+        let mut canvas = Canvas::new(view(true));
+        let _ = canvas.draw(None);
+
+        let disabled = animations(&canvas.draw(Some(view(false))));
+        assert!(
+            disabled.iter().any(|a| {
+                a.channel == Channel::Opacity
+                    && matches!(a.curve, Curve::Spring { .. })
+                    && (a.target[0] - meridian_style::DISABLED).abs() < 1e-4
+            }),
+            "disabling glides opacity to DISABLED: {disabled:?}"
+        );
+
+        let reenabled = animations(&canvas.draw(Some(view(true))));
+        assert!(
+            reenabled.iter().any(|a| {
+                a.channel == Channel::Opacity
+                    && matches!(a.curve, Curve::Spring { .. })
+                    && (a.target[0] - 1.0).abs() < 1e-4
+            }),
+            "re-enabling glides opacity back to 1.0: {reenabled:?}"
+        );
+    }
+
+    #[test]
+    fn picture_fade_on_load_fades_in_async_arrival_and_skips_first_frame_ready() {
+        struct TogglePictures(bool);
+        impl super::Pictures for TogglePictures {
+            fn picture(
+                &mut self,
+                _: &std::path::Path,
+                _: (f32, f32),
+                _: bool,
+            ) -> Option<(ImageId, (u32, u32))> {
+                self.0.then_some((ImageId(5), (400, 200)))
+            }
+        }
+
+        let view = || -> View<()> {
+            crate::view::picture("/tmp/sample.png")
+                .min_size(80.0, 40.0)
+                .fade_on_load(Spring::QUICK)
+        };
+        let mut pics = TogglePictures(false);
+        let mut canvas = Canvas::new(view());
+
+        let first = canvas.draw_with_pictures(None, &mut pics);
+        assert!(animations(&first).is_empty(), "loading state does not fade");
+
+        pics.0 = true;
+        let arrived = canvas.draw_with_pictures(None, &mut pics);
+        assert!(
+            animations(&arrived).iter().any(|a| {
+                a.channel == Channel::Opacity
+                    && matches!(a.curve, Curve::Spring { .. })
+                    && (a.target[0] - 1.0).abs() < 1e-4
+            }),
+            "async image arrival fades opacity in: {arrived:?}"
+        );
+
+        let mut ready_canvas = Canvas::new(view());
+        let ready_first = ready_canvas.draw_with_pictures(None, &mut pics);
+        assert!(
+            animations(&ready_first).is_empty(),
+            "image already ready on first draw does not fade: {ready_first:?}"
+        );
+    }
+
+    #[test]
+    fn stack_slide_glides_entering_and_leaving_children_in_index_direction() {
+        let view = |shown: usize| -> View<()> {
+            crate::stack(
+                shown,
+                [
+                    empty().min_size(80.0, 40.0).key(0_usize),
+                    empty().min_size(80.0, 40.0).key(1_usize),
+                ],
+            )
+            .slide(Spring::SWIFT, crate::Axis::Across)
+            .into()
+        };
+        let mut canvas = Canvas::new(view(0));
+        let _ = canvas.draw(None);
+
+        let forward = canvas.draw(Some(view(1)));
+        let fwd_translations: Vec<_> = animations(&forward)
+            .into_iter()
+            .filter(|a| a.channel == Channel::Translation)
+            .collect();
+        assert!(
+            fwd_translations.iter().any(|a| a.target[0] < -1.0),
+            "leaving child slides left on forward switch: {fwd_translations:?}"
+        );
+        assert!(
+            fwd_translations.iter().any(|a| a.target[0].abs() < 1e-4),
+            "entering child slides into origin on forward switch: {fwd_translations:?}"
+        );
+
+        canvas.now += Duration::from_millis(Spring::SWIFT.settled_millis() + 10);
+        let _ = canvas.draw(None);
+
+        let backward = canvas.draw(Some(view(0)));
+        let back_translations: Vec<_> = animations(&backward)
+            .into_iter()
+            .filter(|a| a.channel == Channel::Translation)
+            .collect();
+        assert!(
+            back_translations.iter().any(|a| a.target[0] > 1.0),
+            "leaving child slides right on backward switch: {back_translations:?}"
+        );
+        assert!(
+            back_translations.iter().any(|a| a.target[0].abs() < 1e-4),
+            "entering child slides into origin on backward switch: {back_translations:?}"
+        );
+    }
+
+    #[test]
+    fn toggle_group_slides_thumb_between_selected_choices() {
+        let group = |chosen: usize| -> View<()> {
+            crate::toggle_group(
+                [
+                    crate::Toggle::text("Create", ()),
+                    crate::Toggle::text("Restore", ()),
+                ],
+                Some(chosen),
+            )
+        };
+        let mut canvas = Canvas::new(group(0));
+        canvas.width = 240.0;
+        let _ = canvas.draw(None);
+
+        let switched = canvas.draw(Some(group(1)));
+        assert!(
+            animations(&switched)
+                .iter()
+                .any(|a| a.channel == Channel::Translation && a.target[0] > 10.0),
+            "switching toggle_group slides thumb horizontally: {:?}",
+            animations(&switched)
+        );
+    }
+
+    #[test]
+    fn lightbox_fades_scrim_scales_stage_slides_chrome_and_dismisses_on_escape_and_scrim() {
+        let with_lightbox = |open: bool| -> View<()> {
+            let mut layers: Vec<View<()>> = vec![empty().expand()];
+            if open {
+                layers.push(
+                    crate::lightbox((), empty().min_size(80.0, 60.0))
+                        .top(empty().min_size(80.0, 32.0))
+                        .bottom(empty().min_size(80.0, 32.0))
+                        .into(),
+                );
+            }
+            crate::overlay(layers).into()
+        };
+        let mut canvas = Canvas::new(with_lightbox(true));
+        canvas.width = 400.0;
+        let _ = canvas.draw(None);
+
+        // Escape shortcut dismisses the lightbox.
+        let mut focus = crate::focus::Focus::default();
+        focus.keyboard(true);
+        let escape = crate::Keystroke {
+            keysym: crate::view::Keysym::Escape,
+            plain: crate::view::Keysym::Escape,
+            text: String::new(),
+            modifiers: crate::view::Modifiers::default(),
+            pressed: true,
+            repeat: false,
+            keycode: 0,
+            latin_keysym: None,
+        };
+        let mut told = Vec::new();
+        focus.key(&mut canvas.root, &escape, &mut canvas.typesetter, &mut told);
+        assert_eq!(told, vec![()]);
+
+        // Clicking empty scrim space also dismisses the lightbox.
+        let mut fingers = crate::input::Fingers::default();
+        let mut clicked = Vec::new();
+        for input in [
+            crate::seat::Input::Down {
+                by: crate::Finger::Pointer,
+                x: 5.0,
+                y: 5.0,
+                keys: crate::view::Modifiers::default(),
+            },
+            crate::seat::Input::Up {
+                by: crate::Finger::Pointer,
+            },
+        ] {
+            fingers.take(
+                &mut canvas.root,
+                &input,
+                canvas.now,
+                canvas.now,
+                &mut clicked,
+                &mut Vec::new(),
+            );
+        }
+        assert_eq!(clicked, vec![()]);
+
+        // Removing the lightbox runs coordinated opacity, scale, and translation departures.
+        let closing = animations(&canvas.draw(Some(with_lightbox(false))));
+        assert!(closing.iter().any(|a| a.channel == Channel::Opacity));
+        assert!(closing.iter().any(|a| a.channel == Channel::Scale));
+        assert!(closing.iter().any(|a| a.channel == Channel::Translation));
     }
 }

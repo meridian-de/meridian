@@ -92,9 +92,9 @@ pub use controls::{
     volume_slider,
 };
 pub use dialog::{
-    Alert, Answer, Banner, BusyDialog, Dialog, FormDialog, SHEET_RADIUS as DIALOG_RADIUS, Toast,
-    alert, banner, busy_dialog, color_chooser, color_of, dialog, form_dialog, hex, parse_hex,
-    scrim, toast,
+    Alert, Answer, Banner, BusyDialog, Dialog, FormDialog, Lightbox, SHEET_RADIUS as DIALOG_RADIUS,
+    Toast, alert, banner, busy_dialog, color_chooser, color_of, dialog, form_dialog, hex, lightbox,
+    parse_hex, scrim, toast,
 };
 pub use display::{Display, DmabufFeedback, DmabufTranche, Error, SharedVulkan};
 pub use export::Exported;

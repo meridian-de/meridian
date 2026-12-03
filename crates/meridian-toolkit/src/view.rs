@@ -554,9 +554,12 @@ pub(crate) struct Look {
     pub(crate) leap: Option<Leap>,
     pub(crate) wave: Option<Wave>,
     pub(crate) pulse: bool,
+    pub(crate) pulse_phase: Option<f32>,
+    pub(crate) attention: u32,
     pub(crate) arrival: Option<(Point, f32, Key)>,
     pub(crate) folds: bool,
     pub(crate) fade: Option<FadeTransition>,
+    pub(crate) fade_on_load: Option<Spring>,
     pub(crate) held: Option<Point>,
 }
 
@@ -606,8 +609,11 @@ impl Default for Look {
             leap: None,
             wave: None,
             pulse: false,
+            pulse_phase: None,
+            attention: 0,
             folds: false,
             fade: None,
+            fade_on_load: None,
             arrival: None,
             held: None,
         }
@@ -767,6 +773,7 @@ pub(crate) struct Stack<M> {
     pub(crate) owned: bool,
     pub(crate) size_to_active: bool,
     pub(crate) crossfade: Option<Spring>,
+    pub(crate) slide: Option<(Spring, Axis)>,
     pub(crate) children: Vec<View<M>>,
 }
 
@@ -823,6 +830,7 @@ pub(crate) struct Scroll<M> {
     pub(crate) paged: Option<usize>,
     pub(crate) bar_ends: BarEnds,
     pub(crate) covered: f32,
+    pub(crate) covered_bottom: f32,
     pub(crate) scroll_to: Option<ScrollOffsetTarget>,
     pub(crate) preserve_anchor: bool,
 }
@@ -1992,12 +2000,6 @@ impl<M> View<M> {
         self
     }
 
-    #[must_use]
-    pub(crate) fn transition(mut self, spring: Spring, transition: impl Hash) -> Self {
-        self.look.transition = Some((spring, Key::of(transition)));
-        self
-    }
-
     #[cfg(test)]
     #[must_use]
     pub(crate) fn bar_ends(mut self, start: f32, end: f32) -> Self {
@@ -2028,6 +2030,14 @@ impl<M> View<M> {
     pub(crate) fn covered(mut self, covered: f32) -> Self {
         if let Kind::Scroll(scroll) = &mut self.kind {
             scroll.covered = covered;
+        }
+        self
+    }
+
+    #[must_use]
+    pub(crate) fn covered_bottom(mut self, covered: f32) -> Self {
+        if let Kind::Scroll(scroll) = &mut self.kind {
+            scroll.covered_bottom = covered;
         }
         self
     }
@@ -2252,6 +2262,14 @@ impl<M> View<M> {
     pub(crate) fn crossfade(mut self, spring: Spring) -> Self {
         if let Kind::Stack(stack) = &mut self.kind {
             stack.crossfade = Some(spring);
+        }
+        self
+    }
+
+    #[must_use]
+    pub(crate) fn slide(mut self, spring: Spring, axis: Axis) -> Self {
+        if let Kind::Stack(stack) = &mut self.kind {
+            stack.slide = Some((spring, axis));
         }
         self
     }

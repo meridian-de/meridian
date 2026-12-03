@@ -56,7 +56,7 @@ pub(crate) type NotOpened = Rc<dyn Fn(String)>;
 
 pub(crate) enum Command {
     Focus(Key, bool),
-    Reveal(Key),
+    Reveal(Key, bool),
     Open(String),
     OpenIn(String, String),
     CarryWindow(Key),
@@ -143,7 +143,13 @@ impl<M> Sender<M> {
     /// Moves the scroll view the view keyed `key` is in to show that view
     /// from its start, once the views are next described.
     pub fn reveal(&self, key: impl Hash) {
-        self.ask(Command::Reveal(Key::of(key)));
+        self.ask(Command::Reveal(Key::of(key), false));
+    }
+
+    /// Moves the scroll view the view keyed `key` is in to center that view
+    /// inside its visible viewport, once the views are next described.
+    pub fn reveal_centered(&self, key: impl Hash) {
+        self.ask(Command::Reveal(Key::of(key), true));
     }
 
     /// Opens `uri` in the app that opens it by default, which is handed a

@@ -105,6 +105,7 @@ impl<M> Node<M> {
             focus_typing: false,
             reveal: false,
             revealed: false,
+            revealed_centered: false,
             sent: Sent::default(),
             leaving: None,
             departing: Vec::new(),
@@ -144,6 +145,7 @@ impl<M> Node<M> {
     pub(super) fn holds_itself(&self) -> Holds {
         let seeks = self.reveal
             || self.revealed
+            || self.revealed_centered
             || matches!(&self.shown, Shown::LazyGrid(lazy)
                 if lazy.scroll_to.is_some_and(|(generation, _)| lazy.scrolled != Some(generation)))
             || matches!(&self.shown, Shown::LazyList(lazy)
@@ -374,7 +376,8 @@ impl<M> Node<M> {
                     || scrolled.bar_ends.1.to_bits() != new.bar_ends.1.to_bits()
                     || target_changed
                     || anchor_changed;
-                let covered_changed = scrolled.base_covered.to_bits() != new.base_covered.to_bits();
+                let covered_changed = scrolled.base_covered.to_bits() != new.base_covered.to_bits()
+                    || scrolled.covered_bottom.to_bits() != new.covered_bottom.to_bits();
                 changed |= scroll_changed || covered_changed;
                 draw_dirty |= scroll_changed || covered_changed;
                 scrolled.axis = new.axis;
@@ -383,6 +386,7 @@ impl<M> Node<M> {
                 scrolled.bar_ends = (new.base_bar_start + scrolled.pinned_height, new.bar_ends.1);
                 scrolled.base_covered = new.base_covered;
                 scrolled.covered = new.base_covered + scrolled.pinned_height;
+                scrolled.covered_bottom = new.covered_bottom;
                 scrolled.scroll_to = new.scroll_to;
                 scrolled.preserve_anchor = new.preserve_anchor;
                 if !scrolled.preserve_anchor || axis_changed {
@@ -454,35 +458,41 @@ impl<M> Node<M> {
                 Shown::Stack {
                     narrow: Some(below),
                     crossfade,
+                    slide,
                     ..
                 },
                 Shown::Stack {
                     narrow: Some(new_below),
                     crossfade: new_crossfade,
+                    slide: new_slide,
                     ..
                 },
             ) => {
                 let b_changed = below.to_bits() != new_below.to_bits();
                 changed |= b_changed;
-                draw_dirty |= b_changed || *crossfade != new_crossfade;
+                draw_dirty |= b_changed || *crossfade != new_crossfade || *slide != new_slide;
                 *below = new_below;
                 *crossfade = new_crossfade;
+                *slide = new_slide;
             }
             // Which of a stack by its room shows is the layout's to say.
             (
                 Shown::Stack {
                     fits: true,
                     crossfade,
+                    slide,
                     ..
                 },
                 Shown::Stack {
                     fits: true,
                     crossfade: new_crossfade,
+                    slide: new_slide,
                     ..
                 },
             ) => {
-                draw_dirty |= *crossfade != new_crossfade;
+                draw_dirty |= *crossfade != new_crossfade || *slide != new_slide;
                 *crossfade = new_crossfade;
+                *slide = new_slide;
             }
             // An owned stack keeps its active child across updates while that child still exists.
             (
@@ -490,12 +500,14 @@ impl<M> Node<M> {
                     owned: true,
                     shown,
                     crossfade,
+                    slide,
                     ..
                 },
                 Shown::Stack {
                     owned: true,
                     shown: new_shown,
                     crossfade: new_crossfade,
+                    slide: new_slide,
                     ..
                 },
             ) => {
@@ -504,8 +516,9 @@ impl<M> Node<M> {
                     changed = true;
                     draw_dirty = true;
                 }
-                draw_dirty |= *crossfade != new_crossfade;
+                draw_dirty |= *crossfade != new_crossfade || *slide != new_slide;
                 *crossfade = new_crossfade;
+                *slide = new_slide;
             }
             (
                 Shown::Picture(Pictured::Live {
@@ -639,7 +652,9 @@ impl<M> Node<M> {
         // A crossfading stack fades out a view taken off it as it would
         // one it hid.
         let crossfade = match self.shown {
-            Shown::Stack { crossfade, .. } => crossfade,
+            Shown::Stack {
+                crossfade, slide, ..
+            } => crossfade.or(slide.map(|(spring, _)| spring)),
             _ => None,
         };
         for (at, node) in kept.into_iter().enumerate() {
@@ -823,6 +838,7 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
                 owned: stack.owned,
                 size_to_active: stack.size_to_active,
                 crossfade: stack.crossfade,
+                slide: stack.slide,
             },
             stack.children,
         ),
@@ -841,7 +857,11 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
                     scroll.axis,
                     scroll.grows,
                     scroll.paged,
-                    (scroll.bar_ends.effective(), scroll.covered),
+                    (
+                        scroll.bar_ends.effective(),
+                        scroll.covered,
+                        scroll.covered_bottom,
+                    ),
                     scroll.scroll_to,
                     scroll.preserve_anchor,
                 ))),

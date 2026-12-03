@@ -20,6 +20,18 @@ pub trait WidgetMotion: Widget {
         })
     }
 
+    /// Has what is in it glide to its new place and size on `spring`,
+    /// keeping its own look otherwise, each time `transition` is
+    /// another: a sidebar sliding away and the page widening into its room
+    /// together. What comes in appears at once.
+    #[must_use]
+    fn transition(self, spring: Spring, transition: impl Hash) -> Self {
+        self.with_view(move |mut view| {
+            view.look.transition = Some((spring, Key::of(transition)));
+            view
+        })
+    }
+
     /// Has its fill go over to another color it is given on `spring`, as
     /// a tint does, while its size and place follow at once.
     #[must_use]
@@ -37,6 +49,17 @@ pub trait WidgetMotion: Widget {
     fn refused(self, refusals: u32) -> Self {
         self.with_view(move |mut view| {
             view.look.refusals = refusals;
+            view
+        })
+    }
+
+    /// Highlights it with a brief one-shot accent pulse each time `count`
+    /// changes after it is first drawn, drawing the eye to a target such as
+    /// a jumped-to message.
+    #[must_use]
+    fn attention(self, count: u32) -> Self {
+        self.with_view(move |mut view| {
+            view.look.attention = count;
             view
         })
     }
@@ -85,6 +108,19 @@ pub trait WidgetMotion: Widget {
     fn pulses(self, pulsing: bool) -> Self {
         self.with_view(move |mut view| {
             view.look.pulse = pulsing;
+            view.look.pulse_phase = None;
+            view
+        })
+    }
+
+    /// Has it pulse opacity along a sine wave offset by `phase` radians while
+    /// `pulsing`, allowing staggered multi-dot activity indicators without
+    /// client timers.
+    #[must_use]
+    fn pulses_phased(self, pulsing: bool, phase: f32) -> Self {
+        self.with_view(move |mut view| {
+            view.look.pulse = pulsing;
+            view.look.pulse_phase = pulsing.then_some(phase);
             view
         })
     }
@@ -200,6 +236,17 @@ pub trait WidgetMotion: Widget {
                 offset,
                 children_only: false,
             });
+            view
+        })
+    }
+
+    /// Fades an asynchronously decoded picture in on `spring` once its image
+    /// arrives after the view has already been drawn. Cached images ready on
+    /// the first draw appear at once.
+    #[must_use]
+    fn fade_on_load(self, spring: Spring) -> Self {
+        self.with_view(move |mut view| {
+            view.look.fade_on_load = Some(spring);
             view
         })
     }

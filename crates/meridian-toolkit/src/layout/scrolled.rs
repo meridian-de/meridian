@@ -11,6 +11,13 @@ use crate::{
     view::{Axis, ScrollOffsetTarget, ScrollTo},
 };
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RevealMode {
+    Start,
+    Sight,
+    Center,
+}
+
 impl<M> Node<M> {
     pub(super) fn measure_scrolled(
         &mut self,
@@ -40,7 +47,7 @@ impl<M> Node<M> {
             .fold((0.0, 0.0), largest)
     }
 
-    fn scroll_target(&mut self, axis: Axis) -> Option<(f32, f32, bool)> {
+    fn scroll_target(&mut self, axis: Axis) -> Option<(f32, f32, RevealMode)> {
         if !self.holds.seeks {
             return None;
         }
@@ -49,14 +56,22 @@ impl<M> Node<M> {
         target
     }
 
-    fn sought(&mut self, axis: Axis) -> Option<(f32, f32, bool)> {
+    fn sought(&mut self, axis: Axis) -> Option<(f32, f32, RevealMode)> {
+        let centered = std::mem::take(&mut self.revealed_centered);
         let revealed = std::mem::take(&mut self.revealed);
-        if std::mem::take(&mut self.reveal) || revealed {
+        if std::mem::take(&mut self.reveal) || revealed || centered {
             let length = match axis {
                 Axis::Across => self.place.width,
                 Axis::Down => self.place.height,
             };
-            return Some((0.0, length, !revealed));
+            let mode = if centered {
+                RevealMode::Center
+            } else if revealed {
+                RevealMode::Start
+            } else {
+                RevealMode::Sight
+            };
+            return Some((0.0, length, mode));
         }
         match &mut self.shown {
             Shown::LazyGrid(lazy) => {
@@ -91,7 +106,15 @@ impl<M> Node<M> {
                 } else {
                     line(last) as f32 * step + lazy.cell[at]
                 };
-                Some((start, end, sight))
+                Some((
+                    start,
+                    end,
+                    if sight {
+                        RevealMode::Sight
+                    } else {
+                        RevealMode::Start
+                    },
+                ))
             }
             Shown::LazyList(lazy) => {
                 let (generation, to) = lazy.scroll_to?;
@@ -113,7 +136,15 @@ impl<M> Node<M> {
                 } else {
                     lazy.offset_of(last) + lazy.row_height(last)
                 };
-                Some((start, end, sight))
+                Some((
+                    start,
+                    end,
+                    if sight {
+                        RevealMode::Sight
+                    } else {
+                        RevealMode::Start
+                    },
+                ))
             }
             // One in a scroll view of its own moves that one.
             Shown::Scroll(_) => None,
@@ -124,7 +155,7 @@ impl<M> Node<M> {
                 };
                 child
                     .scroll_target(axis)
-                    .map(|(first, last, sight)| (start + first, start + last, sight))
+                    .map(|(first, last, mode)| (start + first, start + last, mode))
             }),
         }
     }
@@ -276,19 +307,41 @@ fn apply_sought_target<M>(
     whole: Place,
     (across, pinned_h, shown, length): (f32, f32, f32, f32),
     was_laid: bool,
-    (start, end, sight): (f32, f32, bool),
+    (start, end, mode): (f32, f32, RevealMode),
     typesetter: &mut Typesetter,
 ) {
-    let target = if !sight || start < scrolled.offset {
-        start
-    } else if end + pinned_h > scrolled.offset + shown {
-        end + pinned_h - shown
-    } else {
-        scrolled.offset
+    let (covered_top, covered_bottom, content_margin) = match scrolled.axis {
+        Axis::Across => (0.0, 0.0, content.layout.margin.left),
+        Axis::Down => (
+            scrolled.covered,
+            scrolled.covered_bottom,
+            content.layout.margin.top,
+        ),
+    };
+    let target = match mode {
+        RevealMode::Start => start,
+        RevealMode::Center => {
+            let visible_center =
+                covered_top + (shown - covered_top - covered_bottom).max(0.0) / 2.0;
+            pinned_h + content_margin + f32::midpoint(start, end) - visible_center
+        }
+        RevealMode::Sight => {
+            if start < scrolled.offset {
+                start
+            } else if end + pinned_h + content_margin > scrolled.offset + shown - covered_bottom {
+                end + pinned_h + content_margin - (shown - covered_bottom)
+            } else {
+                scrolled.offset
+            }
+        }
     };
     let clamped = target.clamp(0.0, scrolled.most);
     if was_laid && (clamped - scrolled.offset).abs() > 0.5 {
-        let spring = if sight { Spring::QUICK } else { Spring::SMOOTH };
+        let spring = if mode == RevealMode::Sight {
+            Spring::QUICK
+        } else {
+            Spring::SMOOTH
+        };
         scrolled.glide_to_spring(clamped, None, spring, Instant::now());
     } else {
         scrolled.offset = clamped;
@@ -535,7 +588,7 @@ fn place_scrolled<M>(
         (end + shown - pinned_h).max(0.0),
     ));
     // Moved by whole pixels, so that what is in it stays sharp.
-    let moved = -scrolled.offset.round();
+    let moved = -(scrolled.offset + scrolled.overscroll).round();
     let place = match scrolled.axis {
         Axis::Across => Place {
             x: moved,

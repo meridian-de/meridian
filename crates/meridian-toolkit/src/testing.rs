@@ -548,9 +548,9 @@ impl<C: Component + 'static> Driver<C> {
                         laid.root.ask_focus_keyed(key, typing);
                     }
                 }
-                Command::Reveal(key) => {
+                Command::Reveal(key, centered) => {
                     for laid in &mut self.surfaces {
-                        laid.root.reveal_keyed(key);
+                        laid.root.reveal_keyed(key, centered);
                     }
                 }
                 Command::Open(uri) => {

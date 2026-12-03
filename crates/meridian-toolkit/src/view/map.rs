@@ -114,6 +114,7 @@ fn kind<M: 'static, N: 'static>(kind: Kind<M>, told: &Told<M, N>) -> Kind<N> {
             owned: stack.owned,
             size_to_active: stack.size_to_active,
             crossfade: stack.crossfade,
+            slide: stack.slide,
             children: views(stack.children, told),
         }),
         Kind::Scroll(scroll) => Kind::Scroll(Box::new(Scroll {
@@ -124,6 +125,7 @@ fn kind<M: 'static, N: 'static>(kind: Kind<M>, told: &Told<M, N>) -> Kind<N> {
             paged: scroll.paged,
             bar_ends: scroll.bar_ends,
             covered: scroll.covered,
+            covered_bottom: scroll.covered_bottom,
             scroll_to: scroll.scroll_to,
             preserve_anchor: scroll.preserve_anchor,
         })),

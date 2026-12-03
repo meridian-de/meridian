@@ -131,12 +131,13 @@ impl Drawing<'_> {
     }
 
     pub(super) fn cut<M>(&mut self, node: &mut Node<M>, children: Vec<NodeId>) -> NodeId {
-        let (fade, covered) = match &node.shown {
+        let (fade, covered_top, covered_bottom) = match &node.shown {
             Shown::Scroll(scrolled) if scrolled.axis == Axis::Across => (
                 Point {
                     x: SCROLL_FADE,
                     y: 0.0,
                 },
+                0.0,
                 0.0,
             ),
             Shown::Scroll(scrolled) => (
@@ -145,23 +146,28 @@ impl Drawing<'_> {
                     y: SCROLL_FADE,
                 },
                 scrolled.covered,
+                scrolled.covered_bottom,
             ),
-            _ => (Point::default(), 0.0),
+            _ => (Point::default(), 0.0, 0.0),
         };
         let mut radii = node.look.drawn_radii(node.place.width, node.place.height);
-        // Cut where what floats over its top ends, the content fades out
-        // going under it, and the corners there are inside the view.
-        if covered > 0.0 {
+        // Cut where what floats over its ends stops, content fades out going
+        // under them, and those corners are inside the view.
+        if covered_top > 0.0 {
             radii[0] = 0.0;
             radii[1] = 0.0;
+        }
+        if covered_bottom > 0.0 {
+            radii[2] = 0.0;
+            radii[3] = 0.0;
         }
         let group = NodeData::Group(Group {
             clip: Some(Clip {
                 rect: Rect {
                     x: 0.0,
-                    y: covered,
+                    y: covered_top,
                     width: node.place.width,
-                    height: (node.place.height - covered).max(0.0),
+                    height: (node.place.height - covered_top - covered_bottom).max(0.0),
                 },
                 radii,
                 fade,

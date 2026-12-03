@@ -162,6 +162,118 @@ fn wrap_scrim<M: Clone>(mut sheet: View<M>, with_scrim: bool, dismiss: Option<Si
     wrapped
 }
 
+/// A full-window modal media lightbox overlay, from [`lightbox`]: fades a
+/// dark scrim on [`Spring::QUICK`], scales and fades its stage on
+/// [`Spring::SWIFT`], and slides optional top and bottom floating chrome
+/// bars in and out on [`Spring::QUICK`].
+#[must_use]
+pub struct Lightbox<M> {
+    shell: View<M>,
+    stage: View<M>,
+    top: Option<View<M>>,
+    bottom: Option<View<M>>,
+    close: M,
+    scrim_opacity: f32,
+}
+
+/// Full-window modal media lightbox over a dark scrim; pressing the scrim
+/// or Escape tells `close`.
+#[track_caller]
+pub fn lightbox<M: Clone>(close: M, stage: impl IntoView<M>) -> Lightbox<M> {
+    let shell: View<M> = empty()
+        .modal()
+        .shortcut("Escape", close.clone())
+        .key("lightbox");
+    Lightbox {
+        shell,
+        stage: stage.into(),
+        top: None,
+        bottom: None,
+        close,
+        scrim_opacity: 0.88,
+    }
+}
+
+impl<M> Lightbox<M> {
+    /// Floating chrome anchored at the top of the lightbox, sliding in from
+    /// above on [`Spring::QUICK`].
+    pub fn top(mut self, view: impl IntoView<M>) -> Self {
+        self.top = Some(view.into());
+        self
+    }
+
+    /// Floating chrome anchored at the bottom of the lightbox, sliding in
+    /// from below on [`Spring::QUICK`].
+    pub fn bottom(mut self, view: impl IntoView<M>) -> Self {
+        self.bottom = Some(view.into());
+        self
+    }
+
+    /// Opacity of the dark scrim behind the media stage (default `0.88`).
+    pub fn scrim_opacity(mut self, opacity: f32) -> Self {
+        self.scrim_opacity = opacity.clamp(0.0, 1.0);
+        self
+    }
+}
+
+impl<M: Clone> From<Lightbox<M>> for View<M> {
+    fn from(lightbox: Lightbox<M>) -> Self {
+        let backdrop: View<M> = empty()
+            .expand()
+            .background([0.0, 0.0, 0.0, lightbox.scrim_opacity])
+            .fade_transition(Spring::QUICK)
+            .input_region()
+            .hidden_from_access()
+            .on_press(lightbox.close)
+            .key("lightbox-scrim");
+        let stage: View<M> = crate::overlay![lightbox.stage]
+            .fade_scaled(Spring::SWIFT, 0.94)
+            .key("lightbox-stage")
+            .into();
+        let mut layers: Vec<View<M>> = vec![backdrop, stage];
+        if let Some(top) = lightbox.top {
+            layers.push(
+                crate::overlay![top]
+                    .align(Align::Fill, Align::Start)
+                    .slide_fade_transition(Spring::QUICK, 0.0, -12.0)
+                    .key("lightbox-top")
+                    .into(),
+            );
+        }
+        if let Some(bottom) = lightbox.bottom {
+            layers.push(
+                crate::overlay![bottom]
+                    .align(Align::Fill, Align::End)
+                    .slide_fade_transition(Spring::QUICK, 0.0, 12.0)
+                    .key("lightbox-bottom")
+                    .into(),
+            );
+        }
+        let mut wrapped = lightbox.shell;
+        wrapped.kind = Kind::Overlay(layers);
+        wrapped.look.fade = Some(crate::view::FadeTransition {
+            spring: Spring::SWIFT,
+            scale: None,
+            offset: meridian_canvas::Point::default(),
+            children_only: true,
+        });
+        wrapped
+    }
+}
+
+impl<M: Clone> IntoView<M> for Lightbox<M> {}
+
+impl<M: Clone> Widget for Lightbox<M> {
+    type Message = M;
+
+    fn with_view(self, change: impl FnOnce(View<M>) -> View<M>) -> Self {
+        Self {
+            shell: change(self.shell),
+            ..self
+        }
+    }
+}
+
 pub(crate) const BANNER_HEIGHT: f32 = 48.0;
 
 /// A modal dialog, from [`dialog`]: titled header with a close button,

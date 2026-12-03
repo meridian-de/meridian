@@ -1,10 +1,17 @@
 //! Channels of a node animated and faded.
 
-use meridian_canvas::{Animation, Channel, Curve, Edit, NodeData, Point};
+use std::time::Duration;
+
+use meridian_canvas::{
+    Animation, Channel, Curve, Edit, NodeData, NodeId, Point, Rect, Rectangle, Sine,
+};
 use meridian_motion::Spring;
 
-use super::{Drawing, Fade, PULSE_DIMS, PULSE_SECONDS, SLIDE_WAIT, Slot, curve, shut};
-use crate::tree::Node;
+use super::{Drawing, Fade, PULSE_DIMS, PULSE_SECONDS, SLIDE_WAIT, Slot, curve, shut, unfolds};
+use crate::tree::{Node, Shown};
+
+const ATTENTION_ALPHA: f32 = 0.28;
+const ATTENTION_PERIOD: f32 = 0.75;
 
 impl Drawing<'_> {
     pub(super) fn animate(
@@ -243,7 +250,7 @@ impl Drawing<'_> {
         let inherited = self.transition;
         if let Some((spring, key)) = node.look.transition {
             let now = self.now;
-            let settling = std::time::Duration::from_millis(spring.settled_millis());
+            let settling = Duration::from_millis(spring.settled_millis());
             let began = match node.sent.transition {
                 Some((was, began)) if was == key => began,
                 _ => drawn.then_some(now),
@@ -255,6 +262,22 @@ impl Drawing<'_> {
             }
         } else {
             node.sent.transition = None;
+        }
+        if self.transition.is_none() {
+            let now = self.now;
+            let active = if let Some(spring) = starting_fold_spring(node, drawn) {
+                Some((spring, now))
+            } else {
+                node.sent.fold_transition.filter(|&(spring, began)| {
+                    now.duration_since(began) < Duration::from_millis(spring.settled_millis())
+                })
+            };
+            node.sent.fold_transition = active;
+            if let Some((spring, _)) = active {
+                self.transition = Some(spring);
+            }
+        } else {
+            node.sent.fold_transition = None;
         }
         inherited
     }
@@ -280,20 +303,169 @@ impl Drawing<'_> {
     }
 
     pub(super) fn pulse<M>(&mut self, node: &mut Node<M>, opacity: [f32; 4]) {
-        let about = node.look.pulse.then_some(opacity);
+        let phase = node.look.pulse_phase;
+        let about = node
+            .look
+            .pulse
+            .then_some((opacity, phase.map(f32::to_bits)));
         if node.sent.pulse == about {
             return;
         }
         let was = std::mem::replace(&mut node.sent.pulse, about);
         let along = match about {
-            Some(target) => Curve::Sweep {
+            Some((target, Some(_))) => {
+                let phase = phase.unwrap_or(0.0);
+                // `group_of` placed `target[0]` at the midpoint `base * (1 - PULSE_DIMS / 2)`.
+                let base = target[0] / (1.0 - PULSE_DIMS / 2.0);
+                let swing = (base * PULSE_DIMS / 2.0)
+                    .min(target[0])
+                    .min(1.0 - target[0]);
+                let zero = Sine {
+                    frequency: 0.0,
+                    amplitude: 0.0,
+                    phase: 0.0,
+                };
+                Curve::Wave {
+                    swing: [swing, 0.0, 0.0, 0.0],
+                    sines: [
+                        Sine {
+                            frequency: std::f32::consts::TAU / PULSE_SECONDS,
+                            amplitude: 1.0,
+                            phase,
+                        },
+                        zero,
+                        zero,
+                    ],
+                }
+            }
+            Some((target, None)) => Curve::Sweep {
                 span: [-PULSE_DIMS * target[0], 0.0, 0.0, 0.0],
                 travel: PULSE_SECONDS / 2.0,
                 wait: 0.0,
             },
-            None if was.is_some() => curve(Spring::QUICK),
+            None if was.is_some_and(|(_, p)| p.is_none()) => curve(Spring::QUICK),
             None => return,
         };
         self.go_along(&mut node.sent.group, Channel::Opacity, opacity, along);
     }
+
+    /// Briefly overlays an accent highlight over `node` when its `attention`
+    /// counter changes after it is first drawn, tearing it down once settled.
+    pub(super) fn attention<M>(
+        &mut self,
+        node: &mut Node<M>,
+        whole: Rect,
+        drawn: bool,
+        children: &mut Vec<NodeId>,
+    ) {
+        let triggered = drawn && node.sent.attention != node.look.attention;
+        node.sent.attention = node.look.attention;
+        if triggered {
+            let [r, g, b, _] = self.default_link;
+            let base = NodeData::Rectangle(Rectangle {
+                rect: whole,
+                radii: node.look.drawn_radii(whole.width, whole.height),
+                color: [r, g, b, 0.0],
+                bottom: None,
+                border: None,
+            });
+            let id = self.send(&mut node.sent.attention_node, base);
+            let cookie = self.ids.cookie();
+            node.sent.attention_cookie = Some(cookie);
+            self.edits.push(Edit::Animate(Animation {
+                node: id,
+                channel: Channel::Color,
+                target: [r, g, b, 0.0],
+                velocity: None,
+                curve: Curve::Leap {
+                    height: [0.0, 0.0, 0.0, ATTENTION_ALPHA],
+                    period: ATTENTION_PERIOD,
+                    leaps: 1,
+                },
+                cookie,
+            }));
+            children.push(id);
+            return;
+        }
+        if node.sent.attention_cookie.is_some()
+            && let Some((id, _)) = node.sent.attention_node
+        {
+            children.push(id);
+        } else if let Some((id, _)) = node.sent.attention_node.take() {
+            self.destroy(id);
+        }
+    }
+}
+
+pub(super) fn starting_fold_spring<M>(node: &Node<M>, drawn: bool) -> Option<Spring> {
+    if !drawn {
+        return None;
+    }
+    if !matches!(
+        node.shown,
+        Shown::Boxed { .. }
+            | Shown::Overlay
+            | Shown::Centred
+            | Shown::Stack { .. }
+            | Shown::Grid { .. }
+    ) {
+        return None;
+    }
+    descendant_starting_fold(node, true)
+}
+
+fn descendant_starting_fold<M>(node: &Node<M>, root: bool) -> Option<Spring> {
+    if !root && node.sent.subtree_clean {
+        return None;
+    }
+    if let Some(spring) = direct_starting_fold(node) {
+        return Some(spring);
+    }
+    for child in &node.children {
+        if !node.shown.shows(child) {
+            continue;
+        }
+        if matches!(&child.shown, Shown::Scroll(scrolled) if scrolled.grows.is_none()) {
+            continue;
+        }
+        if let Some(spring) = descendant_starting_fold(child, false) {
+            return Some(spring);
+        }
+    }
+    None
+}
+
+fn direct_starting_fold<M>(node: &Node<M>) -> Option<Spring> {
+    if let Some(departing) = node
+        .departing
+        .iter()
+        .find(|d| d.cookie.is_none() && d.node.look.folds)
+    {
+        return Some(departing.spring);
+    }
+    node.sent.group.as_ref()?;
+    let is_stack = matches!(node.shown, Shown::Stack { .. });
+    for child in &node.children {
+        if !child.look.folds {
+            continue;
+        }
+        let Some(spring) = child.look.spring else {
+            continue;
+        };
+        if node.shown.shows(child) && unfolds(child) {
+            return Some(spring);
+        }
+        if !is_stack {
+            continue;
+        }
+        let attached = child.sent.group.as_ref().is_some_and(|(id, _)| {
+            node.sent.children.contains(id) || node.sent.cut_children.contains(id)
+        });
+        let stack_enter = node.shown.shows(child) && (!attached || child.leaving.is_some());
+        let stack_leave = !node.shown.shows(child) && attached && child.leaving.is_none();
+        if stack_enter || stack_leave {
+            return Some(spring);
+        }
+    }
+    None
 }

@@ -235,6 +235,7 @@ pub fn stack<M>(
         owned: false,
         size_to_active: false,
         crossfade: None,
+        slide: None,
         children: children.into_iter().map(Into::into).collect(),
     })))
 }
@@ -251,6 +252,7 @@ pub(crate) fn owned_stack<M>(
         owned: true,
         size_to_active: true,
         crossfade: None,
+        slide: None,
         children: children.into_iter().map(Into::into).collect(),
     })))
 }
@@ -267,6 +269,7 @@ pub(crate) fn owned_tabs_stack<M>(
         owned: true,
         size_to_active: false,
         crossfade: None,
+        slide: None,
         children: children.into_iter().map(Into::into).collect(),
     })))
 }
@@ -282,6 +285,7 @@ pub fn first_fitting<M>(children: impl IntoIterator<Item = impl IntoView<M>>) ->
         owned: false,
         size_to_active: false,
         crossfade: None,
+        slide: None,
         children: children
             .into_iter()
             .enumerate()
@@ -306,6 +310,7 @@ pub fn responsive<M>(
         owned: false,
         size_to_active: false,
         crossfade: None,
+        slide: None,
         children: vec![narrow.into().key(NARROW), wide.into().key(WIDE)],
     }))
 }
@@ -327,6 +332,7 @@ pub fn scroll<M>(axis: Axis, content: impl IntoView<M>) -> widgets::Scroll<M> {
             super::CornerClearance::Scaled(crate::tree::BAR_ENDS),
         ),
         covered: 0.0,
+        covered_bottom: 0.0,
         scroll_to: None,
         preserve_anchor: false,
     }))))
@@ -350,6 +356,7 @@ pub fn carousel<M>(
         paged: Some(0),
         bar_ends: super::BarEnds::fixed(0.0, 0.0),
         covered: 0.0,
+        covered_bottom: 0.0,
         scroll_to: None,
         preserve_anchor: false,
     }))))

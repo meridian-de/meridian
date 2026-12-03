@@ -24,7 +24,8 @@ pub(super) fn stop_glides<M>(node: &mut Node<M>, parent: Frame, at: (f32, f32), 
         && scrolled.paged.is_none()
         && let Some(glide) = scrolled.glide.take()
     {
-        scrolled.offset = glide.at(now);
+        scrolled.offset = glide.at(now).clamp(0.0, scrolled.most);
+        scrolled.overscroll = 0.0;
     }
     let is_scroll = matches!(node.shown, Shown::Scroll(_));
     let scrolled = frame.within(node);
@@ -140,17 +141,27 @@ pub(super) fn scrolls<M: Clone>(
             if let Some(view) = node_of(root, *scroll) {
                 if let Shown::Scroll(scrolled) = &mut view.shown {
                     let to = wanted.clamp(0.0, scrolled.most);
+                    let overscroll = if scrolled.paged.is_some() {
+                        0.0
+                    } else if wanted < 0.0 {
+                        rubber_band(wanted)
+                    } else if wanted > scrolled.most {
+                        rubber_band(wanted - scrolled.most)
+                    } else {
+                        0.0
+                    };
                     // Drawn where the finger had it a like time before each
                     // refresh, which its reports need not come once each.
                     scrolled.glide = Some(Glide {
-                        from: scrolled.offset,
-                        to,
+                        from: scrolled.offset + scrolled.overscroll,
+                        to: to + overscroll,
                         velocity: None,
                         curve: Curve::Follow { ago: 0.0 },
                         since: at,
                         cookie: None,
                     });
                     scrolled.offset = to;
+                    scrolled.overscroll = overscroll;
                 }
                 if let Some((far, pulled_by)) =
                     view.handlers.get().and_then(|h| h.pulled.as_deref())
@@ -233,10 +244,33 @@ pub(super) fn speed(recent: &[(Instant, f32)], now: Instant) -> f32 {
     -(last.1 - first.1) / took
 }
 
+/// Maximum damped displacement when dragging past a scroll view's end.
+const OVERSCROLL_LIMIT: f32 = 96.0;
+
+fn rubber_band(over: f32) -> f32 {
+    let abs = over.abs();
+    let damped = (abs * OVERSCROLL_LIMIT) / (abs + OVERSCROLL_LIMIT * 2.0);
+    damped.copysign(over)
+}
+
 pub(super) fn fling<M>(root: &mut Node<M>, scroll: NodeId, speed: f32, now: Instant) {
     let Some(scrolled) = scrolled(root, scroll) else {
         return;
     };
+    let was_overscroll = std::mem::take(&mut scrolled.overscroll);
+    if was_overscroll != 0.0 {
+        scrolled.glide = Some(Glide {
+            from: scrolled.offset + was_overscroll,
+            to: scrolled.offset,
+            velocity: None,
+            curve: Curve::Spring {
+                response: Spring::SWIFT.response as f32,
+            },
+            since: now,
+            cookie: None,
+        });
+        return;
+    }
     let to = (scrolled.offset + speed / DECELERATION).clamp(0.0, scrolled.most);
     if to.to_bits() == scrolled.offset.to_bits() {
         return;

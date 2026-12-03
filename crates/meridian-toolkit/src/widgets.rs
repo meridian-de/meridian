@@ -9,7 +9,7 @@ use meridian_text::Font;
 
 use crate::{
     entry::Secret,
-    view::{Band, Insets, IntoView, Length, Modifiers, Paint, View, Widget},
+    view::{Axis, Band, Insets, IntoView, Length, Modifiers, Paint, View, Widget},
 };
 
 macro_rules! widget {
@@ -475,8 +475,8 @@ impl<M> Scroll<M> {
     }
 
     /// Keeps scrolled content clear of `top` (such as a floating toolbar)
-    /// and `bottom` (such as an action pill), matching the scrollbar ends
-    /// and top fade to those insets.
+    /// and `bottom` (such as an action pill or floating composer), matching
+    /// the scrollbar ends and top/bottom fades to those insets.
     pub fn scroll_insets(self, top: f32, bottom: f32) -> Self {
         let mut view = self
             .0
@@ -487,7 +487,8 @@ impl<M> Scroll<M> {
                     crate::view::CornerClearance::Scaled(meridian_style::WINDOW_RADIUS),
                 ),
             )
-            .covered(top);
+            .covered(top)
+            .covered_bottom(bottom);
         if let crate::view::Kind::Scroll(scroll) = &mut view.kind {
             scroll.content.layout.margin.top += top;
             scroll.content.layout.margin.bottom += bottom;
@@ -533,6 +534,12 @@ impl<M> Stack<M> {
     /// out, whether that is hidden or taken off it.
     pub fn crossfade(self, spring: Spring) -> Self {
         Self(self.0.crossfade(spring))
+    }
+
+    /// The view shown sliding and fading in along `axis` on `spring` in the
+    /// direction of the child order change as the previous child slides out.
+    pub fn slide(self, spring: Spring, axis: Axis) -> Self {
+        Self(self.0.slide(spring, axis))
     }
 }
 

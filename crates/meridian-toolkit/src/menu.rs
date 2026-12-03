@@ -317,7 +317,7 @@ fn owned_menu_pages<M: Clone + 'static>(
     let mut pages: Vec<View<M>> = Vec::new();
     build_owned_page(&mut pages, 0, None, first, sections);
     crate::view::owned_stack(0_usize, pages)
-        .crossfade(Spring::QUICK)
+        .slide(Spring::QUICK, crate::view::Axis::Across)
         .into()
 }
 

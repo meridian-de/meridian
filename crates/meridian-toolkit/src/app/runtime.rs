@@ -227,8 +227,8 @@ impl<C: Component + 'static> Runtime<C> {
                         tracing::warn!("no view keyed {key:?} to focus");
                     }
                 }
-                Command::Reveal(key) => {
-                    if !shown.any(|shown| shown.root.reveal_keyed(key)) {
+                Command::Reveal(key, centered) => {
+                    if !shown.any(|shown| shown.root.reveal_keyed(key, centered)) {
                         tracing::warn!("no view keyed {key:?} to bring into sight");
                     }
                 }

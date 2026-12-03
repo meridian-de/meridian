@@ -64,6 +64,7 @@ pub(crate) enum Shown<M> {
         owned: bool,
         size_to_active: bool,
         crossfade: Option<Spring>,
+        slide: Option<(Spring, Axis)>,
     },
     Scroll(Box<Scrolled>),
     LazyGrid(Box<Lazy<M>>),
@@ -258,6 +259,8 @@ pub(crate) struct Scrolled {
     pub(crate) covered: f32,
     /// Base top clearance before adding any pinned header's height.
     pub(crate) base_covered: f32,
+    pub(crate) covered_bottom: f32,
+    pub(crate) overscroll: f32,
     /// Laid-out height of the optional pinned header (`children[1]`).
     pub(crate) pinned_height: f32,
     pub(crate) scroll_to: Option<ScrollOffsetTarget>,
@@ -460,15 +463,23 @@ pub(crate) struct Sent {
     pub(crate) cut_children: Vec<NodeId>,
     pub(crate) bar: SentBar,
     pub(crate) refusals: u32,
+    pub(crate) attention: u32,
+    pub(crate) attention_node: Option<(NodeId, NodeData)>,
+    pub(crate) attention_cookie: Option<u32>,
     pub(crate) leap: Option<Leap>,
     pub(crate) wave: Option<Wave>,
     pub(crate) slide: Option<Slide>,
     pub(crate) arrival: Option<Key>,
     pub(crate) transition: Option<(Key, Option<std::time::Instant>)>,
+    pub(crate) fold_transition: Option<(Spring, std::time::Instant)>,
     pub(crate) sunk: bool,
     pub(crate) held: bool,
+    pub(crate) insensitive: bool,
+    pub(crate) picture_loaded: bool,
+    pub(crate) stack_shown: Option<usize>,
+    pub(crate) stack_slide_dir: f32,
     pub(crate) turned: bool,
-    pub(crate) pulse: Option<[f32; 4]>,
+    pub(crate) pulse: Option<([f32; 4], Option<u32>)>,
     pub(crate) listed: bool,
     pub(crate) drawn_from: Option<DrawnFrom>,
     pub(crate) subtree_clean: bool,
@@ -672,6 +683,7 @@ pub(crate) struct Node<M> {
     pub(crate) focus_typing: bool,
     pub(crate) reveal: bool,
     pub(crate) revealed: bool,
+    pub(crate) revealed_centered: bool,
     pub(crate) sent: Sent,
     pub(crate) leaving: Option<u32>,
     pub(crate) departing: Vec<Departing<M>>,
@@ -880,14 +892,18 @@ impl<M> Node<M> {
         found
     }
 
-    pub(crate) fn reveal_keyed(&mut self, key: Key) -> bool {
+    pub(crate) fn reveal_keyed(&mut self, key: Key, centered: bool) -> bool {
         let found = self.children.iter_mut().any(|child| {
             if child.key == Some(key) {
-                child.revealed = true;
+                if centered {
+                    child.revealed_centered = true;
+                } else {
+                    child.revealed = true;
+                }
                 child.sum();
                 true
             } else {
-                child.reveal_keyed(key)
+                child.reveal_keyed(key, centered)
             }
         });
         if found {
@@ -1483,6 +1499,11 @@ impl<M> Node<M> {
         let mut changed = false;
         if self.sent.background_leaving == Some(cookie) {
             self.sent.background_leaving = None;
+            self.sent.drawn_from = None;
+            changed = true;
+        }
+        if self.sent.attention_cookie == Some(cookie) {
+            self.sent.attention_cookie = None;
             self.sent.drawn_from = None;
             changed = true;
         }
