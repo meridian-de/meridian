@@ -3459,7 +3459,11 @@ dependencies = [
 name = "meridian-pipewire"
 version = "0.1.0"
 dependencies = [
+ "drm-fourcc",
  "pipewire",
+ "rustix 1.1.6",
+ "thiserror",
+ "tracing",
 ]
 
 [[package]]
@@ -3893,6 +3897,7 @@ dependencies = [
  "meridian-loop",
  "meridian-motion",
  "meridian-picture",
+ "meridian-pipewire",
  "meridian-protocols",
  "meridian-renderer",
  "meridian-style",
@@ -3900,6 +3905,7 @@ dependencies = [
  "meridian-text",
  "meridian-video",
  "meridian-vulkan",
+ "opus",
  "png",
  "rustix 1.1.6",
  "serde",
@@ -3947,6 +3953,7 @@ name = "meridian-video"
 version = "0.1.0"
 dependencies = [
  "ash",
+ "lewton",
  "libc",
  "libloading",
  "meridian-glsl",

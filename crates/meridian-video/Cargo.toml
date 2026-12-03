@@ -10,10 +10,11 @@ publish = false
 autotests = false
 
 [features]
-audio = ["dep:meridian-pipewire", "dep:opus", "dep:pipewire"]
+audio = ["dep:lewton", "dep:meridian-pipewire", "dep:opus", "dep:pipewire"]
 
 [dependencies]
 ash.workspace = true
+lewton = { workspace = true, optional = true }
 libc.workspace = true
 meridian-pipewire = { workspace = true, optional = true }
 meridian-vulkan.workspace = true

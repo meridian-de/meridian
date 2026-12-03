@@ -1,4 +1,9 @@
-//! Shared PipeWire card model, pod, and F32LE audio stream helpers.
+//! Shared PipeWire card model, pod, call audio, AEC, device enumeration, and
+//! camera capture helpers.
+
+pub mod call_audio;
+pub mod camera;
+pub mod devices;
 
 use std::io::Cursor;
 
@@ -17,6 +22,30 @@ use pipewire::{
         sys as spa,
     },
 };
+
+pub use call_audio::{
+    AudioCapture, AudioCaptureConfig, CALL_QUANTUM_FRAMES, CALL_SAMPLE_RATE, CallAudio,
+    CallAudioConfig,
+};
+pub use camera::{
+    CameraColorMatrix, CameraConfig, CameraFrame, CameraFrameData, CameraPixelFormat, CameraPlane,
+    CameraStream, video_enum_format_pod,
+};
+pub use devices::{AudioDevice, AudioDeviceKind, CameraDevice, list_audio_devices, list_cameras};
+
+#[derive(Debug, thiserror::Error)]
+pub enum PipeWireError {
+    #[error("PipeWire error: {0}")]
+    PipeWire(#[from] pipewire::Error),
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("invalid PipeWire stream configuration: {0}")]
+    InvalidConfig(&'static str),
+    #[error("PipeWire worker thread ended before becoming ready")]
+    ThreadEnded,
+    #[error("PipeWire registry enumeration timed out")]
+    Timeout,
+}
 
 /// A profile a PipeWire audio card can be put in.
 #[derive(Debug, Clone, PartialEq, Eq)]

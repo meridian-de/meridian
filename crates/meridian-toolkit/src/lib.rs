@@ -8,8 +8,12 @@ pub mod accelerator;
 mod access;
 mod app;
 mod app_window;
+#[cfg(feature = "audio")]
+pub mod audio;
 mod avatar;
 mod button;
+#[cfg(feature = "video")]
+pub mod camera;
 mod carry;
 pub mod clipboard;
 mod controls;
@@ -148,7 +152,9 @@ pub use surface::{
 pub use table::{ColumnResize, Sorted, Table, TableColumn, TreeRow, table};
 #[cfg(feature = "video")]
 pub use video::{
-    PosterFrame, VideoError, VideoEvent, VideoPlayer, VideoState, extract_poster, video_player,
+    DecodedFrame, EncodedFrame, LiveCodecError, LiveEncoderConfig, LiveVideoDecoder,
+    LiveVideoEncoder, PosterFrame, VideoCodec, VideoError, VideoEvent, VideoPlayer, VideoState,
+    extract_poster, extract_poster_png, supported_live_encoders, video_player,
 };
 pub use view::{
     Align, Axis, Band, BoxShadow, Cursor, CursorHandle, Drag, DragData, DragPhase, DragPreview,

@@ -35,6 +35,7 @@ no-results = Ничего не найдено
 translators = Переводчики
 play = Воспроизвести
 pause = Пауза
+replay = Повторить
 mute = Выключить звук
 unmute = Включить звук
 seek = Перемотка

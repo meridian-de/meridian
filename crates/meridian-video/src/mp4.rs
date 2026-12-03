@@ -5,6 +5,8 @@
 mod boxes;
 mod parse;
 
+pub(crate) use parse::{parse_avcc, parse_hvcc};
+
 use std::{
     fs::File,
     io::{self, Read, Seek, SeekFrom},
@@ -132,13 +134,15 @@ impl VideoTrack {
     }
 }
 
-/// Supported MP4 audio codecs.
+/// Supported container audio codecs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AudioCodec {
     /// Raw AAC access units configured by the `esds` `AudioSpecificConfig` bytes.
     Aac { config: Vec<u8> },
     /// Opus packets (always decoded at 48 kHz).
     Opus,
+    /// Vorbis packets configured by the three Xiph header packets (ident, comment, setup).
+    Vorbis { headers: [Vec<u8>; 3] },
 }
 
 /// One indexed audio sample in an MP4 file.

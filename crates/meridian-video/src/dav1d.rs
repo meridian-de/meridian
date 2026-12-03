@@ -229,6 +229,9 @@ pub struct Dav1d {
     context: NonNull<Context>,
 }
 
+// SAFETY: `Dav1d` exclusively owns its `Dav1dContext`; callers hold `&mut self` for all operations.
+unsafe impl Send for Dav1d {}
+
 impl Dav1d {
     /// # Errors
     /// When dav1d cannot be loaded or makes no decoder.

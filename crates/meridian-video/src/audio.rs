@@ -52,6 +52,8 @@ pub enum AudioError {
     AacDecode(c_int),
     #[error("Opus error: {0}")]
     Opus(#[from] opus::Error),
+    #[error("Vorbis error: {0}")]
+    Vorbis(String),
     #[error("PipeWire error: {0}")]
     PipeWire(#[from] pipewire::Error),
     #[error("audio thread error: {0}")]
@@ -282,7 +284,57 @@ fn append_pcm_i16_downmixed(pcm: &[i16], channels: usize, out: &mut Vec<f32>) {
     }
 }
 
-/// Decodes MP4 audio packets (Opus or AAC) into interleaved `f32` PCM.
+struct VorbisDecoder {
+    ident: lewton::header::IdentHeader,
+    setup: lewton::header::SetupHeader,
+    prev: lewton::audio::PreviousWindowRight,
+    sample_rate: u32,
+    out_channels: usize,
+}
+
+impl VorbisDecoder {
+    fn new(headers: &[Vec<u8>; 3]) -> Result<Self, AudioError> {
+        let ident = lewton::header::read_header_ident(&headers[0])
+            .map_err(|err| AudioError::Vorbis(err.to_string()))?;
+        let _comment = lewton::header::read_header_comment(&headers[1])
+            .map_err(|err| AudioError::Vorbis(err.to_string()))?;
+        let setup = lewton::header::read_header_setup(
+            &headers[2],
+            ident.audio_channels,
+            (ident.blocksize_0, ident.blocksize_1),
+        )
+        .map_err(|err| AudioError::Vorbis(err.to_string()))?;
+        let sample_rate = ident.audio_sample_rate.clamp(8_000, 384_000);
+        let out_channels = usize::from(ident.audio_channels).clamp(1, OUTPUT_MAX_CHANNELS);
+        Ok(Self {
+            ident,
+            setup,
+            prev: lewton::audio::PreviousWindowRight::new(),
+            sample_rate,
+            out_channels,
+        })
+    }
+
+    fn decode(&mut self, packet: &[u8], out: &mut Vec<f32>) -> Result<(), AudioError> {
+        let decoded: lewton::samples::InterleavedSamples<i16> =
+            lewton::audio::read_audio_packet_generic(
+                &self.ident,
+                &self.setup,
+                packet,
+                &mut self.prev,
+            )
+            .map_err(|err| AudioError::Vorbis(err.to_string()))?;
+        let src_channels = usize::from(self.ident.audio_channels).max(1);
+        append_pcm_i16_downmixed(&decoded.samples, src_channels, out);
+        Ok(())
+    }
+
+    fn reset(&mut self) {
+        self.prev = lewton::audio::PreviousWindowRight::new();
+    }
+}
+
+/// Decodes container audio packets (Opus, AAC, or Vorbis) into interleaved `f32` PCM.
 pub struct AudioDecoder(AudioDecoderInner);
 
 enum AudioDecoderInner {
@@ -294,6 +346,7 @@ enum AudioDecoderInner {
         scratch: Vec<f32>,
     },
     Aac(Box<AacDecoder>),
+    Vorbis(Box<VorbisDecoder>),
 }
 
 impl AudioDecoder {
@@ -325,6 +378,9 @@ impl AudioDecoder {
                 track.sample_rate,
                 track.channels,
             )?)),
+            AudioCodec::Vorbis { headers } => {
+                AudioDecoderInner::Vorbis(Box::new(VorbisDecoder::new(headers)?))
+            }
         };
         Ok(Self(inner))
     }
@@ -333,6 +389,7 @@ impl AudioDecoder {
         match &self.0 {
             AudioDecoderInner::Opus { .. } => OPUS_RATE,
             AudioDecoderInner::Aac(decoder) => decoder.sample_rate,
+            AudioDecoderInner::Vorbis(decoder) => decoder.sample_rate,
         }
     }
 
@@ -340,6 +397,7 @@ impl AudioDecoder {
         match &self.0 {
             AudioDecoderInner::Opus { channels, .. } => *channels,
             AudioDecoderInner::Aac(decoder) => decoder.channels,
+            AudioDecoderInner::Vorbis(decoder) => decoder.out_channels,
         }
     }
 
@@ -365,6 +423,7 @@ impl AudioDecoder {
                 Ok(())
             }
             AudioDecoderInner::Aac(decoder) => decoder.decode(packet, out),
+            AudioDecoderInner::Vorbis(decoder) => decoder.decode(packet, out),
         }
     }
 
@@ -381,6 +440,7 @@ impl AudioDecoder {
                 *skip_remaining = *pre_skip;
             }
             AudioDecoderInner::Aac(decoder) => decoder.reset(),
+            AudioDecoderInner::Vorbis(decoder) => decoder.reset(),
         }
     }
 }
@@ -781,6 +841,24 @@ mod tests {
         assert!(matches!(
             AudioDecoder::open(&track),
             Err(AudioError::Channels(6))
+        ));
+    }
+
+    #[test]
+    fn vorbis_rejects_malformed_headers() {
+        let track = AudioTrack {
+            codec: AudioCodec::Vorbis {
+                headers: [b"bad".to_vec(), Vec::new(), Vec::new()],
+            },
+            sample_rate: 48_000,
+            channels: 2,
+            pre_skip: 0,
+            timescale: 48_000,
+            samples: Vec::new(),
+        };
+        assert!(matches!(
+            AudioDecoder::open(&track),
+            Err(AudioError::Vorbis(_))
         ));
     }
 }

@@ -29,14 +29,20 @@ The toolkit brings the main loop it runs on. An app that keeps preferences
 or files of its own adds `serde` for its preferences' types, as the address
 book does later in the book.
 
-Two Cargo features control optional dependency boundaries:
+Three Cargo features control optional dependency boundaries:
 
 - `own-drawing` (enabled by default): builds the Vulkan canvas renderer used
   when an app runs sandboxed or on another Wayland compositor. Apps that only
   render through Meridian's compositor canvas protocol can disable default
   features (`default-features = false`).
-- `video` (opt-in): enables MP4 playback (`VideoPlayer`, `video_player`, and
-  `extract_poster`) backed by `meridian-video` and PipeWire audio.
+- `audio` (opt-in): enables low-latency PipeWire call audio, acoustic echo
+  cancellation, audio device enumeration (`meridian_toolkit::audio`), and Opus
+  encode/decode.
+- `video` (opt-in, implies `audio`): enables MP4 and WebM/MKV playback
+  (`VideoPlayer`, `video_player`, `extract_poster`, `extract_poster_png`),
+  camera portal and PipeWire capture (`meridian_toolkit::camera`), and realtime
+  video codecs (`LiveVideoEncoder`, `LiveVideoDecoder`) backed by
+  `meridian-video` and PipeWire.
 
 ## An app id
 

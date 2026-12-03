@@ -3,6 +3,7 @@
 
 #[cfg(feature = "audio")]
 pub mod audio;
+pub mod container;
 pub mod convert;
 pub mod cpu;
 pub mod dav1d;
@@ -10,6 +11,8 @@ pub mod de265;
 pub mod decode;
 pub mod gpu;
 pub mod h265;
+pub mod live;
+pub mod mkv;
 pub mod mp4;
 pub mod nal;
 pub mod place;
@@ -17,6 +20,7 @@ pub mod planes;
 mod quantization;
 pub mod video;
 pub mod video_decode;
+pub mod vpx;
 
 /// How much is spent on a picture's detail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

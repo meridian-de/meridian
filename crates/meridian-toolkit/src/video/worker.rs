@@ -6,7 +6,7 @@ use std::{
     fs::{self, File},
     os::unix::fs::MetadataExt,
     sync::{
-        Arc,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError},
     },
@@ -15,10 +15,9 @@ use std::{
 
 use meridian_video::{
     audio::{AudioDecoder, AudioOutput},
-    decode::{DecodeBuffers, DecodeError, Decoder, Fed, cpu::CpuDecoder, v4l2::V4l2},
+    container::MediaIndex,
+    decode::{DecodeBuffers, DecodeError, Decoder, Fed, VideoCodec, cpu::CpuDecoder, v4l2::V4l2},
     gpu::{Gpu, Planes},
-    mp4::Mp4Index,
-    nal::Codec,
     video_decode::{Output, VideoDecoder},
 };
 use rustix::event::{PollFd, PollFlags, poll};
@@ -41,12 +40,17 @@ pub(super) enum Command {
     Stop,
 }
 
+pub(super) const NO_SCRUB: u64 = u64::MAX;
+
 pub(super) struct SharedState {
     pub playing: AtomicBool,
+    pub ended: AtomicBool,
     pub muted: AtomicBool,
     pub has_audio: AtomicBool,
     pub position_ms: AtomicU64,
+    pub scrub_ms: AtomicU64,
     pub duration_ms: AtomicU64,
+    pub error: Mutex<Option<String>>,
     pub notify: Option<Box<dyn Fn() + Send + Sync>>,
 }
 
@@ -54,6 +58,30 @@ impl SharedState {
     pub(super) fn set_position(&self, at: Duration) {
         let ms = u64::try_from(at.as_millis()).unwrap_or(u64::MAX);
         self.position_ms.store(ms, Ordering::Release);
+    }
+
+    pub(super) fn set_error(&self, message: String) {
+        self.playing.store(false, Ordering::Release);
+        *self.error.lock().unwrap_or_else(PoisonError::into_inner) = Some(message);
+        self.signal();
+    }
+
+    pub(super) fn clear_error(&self) {
+        *self.error.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
+    pub(super) fn has_error(&self) -> bool {
+        self.error
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some()
+    }
+
+    pub(super) fn error_message(&self) -> Option<String> {
+        self.error
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     pub(super) fn signal(&self) {
@@ -64,7 +92,7 @@ impl SharedState {
 }
 
 struct Worker {
-    index: Mp4Index,
+    index: MediaIndex,
     file: File,
     pusher: FramePusher,
     shared: Arc<SharedState>,
@@ -92,7 +120,7 @@ struct Worker {
 }
 
 pub(super) fn run(
-    index: Mp4Index,
+    index: MediaIndex,
     mut file: File,
     pusher: FramePusher,
     shared: Arc<SharedState>,
@@ -100,14 +128,16 @@ pub(super) fn run(
     media_name: &str,
 ) {
     let mut first_packet = Vec::new();
-    if let Err(error) = index.read_video_annex_b(&mut file, 0, true, &mut first_packet) {
+    if let Err(error) = index.read_video_packet(&mut file, 0, true, &mut first_packet) {
         tracing::warn!("failed reading initial video frame: {error}");
+        shared.set_error(error.to_string());
         return;
     }
     let decoder = match open_hardware_first(&index, &first_packet) {
         Ok(decoder) => decoder,
         Err(error) => {
             tracing::warn!("no video decoder available: {error}");
+            shared.set_error(error.to_string());
             return;
         }
     };
@@ -151,16 +181,18 @@ pub(super) fn run(
 }
 
 pub(super) fn open_hardware_first(
-    index: &Mp4Index,
+    index: &MediaIndex,
     first_keyframe: &[u8],
 ) -> Result<Box<dyn Decoder>, VideoError> {
     let video = &index.video;
     let size = (video.width, video.height);
-    let largest = video.largest_annex_b_bytes();
-    if let Ok(v4l2) = V4l2::open(video.codec, size, largest) {
+    let largest = video.largest_packet_bytes();
+    if let Some(nal_codec) = video.codec.as_nal_codec()
+        && let Ok(v4l2) = V4l2::open(nal_codec, size, largest)
+    {
         return Ok(Box::new(v4l2));
     }
-    if video.codec == Codec::H265
+    if video.codec == VideoCodec::H265
         && let Some(vulkan) = open_vulkan_decoder(first_keyframe, largest)
     {
         return Ok(Box::new(vulkan));
@@ -192,7 +224,7 @@ fn open_vulkan_decoder(first_keyframe: &[u8], largest: usize) -> Option<VideoDec
 }
 
 fn open_audio(
-    index: &Mp4Index,
+    index: &MediaIndex,
     file: &mut File,
     media_name: &str,
 ) -> (Option<AudioDecoder>, Option<AudioOutput>, usize) {
@@ -237,6 +269,8 @@ impl Worker {
             self.push_slot(slot);
             self.shared.set_position(Duration::from_micros(pts_us));
             self.shared.signal();
+        } else if !self.stopped && self.shared.error_message().is_none() {
+            self.shared.set_error(VideoError::NoFrames.to_string());
         }
     }
 
@@ -275,7 +309,14 @@ impl Worker {
                 }
             }
             let Some((slot, pts_us)) = self.pending_frame else {
-                self.finish_playback();
+                if self.shared.has_error() {
+                    self.playing = false;
+                    if let Some(output) = &self.audio_output {
+                        output.set_paused(true);
+                    }
+                } else {
+                    self.finish_playback();
+                }
                 continue;
             };
             let target_pts = Duration::from_micros(pts_us);
@@ -351,9 +392,15 @@ impl Worker {
             Command::Play => {
                 if self.eof_flushed && self.pending_frame.is_none() {
                     self.seek_to(Duration::ZERO);
+                    if self.stopped || self.shared.has_error() {
+                        return !self.stopped;
+                    }
+                } else {
+                    self.shared.clear_error();
                 }
                 self.playing = true;
                 self.clock_started = Instant::now();
+                self.shared.ended.store(false, Ordering::Release);
                 self.shared.playing.store(true, Ordering::Release);
                 if let Some(output) = &self.audio_output {
                     output.set_paused(false);
@@ -390,6 +437,7 @@ impl Worker {
     fn finish_playback(&mut self) {
         self.playing = false;
         self.clock_origin = self.index.duration();
+        self.shared.ended.store(true, Ordering::Release);
         self.shared.playing.store(false, Ordering::Release);
         self.shared.set_position(self.index.duration());
         if let Some(output) = &self.audio_output {
@@ -400,18 +448,24 @@ impl Worker {
 
     fn seek_to(&mut self, target: Duration) {
         let clamped = target.min(self.index.duration());
+        self.shared.ended.store(false, Ordering::Release);
+        self.shared.clear_error();
         if let Some((slot, _)) = self.pending_frame.take() {
             let _ = self.decoder.give_back(slot);
         }
         self.reclaim_released();
         let Some(key_idx) = self.index.video.keyframe_index_at(clamped) else {
+            self.shared.scrub_ms.store(NO_SCRUB, Ordering::Release);
             return;
         };
         if let Err(error) =
             self.index
-                .read_video_annex_b(&mut self.file, key_idx, true, &mut self.packet_buf)
+                .read_video_packet(&mut self.file, key_idx, true, &mut self.packet_buf)
         {
             tracing::warn!("seek read failed: {error}");
+            self.playing = false;
+            self.shared.scrub_ms.store(NO_SCRUB, Ordering::Release);
+            self.shared.set_error(error.to_string());
             return;
         }
         match open_hardware_first(&self.index, &self.packet_buf) {
@@ -424,8 +478,8 @@ impl Worker {
                 tracing::warn!("cannot reopen video decoder for seek: {error}");
                 self.playing = false;
                 self.stopped = true;
-                self.shared.playing.store(false, Ordering::Release);
-                self.shared.signal();
+                self.shared.scrub_ms.store(NO_SCRUB, Ordering::Release);
+                self.shared.set_error(error.to_string());
                 return;
             }
         }
@@ -459,6 +513,7 @@ impl Worker {
         } else {
             self.shared.set_position(clamped);
         }
+        self.shared.scrub_ms.store(NO_SCRUB, Ordering::Release);
         self.shared.signal();
     }
 
@@ -534,16 +589,14 @@ impl Worker {
             if self.video_cursor < self.index.video.samples.len() {
                 let sample = self.index.video.samples[self.video_cursor];
                 let include_sets = self.video_cursor == 0 || sample.keyframe;
-                if self
-                    .index
-                    .read_video_annex_b(
-                        &mut self.file,
-                        self.video_cursor,
-                        include_sets,
-                        &mut self.packet_buf,
-                    )
-                    .is_err()
-                {
+                if let Err(error) = self.index.read_video_packet(
+                    &mut self.file,
+                    self.video_cursor,
+                    include_sets,
+                    &mut self.packet_buf,
+                ) {
+                    tracing::warn!("video packet read failed: {error}");
+                    self.shared.set_error(error.to_string());
                     return None;
                 }
                 let pts_us = u64::try_from(sample.pts.as_micros()).unwrap_or(u64::MAX);
@@ -563,10 +616,12 @@ impl Worker {
                     }
                     Err(DecodeError::SizeChanged) => {
                         tracing::warn!("video stream changed dimensions mid-file");
+                        self.shared.set_error(DecodeError::SizeChanged.to_string());
                         return None;
                     }
                     Err(error) => {
                         tracing::warn!("video decode error: {error}");
+                        self.shared.set_error(error.to_string());
                         return None;
                     }
                 }

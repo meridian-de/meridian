@@ -340,7 +340,7 @@ fn parse_video_entry(kind: [u8; 4], body: &[u8]) -> Result<TrackKind, Mp4Error> 
     }))
 }
 
-fn parse_avcc(body: &[u8]) -> Result<(u8, ParameterSets, Vec<u8>), Mp4Error> {
+pub(crate) fn parse_avcc(body: &[u8]) -> Result<(u8, ParameterSets, Vec<u8>), Mp4Error> {
     let mut cursor = Cursor::new(body);
     cursor.skip(4)?;
     let length_size = (cursor.u8()? & 0x03) + 1;
@@ -369,7 +369,7 @@ fn parse_avcc(body: &[u8]) -> Result<(u8, ParameterSets, Vec<u8>), Mp4Error> {
     Ok((length_size, sets, annex_b))
 }
 
-fn parse_hvcc(body: &[u8]) -> Result<(u8, ParameterSets, Vec<u8>), Mp4Error> {
+pub(crate) fn parse_hvcc(body: &[u8]) -> Result<(u8, ParameterSets, Vec<u8>), Mp4Error> {
     let mut cursor = Cursor::new(body);
     cursor.skip(21)?;
     let length_size = (cursor.u8()? & 0x03) + 1;

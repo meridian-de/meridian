@@ -9,7 +9,11 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-pipewire.workspace = true
+drm-fourcc.workspace = true
+pipewire = { workspace = true, features = ["v1_2_0"] }
+rustix = { workspace = true, features = ["fs"] }
+thiserror.workspace = true
+tracing.workspace = true
 
 [lints]
 workspace = true

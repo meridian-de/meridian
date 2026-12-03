@@ -35,6 +35,7 @@ no-results = No Results
 translators = Translators
 play = Play
 pause = Pause
+replay = Replay
 mute = Mute
 unmute = Unmute
 seek = Seek

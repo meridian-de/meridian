@@ -1,0 +1,774 @@
+//! PipeWire camera video capture stream supporting DMABUF and shared-memory
+//! frames from either `org.freedesktop.portal.Camera` (`OpenPipeWireRemote` fd)
+//! or a direct PipeWire connection.
+
+use std::{
+    cell::Cell,
+    os::fd::{BorrowedFd, OwnedFd, RawFd},
+    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    thread,
+    time::Instant,
+};
+
+use drm_fourcc::DrmFourcc;
+use pipewire::{
+    context::ContextRc,
+    core::{CoreRc, Listener as CoreListener},
+    keys,
+    main_loop::MainLoopRc,
+    properties::properties,
+    spa::{
+        buffer::DataType,
+        param::{
+            ParamType,
+            video::{VideoFormat, VideoInfoRaw},
+        },
+        pod::{ChoiceValue, Object, Pod, Property, PropertyFlags, Value},
+        sys as spa_sys,
+        utils::{Choice, ChoiceEnum, ChoiceFlags, Direction, Fraction, Id, Rectangle},
+    },
+    stream::{StreamFlags, StreamListener, StreamRc, StreamState},
+    sys as pw_sys,
+};
+
+use crate::{PipeWireError, object_of, property, serialized};
+
+const DRM_MOD_LINEAR: u64 = 0;
+
+/// YUV color matrix negotiated for a camera stream.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum CameraColorMatrix {
+    #[default]
+    Bt601,
+    Bt709,
+    Bt2020,
+}
+
+impl CameraColorMatrix {
+    fn from_spa(matrix: u32) -> Self {
+        match matrix {
+            spa_sys::SPA_VIDEO_COLOR_MATRIX_BT709 => Self::Bt709,
+            spa_sys::SPA_VIDEO_COLOR_MATRIX_BT2020 => Self::Bt2020,
+            _ => Self::Bt601,
+        }
+    }
+}
+
+/// Pixel format negotiated for CPU-mapped camera frames.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CameraPixelFormat {
+    Nv12,
+    I420,
+    Bgra,
+    Rgba,
+    Bgrx,
+    Rgbx,
+    Yuy2,
+}
+
+impl CameraPixelFormat {
+    fn from_spa(fmt: VideoFormat) -> Option<Self> {
+        match fmt {
+            VideoFormat::NV12 => Some(Self::Nv12),
+            VideoFormat::I420 => Some(Self::I420),
+            VideoFormat::BGRA => Some(Self::Bgra),
+            VideoFormat::RGBA => Some(Self::Rgba),
+            VideoFormat::BGRx => Some(Self::Bgrx),
+            VideoFormat::RGBx => Some(Self::Rgbx),
+            VideoFormat::YUY2 => Some(Self::Yuy2),
+            _ => None,
+        }
+    }
+
+    /// Matching DRM fourcc for DMABUF import.
+    #[must_use]
+    pub const fn drm_fourcc(self) -> u32 {
+        match self {
+            Self::Nv12 => DrmFourcc::Nv12 as u32,
+            Self::I420 => DrmFourcc::Yuv420 as u32,
+            Self::Bgra => DrmFourcc::Argb8888 as u32,
+            Self::Rgba => DrmFourcc::Abgr8888 as u32,
+            Self::Bgrx => DrmFourcc::Xrgb8888 as u32,
+            Self::Rgbx => DrmFourcc::Xbgr8888 as u32,
+            Self::Yuy2 => DrmFourcc::Yuyv as u32,
+        }
+    }
+}
+
+/// One plane of a DMABUF camera frame.
+#[derive(Debug)]
+pub struct CameraPlane {
+    pub fd: OwnedFd,
+    pub offset: u32,
+    pub stride: u32,
+}
+
+/// Payload of a captured [`CameraFrame`].
+#[derive(Debug)]
+pub enum CameraFrameData {
+    Dmabuf {
+        fourcc: u32,
+        modifier: u64,
+        planes: Vec<CameraPlane>,
+        color_matrix: CameraColorMatrix,
+        full_range: bool,
+    },
+    Pixels {
+        format: CameraPixelFormat,
+        stride: u32,
+        color_matrix: CameraColorMatrix,
+        full_range: bool,
+        bytes: Vec<u8>,
+    },
+}
+
+/// One frame captured from a PipeWire camera node.
+#[derive(Debug)]
+pub struct CameraFrame {
+    pub width: u32,
+    pub height: u32,
+    pub pts_ns: u64,
+    pub data: CameraFrameData,
+}
+
+/// Configuration for [`CameraStream`].
+#[derive(Debug)]
+pub struct CameraConfig {
+    pub app_name: String,
+    /// Optional PipeWire camera node name or serial (`CameraDevice::name` / `serial`).
+    pub target_object: Option<String>,
+    pub preferred_width: u32,
+    pub preferred_height: u32,
+    pub preferred_fps: u32,
+    /// Optional PipeWire fd from `org.freedesktop.portal.Camera::OpenPipeWireRemote`.
+    pub portal_fd: Option<OwnedFd>,
+}
+
+impl Default for CameraConfig {
+    fn default() -> Self {
+        Self {
+            app_name: "Meridian".to_owned(),
+            target_object: None,
+            preferred_width: 1280,
+            preferred_height: 720,
+            preferred_fps: 30,
+            portal_fd: None,
+        }
+    }
+}
+
+enum CameraControl {
+    Stop,
+}
+
+/// Active PipeWire camera capture stream.
+pub struct CameraStream {
+    alive: Arc<AtomicBool>,
+    control: pipewire::channel::Sender<CameraControl>,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+impl CameraStream {
+    /// Starts capturing frames from a PipeWire camera and invokes `on_frame` on
+    /// the camera worker thread for each received frame.
+    ///
+    /// # Errors
+    /// When PipeWire cannot be reached or the stream fails to connect.
+    pub fn start(
+        config: CameraConfig,
+        on_frame: impl FnMut(CameraFrame) + Send + 'static,
+    ) -> Result<Self, PipeWireError> {
+        let alive = Arc::new(AtomicBool::new(true));
+        let (control_tx, control_rx) = pipewire::channel::channel();
+        let (ready_tx, ready_rx) = mpsc::channel::<Result<(), PipeWireError>>();
+
+        let worker_alive = Arc::clone(&alive);
+        let thread = thread::Builder::new()
+            .name("meridian-camera".to_owned())
+            .spawn(move || {
+                run_camera_thread(config, &worker_alive, control_rx, &ready_tx, on_frame);
+            })?;
+
+        ready_rx.recv().map_err(|_| PipeWireError::ThreadEnded)??;
+        Ok(Self {
+            alive,
+            control: control_tx,
+            thread: Some(thread),
+        })
+    }
+
+    #[must_use]
+    pub fn is_alive(&self) -> bool {
+        self.alive.load(Ordering::Acquire)
+    }
+
+    /// Stops capture and waits for the camera thread to exit.
+    /// Avoid calling on the UI main loop; dropping [`CameraStream`] stops asynchronously.
+    pub fn stop(mut self) {
+        let _ = self.control.send(CameraControl::Stop);
+        if let Some(handle) = self.thread.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+impl Drop for CameraStream {
+    fn drop(&mut self) {
+        let _ = self.control.send(CameraControl::Stop);
+        drop(self.thread.take());
+    }
+}
+
+#[derive(Clone, Copy)]
+struct NegotiatedVideo {
+    format: CameraPixelFormat,
+    width: u32,
+    height: u32,
+    modifier: u64,
+    has_modifier: bool,
+    color_matrix: CameraColorMatrix,
+    full_range: bool,
+}
+
+struct CameraSetup {
+    main_loop: MainLoopRc,
+    _context: ContextRc,
+    _core: CoreRc,
+    _core_listener: CoreListener,
+    stream: StreamRc,
+    listener: StreamListener<()>,
+}
+
+fn setup_camera_stream(
+    config: CameraConfig,
+    started: Instant,
+    mut on_frame: impl FnMut(CameraFrame) + Send + 'static,
+) -> Result<CameraSetup, PipeWireError> {
+    pipewire::init();
+    let main_loop = MainLoopRc::new(None)?;
+    let context = ContextRc::new(&main_loop, None)?;
+    let core = match config.portal_fd {
+        Some(fd) => context.connect_fd_rc(fd, None)?,
+        None => context.connect_rc(None)?,
+    };
+    let quit_core = main_loop.clone();
+    let core_listener = core
+        .add_listener_local()
+        .error(move |id, _seq, res, message| {
+            if id == pw_sys::PW_ID_CORE {
+                tracing::warn!("PipeWire camera core error ({res}): {message}");
+                quit_core.quit();
+            }
+        })
+        .register();
+    let mut props = properties! {
+        *keys::MEDIA_TYPE => "Video",
+        *keys::MEDIA_CATEGORY => "Capture",
+        *keys::MEDIA_ROLE => "Camera",
+        *keys::APP_NAME => config.app_name.as_str(),
+        *keys::MEDIA_NAME => "Camera capture",
+    };
+    if let Some(target) = config.target_object.as_deref() {
+        props.insert(*keys::TARGET_OBJECT, target);
+    }
+    let stream = StreamRc::new(core.clone(), "meridian-camera", props)?;
+    let negotiated: Rc<Cell<Option<NegotiatedVideo>>> = Rc::new(Cell::new(None));
+    let neg_param = Rc::clone(&negotiated);
+    let neg_proc = Rc::clone(&negotiated);
+    let quit_stream = main_loop.clone();
+
+    let listener = stream
+        .add_local_listener()
+        .state_changed(move |_stream, (), _old, new| {
+            if let StreamState::Error(msg) = new {
+                tracing::warn!("PipeWire camera stream error: {msg}");
+                quit_stream.quit();
+            }
+        })
+        .param_changed(move |stream, (), id, param| {
+            handle_camera_param_changed(stream, id, param, &neg_param);
+        })
+        .process(move |stream, ()| {
+            let Some(mut buffer) = stream.dequeue_buffer() else {
+                return;
+            };
+            let Some(info) = neg_proc.get() else {
+                return;
+            };
+            let pts_ns = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+            if let Some(frame) = extract_frame(buffer.datas_mut(), info, pts_ns) {
+                on_frame(frame);
+            }
+        })
+        .register()?;
+
+    let pref_w = config.preferred_width.clamp(160, 3840);
+    let pref_h = config.preferred_height.clamp(120, 2160);
+    let pref_fps = config.preferred_fps.clamp(1, 60);
+    let dmabuf_bytes = video_enum_format_dmabuf_pod(pref_w, pref_h, pref_fps);
+    let shm_bytes = video_enum_format_pod(pref_w, pref_h, pref_fps);
+    let dmabuf_pod = Pod::from_bytes(&dmabuf_bytes).ok_or(pipewire::Error::CreationFailed)?;
+    let shm_pod = Pod::from_bytes(&shm_bytes).ok_or(pipewire::Error::CreationFailed)?;
+    stream.connect(
+        Direction::Input,
+        None,
+        StreamFlags::AUTOCONNECT | StreamFlags::MAP_BUFFERS,
+        &mut [dmabuf_pod, shm_pod],
+    )?;
+    Ok(CameraSetup {
+        main_loop,
+        _context: context,
+        _core: core,
+        _core_listener: core_listener,
+        stream,
+        listener,
+    })
+}
+
+fn handle_camera_param_changed(
+    stream: &pipewire::stream::Stream,
+    id: u32,
+    param: Option<&Pod>,
+    negotiated: &Cell<Option<NegotiatedVideo>>,
+) {
+    if id != ParamType::Format.as_raw() {
+        return;
+    }
+    let Some(pod) = param else {
+        return;
+    };
+    let mut info = VideoInfoRaw::new();
+    if info.parse(pod).is_err() {
+        return;
+    }
+    let Some(format) = CameraPixelFormat::from_spa(info.format()) else {
+        return;
+    };
+    let size = info.size();
+    if size.width == 0 || size.height == 0 {
+        return;
+    }
+    let has_modifier = object_of(Some(pod)).is_some_and(|obj| {
+        obj.properties
+            .iter()
+            .any(|p| p.key == spa_sys::SPA_FORMAT_VIDEO_modifier)
+    });
+    let modifier = if has_modifier {
+        info.modifier()
+    } else {
+        DRM_MOD_LINEAR
+    };
+    let color_matrix = CameraColorMatrix::from_spa(info.color_matrix());
+    let full_range = info.color_range() == spa_sys::SPA_VIDEO_COLOR_RANGE_0_255;
+    negotiated.set(Some(NegotiatedVideo {
+        format,
+        width: size.width,
+        height: size.height,
+        modifier,
+        has_modifier,
+        color_matrix,
+        full_range,
+    }));
+    let buf_pod_bytes = buffer_params_pod(has_modifier);
+    if let Some(buf_pod) = Pod::from_bytes(&buf_pod_bytes) {
+        let _ = stream.update_params(&mut [buf_pod]);
+    }
+}
+
+fn run_camera_thread(
+    config: CameraConfig,
+    alive: &Arc<AtomicBool>,
+    control_rx: pipewire::channel::Receiver<CameraControl>,
+    ready_tx: &mpsc::Sender<Result<(), PipeWireError>>,
+    on_frame: impl FnMut(CameraFrame) + Send + 'static,
+) {
+    let CameraSetup {
+        main_loop,
+        _context,
+        _core,
+        _core_listener,
+        stream,
+        listener,
+    } = match setup_camera_stream(config, Instant::now(), on_frame) {
+        Ok(parts) => parts,
+        Err(err) => {
+            alive.store(false, Ordering::Release);
+            let _ = ready_tx.send(Err(err));
+            return;
+        }
+    };
+    let _ = ready_tx.send(Ok(()));
+    let quit_loop = main_loop.clone();
+    let _ctrl = control_rx.attach(main_loop.loop_(), move |cmd| match cmd {
+        CameraControl::Stop => quit_loop.quit(),
+    });
+    main_loop.run();
+    drop(listener);
+    drop(stream);
+    alive.store(false, Ordering::Release);
+}
+
+fn extract_frame(
+    datas: &mut [pipewire::spa::buffer::Data],
+    info: NegotiatedVideo,
+    pts_ns: u64,
+) -> Option<CameraFrame> {
+    let first = datas.first()?;
+    if first.type_() == DataType::DmaBuf {
+        if !info.has_modifier {
+            return None;
+        }
+        let mut planes = Vec::with_capacity(datas.len());
+        for data in datas.iter() {
+            let raw_fd: RawFd = data.fd();
+            if raw_fd < 0 {
+                return None;
+            }
+            #[expect(
+                unsafe_code,
+                reason = "duplicating PipeWire DMABUF fd from dequeued buffer"
+            )]
+            // SAFETY: `raw_fd` is owned by the dequeued PipeWire buffer for the duration of
+            // this `process` callback; `fcntl_dupfd_cloexec` creates an independent `OwnedFd`.
+            let borrowed = unsafe { BorrowedFd::borrow_raw(raw_fd) };
+            let fd = rustix::io::fcntl_dupfd_cloexec(borrowed, 0).ok()?;
+            let chunk = data.chunk();
+            let stride = u32::try_from(chunk.stride()).ok().filter(|&s| s > 0)?;
+            planes.push(CameraPlane {
+                fd,
+                offset: chunk.offset(),
+                stride,
+            });
+        }
+        return Some(CameraFrame {
+            width: info.width,
+            height: info.height,
+            pts_ns,
+            data: CameraFrameData::Dmabuf {
+                fourcc: info.format.drm_fourcc(),
+                modifier: info.modifier,
+                planes,
+                color_matrix: info.color_matrix,
+                full_range: info.full_range,
+            },
+        });
+    }
+
+    let mut raw_planes: Vec<(&[u8], u32)> = Vec::with_capacity(datas.len());
+    for data in datas.iter_mut() {
+        let offset = data.chunk().offset() as usize;
+        let size = data.chunk().size() as usize;
+        let stride = u32::try_from(data.chunk().stride()).unwrap_or(0);
+        let slice = data.data()?;
+        let end = offset.saturating_add(size).min(slice.len());
+        if end <= offset {
+            return None;
+        }
+        raw_planes.push((&slice[offset..end], stride));
+    }
+    let (stride, bytes) = pack_cpu_planes(info.format, info.width, info.height, &raw_planes)?;
+    Some(CameraFrame {
+        width: info.width,
+        height: info.height,
+        pts_ns,
+        data: CameraFrameData::Pixels {
+            format: info.format,
+            stride,
+            color_matrix: info.color_matrix,
+            full_range: info.full_range,
+            bytes,
+        },
+    })
+}
+
+fn pack_cpu_planes(
+    format: CameraPixelFormat,
+    width: u32,
+    height: u32,
+    planes: &[(&[u8], u32)],
+) -> Option<(u32, Vec<u8>)> {
+    let (first_bytes, first_stride) = *planes.first()?;
+    let y_stride = if first_stride > 0 {
+        first_stride
+    } else {
+        default_stride(format, width)
+    };
+    if planes.len() == 1 {
+        return Some((y_stride, first_bytes.to_vec()));
+    }
+    let w = width as usize;
+    let h = height as usize;
+    match format {
+        CameraPixelFormat::Nv12 if planes.len() >= 2 => {
+            let (uv_bytes, raw_uv_stride) = planes[1];
+            let uv_rows = h.div_ceil(2);
+            let uv_row_bytes = w.div_ceil(2).checked_mul(2)?;
+            let uv_stride = if raw_uv_stride > 0 {
+                raw_uv_stride as usize
+            } else {
+                uv_row_bytes
+            };
+            let y_stride_usize = y_stride as usize;
+            let out_stride = u32::try_from(w.max(uv_row_bytes)).ok()?;
+            let out_stride_usize = out_stride as usize;
+            if y_stride_usize < w
+                || uv_stride < uv_row_bytes
+                || first_bytes.len() < y_stride_usize.checked_mul(h)?
+                || uv_bytes.len() < uv_stride.checked_mul(uv_rows)?
+            {
+                return None;
+            }
+            let y_out_len = out_stride_usize.checked_mul(h)?;
+            let uv_out_len = out_stride_usize.checked_mul(uv_rows)?;
+            let mut out = vec![0u8; y_out_len.checked_add(uv_out_len)?];
+            for row in 0..h {
+                out[row * out_stride_usize..row * out_stride_usize + w]
+                    .copy_from_slice(&first_bytes[row * y_stride_usize..row * y_stride_usize + w]);
+            }
+            let uv_dst = &mut out[y_out_len..];
+            for row in 0..uv_rows {
+                uv_dst[row * out_stride_usize..row * out_stride_usize + uv_row_bytes]
+                    .copy_from_slice(&uv_bytes[row * uv_stride..row * uv_stride + uv_row_bytes]);
+            }
+            Some((out_stride, out))
+        }
+        CameraPixelFormat::I420 if planes.len() >= 3 => {
+            let (blue_bytes, blue_raw_stride) = planes[1];
+            let (red_bytes, red_raw_stride) = planes[2];
+            let uv_w = w.div_ceil(2);
+            let uv_h = h.div_ceil(2);
+            let y_stride_usize = y_stride as usize;
+            let blue_stride = if blue_raw_stride > 0 {
+                blue_raw_stride as usize
+            } else {
+                uv_w
+            };
+            let red_stride = if red_raw_stride > 0 {
+                red_raw_stride as usize
+            } else {
+                uv_w
+            };
+            if y_stride_usize < w
+                || blue_stride < uv_w
+                || red_stride < uv_w
+                || first_bytes.len() < y_stride_usize.checked_mul(h)?
+                || blue_bytes.len() < blue_stride.checked_mul(uv_h)?
+                || red_bytes.len() < red_stride.checked_mul(uv_h)?
+            {
+                return None;
+            }
+            let y_out_len = w.checked_mul(h)?;
+            let uv_out_len = uv_w.checked_mul(uv_h)?;
+            let mut out = vec![0u8; y_out_len.checked_add(uv_out_len.checked_mul(2)?)?];
+            for row in 0..h {
+                out[row * w..(row + 1) * w]
+                    .copy_from_slice(&first_bytes[row * y_stride_usize..row * y_stride_usize + w]);
+            }
+            let blue_dst = &mut out[y_out_len..y_out_len + uv_out_len];
+            for row in 0..uv_h {
+                blue_dst[row * uv_w..(row + 1) * uv_w]
+                    .copy_from_slice(&blue_bytes[row * blue_stride..row * blue_stride + uv_w]);
+            }
+            let red_dst = &mut out[y_out_len + uv_out_len..];
+            for row in 0..uv_h {
+                red_dst[row * uv_w..(row + 1) * uv_w]
+                    .copy_from_slice(&red_bytes[row * red_stride..row * red_stride + uv_w]);
+            }
+            Some((width, out))
+        }
+        _ => Some((y_stride, first_bytes.to_vec())),
+    }
+}
+
+fn default_stride(format: CameraPixelFormat, width: u32) -> u32 {
+    match format {
+        CameraPixelFormat::Nv12 | CameraPixelFormat::I420 => width,
+        CameraPixelFormat::Yuy2 => width.saturating_mul(2),
+        CameraPixelFormat::Bgra
+        | CameraPixelFormat::Rgba
+        | CameraPixelFormat::Bgrx
+        | CameraPixelFormat::Rgbx => width.saturating_mul(4),
+    }
+}
+
+/// Builds a PipeWire `SPA_PARAM_EnumFormat` pod for camera video capture (SHM fallback).
+#[must_use]
+pub fn video_enum_format_pod(width: u32, height: u32, fps: u32) -> Vec<u8> {
+    build_video_enum_format_pod(width, height, fps, false)
+}
+
+fn video_enum_format_dmabuf_pod(width: u32, height: u32, fps: u32) -> Vec<u8> {
+    build_video_enum_format_pod(width, height, fps, true)
+}
+
+fn build_video_enum_format_pod(
+    width: u32,
+    height: u32,
+    fps: u32,
+    with_linear_modifier: bool,
+) -> Vec<u8> {
+    let formats = Value::Choice(ChoiceValue::Id(Choice(
+        ChoiceFlags::empty(),
+        ChoiceEnum::Enum {
+            default: Id(spa_sys::SPA_VIDEO_FORMAT_NV12),
+            alternatives: vec![
+                Id(spa_sys::SPA_VIDEO_FORMAT_NV12),
+                Id(spa_sys::SPA_VIDEO_FORMAT_I420),
+                Id(spa_sys::SPA_VIDEO_FORMAT_BGRx),
+                Id(spa_sys::SPA_VIDEO_FORMAT_RGBx),
+                Id(spa_sys::SPA_VIDEO_FORMAT_BGRA),
+                Id(spa_sys::SPA_VIDEO_FORMAT_RGBA),
+                Id(spa_sys::SPA_VIDEO_FORMAT_YUY2),
+            ],
+        },
+    )));
+    let size = Value::Choice(ChoiceValue::Rectangle(Choice(
+        ChoiceFlags::empty(),
+        ChoiceEnum::Range {
+            default: Rectangle { width, height },
+            min: Rectangle {
+                width: 160,
+                height: 120,
+            },
+            max: Rectangle {
+                width: 3840,
+                height: 2160,
+            },
+        },
+    )));
+    let framerate = Value::Choice(ChoiceValue::Fraction(Choice(
+        ChoiceFlags::empty(),
+        ChoiceEnum::Range {
+            default: Fraction { num: fps, denom: 1 },
+            min: Fraction { num: 1, denom: 1 },
+            max: Fraction { num: 60, denom: 1 },
+        },
+    )));
+    let mut properties = vec![
+        property(
+            spa_sys::SPA_FORMAT_mediaType,
+            Value::Id(Id(spa_sys::SPA_MEDIA_TYPE_video)),
+        ),
+        property(
+            spa_sys::SPA_FORMAT_mediaSubtype,
+            Value::Id(Id(spa_sys::SPA_MEDIA_SUBTYPE_raw)),
+        ),
+        property(spa_sys::SPA_FORMAT_VIDEO_format, formats),
+        property(spa_sys::SPA_FORMAT_VIDEO_size, size),
+        property(spa_sys::SPA_FORMAT_VIDEO_framerate, framerate),
+    ];
+    if with_linear_modifier {
+        properties.push(Property {
+            key: spa_sys::SPA_FORMAT_VIDEO_modifier,
+            flags: PropertyFlags::from_bits_truncate(
+                spa_sys::SPA_POD_PROP_FLAG_MANDATORY | spa_sys::SPA_POD_PROP_FLAG_DONT_FIXATE,
+            ),
+            value: Value::Choice(ChoiceValue::Long(Choice(
+                ChoiceFlags::empty(),
+                ChoiceEnum::Enum {
+                    default: DRM_MOD_LINEAR.cast_signed(),
+                    alternatives: vec![DRM_MOD_LINEAR.cast_signed()],
+                },
+            ))),
+        });
+    }
+    let object = Value::Object(Object {
+        type_: spa_sys::SPA_TYPE_OBJECT_Format,
+        id: spa_sys::SPA_PARAM_EnumFormat,
+        properties,
+    });
+    serialized(&object).unwrap_or_default()
+}
+
+fn buffer_params_pod(allow_dmabuf: bool) -> Vec<u8> {
+    let mut data_types = (1i32 << spa_sys::SPA_DATA_MemFd) | (1i32 << spa_sys::SPA_DATA_MemPtr);
+    if allow_dmabuf {
+        data_types |= 1i32 << spa_sys::SPA_DATA_DmaBuf;
+    }
+    let object = Value::Object(Object {
+        type_: spa_sys::SPA_TYPE_OBJECT_ParamBuffers,
+        id: spa_sys::SPA_PARAM_Buffers,
+        properties: vec![property(
+            spa_sys::SPA_PARAM_BUFFERS_dataType,
+            Value::Int(data_types),
+        )],
+    });
+    serialized(&object).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::object_of;
+
+    #[test]
+    fn video_enum_format_serializes_valid_pod() {
+        let bytes = video_enum_format_pod(1280, 720, 30);
+        let obj = object_of(Pod::from_bytes(&bytes)).expect("valid video format pod");
+        assert_eq!(obj.type_, spa_sys::SPA_TYPE_OBJECT_Format);
+        assert_eq!(obj.id, spa_sys::SPA_PARAM_EnumFormat);
+        assert_eq!(obj.properties.len(), 5);
+
+        let dmabuf_bytes = video_enum_format_dmabuf_pod(1280, 720, 30);
+        let dmabuf_obj = object_of(Pod::from_bytes(&dmabuf_bytes)).expect("valid dmabuf format");
+        assert_eq!(dmabuf_obj.properties.len(), 6);
+        assert!(
+            dmabuf_obj
+                .properties
+                .iter()
+                .any(|p| p.key == spa_sys::SPA_FORMAT_VIDEO_modifier)
+        );
+    }
+
+    #[test]
+    fn buffer_params_serializes_dmabuf_and_shm() {
+        let with_dmabuf = buffer_params_pod(true);
+        let obj = object_of(Pod::from_bytes(&with_dmabuf)).expect("valid buffer params pod");
+        assert_eq!(obj.type_, spa_sys::SPA_TYPE_OBJECT_ParamBuffers);
+        let Value::Int(mask_dmabuf) = obj.properties[0].value else {
+            panic!("expected Int dataType");
+        };
+        assert_ne!(mask_dmabuf & (1 << spa_sys::SPA_DATA_DmaBuf), 0);
+
+        let shm_only = buffer_params_pod(false);
+        let obj_shm = object_of(Pod::from_bytes(&shm_only)).expect("valid shm buffer params pod");
+        let Value::Int(mask_shm) = obj_shm.properties[0].value else {
+            panic!("expected Int dataType");
+        };
+        assert_eq!(mask_shm & (1 << spa_sys::SPA_DATA_DmaBuf), 0);
+        assert_ne!(mask_shm & (1 << spa_sys::SPA_DATA_MemFd), 0);
+    }
+
+    #[test]
+    fn pack_cpu_planes_handles_zero_stride_and_multiplane_nv12_and_i420() {
+        // Single plane with stride == 0 falls back to default_stride.
+        let single = [10u8; 4 * 2 * 4];
+        let (stride, bytes) =
+            pack_cpu_planes(CameraPixelFormat::Rgba, 4, 2, &[(&single, 0)]).expect("single");
+        assert_eq!(stride, 16);
+        assert_eq!(bytes.len(), single.len());
+
+        // Multi-plane NV12 with padded strides packs tightly into contiguous Y + UV.
+        let y = [1u8, 2, 0, 0, 3, 4, 0, 0]; // 2x2 with stride 4
+        let uv = [100u8, 200, 0, 0]; // 1 UV row with stride 4
+        let (stride, packed) =
+            pack_cpu_planes(CameraPixelFormat::Nv12, 2, 2, &[(&y, 4), (&uv, 4)]).expect("nv12");
+        assert_eq!(stride, 2);
+        assert_eq!(packed, vec![1, 2, 3, 4, 100, 200]);
+
+        // Multi-plane I420 with 3 separate planes.
+        let y = [10u8, 20, 30, 40];
+        let u = [110u8];
+        let v = [220u8];
+        let (stride, packed) =
+            pack_cpu_planes(CameraPixelFormat::I420, 2, 2, &[(&y, 2), (&u, 1), (&v, 1)])
+                .expect("i420");
+        assert_eq!(stride, 2);
+        assert_eq!(packed, vec![10, 20, 30, 40, 110, 220]);
+    }
+}

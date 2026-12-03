@@ -18,12 +18,14 @@ use rustix::{
 
 use crate::{
     cpu::{Decoded, Openh264Decoder},
+    dav1d::{Dav1d, Dav1dError},
     de265::De265,
     nal::{self, Codec},
     planes::{Chroma, Colour, Plane, Planes},
+    vpx::{VpxCodec, VpxDecoder},
 };
 
-use super::{DecodeBuffers, DecodeError, Decoder, Fed, ShmBuffer};
+use super::{DecodeBuffers, DecodeError, Decoder, Fed, ShmBuffer, VideoCodec};
 
 const BUFFERS: usize = 4;
 /// Maximum video side allocated for CPU shm buffers (16K), bounding per-slot
@@ -47,6 +49,8 @@ impl Drop for Mapped {
 enum Backend {
     H264(Box<Openh264Decoder>),
     H265(De265),
+    Av1(Dav1d),
+    Vpx(VpxDecoder),
 }
 
 pub struct CpuDecoder {
@@ -69,14 +73,24 @@ impl CpuDecoder {
     }
 
     /// Creates a CPU decoder for `codec` (openh264 for H.264, libde265 for
-    /// H.265) outputting `size` XRGB8888 shared-memory buffers.
+    /// H.265, dav1d for AV1, libvpx for VP8/VP9) outputting `size` XRGB8888
+    /// shared-memory buffers.
     ///
     /// # Errors
     /// When the CPU library or shared-memory allocation fails.
-    pub fn open(codec: Codec, size: (u32, u32)) -> Result<Self, DecodeError> {
-        let (backend, device) = match codec {
-            Codec::H264 => (Backend::H264(Box::new(Openh264Decoder::new()?)), "openh264"),
-            Codec::H265 => (Backend::H265(De265::new()?), "libde265"),
+    pub fn open(codec: impl Into<VideoCodec>, size: (u32, u32)) -> Result<Self, DecodeError> {
+        let (backend, device) = match codec.into() {
+            VideoCodec::H264 => (Backend::H264(Box::new(Openh264Decoder::new()?)), "openh264"),
+            VideoCodec::H265 => (Backend::H265(De265::new()?), "libde265"),
+            VideoCodec::Av1 => (
+                Backend::Av1(Dav1d::with_limit(
+                    4,
+                    u32::try_from(MAX_SHM_BYTES / 4).unwrap_or(u32::MAX),
+                )?),
+                "dav1d",
+            ),
+            VideoCodec::Vp8 => (Backend::Vpx(VpxDecoder::new(VpxCodec::Vp8)?), "libvpx"),
+            VideoCodec::Vp9 => (Backend::Vpx(VpxDecoder::new(VpxCodec::Vp9)?), "libvpx"),
         };
         let (buffers, mapped) = allocate_shm_buffers(size, device)?;
         Ok(Self {
@@ -343,6 +357,62 @@ impl Decoder for CpuDecoder {
                 }
                 self.drain_de265()?;
                 Ok(Fed::Accepted)
+            }
+            Backend::Av1(decoder) => {
+                let Some(index) = self.free.last().copied() else {
+                    return Ok(Fed::Full);
+                };
+                match decoder.decode(picture) {
+                    Ok(frame) => {
+                        let mapped = &self.mapped[index];
+                        // SAFETY: buffer is in `self.free`, so the caller is not reading it,
+                        // and the mapping covers `mapped.length` bytes.
+                        let target =
+                            unsafe { std::slice::from_raw_parts_mut(mapped.at, mapped.length) };
+                        yuv_planes_to_bgrx(&frame.planes(), target, self.size)?;
+                        self.free.pop();
+                        self.done.push_back((index, number));
+                        Ok(Fed::Accepted)
+                    }
+                    Err(Dav1dError::NoPicture) => Ok(Fed::Skipped),
+                    Err(err) => Err(DecodeError::Dav1d(err)),
+                }
+            }
+            Backend::Vpx(decoder) => {
+                if self.free.is_empty() {
+                    return Ok(Fed::Full);
+                }
+                let mut produced = false;
+                let mut size_err = false;
+                let free = &mut self.free;
+                let done = &mut self.done;
+                let mapped = &self.mapped;
+                let size = self.size;
+                decoder.decode_each(picture, |planes| {
+                    let Some(index) = free.last().copied() else {
+                        return Ok(());
+                    };
+                    let slot = &mapped[index];
+                    // SAFETY: buffer is in `free`, so the caller is not reading it,
+                    // and the mapping covers `slot.length` bytes.
+                    let target = unsafe { std::slice::from_raw_parts_mut(slot.at, slot.length) };
+                    if yuv_planes_to_bgrx(planes, target, size).is_err() {
+                        size_err = true;
+                        return Ok(());
+                    }
+                    free.pop();
+                    done.push_back((index, number));
+                    produced = true;
+                    Ok(())
+                })?;
+                if size_err {
+                    return Err(DecodeError::SizeChanged);
+                }
+                Ok(if produced {
+                    Fed::Accepted
+                } else {
+                    Fed::Skipped
+                })
             }
         }
     }

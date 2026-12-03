@@ -11,7 +11,8 @@ autotests = false
 [features]
 default = ["own-drawing"]
 own-drawing = ["dep:meridian-renderer", "dep:meridian-vulkan"]
-video = ["dep:meridian-video"]
+audio = ["dep:meridian-pipewire", "dep:opus"]
+video = ["audio", "dep:meridian-video"]
 
 [dependencies]
 accesskit.workspace = true
@@ -31,12 +32,14 @@ meridian-i18n.workspace = true
 meridian-loop.workspace = true
 meridian-motion.workspace = true
 meridian-picture.workspace = true
+meridian-pipewire = { workspace = true, optional = true }
 meridian-protocols = { workspace = true, features = ["client"] }
 meridian-renderer = { workspace = true, optional = true }
 meridian-style = { workspace = true, features = ["settings"] }
 meridian-text.workspace = true
 meridian-video = { workspace = true, features = ["audio"], optional = true }
 meridian-vulkan = { workspace = true, optional = true }
+opus = { workspace = true, optional = true }
 png.workspace = true
 rustix = { workspace = true, features = ["event", "fs", "pipe", "time"] }
 thiserror.workspace = true
