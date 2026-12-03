@@ -7428,3 +7428,444 @@ fn frame_sink_update_pixels_damaged_renders_subsequent_partial_updates_on_compos
     })
     .unwrap();
 }
+
+#[derive(Default)]
+struct TouchLongPressApp {
+    picked: usize,
+    dropped: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
+enum TouchLongPressMsg {
+    Pick,
+    Drop(String),
+}
+
+impl Component for TouchLongPressApp {
+    type Message = TouchLongPressMsg;
+
+    fn update(&mut self, msg: Self::Message) {
+        match msg {
+            TouchLongPressMsg::Pick => self.picked += 1,
+            TouchLongPressMsg::Drop(text) => self.dropped.push(text),
+        }
+    }
+
+    fn view(&self, _: &Context) -> Vec<Surface<Self::Message>> {
+        let source = empty()
+            .min_size(200.0, 200.0)
+            .background(RED)
+            .context_menu(|| {
+                empty()
+                    .min_size(120.0, 60.0)
+                    .background(YELLOW)
+                    .on_press(TouchLongPressMsg::Pick)
+            })
+            .draggable("carried", |_| {
+                empty().min_size(24.0, 24.0).background(WHITE)
+            });
+        let target = empty()
+            .min_size(200.0, 200.0)
+            .background(GREEN)
+            .on_drop(|carry| match carry.phase {
+                meridian_toolkit::DropPhase::Dropped(data) => {
+                    Some(TouchLongPressMsg::Drop(format!("{data:?}")))
+                }
+                _ => Some(TouchLongPressMsg::Drop(String::new())),
+            });
+        vec![window(
+            "touch-long-press",
+            WindowOptions {
+                size: (400, 200),
+                ..WindowOptions::default()
+            },
+            row([source, target]),
+        )]
+    }
+}
+
+fn find_yellow(
+    compositor: &meridian_testing::Compositor,
+    left: i32,
+    top: i32,
+    width: i32,
+    height: i32,
+) -> Option<(i32, i32)> {
+    let shot = compositor.screenshot();
+    for y in (top..top + height).step_by(4) {
+        for x in (left..left + width).step_by(4) {
+            if shot.pixel(x, y) == [0xFF, 0xFF, 0] {
+                return Some((x + 12, y + 12));
+            }
+        }
+    }
+    None
+}
+
+#[test]
+fn touch_long_press_menu_tears_down_on_drag_and_promotes_on_lift() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    compositor.fake(Fake::Touchscreen(true));
+    crate::looping::on_loop(|| {
+        let display = Display::from_socket(compositor.connect()).unwrap();
+        let app = Running::new(&display, |_| TouchLongPressApp::default());
+        run_until("window shown", || !compositor.windows().is_empty());
+        let id = compositor.windows()[0].id;
+        compositor.move_window(id, 40, 40);
+        compositor.settle();
+        let win = compositor.window(id);
+        let menu_spot = || find_yellow(compositor, win.x, win.y, 400, 300);
+
+        // 1. Long-press on source opens passive menu; dragging away tears it
+        // down and completes the drag onto target.
+        let sx = f64::from(win.x + 80);
+        let sy = f64::from(win.y + 80);
+        compositor.touch(TouchAction::Down {
+            finger: 0,
+            x: sx,
+            y: sy,
+        });
+        run_until("passive touch menu shown", || menu_spot().is_some());
+        for step in 1..=6 {
+            let x = sx + 220.0 * f64::from(step) / 6.0;
+            compositor.touch(TouchAction::Move {
+                finger: 0,
+                x,
+                y: sy,
+            });
+            crate::looping::turn();
+        }
+        run_until("passive menu dismissed when drag begins", || {
+            menu_spot().is_none()
+        });
+        compositor.touch(TouchAction::Up { finger: 0 });
+        run_until("touch drag dropped on target", || {
+            app.with(|a| a.dropped.iter().any(|s| s.contains("carried")))
+        });
+
+        // 2. Long-press and touch cancel tears down the passive menu.
+        compositor.touch(TouchAction::Down {
+            finger: 2,
+            x: sx,
+            y: sy,
+        });
+        run_until("passive touch menu shown before cancel", || {
+            menu_spot().is_some()
+        });
+        compositor.touch(TouchAction::Cancel { finger: 2 });
+        run_until("passive menu dismissed on touch cancel", || {
+            menu_spot().is_none()
+        });
+
+        // 3. Long-press again and lift without dragging: menu promotes to
+        // interactive and accepts a tap.
+        compositor.touch(TouchAction::Down {
+            finger: 1,
+            x: sx,
+            y: sy,
+        });
+        run_until("second passive touch menu shown", || menu_spot().is_some());
+        compositor.touch(TouchAction::Up { finger: 1 });
+        compositor.settle();
+        run_until("promoted menu stays visible", || menu_spot().is_some());
+        let (mx, my) = menu_spot().unwrap();
+        compositor.tap_touch(mx, my);
+        run_until("promoted menu item picked", || app.with(|a| a.picked == 1));
+    })
+    .unwrap();
+}
+
+#[derive(Default)]
+struct FocusLossMenuApp {
+    sibling_clicks: usize,
+}
+
+#[derive(Clone, Debug)]
+enum FocusLossMenuMsg {
+    Picked,
+    SiblingClicked,
+}
+
+impl Component for FocusLossMenuApp {
+    type Message = FocusLossMenuMsg;
+
+    fn update(&mut self, msg: Self::Message) {
+        if matches!(msg, FocusLossMenuMsg::SiblingClicked) {
+            self.sibling_clicks += 1;
+        }
+    }
+
+    fn view(&self, _: &Context) -> Vec<Surface<Self::Message>> {
+        let primary = empty()
+            .min_size(200.0, 200.0)
+            .background(RED)
+            .context_menu(|| {
+                empty()
+                    .min_size(120.0, 60.0)
+                    .background(YELLOW)
+                    .on_press(FocusLossMenuMsg::Picked)
+            });
+        let sibling = empty()
+            .min_size(200.0, 200.0)
+            .background(BLUE)
+            .on_press(FocusLossMenuMsg::SiblingClicked);
+        vec![
+            window(
+                "touch-menu-primary",
+                WindowOptions {
+                    title: "touch-menu-primary".to_owned(),
+                    size: (200, 200),
+                    ..WindowOptions::default()
+                },
+                primary,
+            ),
+            window(
+                "touch-menu-sibling",
+                WindowOptions {
+                    title: "touch-menu-sibling".to_owned(),
+                    size: (200, 200),
+                    ..WindowOptions::default()
+                },
+                sibling,
+            ),
+        ]
+    }
+}
+
+struct ExternalFocusApp;
+
+impl Component for ExternalFocusApp {
+    type Message = ();
+    fn update(&mut self, (): ()) {}
+    fn view(&self, _: &Context) -> Vec<Surface<()>> {
+        vec![window(
+            "external-focus",
+            WindowOptions {
+                title: "external-focus".to_owned(),
+                size: (200, 200),
+                ..WindowOptions::default()
+            },
+            empty().min_size(200.0, 200.0).background(GREEN),
+        )]
+    }
+}
+
+#[test]
+fn promoted_touch_menu_dismisses_on_focus_loss_and_retired_menu_unblocks_sibling() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    compositor.fake(Fake::Touchscreen(true));
+    crate::looping::on_loop(|| {
+        let app_display = Display::from_socket(compositor.connect()).unwrap();
+        let ext_display = Display::from_socket(compositor.connect()).unwrap();
+        let app = Running::new(&app_display, |_| FocusLossMenuApp::default());
+        let _ext = Running::new(&ext_display, |_| ExternalFocusApp);
+        run_until("all three windows shown", || {
+            compositor.windows().len() == 3
+        });
+        let wins = compositor.windows();
+        let primary_id = wins
+            .iter()
+            .find(|w| w.title == "touch-menu-primary")
+            .unwrap()
+            .id;
+        let sibling_id = wins
+            .iter()
+            .find(|w| w.title == "touch-menu-sibling")
+            .unwrap()
+            .id;
+        let ext_id = wins
+            .iter()
+            .find(|w| w.title == "external-focus")
+            .unwrap()
+            .id;
+        compositor.move_window(primary_id, 40, 40);
+        compositor.move_window(sibling_id, 280, 40);
+        compositor.move_window(ext_id, 520, 40);
+        compositor.settle();
+        let primary = compositor.window(primary_id);
+        let sibling = compositor.window(sibling_id);
+        let ext = compositor.window(ext_id);
+        let menu_spot = || find_yellow(compositor, primary.x, primary.y, 260, 280);
+
+        // 1. Promote a touch context menu, then focus an external window:
+        // Input::Focused(false) must dismiss the ungrabbed menu.
+        compositor.touch(TouchAction::Down {
+            finger: 0,
+            x: f64::from(primary.x + 80),
+            y: f64::from(primary.y + 80),
+        });
+        run_until("touch menu opened", || menu_spot().is_some());
+        compositor.touch(TouchAction::Up { finger: 0 });
+        compositor.settle();
+        assert!(menu_spot().is_some());
+        compositor.click(ext.x + 80, ext.y + 80);
+        run_until("ungrabbed menu dismissed on focus loss", || {
+            menu_spot().is_none()
+        });
+
+        // 2. Promote again, dismiss by picking it on primary, and immediately
+        // click the sibling window: retired menu must not stay in heard.menus
+        // and swallow the sibling click.
+        compositor.touch(TouchAction::Down {
+            finger: 1,
+            x: f64::from(primary.x + 80),
+            y: f64::from(primary.y + 80),
+        });
+        run_until("second touch menu opened", || menu_spot().is_some());
+        compositor.touch(TouchAction::Up { finger: 1 });
+        compositor.settle();
+        let (mx, my) = menu_spot().expect("promoted menu visible");
+        compositor.tap_touch(mx, my);
+        run_until("picked menu closed", || menu_spot().is_none());
+        compositor.click(sibling.x + 80, sibling.y + 80);
+        run_until("sibling click received after menu retired", || {
+            app.with(|a| a.sibling_clicks == 1)
+        });
+    })
+    .unwrap();
+}
+
+#[derive(Default)]
+struct DropAskTarget {
+    menu_at: Option<(f32, f32)>,
+    chosen: usize,
+    clicked: usize,
+}
+
+#[derive(Clone, Debug)]
+enum DropAskMsg {
+    Clicked,
+    Dropped(f32, f32),
+    Choose,
+    Dismiss,
+}
+
+impl Component for DropAskTarget {
+    type Message = DropAskMsg;
+
+    fn update(&mut self, msg: Self::Message) {
+        match msg {
+            DropAskMsg::Clicked => self.clicked += 1,
+            DropAskMsg::Dropped(x, y) => self.menu_at = Some((x, y)),
+            DropAskMsg::Choose => {
+                self.chosen += 1;
+                self.menu_at = None;
+            }
+            DropAskMsg::Dismiss => self.menu_at = None,
+        }
+    }
+
+    fn view(&self, _: &Context) -> Vec<Surface<Self::Message>> {
+        let body = empty()
+            .min_size(200.0, 200.0)
+            .background(BLUE)
+            .on_press(DropAskMsg::Clicked)
+            .on_drop(|carry| match carry.phase {
+                meridian_toolkit::DropPhase::Dropped(_) => {
+                    Some(DropAskMsg::Dropped(carry.x, carry.y))
+                }
+                _ => Some(DropAskMsg::Clicked),
+            });
+        let ask = self.menu_at.map(|(x, y)| {
+            meridian_toolkit::menu_at(
+                (x, y),
+                true,
+                empty()
+                    .min_size(120.0, 60.0)
+                    .background(YELLOW)
+                    .on_press(DropAskMsg::Choose),
+                DropAskMsg::Dismiss,
+            )
+        });
+        vec![window(
+            "drop-ask-target",
+            WindowOptions {
+                title: "drop-ask-target".to_owned(),
+                size: (200, 200),
+                ..WindowOptions::default()
+            },
+            meridian_toolkit::overlay![body, ..ask],
+        )]
+    }
+}
+
+struct DropAskSource;
+
+impl Component for DropAskSource {
+    type Message = ();
+    fn update(&mut self, (): ()) {}
+    fn view(&self, _: &Context) -> Vec<Surface<()>> {
+        vec![window(
+            "drop-ask-source",
+            WindowOptions {
+                title: "drop-ask-source".to_owned(),
+                size: (200, 200),
+                ..WindowOptions::default()
+            },
+            row([empty()
+                .min_size(200.0, 200.0)
+                .background(RED)
+                .draggable("external", |_| {
+                    empty().min_size(24.0, 24.0).background(WHITE)
+                })]),
+        )]
+    }
+}
+
+#[test]
+fn external_drop_menu_opens_without_stale_grab_and_accepts_clicks() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    crate::looping::on_loop(|| {
+        let source_display = Display::from_socket(compositor.connect()).unwrap();
+        let target_display = Display::from_socket(compositor.connect()).unwrap();
+        let _source = Running::new(&source_display, |_| DropAskSource);
+        let target = Running::new(&target_display, |_| DropAskTarget::default());
+        run_until("both windows shown", || compositor.windows().len() == 2);
+        let wins = compositor.windows();
+        let src_id = wins
+            .iter()
+            .find(|w| w.title == "drop-ask-source")
+            .unwrap()
+            .id;
+        let dst_id = wins
+            .iter()
+            .find(|w| w.title == "drop-ask-target")
+            .unwrap()
+            .id;
+        compositor.move_window(src_id, 40, 40);
+        compositor.move_window(dst_id, 300, 40);
+        compositor.settle();
+        let src = compositor.window(src_id);
+        let dst = compositor.window(dst_id);
+
+        // Give target an earlier press serial that will be stale by drop time.
+        compositor.click(dst.x + 80, dst.y + 80);
+        run_until("target clicked first", || target.with(|t| t.clicked > 0));
+
+        // Drag from external source onto target and drop to open Ask menu.
+        let clicked_before = target.with(|t| t.clicked);
+        compositor.press(src.x + 80, src.y + 80);
+        compositor.move_pointer(src.x + 110, src.y + 80);
+        compositor.move_pointer(dst.x + 80, dst.y + 80);
+        run_until("drag over target", || {
+            target.with(|t| t.clicked) > clicked_before
+        });
+        compositor.release();
+        run_until("drop delivered to target", || {
+            target.with(|t| t.menu_at.is_some())
+        });
+        let menu_spot = || find_yellow(compositor, dst.x, dst.y, 280, 280);
+        run_until("external drop Ask menu stays open", || {
+            menu_spot().is_some()
+        });
+        let (mx, my) = menu_spot().unwrap();
+        compositor.click(mx, my);
+        run_until("external drop Ask menu item chosen", || {
+            target.with(|t| t.chosen == 1)
+        });
+    })
+    .unwrap();
+}

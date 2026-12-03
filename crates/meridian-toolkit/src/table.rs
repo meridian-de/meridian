@@ -17,11 +17,18 @@ use crate::{
 };
 
 pub(crate) const ROW: f32 = 36.0;
+const ROW_TOUCH: f32 = 48.0;
 pub(crate) const CELL_SIDES: f32 = 8.0;
 const ARROW: f32 = 12.0;
 const EDGE: f32 = 8.0;
+const EDGE_TOUCH: f32 = 16.0;
 const TREE_INDENT: f32 = 16.0;
 const TREE_CHEVRON: f32 = 20.0;
+const TREE_CHEVRON_TOUCH: f32 = 36.0;
+
+fn row_height() -> f32 {
+    crate::density::density_sized(ROW, ROW_TOUCH)
+}
 
 /// A column of a table: its title, width (fixed or filling remaining room),
 /// alignment for both header and cells, sort behavior, and optional custom
@@ -230,7 +237,7 @@ pub fn table<M: 'static>(
         each_row: None,
         body: Vec::new(),
         step_at: None,
-        row: ROW,
+        row: row_height(),
         washed: false,
         fill_min_width: None,
         resized: None,
@@ -294,7 +301,7 @@ impl<M: 'static> Table<M> {
     /// line; never shorter than a table's rows are.
     pub fn row_height(self, height: f32) -> Self {
         Self {
-            row: height.max(ROW),
+            row: height.max(row_height()),
             ..self
         }
     }
@@ -410,7 +417,7 @@ fn header_cell<M: 'static>(
         crate::row![face, ..arrow]
     }
     .spacing(4.0)
-    .min_size(0.0, ROW)
+    .min_size(0.0, row_height())
     .align(column.align, Align::Center);
     let cell = sized(content.into(), column.width, Insets::x(CELL_SIDES))
         .accessible_name(column.title)
@@ -435,6 +442,7 @@ fn header_cell<M: 'static>(
 
 fn tree_cell<M: 'static>(content: View<M>, info: TreeRow<M>) -> View<M> {
     let indent = (info.depth > 0).then(|| empty().min_size(info.depth as f32 * TREE_INDENT, 0.0));
+    let chevron_size = crate::density::density_sized(TREE_CHEVRON, TREE_CHEVRON_TOUCH);
     let chevron: View<M> = match info.expanded {
         Some(open) => {
             let button = crate::overlay![
@@ -444,7 +452,7 @@ fn tree_cell<M: 'static>(content: View<M>, info: TreeRow<M>) -> View<M> {
                     .animate(Spring::QUICK)
                     .key("chevron")
             ]
-            .min_size(TREE_CHEVRON, TREE_CHEVRON)
+            .min_size(chevron_size, chevron_size)
             .radius(6.0)
             .hover_background(Paint::Foreground(0.08))
             .pressed_background(Paint::Foreground(0.16))
@@ -457,7 +465,7 @@ fn tree_cell<M: 'static>(content: View<M>, info: TreeRow<M>) -> View<M> {
                 None => button.into(),
             }
         }
-        None => empty().min_size(TREE_CHEVRON, TREE_CHEVRON),
+        None => empty().min_size(chevron_size, chevron_size),
     };
     crate::row![..indent, chevron, content.expand_width()]
         .spacing(4.0)
@@ -639,7 +647,7 @@ fn edged<M: 'static>(
         (Align::End, 1.0)
     };
     let edge = empty()
-        .min_size(EDGE, 0.0)
+        .min_size(crate::density::density_sized(EDGE, EDGE_TOUCH), 0.0)
         .align(side, Align::Fill)
         .cursor(Cursor::ColumnResize)
         .on_drag(move |drag| {
@@ -898,5 +906,58 @@ mod tests {
             press_key(&mut open_focus, &mut open_root, Keysym::Left),
             [Msg::Toggle(0)]
         );
+    }
+
+    #[test]
+    fn touch_density_enlarges_rows_resize_edges_and_tree_chevrons() {
+        let pointer_view = table([TableColumn::<()>::new("Name")], 1, |_, _| empty());
+        let pointer_root = drawn(pointer_view, 320.0, 200.0);
+        let pointer_row = &pointer_root.children[1].children[0].children[0].children[0];
+        assert!((pointer_row.place.height - super::ROW).abs() < 0.01);
+
+        crate::density::with_touch(true, || {
+            let columns = [
+                TableColumn::new("Name"),
+                TableColumn::new("Size").width(100.0).resizable(),
+            ];
+            let view = table(columns, 1, |_, _| empty().background([1.0, 0.0, 0.0, 1.0]))
+                .tree(|_| TreeRow::branch(0, false, Some(0)))
+                .on_resize(|r| Some(r.column));
+            let mut root = drawn(view, 320.0, 200.0);
+
+            let first_row = &root.children[1].children[0].children[0].children[0];
+            assert!((first_row.place.height - super::ROW_TOUCH).abs() < 0.01);
+
+            let chevron = &first_row.children[0].children[0].children[0];
+            assert!((chevron.layout.least[0] - super::TREE_CHEVRON_TOUCH).abs() < 0.01);
+            assert!((chevron.layout.least[1] - super::TREE_CHEVRON_TOUCH).abs() < 0.01);
+
+            // Touch resize edge is 16 px wide around x = 220.0 (start of column 1).
+            let mut fingers = Fingers::default();
+            let now = Instant::now();
+            let mut told = Vec::new();
+            let by = Finger::Touch(0);
+            let keys = Modifiers::default();
+            for input in [
+                Input::Down {
+                    by,
+                    x: 232.0,
+                    y: 20.0,
+                    keys,
+                },
+                Input::Moved {
+                    by,
+                    x: 200.0,
+                    y: 20.0,
+                },
+                Input::Up { by },
+            ] {
+                fingers.take(&mut root, &input, now, now, &mut told, &mut Vec::new());
+            }
+            assert!(
+                told.into_iter().flatten().any(|col| col == 1),
+                "touch drag inside the 16 px resize edge should resize column 1"
+            );
+        });
     }
 }

@@ -236,6 +236,7 @@ pub(super) fn placement<M>(
     popover: &mut Popover<M>,
     anchor: Bounds,
     typesetter: &mut Typesetter,
+    touch: bool,
 ) -> Placement {
     let width = whole(popover.root.measure(Axis::Across, None, typesetter).1);
     let height = popover
@@ -251,7 +252,12 @@ pub(super) fn placement<M>(
     if popover.options.pointer {
         // Expand the anchor symmetrically by the cursor clearance so flipping
         // across either axis keeps the same gap away from the pointer.
-        let (dx, dy) = (offset.0.abs(), offset.1.abs());
+        let (mut dx, mut dy) = (offset.0.abs(), offset.1.abs());
+        if touch {
+            let (tdx, tdy) = crate::menu::FROM_POINT_TOUCH;
+            dx = dx.max(tdx.round() as i32);
+            dy = dy.max(tdy.round() as i32);
+        }
         return Placement {
             anchor: (x - dx, y - dy, (w + 2 * dx).max(1), (h + 2 * dy).max(1)),
             size: (width, whole(height)),

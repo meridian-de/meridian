@@ -59,9 +59,11 @@ pub(crate) fn window_inset(corner_scale: f32) -> f32 {
     (INSET * corner_scale.max(0.5)).round()
 }
 
-/// How tall the toolbar over a page is at `corner_scale`.
+/// How tall the toolbar over a page is at `corner_scale` in the current
+/// touch density; call during view description so [`crate::touch_density`]
+/// reflects the component being described.
 pub fn toolbar_height(corner_scale: f32) -> f32 {
-    navigation::CAPSULE + 2.0 * window_inset(corner_scale)
+    navigation::capsule_height() + 2.0 * window_inset(corner_scale)
 }
 
 pub(crate) fn panel_radius(style: &meridian_style::Style) -> f32 {
@@ -921,6 +923,16 @@ impl<M: 'static> Dispatch<M> {
         }
     }
 
+    fn attach_edge_swipe(
+        &self,
+        mut view: View<M>,
+        edge: f32,
+        map: impl Fn(Drag) -> AppWindowMessage + 'static,
+    ) -> View<M> {
+        view.handlers_mut().drag_edge = Some(edge);
+        self.attach_drag_across(view, map)
+    }
+
     fn attach_drag_across(
         &self,
         mut view: View<M>,
@@ -1040,7 +1052,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
                         right: PANEL_SIDES,
                         ..Insets::default()
                     })
-                    .min_size(0.0, navigation::CAPSULE)
+                    .min_size(0.0, navigation::capsule_height())
                     .window_handle()
                     .into(),
             );
@@ -1054,7 +1066,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
                     right: PANEL_SIDES,
                     ..Insets::default()
                 })
-                .min_size(0.0, navigation::CAPSULE)
+                .min_size(0.0, navigation::capsule_height())
                 .window_handle()
                 .into()
         })
@@ -1174,7 +1186,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         };
         Some(
             top.margin(Insets::x(PANEL_SIDES))
-                .min_size(0.0, navigation::CAPSULE)
+                .min_size(0.0, navigation::capsule_height())
                 .window_handle()
                 .key("panel-top"),
         )
@@ -1221,7 +1233,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
                 bottom: 0.0,
                 left,
             })
-            .min_size(0.0, navigation::CAPSULE)
+            .min_size(0.0, navigation::capsule_height())
             .window_handle()
             .key("narrow-list-top")
     }
@@ -1597,24 +1609,18 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             panel
         };
         let page = self.page(page, !docked, None, true, narrow);
-        // Only while the app is used by touch, so that the pointer presses
-        // what is at the window's very start.
-        let edge = (narrow && !out && crate::density::touch()).then(|| {
-            self.told.attach_drag_across(
-                empty()
-                    .min_width(SWIPE_EDGE)
-                    .align(Align::Start, Align::Fill)
-                    .key("edge"),
-                Self::swipe_message,
-            )
-        });
+        let page = if narrow && !out {
+            self.told
+                .attach_edge_swipe(page, SWIPE_EDGE, Self::swipe_message)
+        } else {
+            page
+        };
         crate::overlay![
             page.margin(Insets {
                 left: left_room,
                 ..Insets::default()
             })
             .key("page"),
-            ..edge,
             faded_shade(out, away).key("shade"),
             panel.key("sidebar"),
         ]
@@ -2205,7 +2211,7 @@ impl AppWindow {
     }
 
     fn toolbar_height(&self) -> f32 {
-        navigation::CAPSULE + 2.0 * self.inset()
+        navigation::capsule_height() + 2.0 * self.inset()
     }
 
     /// Whether the window is too narrow for a panel beside its page.
@@ -3844,5 +3850,54 @@ mod tests {
             )),
             "changing Page::key on Body::page crossfades across Page::new and Page::scrolled"
         );
+    }
+
+    #[test]
+    fn touch_density_enlarges_panel_top_and_narrow_list_top_to_capsule_height() {
+        let _loop = meridian_loop::Loop::new().expect("loop");
+        let style = meridian_style::Style::new(meridian_style::Choices::default());
+        crate::density::with_touch(true, || {
+            let expected = navigation::capsule_height();
+            assert!(expected > navigation::CAPSULE);
+
+            let mut wide = AppWindow::on_run(None, About::default(), &noop_run());
+            wide.update(AppWindowMessage::Sized(900.0, 600.0));
+            let wide_surface = wide.managed_window(
+                "wide",
+                WindowOptions::default(),
+                Body::sidebar(empty().expand(), Page::new(empty::<()>().expand()))
+                    .list_title("Places"),
+                noop_run(),
+                Rc::new(|| {}),
+                1.0,
+            );
+            let wide_node = drawn(wide_surface.into_root().styled_in(&style), 900.0, 600.0);
+            let (panel_top, _, _) =
+                find_key(&wide_node, Key::of("panel-top")).expect("panel-top present");
+            assert!(
+                (panel_top.place.height - expected).abs() < 0.5,
+                "touch panel-top height {} must match capsule_height {expected}",
+                panel_top.place.height
+            );
+
+            let mut narrow = AppWindow::on_run(None, About::default(), &noop_run());
+            narrow.update(AppWindowMessage::Sized(420.0, 600.0));
+            let narrow_surface = narrow.managed_window(
+                "narrow",
+                WindowOptions::default(),
+                Body::list(empty().expand(), None, ()).list_title("Places"),
+                noop_run(),
+                Rc::new(|| {}),
+                1.0,
+            );
+            let narrow_node = drawn(narrow_surface.into_root().styled_in(&style), 420.0, 600.0);
+            let (narrow_top, _, _) = find_key(&narrow_node, Key::of("narrow-list-top"))
+                .expect("narrow-list-top present");
+            assert!(
+                (narrow_top.place.height - expected).abs() < 0.5,
+                "touch narrow-list-top height {} must match capsule_height {expected}",
+                narrow_top.place.height
+            );
+        });
     }
 }

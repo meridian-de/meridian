@@ -89,6 +89,7 @@ impl<C: Component + 'static> Runtime<C> {
                 more: &mut more,
                 felt: &mut felt,
                 used_by_touch: &mut used_by_touch,
+                touch: state.touch,
             };
             let settled = shown.drawn.take(
                 shown.surface.showing(),
@@ -114,7 +115,11 @@ impl<C: Component + 'static> Runtime<C> {
         self.ask_display(clips, felt);
         // Taken after what the fingers did, which comes first.
         messages.append(&mut self.inbox.borrow_mut());
-        let densified = state.follow_density(used_by_touch);
+        let active_press = state
+            .shown
+            .iter()
+            .any(|shown| shown.drawn.has_active_presses());
+        let densified = state.follow_density(used_by_touch, active_press);
         let polled = state.component.poll_internal();
         state.described &= messages.is_empty() && !densified && !polled;
         for message in messages {

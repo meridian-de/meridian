@@ -625,11 +625,20 @@ struct State<C: Component> {
     typesetter: Typesetter,
     expiry_wake: Option<Instant>,
     touch: bool,
+    pending_touch: Option<bool>,
 }
 
 impl<C: Component> State<C> {
-    fn follow_density(&mut self, used_by_touch: Option<bool>) -> bool {
-        let touch = used_by_touch.unwrap_or(self.touch);
+    fn follow_density(&mut self, used_by_touch: Option<bool>, active_press: bool) -> bool {
+        if let Some(touch) = used_by_touch {
+            self.pending_touch = Some(touch);
+        }
+        if active_press {
+            return false;
+        }
+        let Some(touch) = self.pending_touch.take() else {
+            return false;
+        };
         std::mem::replace(&mut self.touch, touch) != touch
     }
 }
@@ -651,6 +660,28 @@ struct Carrying<M> {
     // Before the surface, as the popups of the others.
     drawn: Drawn,
     surface: IconSurface,
+}
+
+const TOUCH_DRAG_CLEARANCE: f32 = 24.0;
+
+fn drag_hotspot(
+    (width, height): (u32, u32),
+    explicit: Option<meridian_canvas::Point>,
+    by_touch: bool,
+) -> (i32, i32) {
+    let half = |side: u32| (side / 2) as f32;
+    let held = explicit.map_or_else(
+        || {
+            let y = if by_touch {
+                height as f32 + TOUCH_DRAG_CLEARANCE
+            } else {
+                half(height)
+            };
+            (half(width), y)
+        },
+        |held| (held.x, held.y),
+    );
+    (held.0.round() as i32, held.1.round() as i32)
 }
 
 impl<M: 'static> Carrying<M> {
@@ -675,13 +706,11 @@ impl<M: 'static> Carrying<M> {
         let mut root = Node::new((lift.icon)(&lift.lifting));
         let width = whole(root.measure(Axis::Across, None, typesetter).1);
         let height = whole(root.measure(Axis::Down, Some(width as f32), typesetter).1);
-        let half = |side: u32| (side / 2) as f32;
-        let held = root
-            .look
-            .held
-            .map_or((half(width), half(height)), |held| (held.x, held.y));
-        let point = |at: f32| at.round() as i32;
-        surface.hold_by((point(held.0), point(held.1)));
+        surface.hold_by(drag_hotspot(
+            (width, height),
+            root.look.held,
+            lift.lifting.by_touch,
+        ));
         Ok(Self {
             lifted,
             ended: lift.ended,
@@ -960,6 +989,9 @@ struct Popup {
     told: Option<Bounds>,
     dismissed: bool,
     grabs: bool,
+    interactive: bool,
+    deferred_touch: Option<crate::view::Finger>,
+    touch_placed: bool,
     own_drawn: bool,
     // Before the surface: the popups open from it, in here, are destroyed
     // first, as xdg-shell asks.
@@ -1033,6 +1065,7 @@ impl<C: Component + 'static> Running<C> {
                     typesetter: Typesetter::default(),
                     expiry_wake: None,
                     touch: false,
+                    pending_touch: None,
                 }),
                 sender,
             }
@@ -1102,6 +1135,7 @@ struct Heard<'a, M> {
     more: &'a mut bool,
     felt: &'a mut Vec<Haptic>,
     used_by_touch: &'a mut Option<bool>,
+    touch: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -1132,5 +1166,119 @@ impl<M> crate::meridian::LayerEvents<M> for Surface<M> {
     ) -> Self {
         self.tint = Some((below, Rc::new(tint)));
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Dummy;
+
+    impl Component for Dummy {
+        type Message = ();
+        fn update(&mut self, (): ()) {}
+        fn view(&self, _cx: &Context) -> Vec<Surface<()>> {
+            Vec::new()
+        }
+    }
+
+    fn dummy_state() -> State<Dummy> {
+        State {
+            component: Dummy,
+            described: false,
+            shown: Vec::new(),
+            carrying: Vec::new(),
+            told: Vec::new(),
+            subscribed: Subscribed::new(),
+            typesetter: Typesetter::default(),
+            expiry_wake: None,
+            touch: false,
+            pending_touch: None,
+        }
+    }
+
+    #[test]
+    fn follow_density_defers_switch_until_active_presses_finish() {
+        let mut state = dummy_state();
+        assert!(!state.follow_density(Some(true), true));
+        assert!(
+            !state.touch,
+            "density must not rebuild while finger is down"
+        );
+        assert!(!state.follow_density(None, true));
+        assert!(!state.touch);
+        assert!(state.follow_density(None, false));
+        assert!(state.touch, "deferred density switch applies on release");
+        assert!(!state.follow_density(None, false));
+
+        assert!(!state.follow_density(Some(false), true));
+        assert!(state.touch);
+        assert!(state.follow_density(None, false));
+        assert!(!state.touch);
+    }
+
+    #[test]
+    fn drag_hotspot_offsets_above_finger_for_touch_and_keeps_explicit() {
+        assert_eq!(drag_hotspot((80, 40), None, false), (40, 20));
+        assert_eq!(
+            drag_hotspot((80, 40), None, true),
+            (40, (40.0 + TOUCH_DRAG_CLEARANCE) as i32)
+        );
+        assert_eq!(
+            drag_hotspot(
+                (80, 40),
+                Some(meridian_canvas::Point { x: 10.0, y: 12.0 }),
+                true
+            ),
+            (10, 12)
+        );
+    }
+
+    #[test]
+    fn placement_applies_touch_clearance_for_point_menus() {
+        let mut typesetter = Typesetter::default();
+        let (pdx, pdy) = crate::menu::FROM_POINT;
+        let (tdx, tdy) = crate::menu::FROM_POINT_TOUCH;
+        let anchor = (100, 100, 1, 1);
+
+        // Even while thread-local touch density is active, an explicit pointer
+        // context menu keeps pointer clearance instead of reading thread-local state.
+        crate::density::with_touch(true, || {
+            let mut pointer_pop = crate::tree::Popover::<()>::context_menu(
+                crate::view::empty(),
+                (0.0, 0.0),
+                false,
+                None,
+            );
+            let pointer_place =
+                describe::placement(&mut pointer_pop, anchor, &mut typesetter, false);
+            assert_eq!(
+                pointer_place.anchor,
+                (
+                    100 - pdx as i32,
+                    100 - pdy as i32,
+                    1 + 2 * pdx as i32,
+                    1 + 2 * pdy as i32,
+                )
+            );
+        });
+
+        let mut touch_pop = crate::tree::Popover::<()>::context_menu(
+            crate::view::empty(),
+            (0.0, 0.0),
+            false,
+            Some(crate::view::Finger::Touch(0)),
+        );
+        let touch_place = describe::placement(&mut touch_pop, anchor, &mut typesetter, true);
+        assert_eq!(
+            touch_place.anchor,
+            (
+                100 - tdx as i32,
+                100 - tdy as i32,
+                1 + 2 * tdx as i32,
+                1 + 2 * tdy as i32,
+            )
+        );
     }
 }

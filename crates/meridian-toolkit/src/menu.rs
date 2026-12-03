@@ -28,6 +28,12 @@ pub(crate) const SPACING: f32 = 6.0;
 pub(crate) const LINE: f32 = 0.1;
 pub(crate) const LINE_ENDS: f32 = 4.0;
 pub(crate) const FROM_POINT: (f32, f32) = (12.0, 8.0);
+/// Clearance for a menu opened from touch so the card clears the fingertip.
+pub(crate) const FROM_POINT_TOUCH: (f32, f32) = (12.0, 28.0);
+
+pub(crate) fn from_point_for(touch: bool) -> (f32, f32) {
+    if touch { FROM_POINT_TOUCH } else { FROM_POINT }
+}
 pub(crate) const LINE_SIDES: f32 = 0.0;
 pub(crate) const ARROW_OPACITY: f32 = 0.3;
 
@@ -270,7 +276,7 @@ fn uses_inline_submenu<M>(sections: &[Vec<MenuItem<M>>]) -> bool {
         let Some(sub) = &item.submenu else {
             return false;
         };
-        item.inline_submenu || crate::density::touch() || uses_inline_submenu(sub)
+        item.inline_submenu || crate::density::touch_density() || uses_inline_submenu(sub)
     })
 }
 
@@ -670,10 +676,11 @@ pub fn menu_at<M: Clone + 'static>(
     dismissed: M,
 ) -> View<M> {
     let menu = menu.into();
+    let (dx, vertical) = from_point_for(crate::density::touch_density());
     let (side, dy) = if downward {
-        (Side::Bottom, FROM_POINT.1)
+        (Side::Bottom, vertical)
     } else {
-        (Side::Top, -FROM_POINT.1)
+        (Side::Top, -vertical)
     };
     let escaped = dismissed.clone();
     let menu = menu.on_key(move |keystroke| {
@@ -689,7 +696,7 @@ pub fn menu_at<M: Clone + 'static>(
         })
         .popover(side, menu)
         .popover_align(Align::Start)
-        .popover_offset(FROM_POINT.0, dy)
+        .popover_offset(dx, dy)
         .on_popover_dismissed(dismissed);
     anchor.popover_options_mut().pointer = true;
     anchor
@@ -864,7 +871,7 @@ fn title_row<M: Clone + 'static>(title: String, back: M) -> View<M> {
 }
 
 pub(crate) fn item_height() -> f32 {
-    crate::density::sized(ITEM, ITEM_TOUCH)
+    crate::density::density_sized(ITEM, ITEM_TOUCH)
 }
 
 #[track_caller]

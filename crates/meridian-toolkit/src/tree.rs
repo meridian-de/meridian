@@ -588,6 +588,7 @@ pub(crate) struct Popover<M> {
     pub(crate) keyed: bool,
     pub(crate) at: Option<(f32, f32)>,
     pub(crate) lazy: bool,
+    pub(crate) touch_finger: Option<crate::view::Finger>,
 }
 
 impl<M> Popover<M> {
@@ -602,6 +603,7 @@ impl<M> Popover<M> {
             keyed: false,
             at: None,
             lazy: false,
+            touch_finger: None,
         })
     }
 
@@ -620,16 +622,22 @@ impl<M> Popover<M> {
             keyed,
             at: None,
             lazy: true,
+            touch_finger: None,
         })
     }
 
-    pub(crate) fn context_menu(view: View<M>, at: (f32, f32), keyed: bool) -> Box<Self> {
+    pub(crate) fn context_menu(
+        view: View<M>,
+        at: (f32, f32),
+        keyed: bool,
+        touch: Option<crate::view::Finger>,
+    ) -> Box<Self> {
         let mut root = Node::new(view);
         root.arrived();
         Box::new(Self {
             side: Side::Bottom,
             options: PopoverOptions {
-                offset: crate::menu::FROM_POINT,
+                offset: crate::menu::from_point_for(touch.is_some()),
                 align: crate::view::Align::Start,
                 owned: true,
                 pointer: true,
@@ -640,6 +648,7 @@ impl<M> Popover<M> {
             keyed,
             at: Some(at),
             lazy: true,
+            touch_finger: touch,
         })
     }
 
@@ -656,6 +665,7 @@ impl<M> Popover<M> {
             keyed: false,
             at: None,
             lazy: false,
+            touch_finger: None,
         })
     }
 }
@@ -984,15 +994,27 @@ impl<M> Node<M> {
         }
     }
 
-    pub(crate) fn open_context_menu(&mut self, id: NodeId, local: (f32, f32), keyed: bool) -> bool {
-        let opened = if crate::input::id_of(self) == Some(id) {
+    pub(crate) fn open_context_menu(
+        &mut self,
+        menu: crate::input::ContextMenuOpen,
+        touch_density: bool,
+    ) -> bool {
+        let opened = if crate::input::id_of(self) == Some(menu.id) {
             if let Some(make) = self
                 .handlers
                 .get()
                 .and_then(|h| h.context_menu.as_ref())
                 .cloned()
             {
-                self.popover = Some(Popover::context_menu(make(), local, keyed));
+                let use_touch = if menu.keyed {
+                    touch_density
+                } else {
+                    menu.touch.is_some()
+                };
+                let view = crate::density::with_touch(use_touch, || make());
+                self.popover = Some(Popover::context_menu(
+                    view, menu.local, menu.keyed, menu.touch,
+                ));
                 true
             } else {
                 false
@@ -1000,7 +1022,7 @@ impl<M> Node<M> {
         } else {
             self.children
                 .iter_mut()
-                .any(|child| child.open_context_menu(id, local, keyed))
+                .any(|child| child.open_context_menu(menu, touch_density))
         };
         if opened {
             self.sent.subtree_clean = false;

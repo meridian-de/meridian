@@ -31,6 +31,15 @@ pub(crate) const EMPTY_STATE_WIDTH: f32 = 360.0;
 pub(crate) const CAPSULE_ROOM: f32 = 3.0;
 pub(crate) const CAPSULE: f32 = crate::button::SMALL + 2.0 * CAPSULE_ROOM;
 pub(crate) const CAPSULE_RADIUS: f32 = crate::button::REGULAR_RADIUS;
+const CAPSULE_RADIUS_TOUCH: f32 = 11.0;
+
+pub(crate) fn capsule_height() -> f32 {
+    crate::density::density_sized(CAPSULE, crate::button::SMALL_TOUCH + 2.0 * CAPSULE_ROOM)
+}
+
+pub(crate) fn capsule_radius() -> f32 {
+    crate::density::density_sized(CAPSULE_RADIUS, CAPSULE_RADIUS_TOUCH)
+}
 pub(crate) const TAB_HEIGHT: f32 = crate::button::SMALL;
 pub(crate) const TAB_LEAST: f32 = 120.0;
 pub(crate) const TAB_MOST: f32 = 220.0;
@@ -282,9 +291,10 @@ pub fn capsule<M>(buttons: impl IntoIterator<Item = impl IntoView<M>>) -> View<M
 /// and never narrower than a circle.
 #[track_caller]
 pub fn pill<M>(content: impl IntoView<M>, room: Insets) -> View<M> {
+    let size = capsule_height();
     over_page(crate::overlay![content.into().margin(room)])
-        .min_size(CAPSULE, CAPSULE)
-        .radius(CAPSULE_RADIUS)
+        .min_size(size, size)
+        .radius(capsule_radius())
 }
 
 /// An action on what is chosen in a list, on its [`action_pill`].
@@ -415,8 +425,10 @@ pub fn view_switcher<M: 'static>(
 }
 
 pub(crate) fn switcher_capsule<M: 'static>(tabs: Vec<View<M>>) -> View<M> {
+    let inner_radius =
+        crate::density::density_sized(crate::button::REGULAR_RADIUS, crate::button::LARGE_RADIUS);
     capsule(tabs)
-        .styled(|look, style| {
+        .styled(move |look, style| {
             let radius = if style.corner_scale <= 0.0 {
                 0.0
             } else {
@@ -425,7 +437,7 @@ pub(crate) fn switcher_capsule<M: 'static>(tabs: Vec<View<M>>) -> View<M> {
                 } else {
                     CAPSULE_ROOM / meridian_style::CONTINUOUS
                 };
-                crate::button::REGULAR_RADIUS * style.corner_scale + gap
+                inner_radius * style.corner_scale + gap
             };
             look.radii = [radius; 4];
             look.corner_scale = Some(crate::view::CornerScaling::Concentric {
@@ -810,7 +822,7 @@ fn tab_face<M: Clone + 'static>(
     let tab = crate::overlay![tab]
         .min_size(TAB_LEAST, TAB_HEIGHT)
         .max_width(TAB_MOST)
-        .radius_within(CAPSULE_RADIUS, CAPSULE_ROOM);
+        .radius_within(capsule_radius(), CAPSULE_ROOM);
     if chosen {
         tab.background(Paint::Foreground(0.1)).into()
     } else {
@@ -917,7 +929,7 @@ fn steps<M: Clone + 'static>(
             },
         }
         .small()
-        .radius_within(CAPSULE_RADIUS, CAPSULE_ROOM);
+        .radius_within(capsule_radius(), CAPSULE_ROOM);
         let step = if at == last { step } else { step.flat() };
         let step = step.on_press(crumb.open.clone()).key(at);
         let step: View<M> = match menu {
@@ -943,7 +955,7 @@ fn steps<M: Clone + 'static>(
         button("…")
             .flat()
             .small()
-            .radius_within(CAPSULE_RADIUS, CAPSULE_ROOM)
+            .radius_within(capsule_radius(), CAPSULE_ROOM)
             .accessible_name(tr!("folded-steps"))
             .popover_on_press(crate::Side::Bottom, crate::menu([hidden]), None)
             .key("folded")
@@ -1454,5 +1466,57 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn touch_density_keeps_path_bar_and_tab_bar_radii_concentric_with_touch_pill() {
+        use crate::{WidgetLayout, view::Align};
+
+        let style = Style::new(Choices::default());
+        let divisor = meridian_style::CONTINUOUS;
+        crate::density::with_touch(true, || {
+            let bar_view = super::path_bar(vec![
+                Crumb {
+                    icon: None,
+                    name: "Home".to_owned(),
+                    open: (),
+                },
+                Crumb {
+                    icon: None,
+                    name: "Docs".to_owned(),
+                    open: (),
+                },
+            ])
+            .align(Align::Start, Align::Start)
+            .styled_in(&style);
+            let bar_node = crate::draw::drawn(bar_view, 300.0, 60.0);
+            let bar_outer = bar_node
+                .look
+                .drawn_radii(bar_node.place.width, bar_node.place.height)[0];
+            let step = &bar_node.children[0].children[0].children[0];
+            let step_inner = step.look.drawn_radii(step.place.width, step.place.height)[0];
+            assert!(
+                ((bar_outer - step_inner) - super::CAPSULE_ROOM / divisor).abs() < 1e-4,
+                "touch path_bar: outer={bar_outer} inner={step_inner}"
+            );
+
+            let tab_view = crate::View::from(
+                super::tab_bar(["One"], 0, |_| (), |_| ()).align(Align::Start, Align::Start),
+            )
+            .styled_in(&style);
+            let tab_node = crate::draw::drawn(tab_view, 300.0, 60.0);
+            let tab_pill = &tab_node.children[0].children[0].children[0].children[0];
+            let tab_outer = tab_pill
+                .look
+                .drawn_radii(tab_pill.place.width, tab_pill.place.height)[0];
+            let tab_face = &tab_pill.children[0];
+            let tab_inner = tab_face
+                .look
+                .drawn_radii(tab_face.place.width, tab_face.place.height)[0];
+            assert!(
+                ((tab_outer - tab_inner) - super::CAPSULE_ROOM / divisor).abs() < 1e-4,
+                "touch tab_bar: outer={tab_outer} inner={tab_inner}"
+            );
+        });
     }
 }

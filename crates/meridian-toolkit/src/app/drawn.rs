@@ -37,10 +37,27 @@ use crate::{
 };
 
 impl Drawn {
-    fn dismiss<M: Clone>(&mut self, root: &mut Node<M>, told: &mut Vec<M>) -> Vec<NodeId> {
+    pub(super) fn has_active_presses(&self) -> bool {
+        self.fingers.has_active_presses()
+            || self
+                .popups
+                .iter()
+                .any(|popup| popup.drawn.has_active_presses())
+    }
+
+    fn dismiss_matching<M: Clone>(
+        &mut self,
+        root: &mut Node<M>,
+        told: &mut Vec<M>,
+        matches: impl Fn(&Popup) -> bool,
+    ) -> Vec<NodeId> {
         let mut anchors = Vec::new();
         let mut owned = Vec::new();
-        for popup in self.popups.iter_mut().filter(|popup| !popup.dismissed) {
+        for popup in self
+            .popups
+            .iter_mut()
+            .filter(|popup| !popup.dismissed && matches(popup))
+        {
             let Some(popover) = popover(root, popup.anchor) else {
                 continue;
             };
@@ -60,7 +77,56 @@ impl Drawn {
         anchors
     }
 
+    fn dismiss_ungrabbed<M: Clone>(&mut self, root: &mut Node<M>, told: &mut Vec<M>) {
+        self.dismiss_matching(root, told, |popup| !popup.grabs && popup.interactive);
+    }
+
+    fn sync_deferred_popups<M: Clone>(
+        &mut self,
+        root: &mut Node<M>,
+        input: &Input,
+        starting_drag: bool,
+        told: &mut Vec<M>,
+    ) {
+        let cancelled = matches!(input, Input::Cancelled);
+        let mut teardown = Vec::new();
+        for popup in &self.popups {
+            let Some(finger) = popup.deferred_touch else {
+                continue;
+            };
+            if starting_drag || cancelled || self.fingers.moved_away(finger) {
+                teardown.push(popup.anchor);
+            }
+        }
+        for anchor in teardown {
+            if let Some(popover) = popover(root, anchor) {
+                if popover.options.owned {
+                    root.close_popover_at(anchor, told);
+                } else if let Some(dismissed) = popover.options.dismissed.clone() {
+                    told.push(dismissed);
+                }
+            }
+            if let Some(at) = self.popups.iter().position(|popup| popup.anchor == anchor) {
+                drop(self.popups.remove(at));
+            }
+        }
+        if let Input::Up { by } = *input {
+            for popup in &mut self.popups {
+                if popup.deferred_touch == Some(by) && !self.fingers.is_pressed(by) {
+                    popup.deferred_touch = None;
+                    popup.interactive = true;
+                    popup.surface.register_menu();
+                }
+            }
+        }
+    }
+
+    fn dismiss<M: Clone>(&mut self, root: &mut Node<M>, told: &mut Vec<M>) -> Vec<NodeId> {
+        self.dismiss_matching(root, told, |_| true)
+    }
+
     fn retire_popup(&mut self, mut popup: Popup) {
+        popup.surface.unregister_menu();
         // Grabbing xdg_popups hold a Wayland seat grab until destroyed; keeping
         // one alive while fading swallows parent input and breaks grab stacking
         // when another menu opens. Only passive popups fade out client-side.
@@ -111,14 +177,16 @@ impl Drawn {
         true
     }
 
-    fn open_pressed<M: Clone>(&mut self, root: &mut Node<M>) -> bool {
+    fn open_pressed<M: Clone>(&mut self, root: &mut Node<M>, touch: bool) -> bool {
         let mut any = false;
-        for id in std::mem::take(&mut self.fingers.pressed.opened) {
-            any |= root.open_popover(id, false);
-        }
-        for id in std::mem::take(&mut self.focus.pressed.opened) {
-            any |= root.open_popover(id, true);
-        }
+        crate::density::with_touch(touch, || {
+            for id in std::mem::take(&mut self.fingers.pressed.opened) {
+                any |= root.open_popover(id, false);
+            }
+            for id in std::mem::take(&mut self.focus.pressed.opened) {
+                any |= root.open_popover(id, true);
+            }
+        });
         for (id, page) in std::mem::take(&mut self.fingers.pressed.switches)
             .into_iter()
             .chain(std::mem::take(&mut self.focus.pressed.switches))
@@ -137,11 +205,11 @@ impl Drawn {
         {
             any |= root.toggle_expand(id);
         }
-        for (id, local, keyed) in std::mem::take(&mut self.fingers.pressed.context_menus)
+        for menu in std::mem::take(&mut self.fingers.pressed.context_menus)
             .into_iter()
             .chain(std::mem::take(&mut self.focus.pressed.context_menus))
         {
-            any |= root.open_context_menu(id, local, keyed);
+            any |= root.open_context_menu(menu, touch);
         }
         any
     }
@@ -157,7 +225,12 @@ impl Drawn {
         }
         let typesetter = &mut *heard.typesetter;
         match input {
-            Input::Focused(on) => self.focus.keyboard(*on),
+            Input::Focused(on) => {
+                self.focus.keyboard(*on);
+                if !*on {
+                    self.dismiss_ungrabbed(root, heard.told);
+                }
+            }
             Input::Key(keystroke) => {
                 let clip = self.focus.key(root, keystroke, typesetter, heard.told);
                 if let Some(Clip::Paste(id)) = clip {
@@ -199,11 +272,14 @@ impl Drawn {
                 x,
                 y,
             } => self.focus.pointed(root, (x, y), typesetter),
-            Input::Up {
-                by: Finger::Pointer,
-            } => {
+            Input::Up { by } => {
                 self.closed_by_press = false;
-                self.focus.let_go();
+                if *by == Finger::Pointer {
+                    self.focus.let_go();
+                }
+            }
+            Input::Cancelled => {
+                self.closed_by_press = false;
             }
             Input::Left => self.focus.let_go(),
             Input::DragData(carry) => {
@@ -227,7 +303,15 @@ impl Drawn {
                 match input::secondary(root, x, y) {
                     Some(input::Secondary::Tell(message)) => heard.told.push(message),
                     Some(input::Secondary::Menu(id, local)) => {
-                        self.fingers.pressed.context_menus.push((id, local, false));
+                        self.fingers
+                            .pressed
+                            .context_menus
+                            .push(input::ContextMenuOpen {
+                                id,
+                                local,
+                                keyed: false,
+                                touch: None,
+                            });
                     }
                     None => {}
                 }
@@ -240,7 +324,15 @@ impl Drawn {
                     match input::secondary(root, x, y) {
                         Some(input::Secondary::Tell(message)) => heard.told.push(message),
                         Some(input::Secondary::Menu(id, local)) => {
-                            self.fingers.pressed.context_menus.push((id, local, false));
+                            self.fingers
+                                .pressed
+                                .context_menus
+                                .push(input::ContextMenuOpen {
+                                    id,
+                                    local,
+                                    keyed: false,
+                                    touch: None,
+                                });
                         }
                         None => {}
                     }
@@ -290,7 +382,6 @@ impl Drawn {
             && open.contains(&hit)
             && (hovered == Some(hit) || all_submenus)
         {
-            self.closed_by_press = true;
             return None;
         }
         let closed = if pressed {
@@ -325,7 +416,7 @@ impl Drawn {
             .popups
             .iter()
             .rev()
-            .find(|popup| popup.grabs && !popup.dismissed && !popup.surface.closed())
+            .find(|popup| popup.interactive && !popup.dismissed && !popup.surface.closed())
         else {
             return inputs;
         };
@@ -421,6 +512,7 @@ impl Drawn {
                 {
                     heard.wakes.push(long);
                 }
+                self.sync_deferred_popups(root, &input, !lifts.is_empty(), heard.told);
                 self.route_pointer_buttons(&input, root, heard);
                 let origin = surface.wl_surface();
                 heard
@@ -429,7 +521,7 @@ impl Drawn {
                 self.picked |= std::mem::take(&mut self.fingers.pressed.picked)
                     | std::mem::take(&mut self.focus.pressed.picked);
             } else {
-                self.closed_by_press = true;
+                self.closed_by_press = matches!(input, Input::Secondary { .. });
                 heard
                     .wakes
                     .extend(self.fingers.rest(root, &input, heard.now));
@@ -451,7 +543,7 @@ impl Drawn {
             // What comes after input the component is told of, or that
             // opened a popover, goes to its views as they are once it has
             // changed them, as a key typed after Enter moved the focus.
-            let opened = self.open_pressed(root);
+            let opened = self.open_pressed(root, heard.used_by_touch.unwrap_or(heard.touch));
             if (heard.told.len() > telling || opened) && inputs.len() > 0 {
                 surface.put_back(inputs.collect());
                 *heard.more = true;
@@ -460,7 +552,7 @@ impl Drawn {
         }
         let held = self.fingers.tick(root, heard.now, heard.told);
         self.submenu_hover_tick(root, heard.now, heard.told, heard.wakes);
-        let _ = self.open_pressed(root);
+        let _ = self.open_pressed(root, heard.used_by_touch.unwrap_or(heard.touch));
         heard.wakes.extend(held);
         heard.felt.append(&mut self.fingers.felt);
         self.take_popups(root, heard);
@@ -815,75 +907,126 @@ impl Drawn {
         for popup in retired {
             self.retire_popup(popup);
         }
+        let mut ctx = DrawContext {
+            display,
+            typesetter,
+            style,
+        };
         for (anchor, rect) in anchors {
-            let Some(popover) = popover(root, anchor) else {
-                continue;
-            };
-            let placement = placement(popover, rect, typesetter);
-            let passive = popover.options.passive;
-            let at = self.popups.iter().position(|popup| popup.anchor == anchor);
-            let popup = if let Some(at) = at {
-                let popup = &mut self.popups[at];
-                if popup.placement != placement {
-                    popup.surface.reposition(placement);
-                    popup.placement = placement;
-                }
-                popup
-            } else {
-                let opened = Popup::new(anchor, placement, popover, (display, parent));
-                self.popups.push(opened);
-                self.popups.last_mut().expect("just pushed")
-            };
-            if popup.surface.closed() {
-                continue;
-            }
-            let Some(configured) = popup.surface.size() else {
-                continue;
-            };
-            let size = (
-                if configured.0 == 0 {
-                    placement.size.0
-                } else {
-                    configured.0
-                },
-                if configured.1 == 0 {
-                    placement.size.1
-                } else {
-                    configured.1
-                },
-            );
-            let around = shadow_room(&popover.root);
-            if popup.shaped != Some((around, size, passive)) {
-                popup.surface.shape(around, size, passive);
-                popup.shaped = Some((around, size, passive));
-            }
-            let on = On {
-                surface: &popup.surface,
-                parent: Some(Parent::Popup(&popup.surface)),
-                size: (
-                    size.0 + around.left + around.right,
-                    size.1 + around.top + around.bottom,
-                ),
-                content: Place {
-                    x: around.left as f32,
-                    y: around.top as f32,
-                    width: size.0 as f32,
-                    height: size.1 as f32,
-                },
-                solid: None,
-                shows: true,
-            };
-            popup.drawn.draw(
-                on,
-                &mut popover.root,
-                &mut popover.gone,
-                None,
-                display,
-                typesetter,
-                style,
-            );
+            self.draw_popover(parent, root, anchor, rect, &mut ctx);
         }
+        self.fingers.clear_long_press_touch();
     }
+
+    fn ensure_popup<M>(
+        &mut self,
+        parent: Parent<'_>,
+        anchor: NodeId,
+        rect: Bounds,
+        popover: &mut Popover<M>,
+        ctx: &mut DrawContext<'_>,
+    ) -> (&mut Popup, Placement) {
+        if let Some(at) = self.popups.iter().position(|popup| popup.anchor == anchor) {
+            let popup = &mut self.popups[at];
+            let placement = placement(popover, rect, ctx.typesetter, popup.touch_placed);
+            if popup.placement != placement {
+                popup.surface.reposition(placement);
+                popup.placement = placement;
+            }
+            return (popup, placement);
+        }
+        let dismissible = popover.options.dismissed.is_some() || popover.options.owned;
+        let touch_finger = (dismissible && !popover.options.passive)
+            .then(|| {
+                popover
+                    .touch_finger
+                    .or_else(|| self.fingers.long_press_touch())
+            })
+            .flatten();
+        let touch_placed = touch_finger.is_some();
+        let deferred_touch = touch_finger
+            .filter(|&finger| self.fingers.is_pressed(finger) && !self.fingers.moved_away(finger));
+        let placement = placement(popover, rect, ctx.typesetter, touch_placed);
+        let opened = Popup::new(
+            anchor,
+            placement,
+            popover,
+            (ctx.display, parent),
+            deferred_touch,
+            touch_placed,
+        );
+        self.popups.push(opened);
+        (self.popups.last_mut().expect("just pushed"), placement)
+    }
+
+    fn draw_popover<M: 'static>(
+        &mut self,
+        parent: Parent<'_>,
+        root: &mut Node<M>,
+        anchor: NodeId,
+        rect: Bounds,
+        ctx: &mut DrawContext<'_>,
+    ) {
+        let Some(popover) = popover(root, anchor) else {
+            return;
+        };
+        let (popup, placement) = self.ensure_popup(parent, anchor, rect, popover, ctx);
+        let passive = popover.options.passive || popup.deferred_touch.is_some();
+        if popup.surface.closed() {
+            return;
+        }
+        let Some(configured) = popup.surface.size() else {
+            return;
+        };
+        let size = (
+            if configured.0 == 0 {
+                placement.size.0
+            } else {
+                configured.0
+            },
+            if configured.1 == 0 {
+                placement.size.1
+            } else {
+                configured.1
+            },
+        );
+        let around = shadow_room(&popover.root);
+        if popup.shaped != Some((around, size, passive)) {
+            popup.surface.shape(around, size, passive);
+            popup.shaped = Some((around, size, passive));
+        }
+        let on = On {
+            surface: &popup.surface,
+            parent: Some(Parent::Popup(&popup.surface)),
+            size: (
+                size.0 + around.left + around.right,
+                size.1 + around.top + around.bottom,
+            ),
+            content: Place {
+                x: around.left as f32,
+                y: around.top as f32,
+                width: size.0 as f32,
+                height: size.1 as f32,
+            },
+            solid: None,
+            shows: true,
+        };
+        popup.drawn.draw(
+            on,
+            &mut popover.root,
+            &mut popover.gone,
+            None,
+            ctx.display,
+            ctx.typesetter,
+            ctx.style,
+        );
+    }
+}
+
+struct DrawContext<'a> {
+    display: &'a Display,
+    typesetter: &'a mut Typesetter,
+    style: &'a Style,
 }
 
 impl Popup {
@@ -892,22 +1035,32 @@ impl Popup {
         placement: Placement,
         popover: &mut Popover<M>,
         (display, parent): (&Display, Parent<'_>),
+        deferred_touch: Option<Finger>,
+        touch_placed: bool,
     ) -> Self {
         // A new canvas: what the popover sent before was to another.
         popover.root.unsend();
         popover.gone.clear();
+        let dismissible = popover.options.dismissed.is_some() || popover.options.owned;
         // A menu opened from the keyboard holds it as one clicked open does;
         // a cascading submenu inherits its parent menu's grab serial so even a
-        // hover-opened submenu takes the nested grab cleanly.
-        let grabbing = if popover.options.submenu
+        // hover-opened submenu takes the nested grab cleanly without grabbing
+        // over an ungrabbed parent.
+        let grabbing = if deferred_touch.is_some() {
+            None
+        } else if popover.options.submenu
             && let Parent::Popup(parent_popup) = parent
         {
-            parent_popup.grab().or_else(|| display.last_input())
+            parent_popup.grab()
+        } else if dismissible {
+            match parent {
+                Parent::Layer(_) => display.last_input(),
+                Parent::Window(_) | Parent::Popup(_) => display.popup_grab(),
+            }
         } else {
-            (popover.options.dismissed.is_some() || popover.options.owned)
-                .then(|| display.last_input())
-                .flatten()
+            None
         };
+        let interactive = dismissible && !popover.options.passive && deferred_touch.is_none();
         let mut drawn = Drawn::default();
         if popover.keyed {
             drawn.focus.show();
@@ -919,9 +1072,12 @@ impl Popup {
             told: None,
             dismissed: false,
             grabs: grabbing.is_some(),
+            interactive,
+            deferred_touch,
+            touch_placed,
             own_drawn: display.draws_itself(),
             drawn,
-            surface: PopupSurface::new(display, parent, placement, grabbing),
+            surface: PopupSurface::new(display, parent, placement, grabbing, interactive),
         }
     }
 }
@@ -1083,6 +1239,43 @@ mod submenu_tests {
         assert!(!in_safe_triangle((80.0, 56.0), (100.0, 70.0), child_left));
     }
 
+    fn dispatch_input<M: Clone>(
+        drawn_state: &mut crate::app::Drawn,
+        root: &mut crate::tree::Node<M>,
+        typesetter: &mut meridian_text::Typesetter,
+        now: std::time::Instant,
+        input: &crate::seat::Input,
+    ) -> Vec<M> {
+        let mut told = Vec::new();
+        let mut wakes = Vec::new();
+        let mut clips = Vec::new();
+        let mut lifts = Vec::new();
+        let mut taking = None;
+        let mut more = false;
+        let mut felt = Vec::new();
+        let mut used_by_touch = None;
+        let mut heard = crate::app::Heard {
+            now,
+            typesetter,
+            told: &mut told,
+            wakes: &mut wakes,
+            clips: &mut clips,
+            lifts: &mut lifts,
+            taking: &mut taking,
+            more: &mut more,
+            felt: &mut felt,
+            used_by_touch: &mut used_by_touch,
+            touch: false,
+        };
+        drawn_state.route((input, now), root, &mut heard);
+        let mut local_lifts = Vec::new();
+        drawn_state
+            .fingers
+            .take(root, input, now, now, heard.told, &mut local_lifts);
+        drawn_state.route_pointer_buttons(input, root, &mut heard);
+        told
+    }
+
     #[test]
     fn direct_secondary_routing_uses_current_event_consumption_not_previous() {
         use std::time::Instant;
@@ -1091,7 +1284,7 @@ mod submenu_tests {
 
         use crate::{
             WidgetInput, WidgetLayout,
-            app::{Drawn, Heard},
+            app::Drawn,
             draw::drawn,
             seat::Input,
             view::{Finger, PointerEvent, View, empty, row},
@@ -1114,59 +1307,258 @@ mod submenu_tests {
         let now = Instant::now();
         let mut typesetter = Typesetter::default();
 
-        let mut dispatch = |input: Input| -> Vec<u8> {
-            let mut told = Vec::new();
-            let mut wakes = Vec::new();
-            let mut clips = Vec::new();
-            let mut lifts = Vec::new();
-            let mut taking = None;
-            let mut more = false;
-            let mut felt = Vec::new();
-            let mut used_by_touch = None;
-            let mut heard = Heard {
-                now,
-                typesetter: &mut typesetter,
-                told: &mut told,
-                wakes: &mut wakes,
-                clips: &mut clips,
-                lifts: &mut lifts,
-                taking: &mut taking,
-                more: &mut more,
-                felt: &mut felt,
-                used_by_touch: &mut used_by_touch,
-            };
-            drawn_state.route((&input, now), &mut root, &mut heard);
-            let mut local_lifts = Vec::new();
-            drawn_state
-                .fingers
-                .take(&mut root, &input, now, now, heard.told, &mut local_lifts);
-            drawn_state.route_pointer_buttons(&input, &mut root, &mut heard);
-            told
-        };
-
         // Hover non-direct right widget, then right-click direct left widget:
         // direct handler consumes it, so on_secondary_press(1) must NOT fire.
         assert!(
-            dispatch(Input::Moved {
-                by: Finger::Pointer,
-                x: 75.0,
-                y: 25.0,
-            })
+            dispatch_input(
+                &mut drawn_state,
+                &mut root,
+                &mut typesetter,
+                now,
+                &Input::Moved {
+                    by: Finger::Pointer,
+                    x: 75.0,
+                    y: 25.0,
+                },
+            )
             .is_empty()
         );
-        assert!(dispatch(Input::Secondary { x: 25.0, y: 25.0 }).is_empty());
-        assert!(dispatch(Input::SecondaryUp { x: 25.0, y: 25.0 }).is_empty());
+        assert!(
+            dispatch_input(
+                &mut drawn_state,
+                &mut root,
+                &mut typesetter,
+                now,
+                &Input::Secondary { x: 25.0, y: 25.0 },
+            )
+            .is_empty()
+        );
+        assert!(
+            dispatch_input(
+                &mut drawn_state,
+                &mut root,
+                &mut typesetter,
+                now,
+                &Input::SecondaryUp { x: 25.0, y: 25.0 },
+            )
+            .is_empty()
+        );
 
         // Hover direct left widget (sets direct_consumed=true), then right-click
         // non-direct right widget: on_secondary_press(2) MUST fire.
         assert!(
-            dispatch(Input::Moved {
-                by: Finger::Pointer,
-                x: 25.0,
-                y: 25.0,
-            })
+            dispatch_input(
+                &mut drawn_state,
+                &mut root,
+                &mut typesetter,
+                now,
+                &Input::Moved {
+                    by: Finger::Pointer,
+                    x: 25.0,
+                    y: 25.0,
+                },
+            )
             .is_empty()
         );
-        assert_eq!(dispatch(Input::Secondary { x: 75.0, y: 25.0 }), vec![2]);
+        assert_eq!(
+            dispatch_input(
+                &mut drawn_state,
+                &mut root,
+                &mut typesetter,
+                now,
+                &Input::Secondary { x: 75.0, y: 25.0 },
+            ),
+            vec![2]
+        );
+    }
+
+    #[test]
+    fn closed_by_press_clears_on_touch_up_and_prevents_stale_secondary_up() {
+        use std::time::Instant;
+
+        use meridian_text::Typesetter;
+
+        use crate::{
+            WidgetInput, WidgetLayout,
+            app::Drawn,
+            draw::drawn,
+            seat::Input,
+            view::{Finger, View, empty},
+        };
+
+        let target: View<u8> = empty().min_size(100.0, 100.0).on_secondary_press(|_, _| 7);
+        let mut root = drawn(target, 100.0, 100.0);
+        let mut drawn_state = Drawn::default();
+        let now = Instant::now();
+        let mut typesetter = Typesetter::default();
+
+        // Simulate a popup dismissed by an outside press, then finger lifts.
+        drawn_state.closed_by_press = true;
+        assert!(
+            dispatch_input(
+                &mut drawn_state,
+                &mut root,
+                &mut typesetter,
+                now,
+                &Input::Up {
+                    by: Finger::Touch(0),
+                },
+            )
+            .is_empty()
+        );
+        assert!(!drawn_state.closed_by_press);
+        assert!(
+            dispatch_input(
+                &mut drawn_state,
+                &mut root,
+                &mut typesetter,
+                now,
+                &Input::SecondaryUp { x: 50.0, y: 50.0 },
+            )
+            .is_empty(),
+            "stale closed_by_press must not trigger secondary menu after touch lift"
+        );
+
+        // Canceled also clears closed_by_press.
+        drawn_state.closed_by_press = true;
+        assert!(
+            dispatch_input(
+                &mut drawn_state,
+                &mut root,
+                &mut typesetter,
+                now,
+                &Input::Cancelled,
+            )
+            .is_empty()
+        );
+        assert!(!drawn_state.closed_by_press);
+    }
+
+    #[test]
+    fn lazy_context_menu_density_follows_trigger_modality_not_stale_thread_local() {
+        use std::{cell::Cell, rc::Rc, time::Instant};
+
+        use meridian_text::Typesetter;
+
+        use crate::{
+            WidgetInput, WidgetLayout,
+            app::Drawn,
+            draw::drawn,
+            seat::Input,
+            view::{Finger, Modifiers, View, empty},
+        };
+
+        let seen_touch = Rc::new(Cell::new(None));
+        let recorded = Rc::clone(&seen_touch);
+        let view: View<()> = empty().min_size(100.0, 100.0).context_menu(move || {
+            recorded.set(Some(crate::touch_density()));
+            empty()
+        });
+        let mut root = drawn(view, 100.0, 100.0);
+        let mut drawn_state = Drawn::default();
+        let now = Instant::now();
+        let mut typesetter = Typesetter::default();
+
+        // Pointer right-click while thread-local touch density is still true
+        // must build the menu with pointer density and pointer clearance.
+        crate::density::with_touch(true, || {
+            let _ = dispatch_input(
+                &mut drawn_state,
+                &mut root,
+                &mut typesetter,
+                now,
+                &Input::Secondary { x: 40.0, y: 40.0 },
+            );
+            assert!(drawn_state.open_pressed(&mut root, false));
+        });
+        assert_eq!(seen_touch.get(), Some(false));
+        let popover = root.popover.as_ref().expect("pointer context menu opened");
+        assert_eq!(popover.options.offset, crate::menu::FROM_POINT);
+        assert_eq!(popover.touch_finger, None);
+        root.popover = None;
+
+        // Touch long-press while thread-local touch density is false must build
+        // the menu with touch density, touch clearance, and originating finger.
+        crate::density::with_touch(false, || {
+            let finger = Finger::Touch(3);
+            let _ = dispatch_input(
+                &mut drawn_state,
+                &mut root,
+                &mut typesetter,
+                now,
+                &Input::Down {
+                    by: finger,
+                    x: 40.0,
+                    y: 40.0,
+                    keys: Modifiers::default(),
+                },
+            );
+            let mut told = Vec::new();
+            let _ = drawn_state.fingers.tick(
+                &mut root,
+                now + std::time::Duration::from_secs(1),
+                &mut told,
+            );
+            assert!(drawn_state.open_pressed(&mut root, false));
+            assert_eq!(seen_touch.get(), Some(true));
+            let popover = root.popover.as_ref().expect("touch context menu opened");
+            assert_eq!(popover.options.offset, crate::menu::FROM_POINT_TOUCH);
+            assert_eq!(popover.touch_finger, Some(finger));
+        });
+    }
+
+    #[test]
+    fn resting_touch_finger_does_not_mark_unrelated_menu_for_deferred_touch() {
+        use std::time::Instant;
+
+        use meridian_text::Typesetter;
+
+        use crate::{
+            WidgetInput, WidgetLayout,
+            app::Drawn,
+            draw::drawn,
+            seat::Input,
+            view::{Finger, Modifiers, View, empty},
+        };
+
+        let view: View<()> = empty().min_size(100.0, 100.0).context_menu(empty);
+        let mut root = drawn(view, 100.0, 100.0);
+        let mut drawn_state = Drawn::default();
+        let now = Instant::now();
+        let mut typesetter = Typesetter::default();
+
+        // A finger merely resting on the surface has not triggered a long press.
+        let _ = dispatch_input(
+            &mut drawn_state,
+            &mut root,
+            &mut typesetter,
+            now,
+            &Input::Down {
+                by: Finger::Touch(0),
+                x: 10.0,
+                y: 10.0,
+                keys: Modifiers::default(),
+            },
+        );
+        assert!(drawn_state.fingers.has_active_presses());
+        assert_eq!(drawn_state.fingers.long_press_touch(), None);
+
+        // A pointer secondary click while that finger rests must not inherit
+        // deferred touch placement or passivity.
+        let _ = dispatch_input(
+            &mut drawn_state,
+            &mut root,
+            &mut typesetter,
+            now,
+            &Input::Secondary { x: 60.0, y: 60.0 },
+        );
+        assert!(drawn_state.open_pressed(&mut root, false));
+        let popover = root.popover.as_ref().expect("context menu opened");
+        assert_eq!(
+            popover
+                .touch_finger
+                .or_else(|| drawn_state.fingers.long_press_touch()),
+            None
+        );
     }
 }

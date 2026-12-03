@@ -275,7 +275,14 @@ impl Focus {
             (_, true) if asks_menu(keystroke) => match self.menu(root) {
                 Some(Secondary::Tell(message)) => told.push(message),
                 Some(Secondary::Menu(id, local)) => {
-                    self.pressed.context_menus.push((id, local, true));
+                    self.pressed
+                        .context_menus
+                        .push(crate::input::ContextMenuOpen {
+                            id,
+                            local,
+                            keyed: true,
+                            touch: None,
+                        });
                 }
                 None => {}
             },
@@ -2196,9 +2203,10 @@ mod tests {
             &mut told,
         );
         assert_eq!(focus.pressed.context_menus.len(), 1);
-        let (id, local, keyed) = focus.pressed.context_menus.remove(0);
-        assert!(keyed);
-        assert!(root.open_context_menu(id, local, keyed));
+        let menu = focus.pressed.context_menus.remove(0);
+        assert!(menu.keyed);
+        assert_eq!(menu.touch, None);
+        assert!(root.open_context_menu(menu, false));
         let popover = root.popover.as_mut().expect("context menu opened");
         popover.root.allocate_root(
             Place {
@@ -2245,7 +2253,15 @@ mod tests {
         inline_focus.keyboard(true);
         inline_focus.mark(&mut inline_root);
         let inline_id = crate::input::id_of(&inline_root).expect("root id");
-        assert!(inline_root.open_context_menu(inline_id, (0.0, 0.0), true));
+        assert!(inline_root.open_context_menu(
+            crate::input::ContextMenuOpen {
+                id: inline_id,
+                local: (0.0, 0.0),
+                keyed: true,
+                touch: None,
+            },
+            false,
+        ));
         let inline_popover = inline_root.popover.as_mut().expect("inline menu opened");
         inline_popover.root.allocate_root(
             Place {

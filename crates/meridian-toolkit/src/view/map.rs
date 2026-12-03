@@ -224,6 +224,7 @@ fn handlers<M: 'static, N: 'static>(handlers: Handlers<M>, told: &Told<M, N>) ->
             (at, stepped)
         }),
         drag_along: handlers.drag_along,
+        drag_edge: handlers.drag_edge,
         dragged_by_handle: handlers.dragged_by_handle,
         drag_handle: handlers.drag_handle,
         carries: handlers.carries.map(|carries| {

@@ -173,12 +173,57 @@ pub(super) fn holder<M>(node: &Node<M>, id: NodeId) -> Option<NodeId> {
     walk(node, id).1
 }
 
-pub(super) fn dragger<M>(node: &Node<M>, id: NodeId, handle: Option<NodeId>) -> Option<NodeId> {
-    fn walk<M>(node: &Node<M>, id: NodeId, handle: Option<NodeId>) -> (bool, bool, Option<NodeId>) {
+pub(super) fn drag_matches<M>(
+    handlers: &crate::view::Handlers<M>,
+    frame: Frame,
+    by: Finger,
+    from: (f32, f32),
+    to: (f32, f32),
+) -> bool {
+    let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+    if let Some(edge) = handlers.drag_edge
+        && (by == Finger::Pointer
+            || dx <= 0.0
+            || !frame.local(from).is_some_and(|(x, _)| x <= edge))
+    {
+        return false;
+    }
+    handlers.drag_along.is_none_or(|axis| match axis {
+        Axis::Across => dx.abs() >= dy.abs(),
+        Axis::Down => dy.abs() > dx.abs(),
+    })
+}
+
+pub(super) fn dragger<M>(
+    node: &Node<M>,
+    id: NodeId,
+    handle: Option<NodeId>,
+    by: Finger,
+    from: (f32, f32),
+    to: (f32, f32),
+) -> Option<NodeId> {
+    fn walk<M>(
+        node: &Node<M>,
+        parent: Frame,
+        id: NodeId,
+        handle: Option<NodeId>,
+        by: Finger,
+        from: (f32, f32),
+        to: (f32, f32),
+    ) -> (bool, bool, Option<NodeId>) {
+        let frame = parent.of(node);
         let mut holds_id = id_of(node) == Some(id);
         let mut holds_handle = handle.is_some() && id_of(node) == handle;
-        for child in &node.children {
-            let (child_id, child_handle, found) = walk(child, id, handle);
+        for (idx, child) in node.children.iter().enumerate() {
+            let (child_id, child_handle, found) = walk(
+                child,
+                frame.within_child(node, idx),
+                id,
+                handle,
+                by,
+                from,
+                to,
+            );
             if found.is_some() {
                 return (true, true, found);
             }
@@ -194,14 +239,30 @@ pub(super) fn dragger<M>(node: &Node<M>, id: NodeId, handle: Option<NodeId>) -> 
         let own = id_of(node).filter(|_| {
             node.handlers.get().is_some_and(|h| {
                 ((h.drag.is_some() || h.run.as_deref().is_some_and(|r| r.drag.is_some()))
-                    && (!h.dragged_by_handle || holds_handle))
+                    && (!h.dragged_by_handle || holds_handle)
+                    && drag_matches(h, frame, by, from, to))
                     || h.carries.is_some()
                     || h.moves_window
             })
         });
         (true, holds_handle, own)
     }
-    walk(node, id, handle).2
+    walk(node, Frame::SURFACE, id, handle, by, from, to).2
+}
+
+fn edge_dragger<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
+    let id = deepest(root, Frame::SURFACE, at, &|node| {
+        node.handlers.get().is_some_and(|h| {
+            h.drag_edge.is_some()
+                && (h.drag.is_some() || h.run.as_deref().is_some_and(|r| r.drag.is_some()))
+        })
+    })?;
+    let (node, frame) = find(root, id, Frame::SURFACE)?;
+    let edge = node.handlers.get()?.drag_edge?;
+    frame
+        .local(at)
+        .is_some_and(|(x, _)| x <= edge)
+        .then_some(id)
 }
 
 pub(super) fn handle_under<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
@@ -537,6 +598,11 @@ pub(super) fn gesture<M>(
         .or_else(|| {
             (by != Finger::Pointer)
                 .then(|| finger_menu_holder(root, at))
+                .flatten()
+        })
+        .or_else(|| {
+            (by != Finger::Pointer)
+                .then(|| edge_dragger(root, at))
                 .flatten()
         })
         .or_else(|| backdrop(root, at))?;

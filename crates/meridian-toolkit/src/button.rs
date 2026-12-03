@@ -16,6 +16,10 @@ pub(crate) const LARGE: f32 = 44.0;
 pub(crate) const LARGE_RADIUS: f32 = 12.0;
 pub(crate) const SMALL: f32 = 28.0;
 pub(crate) const SMALL_RADIUS: f32 = 7.0;
+const REGULAR_TOUCH: f32 = LARGE;
+const REGULAR_RADIUS_TOUCH: f32 = LARGE_RADIUS;
+pub(crate) const SMALL_TOUCH: f32 = 36.0;
+const SMALL_RADIUS_TOUCH: f32 = 9.0;
 pub(crate) const SIDES: f32 = 10.0;
 pub(crate) const SYMBOL: f32 = 16.0;
 
@@ -206,7 +210,7 @@ impl<M> Button<M> {
             self
         };
         button.small().radius_within(
-            crate::navigation::CAPSULE_RADIUS,
+            crate::navigation::capsule_radius(),
             crate::navigation::CAPSULE_ROOM,
         )
     }
@@ -215,9 +219,15 @@ impl<M> Button<M> {
         let (height, radius) = if self.large {
             (LARGE, LARGE_RADIUS)
         } else if self.small {
-            (SMALL, SMALL_RADIUS)
+            (
+                crate::density::density_sized(SMALL, SMALL_TOUCH),
+                crate::density::density_sized(SMALL_RADIUS, SMALL_RADIUS_TOUCH),
+            )
         } else {
-            (REGULAR, REGULAR_RADIUS)
+            (
+                crate::density::density_sized(REGULAR, REGULAR_TOUCH),
+                crate::density::density_sized(REGULAR_RADIUS, REGULAR_RADIUS_TOUCH),
+            )
         };
         let square = self.square;
         let width = if square { height } else { 0.0 };
@@ -371,5 +381,35 @@ mod tests {
             bar_min, bar_nat,
             "toolbar text button keeps full width so it overflows instead of clipping"
         );
+    }
+
+    #[test]
+    fn touch_density_enlarges_regular_and_small_buttons_and_toolbar_capsule() {
+        assert!(!crate::touch_density());
+        assert_eq!(crate::density_sized(10.0, 20.0), 10.0);
+
+        let style = meridian_style::Style::new(meridian_style::Choices::default());
+        let pointer_toolbar = View::from(button::<()>("Save").on_toolbar()).styled_in(&style);
+
+        crate::density::with_touch(true, || {
+            assert!(crate::touch_density());
+            assert_eq!(crate::density_sized(10.0, 20.0), 20.0);
+
+            let regular = View::from(button::<()>("Save"));
+            assert_eq!(regular.layout.least[1], super::REGULAR_TOUCH);
+            assert_eq!(regular.look.radii, [12.0; 4]);
+
+            let small = View::from(button::<()>("Find").small());
+            assert_eq!(small.layout.least[1], super::SMALL_TOUCH);
+            assert_eq!(small.look.radii, [9.0; 4]);
+
+            let toolbar = View::from(button::<()>("Save").on_toolbar()).styled_in(&style);
+            assert_eq!(toolbar.layout.least[1], super::SMALL_TOUCH);
+            assert!(
+                toolbar.look.radii[0] > pointer_toolbar.look.radii[0],
+                "touch toolbar button radius should scale with touch capsule"
+            );
+            assert_eq!(crate::navigation::capsule_height(), 42.0);
+        });
     }
 }

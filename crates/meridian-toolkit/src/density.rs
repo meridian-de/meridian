@@ -11,7 +11,9 @@ thread_local! {
     static TOUCH: Cell<bool> = const { Cell::new(false) };
 }
 
-pub(crate) fn touch() -> bool {
+/// Whether the app being described was last used by touch.
+#[must_use]
+pub fn touch_density() -> bool {
     TOUCH.get()
 }
 
@@ -19,8 +21,10 @@ pub(crate) fn describing(touch: bool) {
     TOUCH.set(touch);
 }
 
-pub(crate) fn sized(pointer: f32, touch: f32) -> f32 {
-    if self::touch() { touch } else { pointer }
+/// `pointer`, or `touch` while the app is used by touch.
+#[must_use]
+pub fn density_sized(pointer: f32, touch: f32) -> f32 {
+    if touch_density() { touch } else { pointer }
 }
 
 pub(crate) fn used_by_touch(input: &Input) -> Option<bool> {
@@ -35,4 +39,15 @@ pub(crate) fn used_by_touch(input: &Input) -> Option<bool> {
         | Input::Middle { .. } => false,
         _ => return None,
     })
+}
+
+pub(crate) fn with_touch<R>(touch: bool, f: impl FnOnce() -> R) -> R {
+    struct Reset(bool);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            TOUCH.set(self.0);
+        }
+    }
+    let _reset = Reset(TOUCH.replace(touch));
+    f()
 }

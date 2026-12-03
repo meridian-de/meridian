@@ -25,7 +25,7 @@ use crate::{
 };
 
 pub(crate) fn row_ends() -> f32 {
-    crate::density::sized(ROW_ENDS, ROW_ENDS_TOUCH)
+    crate::density::density_sized(ROW_ENDS, ROW_ENDS_TOUCH)
 }
 
 /// How tall a row is at least, and how far what is in it is from the row's
@@ -79,7 +79,7 @@ fn fill_line<M>(mut line: View<M>, content: View<M>) -> View<M> {
 /// touch, for an app's own rows to stand as tall as the toolkit's.
 #[must_use]
 pub fn row_height() -> f32 {
-    crate::density::sized(ROW, ROW_TOUCH)
+    crate::density::density_sized(ROW, ROW_TOUCH)
 }
 
 /// A row of a list, from [`list_row`]: its title, a subtitle under it, and

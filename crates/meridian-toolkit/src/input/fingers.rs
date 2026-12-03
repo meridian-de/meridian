@@ -6,9 +6,9 @@ use meridian_canvas::NodeId;
 use meridian_motion::SPRING_LOADING;
 
 use super::{
-    Away, DOUBLE_CLICK, DOUBLE_TAP_REACH, EDGE_TICK, Edging, Fingers, Frame, Held, LONG_PRESS,
-    Lift, NEAR, NOTCH, PINCH_STEP, Pinching, Press, RECENT, Resting, Springing, TOOLTIP_BROWSING,
-    TOOLTIP_WAIT, WindowAsk, band_at_edge, drag_at_edge, ended, felt_touch,
+    Away, ContextMenuOpen, DOUBLE_CLICK, DOUBLE_TAP_REACH, EDGE_TICK, Edging, Fingers, Frame, Held,
+    LONG_PRESS, Lift, NEAR, NOTCH, PINCH_STEP, Pinching, Press, RECENT, Resting, Springing,
+    TOOLTIP_BROWSING, TOOLTIP_WAIT, WindowAsk, band_at_edge, drag_at_edge, ended, felt_touch,
     hit::{
         band_under, bar_at, cursor, deepest, drawn_over, edge_in, find, finger_menu, gesture,
         holder, pinch_taker, reading_fingers, scroll_at_edge, scroll_taker, scrolled, take_thumb,
@@ -134,6 +134,36 @@ impl Fingers {
 
     pub(crate) fn rests(&self) -> bool {
         self.rests
+    }
+
+    pub(crate) fn has_active_presses(&self) -> bool {
+        self.presses
+            .iter()
+            .any(|press| !matches!(press.held, Held::Lifted(_)))
+            || self.pinching.is_some()
+    }
+
+    pub(crate) fn long_press_touch(&self) -> Option<Finger> {
+        self.long_press_touch
+            .filter(|&finger| self.is_pressed(finger) && !self.moved_away(finger))
+    }
+
+    pub(crate) fn clear_long_press_touch(&mut self) {
+        self.long_press_touch = None;
+    }
+
+    pub(crate) fn is_pressed(&self, finger: Finger) -> bool {
+        self.presses.iter().any(|press| press.by == finger)
+    }
+
+    pub(crate) fn moved_away(&self, finger: Finger) -> bool {
+        self.presses.iter().any(|press| {
+            press.by == finger
+                && matches!(
+                    press.held,
+                    Held::Lifted(_) | Held::Scroll { .. } | Held::Gesture { dragging: true, .. }
+                )
+        })
     }
 
     #[expect(
@@ -1036,10 +1066,18 @@ impl Fingers {
                     });
                 if let Some(held) = held {
                     *done = true;
+                    if matches!(press.by, Finger::Touch(_)) {
+                        self.long_press_touch = Some(press.by);
+                    }
                     match held {
                         super::Secondary::Tell(message) => told.push(message),
                         super::Secondary::Menu(id, local) => {
-                            self.pressed.context_menus.push((id, local, false));
+                            self.pressed.context_menus.push(ContextMenuOpen {
+                                id,
+                                local,
+                                keyed: false,
+                                touch: matches!(press.by, Finger::Touch(_)).then_some(press.by),
+                            });
                         }
                     }
                     self.felt.push(Haptic::Press);

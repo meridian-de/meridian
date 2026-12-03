@@ -361,6 +361,9 @@ pub(crate) fn heard(heard: &mut Heard, event: wl_data_device::Event) {
             let Some(offer) = id else {
                 return;
             };
+            if heard.taking.own.is_none() {
+                heard.grab_serial = None;
+            }
             let own = heard.taking.own.as_deref();
             let over = Over::new(offer, surface, serial, (x as f32, y as f32), own);
             if let Some(own) = &heard.taking.own {
@@ -387,6 +390,9 @@ pub(crate) fn heard(heard: &mut Heard, event: wl_data_device::Event) {
             }
         }
         wl_data_device::Event::Drop => {
+            if heard.taking.own.is_none() {
+                heard.grab_serial = None;
+            }
             if let Some(own) = &heard.taking.own {
                 own.dropped_on_own.store(true, Ordering::Relaxed);
             }

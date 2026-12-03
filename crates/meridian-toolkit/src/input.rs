@@ -157,6 +157,7 @@ pub(crate) struct Fingers {
     direct_click: Option<DirectClick>,
     modifiers: Modifiers,
     pub(crate) direct_consumed: bool,
+    long_press_touch: Option<Finger>,
 }
 
 type DirectClick = (NodeId, PointerButton, u8, Instant, (f32, f32));
@@ -182,13 +183,21 @@ impl Pinching {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct ContextMenuOpen {
+    pub(crate) id: NodeId,
+    pub(crate) local: (f32, f32),
+    pub(crate) keyed: bool,
+    pub(crate) touch: Option<Finger>,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Pressed {
     pub(crate) opened: Vec<NodeId>,
     pub(crate) switches: Vec<(NodeId, crate::view::Key)>,
     pub(crate) toggles_reveal: Vec<NodeId>,
     pub(crate) toggles_expand: Vec<NodeId>,
-    pub(crate) context_menus: Vec<(NodeId, (f32, f32), bool)>,
+    pub(crate) context_menus: Vec<ContextMenuOpen>,
     pub(crate) picked: bool,
 }
 
@@ -581,7 +590,14 @@ fn moved<M: Clone>(
                 ..
             }
         )
-        && let Some(outer) = dragger(root, press.target, handle_under(root, press.from))
+        && let Some(outer) = dragger(
+            root,
+            press.target,
+            handle_under(root, press.from),
+            press.by,
+            press.from,
+            press.at,
+        )
     {
         press.target = outer;
     }
@@ -603,7 +619,7 @@ fn moved<M: Clone>(
     let draggable = if carries.is_some() {
         press.by == Finger::Pointer || *held_long
     } else {
-        drags(root, node, press.from, press.at) || moves_window
+        drags(root, node, frame, press.by, press.from, press.at) || moves_window
     };
     let list_moves_window = list_moves_window(root, node, press.by, press.from);
     if *dragging {
@@ -624,29 +640,7 @@ fn moved<M: Clone>(
             *dragging = true;
             dragged(node, press, DragPhase::Began, told);
             if let Some(carries) = carries {
-                let (mut ended, mut refused) = (Vec::new(), Vec::new());
-                dragged(node, press, DragPhase::Ended, &mut ended);
-                dragged(node, press, DragPhase::Refused, &mut refused);
-                let turned_down = Rc::new(Cell::new(false));
-                let lift = Lift {
-                    carried: carries.carried.clone(),
-                    thrown_away: carries.thrown_away,
-                    icon: Rc::clone(&carries.icon),
-                    lifting: {
-                        let (cell, fellows) = fellows(root, press.target).unwrap_or_default();
-                        DragPreview {
-                            taken: false,
-                            from: frame.local(press.from).unwrap_or_default(),
-                            size: (node.place.width, node.place.height),
-                            cell,
-                            fellows,
-                        }
-                    },
-                    ended: ended.pop(),
-                    refused: refused.pop(),
-                    detach: carries.detach.clone(),
-                    turned_down: Rc::clone(&turned_down),
-                };
+                let (lift, turned_down) = build_lift(root, node, frame, press, carries);
                 press.held = Held::Lifted(turned_down);
                 return Some(Away::Lift(lift));
             }
@@ -656,6 +650,38 @@ fn moved<M: Clone>(
         }
     }
     None
+}
+
+fn build_lift<M: Clone>(
+    root: &Node<M>,
+    node: &Node<M>,
+    frame: Frame,
+    press: &Press,
+    carries: &crate::view::Carries<M>,
+) -> (Lift<M>, Rc<Cell<bool>>) {
+    let (mut ended, mut refused) = (Vec::new(), Vec::new());
+    dragged(node, press, DragPhase::Ended, &mut ended);
+    dragged(node, press, DragPhase::Refused, &mut refused);
+    let turned_down = Rc::new(Cell::new(false));
+    let (cell, fellows) = fellows(root, press.target).unwrap_or_default();
+    let lift = Lift {
+        carried: carries.carried.clone(),
+        thrown_away: carries.thrown_away,
+        icon: Rc::clone(&carries.icon),
+        lifting: DragPreview {
+            taken: false,
+            from: frame.local(press.from).unwrap_or_default(),
+            size: (node.place.width, node.place.height),
+            cell,
+            fellows,
+            by_touch: press.by != Finger::Pointer,
+        },
+        ended: ended.pop(),
+        refused: refused.pop(),
+        detach: carries.detach.clone(),
+        turned_down: Rc::clone(&turned_down),
+    };
+    (lift, turned_down)
 }
 
 fn fellows<M>(node: &Node<M>, id: NodeId) -> Option<(Option<usize>, Vec<Fellow>)> {
@@ -699,19 +725,22 @@ fn list_moves_window<M>(root: &Node<M>, node: &Node<M>, by: Finger, from: (f32, 
         && pressable(root, from).is_none()
 }
 
-fn drags<M>(root: &Node<M>, node: &Node<M>, from: (f32, f32), to: (f32, f32)) -> bool {
+fn drags<M>(
+    root: &Node<M>,
+    node: &Node<M>,
+    frame: Frame,
+    by: Finger,
+    from: (f32, f32),
+    to: (f32, f32),
+) -> bool {
     let Some(handlers) = node.handlers.get() else {
         return false;
     };
-    let (dx, dy) = (to.0 - from.0, to.1 - from.1);
     let has_drag =
         handlers.drag.is_some() || handlers.run.as_deref().is_some_and(|r| r.drag.is_some());
     has_drag
         && handled(node, handle_under(root, from))
-        && handlers.drag_along.is_none_or(|axis| match axis {
-            Axis::Across => dx.abs() >= dy.abs(),
-            Axis::Down => dy.abs() > dx.abs(),
-        })
+        && hit::drag_matches(handlers, frame, by, from, to)
 }
 
 fn ended<M: Clone>(
@@ -3597,10 +3626,11 @@ mod tests {
         surface.take(&down(60.0, 40.0));
         surface.wait(LONG_PRESS);
         assert_eq!(surface.fingers.pressed.context_menus.len(), 1);
-        let (id, local, keyed) = surface.fingers.pressed.context_menus.remove(0);
-        assert_eq!(local, (60.0, 40.0));
-        assert!(!keyed);
-        assert!(surface.root.open_context_menu(id, local, keyed));
+        let menu = surface.fingers.pressed.context_menus.remove(0);
+        assert_eq!(menu.local, (60.0, 40.0));
+        assert!(!menu.keyed);
+        assert_eq!(menu.touch, Some(FINGER));
+        assert!(surface.root.open_context_menu(menu, false));
         assert_eq!(built.get(), 1);
         assert!(surface.root.popover.is_some());
     }
@@ -3771,6 +3801,149 @@ mod tests {
                 by: Finger::Pointer,
             }),
             [Told::Pressed(1)]
+        );
+    }
+
+    #[test]
+    fn drag_preview_reports_by_touch_and_long_press_menu_allows_drag_lift() {
+        let view = empty()
+            .min_size(200.0, 100.0)
+            .context_menu(|| empty())
+            .draggable("item", |_| empty());
+        let mut surface = Surface::new(view);
+        let mods = Modifiers::default();
+
+        // Pointer drag reports by_touch = false.
+        let mut told = Vec::new();
+        let mut lifts = Vec::new();
+        for input in [
+            Input::Down {
+                by: Finger::Pointer,
+                x: 40.0,
+                y: 40.0,
+                keys: mods,
+            },
+            Input::Moved {
+                by: Finger::Pointer,
+                x: 80.0,
+                y: 40.0,
+            },
+        ] {
+            surface.fingers.take(
+                &mut surface.root,
+                &input,
+                surface.now,
+                surface.now,
+                &mut told,
+                &mut lifts,
+            );
+        }
+        assert_eq!(lifts.len(), 1);
+        assert!(!lifts[0].lifting.by_touch);
+        let _ = surface.take(&Input::Up {
+            by: Finger::Pointer,
+        });
+
+        // Touch long-press opens a touch-marked context menu while keeping the
+        // finger down; dragging away still lifts with by_touch = true.
+        let _ = surface.take(&down(40.0, 40.0));
+        assert!(surface.fingers.has_active_presses());
+        assert_eq!(surface.fingers.long_press_touch(), None);
+        surface.now += LONG_PRESS;
+        let _ = surface
+            .fingers
+            .tick(&mut surface.root, surface.now, &mut told);
+        assert_eq!(surface.fingers.long_press_touch(), Some(FINGER));
+        let pressed = std::mem::take(&mut surface.fingers.pressed);
+        assert_eq!(pressed.context_menus.len(), 1);
+        assert_eq!(
+            pressed.context_menus[0].touch,
+            Some(FINGER),
+            "long-press menu marked with originating touch finger"
+        );
+        assert!(surface.fingers.is_pressed(FINGER));
+        assert!(!surface.fingers.moved_away(FINGER));
+
+        lifts.clear();
+        surface.fingers.take(
+            &mut surface.root,
+            &moved(90.0, 40.0),
+            surface.now,
+            surface.now,
+            &mut told,
+            &mut lifts,
+        );
+        assert_eq!(lifts.len(), 1);
+        assert!(lifts[0].lifting.by_touch);
+        assert!(surface.fingers.moved_away(FINGER));
+    }
+
+    #[test]
+    fn narrow_edge_swipe_allows_left_edge_taps_and_vertical_scroll_while_opening_on_right_swipe() {
+        let mut page: View<Told> = crate::overlay![
+            scroll(Axis::Down, empty().min_size(200.0, 600.0)),
+            empty()
+                .min_size(40.0, 40.0)
+                .align(crate::view::Align::Start, crate::view::Align::Start)
+                .on_press(Told::Pressed(1)),
+        ]
+        .on_drag_along(Axis::Across, Told::Dragged)
+        .into();
+        page.handlers_mut().drag_edge = Some(16.0);
+        let mut surface = Surface::new(page);
+        let mods = Modifiers::default();
+
+        // 1. Touch tap at x = 8 inside left-edge strip hits the button.
+        assert_eq!(surface.take(&down(8.0, 20.0)), []);
+        assert_eq!(surface.take(&UP), [Told::Pressed(1)]);
+
+        // 2. Vertical touch drag at x = 8 scrolls the inner scroll view without
+        // triggering the horizontal edge swipe.
+        assert_eq!(surface.take(&down(8.0, 80.0)), []);
+        assert_eq!(surface.take(&moved(8.0, 60.0)), []);
+        assert_eq!(surface.take(&moved(8.0, 20.0)), []);
+        assert_eq!(surface.take(&UP), []);
+        let scroll_offset = match &surface.root.children[0].shown {
+            Shown::Scroll(scrolled) => scrolled.offset,
+            _ => panic!("expected scroll child"),
+        };
+        assert!(
+            scroll_offset > 0.0,
+            "vertical drag in edge strip should scroll inner scroll view"
+        );
+
+        // 3. Rightward touch swipe from x = 8 triggers the edge swipe.
+        assert_eq!(surface.take(&down(8.0, 60.0)), []);
+        let swiped = surface.take(&moved(80.0, 60.0));
+        assert!(
+            matches!(
+                swiped.as_slice(),
+                [Told::Dragged(Drag {
+                    phase: DragPhase::Began,
+                    ..
+                })]
+            ),
+            "expected edge swipe to begin, got {swiped:?}"
+        );
+        let _ = surface.take(&UP);
+
+        // 4. Rightward pointer drag from x = 8 does not trigger touch-only edge swipe.
+        assert_eq!(
+            surface.take(&Input::Down {
+                by: Finger::Pointer,
+                x: 8.0,
+                y: 60.0,
+                keys: mods,
+            }),
+            []
+        );
+        assert_eq!(
+            surface.take(&Input::Moved {
+                by: Finger::Pointer,
+                x: 80.0,
+                y: 60.0,
+            }),
+            []
         );
     }
 }

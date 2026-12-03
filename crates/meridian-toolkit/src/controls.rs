@@ -665,7 +665,7 @@ fn track_and_knob<M: 'static>(
     slid: impl Fn(f32, bool) -> M + 'static,
 ) -> View<M> {
     let value = value.clamp(0.0, 1.0);
-    let (height, track, knob_size) = if density::touch() {
+    let (height, track, knob_size) = if density::touch_density() {
         (SLIDER_TOUCH, SLIDER_TRACK_TOUCH, SLIDER_KNOB_TOUCH)
     } else {
         (SLIDER, SLIDER_TRACK, SLIDER_KNOB)
@@ -813,7 +813,7 @@ pub(crate) const LIST_RADIUS: f32 = 12.0;
 /// its height as it slides to the end, on [`Spring::SWIFT`].
 #[track_caller]
 pub fn switch<M>(on: bool) -> View<M> {
-    let touch = density::touch();
+    let touch = density::touch_density();
     let (width, height) = if touch { SWITCH_TOUCH } else { SWITCH };
     let (off_size, on_size) = if touch {
         (SWITCH_KNOB_OFF_TOUCH, SWITCH_KNOB_ON_TOUCH)

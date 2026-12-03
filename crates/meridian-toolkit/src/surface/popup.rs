@@ -20,6 +20,7 @@ impl PopupSurface {
         parent: Parent<'_>,
         placement: Placement,
         grabbing: Option<(WlSeat, u32)>,
+        register_menu: bool,
     ) -> Self {
         let mut painted = Painted::new(display);
         let shared = display.shared();
@@ -59,6 +60,8 @@ impl PopupSurface {
         };
         if let Some((seat, serial)) = &grabbing {
             popup.grab(seat, *serial);
+        }
+        if grabbing.is_some() || register_menu {
             shared
                 .heard
                 .borrow_mut()
@@ -76,6 +79,30 @@ impl PopupSurface {
 
     pub(crate) fn grab(&self) -> Option<(WlSeat, u32)> {
         self.grab.clone()
+    }
+
+    pub(crate) fn register_menu(&self) {
+        let shared = self.painted.display.shared();
+        let mut heard = shared.heard.borrow_mut();
+        if !heard
+            .menus
+            .iter()
+            .any(|surface| surface.id() == self.painted.surface.id())
+        {
+            heard.menus.push(self.painted.surface.clone());
+        }
+    }
+
+    /// Removes this popup from the active menu list when it is retired, so a
+    /// fading-out ungrabbed menu does not swallow presses on sibling windows.
+    pub(crate) fn unregister_menu(&self) {
+        let shared = self.painted.display.shared();
+        let id = self.painted.surface.id();
+        shared
+            .heard
+            .borrow_mut()
+            .menus
+            .retain(|surface| surface.id() != id);
     }
 
     pub(crate) fn reposition(&self, placement: Placement) {

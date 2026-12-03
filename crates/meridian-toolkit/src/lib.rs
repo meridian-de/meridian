@@ -99,6 +99,7 @@ pub use controls::{
     count_badge, level, level_bar, level_slider, progress, radio, slider, swatch, switch, symbol,
     volume_slider,
 };
+pub use density::{density_sized, touch_density};
 pub use dialog::{
     Alert, Answer, Banner, BusyDialog, Dialog, FormDialog, Lightbox, SHEET_RADIUS as DIALOG_RADIUS,
     Toast, alert, banner, busy_dialog, color_chooser, color_of, dialog, form_dialog, hex, lightbox,

@@ -1549,6 +1549,7 @@ pub(crate) struct Handlers<M> {
     pub(crate) band: Option<Rc<dyn Fn(Band) -> M>>,
     pub(crate) step: Option<Steps<M>>,
     pub(crate) drag_along: Option<Axis>,
+    pub(crate) drag_edge: Option<f32>,
     pub(crate) dragged_by_handle: bool,
     pub(crate) drag_handle: bool,
     pub(crate) carries: Option<Carries<M>>,
@@ -1632,6 +1633,7 @@ impl<M> Default for Handlers<M> {
             band: None,
             step: None,
             drag_along: None,
+            drag_edge: None,
             dragged_by_handle: false,
             drag_handle: false,
             carries: None,
@@ -1707,8 +1709,8 @@ impl<M> Handlers<M> {
             || self.double_click.is_some()
             || self.holds_presses
             || self.long_press.is_some()
-            || self.drag.is_some()
-            || self.run.as_deref().is_some_and(|r| r.drag.is_some())
+            || ((self.drag.is_some() || self.run.as_deref().is_some_and(|r| r.drag.is_some()))
+                && self.drag_edge.is_none())
             || self.carries.is_some()
             || self.moves_window
             || self.window.is_some()

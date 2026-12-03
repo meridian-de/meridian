@@ -465,6 +465,7 @@ impl Dispatch<WlPointer, Mutex<Pointing>> for Heard {
                     && let Some(seat) = &pointing.seat
                 {
                     heard.pressed = Some((seat.clone(), serial));
+                    heard.grab_serial = Some((seat.clone(), serial));
                     pressed_by(seat, false);
                 }
                 if closes_menus(heard, &mut pointing, button, state) {
@@ -725,6 +726,7 @@ impl Dispatch<WlTouch, Mutex<Touching>> for Heard {
                 y,
             } => {
                 heard.pressed = Some((seat.clone(), serial));
+                heard.grab_serial = Some((seat.clone(), serial));
                 pressed_by(seat, true);
                 let at = happened(time, stamps.take());
                 // Its moves and lift go nowhere either, its surface unknown.
@@ -933,6 +935,9 @@ impl Dispatch<WlKeyboard, ()> for Heard {
                 let pressed = state == KeyState::Pressed;
                 if pressed {
                     heard.keys.serial = Some(serial);
+                    if let Some(seat) = heard.seats.first() {
+                        heard.grab_serial = Some((seat.clone(), serial));
+                    }
                     for seat in &heard.seats {
                         pressed_by(seat, false);
                     }

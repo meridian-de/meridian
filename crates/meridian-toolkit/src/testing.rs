@@ -374,9 +374,15 @@ impl<C: Component + 'static> Driver<C> {
             panic!("view {name:?} has no canvas id");
         };
         assert!(
-            self.surfaces[at]
-                .root
-                .open_context_menu(id, (0.0, 0.0), true),
+            self.surfaces[at].root.open_context_menu(
+                crate::input::ContextMenuOpen {
+                    id,
+                    local: (0.0, 0.0),
+                    keyed: true,
+                    touch: None,
+                },
+                false,
+            ),
             "view {name:?} has no context menu"
         );
         self.relayout(at);

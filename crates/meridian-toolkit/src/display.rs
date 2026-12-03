@@ -245,6 +245,7 @@ pub(crate) struct Heard {
     pub(crate) touchscreens: HashSet<ObjectId>,
     pub(crate) outputs: Outputs,
     pub(crate) pressed: Option<(WlSeat, u32)>,
+    pub(crate) grab_serial: Option<(WlSeat, u32)>,
     pub(crate) menus: Vec<WlSurface>,
     pub(crate) seats: Vec<WlSeat>,
     pub(crate) keys: seat::Keys,
@@ -597,6 +598,10 @@ impl Display {
             (None, Some(key)) => heard.seats.first().map(|seat| (seat.clone(), key)),
             (None, None) => None,
         }
+    }
+
+    pub(crate) fn popup_grab(&self) -> Option<(WlSeat, u32)> {
+        self.0.heard.borrow().grab_serial.clone()
     }
 
     /// The output named `name`, to put a surface on.
