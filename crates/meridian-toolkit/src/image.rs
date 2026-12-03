@@ -988,7 +988,8 @@ impl FrameSink {
         }
         // Temporarily extract the cached slot to avoid holding a `RefCell`
         // borrow across `FrameSink::present`.
-        if let Some(cached) = self.0.borrow_mut().pushed_slots.remove(&slot_key) {
+        let cached = self.0.borrow_mut().pushed_slots.remove(&slot_key);
+        if let Some(cached) = cached {
             let result = self.present(&cached.slot, &[], acquire, Some(released));
             self.0.borrow_mut().pushed_slots.insert(slot_key, cached);
             if let Err(error) = result {
