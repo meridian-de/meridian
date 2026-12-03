@@ -31,6 +31,9 @@ pub(super) const STEP: f64 = 0.05;
 const LOUDER: f64 = 1.5;
 /// A key within this long of the last one steps on from what that one set.
 const KEY_HOLD: Duration = Duration::from_secs(1);
+/// A released slider keeps what it was slid to this long while its service
+/// catches up over D-Bus.
+const SLID_KEPT: Duration = Duration::from_millis(500);
 const SLIDER_ICON: f32 = 28.0;
 const SLIDER_SYMBOL: f32 = 18.0;
 const APP_ICON: f32 = 24.0;
@@ -48,6 +51,38 @@ pub(in crate::bar) enum Slider {
 }
 
 type Playing = (u32, String, String, String, f64, bool, String);
+
+pub(super) struct HeldSlider {
+    slider: Slider,
+    value: f64,
+    held: bool,
+    at: Instant,
+}
+
+impl HeldSlider {
+    fn new(slider: Slider, value: f64, held: bool, at: Instant) -> Self {
+        Self {
+            slider,
+            value,
+            held,
+            at,
+        }
+    }
+
+    fn shown(&self, slider: &Slider, now: Instant) -> Option<f64> {
+        (self.slider == *slider
+            && (self.held || now.saturating_duration_since(self.at) < SLID_KEPT))
+            .then_some(self.value)
+    }
+
+    fn same_value(&self, slider: &Slider, value: f64) -> bool {
+        self.held && self.slider == *slider && (self.value - value).abs() <= f64::EPSILON
+    }
+
+    fn settled(&self, now: Instant) -> bool {
+        !self.held && now.saturating_duration_since(self.at) >= SLID_KEPT
+    }
+}
 
 #[derive(Default)]
 pub(super) struct KeyStep {
@@ -130,10 +165,11 @@ impl Bars {
     }
 
     pub(super) fn slid(&self, slider: &Slider, set: f64) -> f64 {
-        match &self.center.held {
-            Some((held, value)) if held == slider => *value,
-            _ => set,
-        }
+        self.center
+            .held
+            .as_ref()
+            .and_then(|held| held.shown(slider, Instant::now()))
+            .unwrap_or(set)
     }
 
     fn level(
@@ -250,11 +286,15 @@ impl Bars {
         silent: bool,
         more: Option<View<Message>>,
     ) -> View<Message> {
-        let top = Self::top_volume().max(volume);
         let shown = self.slid(&Slider::Volume, if silent { 0.0 } else { volume });
+        let top = Self::top_volume().max(volume).max(shown);
         let mute = slider_button(
-            volume_icon(volume, silent),
-            if silent { tr!("unmute") } else { tr!("mute") },
+            volume_icon(shown, shown <= 0.0),
+            if shown <= 0.0 {
+                tr!("unmute")
+            } else {
+                tr!("mute")
+            },
             Event::Mute,
         );
         let named = (mute, self.device_name(false, tr!("volume")));
@@ -268,12 +308,16 @@ impl Bars {
         let silent = muted || level <= 0.0;
         let shown = self.slid(&Slider::Input, if silent { 0.0 } else { level });
         let mute = slider_button(
-            if silent {
+            if shown <= 0.0 {
                 "microphone-disabled-symbolic"
             } else {
                 "audio-input-microphone-symbolic"
             },
-            if silent { tr!("unmute") } else { tr!("mute") },
+            if shown <= 0.0 {
+                tr!("unmute")
+            } else {
+                tr!("mute")
+            },
             Event::InputMute,
         );
         let named = (mute, self.device_name(true, tr!("input")));
@@ -351,23 +395,58 @@ impl Bars {
     }
 
     pub(super) fn slide(&mut self, slider: Slider, value: f64, held: bool) {
-        self.set_slider(&slider, value);
-        self.center.held = held.then_some((slider, value));
+        let duplicate = self
+            .center
+            .held
+            .as_ref()
+            .is_some_and(|prev| prev.same_value(&slider, value));
+        if !duplicate {
+            self.set_slider(&slider, value);
+        }
+        self.center.held = Some(HeldSlider::new(slider, value, held, Instant::now()));
+        self.center.held_settle = (!held).then(|| {
+            self.sender
+                .after(SLID_KEPT, Message::Center(Event::SliderSettled))
+        });
+    }
+
+    pub(super) fn slider_settled(&mut self) {
+        if self
+            .center
+            .held
+            .as_ref()
+            .is_some_and(|held| held.settled(Instant::now()))
+        {
+            self.center.held = None;
+            self.center.held_settle = None;
+        }
+    }
+
+    fn clear_held(&mut self, matches: impl FnOnce(&Slider) -> bool) {
+        if self
+            .center
+            .held
+            .as_ref()
+            .is_some_and(|held| matches(&held.slider))
+        {
+            self.center.held = None;
+            self.center.held_settle = None;
+        }
     }
 
     pub(super) fn osd_slid(&mut self, sets: Sets, value: f64, held: bool) {
         match sets {
             Sets::Volume => {
                 self.slide(Slider::Volume, value, held);
-                let audio = self.center.services.audio.as_ref();
-                if value > 0.0 && bus::flag(audio, "Muted") {
-                    self.toggle_mute(false);
+                if let Some(audio) = &self.center.services.audio
+                    && value > 0.0
+                    && bus::flag(Some(audio), "Muted")
+                {
+                    audio.call("SetMuted", (false,));
                 }
-                let top = Self::top_volume().max(value);
-                (self.center.osd).show(
-                    volume_icon(value, value <= 0.0),
-                    Some((value, top, Sets::Volume)),
-                );
+                self.center
+                    .osd
+                    .set_icon(Sets::Volume, volume_icon(value, value <= 0.0));
             }
             Sets::Brightness => self.slide(Slider::Brightness, value, held),
         }
@@ -381,12 +460,14 @@ impl Bars {
                 if let Some(backlight) = &services.backlight {
                     backlight.call("StepBrightness", (step,));
                 }
+                self.clear_held(|held| held == slider);
                 return;
             }
             Slider::Display(name) => {
                 if let Some(backlight) = &services.backlight {
                     backlight.call("StepDisplayBrightness", (name.clone(), step));
                 }
+                self.clear_held(|held| held == slider);
                 return;
             }
             Slider::Volume => (
@@ -405,7 +486,9 @@ impl Bars {
                 (level.map_or(0.0, |(_, level)| *level), 1.0)
             }
         };
-        let value = (current + step).clamp(0.0, top.max(current));
+        let from = self.slid(slider, current);
+        let value = (from + step).clamp(0.0, top.max(from));
+        self.clear_held(|held| held == slider);
         self.set_slider(slider, value);
     }
 
@@ -446,7 +529,9 @@ impl Bars {
         }
     }
 
-    pub(super) fn toggle_mute(&self, input: bool) {
+    pub(super) fn toggle_mute(&mut self, input: bool) {
+        let target = if input { Slider::Input } else { Slider::Volume };
+        self.clear_held(|held| *held == target);
         if let Some(audio) = &self.center.services.audio {
             let property = if input { "InputMuted" } else { "Muted" };
             let method = if input { "SetInputMuted" } else { "SetMuted" };
@@ -455,7 +540,9 @@ impl Bars {
         }
     }
 
-    pub(super) fn choose_device(&self, name: &str, input: bool) {
+    pub(super) fn choose_device(&mut self, name: &str, input: bool) {
+        let target = if input { Slider::Input } else { Slider::Volume };
+        self.clear_held(|held| *held == target);
         if let Some(audio) = &self.center.services.audio {
             let method = if input {
                 "SetDefaultInput"
@@ -509,6 +596,7 @@ impl Bars {
     }
 
     fn key_mute(&mut self) {
+        self.clear_held(|held| *held == Slider::Volume);
         let Some(audio) = self
             .center
             .services
@@ -528,7 +616,8 @@ impl Bars {
         );
     }
 
-    fn key_input_mute(&self) {
+    fn key_input_mute(&mut self) {
+        self.clear_held(|held| *held == Slider::Input);
         let Some(audio) = self
             .center
             .services
@@ -552,8 +641,8 @@ impl Bars {
 
     fn step_volume(&mut self, step: f64) {
         let top = Self::top_volume();
-        let center = &mut self.center;
-        let Some(audio) = center
+        let Some(audio) = self
+            .center
             .services
             .audio
             .clone()
@@ -561,19 +650,20 @@ impl Bars {
         else {
             return;
         };
-        let level = center.key_volume.stepped(
-            Instant::now(),
-            bus::level(Some(&audio), "Volume"),
-            step,
-            top,
-        );
+        let current = self.slid(&Slider::Volume, bus::level(Some(&audio), "Volume"));
+        self.clear_held(|held| *held == Slider::Volume);
+        let level = self
+            .center
+            .key_volume
+            .stepped(Instant::now(), current, step, top);
         audio.call("SetVolume", (level,));
         // After the volume set, so that it is heard at the new volume.
         audio.call("PlayIfQuiet", ("audio-volume-change",));
         self.show_volume(level, level <= 0.0, top.max(level));
     }
 
-    fn step_brightness(&self, step: f64) {
+    fn step_brightness(&mut self, step: f64) {
+        self.clear_held(|held| matches!(held, Slider::Brightness | Slider::Display(_)));
         let Some(backlight) = self.center.services.backlight.clone().filter(|backlight| {
             bus::owned(Some(backlight)) && bus::flag(Some(backlight), "Available")
         }) else {
@@ -627,7 +717,7 @@ fn slider_button(name: &str, tooltip: String, pressed: Event) -> View<Message> {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use super::KeyStep;
+    use super::{HeldSlider, KeyStep, SLID_KEPT, Slider};
 
     fn at(ms: u64) -> Instant {
         thread_local!(static START: Instant = Instant::now());
@@ -660,5 +750,23 @@ mod tests {
         let mut last = KeyStep::default();
         assert!((last.stepped(at(10_000), 1.2, 0.05, 1.0) - 1.2).abs() < 1e-9);
         assert!((last.stepped(at(30_000), 0.02, -0.05, 1.0)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_released_slider_keeps_its_value_until_settled() {
+        let held = HeldSlider::new(Slider::Volume, 0.75, true, at(10_000));
+        assert_eq!(held.shown(&Slider::Volume, at(20_000)), Some(0.75));
+        assert_eq!(held.shown(&Slider::Brightness, at(10_000)), None);
+        assert!(held.same_value(&Slider::Volume, 0.75));
+        assert!(!held.same_value(&Slider::Volume, 0.80));
+        assert!(!held.settled(at(20_000)));
+
+        let released = HeldSlider::new(Slider::Volume, 0.75, false, at(10_000));
+        assert!(!released.same_value(&Slider::Volume, 0.75));
+        assert_eq!(released.shown(&Slider::Volume, at(10_100)), Some(0.75));
+        assert!(!released.settled(at(10_100)));
+        let after = at(10_000) + SLID_KEPT;
+        assert_eq!(released.shown(&Slider::Volume, after), None);
+        assert!(released.settled(after));
     }
 }

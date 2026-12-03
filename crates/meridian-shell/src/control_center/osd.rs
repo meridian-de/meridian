@@ -126,6 +126,12 @@ impl Osd {
             .send(Message::Setting(icon.to_owned(), level));
     }
 
+    /// Updates the symbol of a level currently shown for `sets` without
+    /// overwriting its value or hold state.
+    pub fn set_icon(&self, sets: Sets, icon: &str) {
+        self.app.sender().send(Message::Icon(sets, icon.to_owned()));
+    }
+
     /// Shows the song `playing` plays once its cover is read, so that the
     /// cover does not come in after it; without it, should reading take
     /// long.
@@ -322,6 +328,7 @@ enum Cover {
 #[derive(Debug, Clone)]
 enum Message {
     Setting(String, Option<(f32, f32, Sets)>),
+    Icon(Sets, String),
     Slid(Sets, f32, bool),
     Song(String, String, Cover),
     Cover(Cover),
@@ -391,6 +398,13 @@ impl Component for Pill {
                 }
                 self.held = false;
                 self.present(Shows::Setting(icon, level), SHOWN_MSEC);
+            }
+            Message::Icon(sets, icon) => {
+                if let Some(Shows::Setting(shown_icon, Some((_, _, shown)))) = &mut self.shows
+                    && *shown == sets
+                {
+                    *shown_icon = icon;
+                }
             }
             Message::Slid(sets, value, held) => self.slide(sets, value, held),
             Message::Song(title, artist, cover) => {

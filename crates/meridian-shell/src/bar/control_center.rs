@@ -37,7 +37,7 @@ use self::{
     airplane::AIRPLANE_MODE,
     controls::{AUTO_BRIGHTNESS, MOBILE_DATA},
     parts::{TOP_BUTTON, TOP_SYMBOL, choice, page, top_button},
-    sound::{KeyStep, Slider, volume_icon},
+    sound::{HeldSlider, KeyStep, Slider, volume_icon},
 };
 use meridian_applets::Placement;
 
@@ -132,6 +132,7 @@ pub(super) enum Event {
     Pressed(String),
     Held(&'static str),
     Slide(Slider, f64, bool),
+    SliderSettled,
     Wheel(Slider, f32),
     Mute,
     InputMute,
@@ -198,7 +199,8 @@ pub(super) struct Center {
     shooting: Option<Timer>,
     _connecting: Vec<meridian_loop::Task>,
     _following: [config::Following; 8],
-    held: Option<(Slider, f64)>,
+    held: Option<HeldSlider>,
+    held_settle: Option<Timer>,
     asking_for_light: bool,
     key_volume: KeyStep,
     osd: Rc<Osd>,
@@ -279,6 +281,7 @@ impl Center {
             _connecting: connecting,
             _following: following,
             held: None,
+            held_settle: None,
             asking_for_light: false,
             key_volume: KeyStep::default(),
             osd: {
@@ -304,6 +307,7 @@ impl Center {
         self.leaving = None;
         self.faded = None;
         self.held = None;
+        self.held_settle = None;
         self.surface_placed = None;
         self.card_placed = None;
         self.tile_page = 0;
@@ -609,6 +613,7 @@ impl Bars {
                 apps::open_settings_page(page);
             }
             Event::Slide(slider, value, held) => self.slide(slider, value, held),
+            Event::SliderSettled => self.slider_settled(),
             Event::Wheel(slider, notches) => self.wheel(&slider, notches),
             Event::Mute => self.toggle_mute(false),
             Event::InputMute => self.toggle_mute(true),

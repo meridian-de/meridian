@@ -6,7 +6,11 @@
 use std::{
     collections::HashMap,
     fs,
-    sync::{Arc, Mutex, mpsc},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     thread,
     time::Duration,
 };
@@ -211,7 +215,7 @@ fn paths(list: &[&str]) -> Variant {
         .to_variant()
 }
 
-fn daemon(session: &Session) -> Service {
+fn daemon(session: &Session, hold_volume: Arc<AtomicBool>) -> Service {
     Service::builder(DAEMON)
         .object_with_properties(
             AUDIO_PATH,
@@ -238,7 +242,10 @@ fn daemon(session: &Session) -> Service {
                     vec![(7u32, "Player", "", "", 0.8, false, "one")].to_variant(),
                 ),
             ],
-            |call, properties| {
+            move |call, properties| {
+                if call.method == "SetVolume" && hold_volume.load(Ordering::Acquire) {
+                    return Ok(None);
+                }
                 let name = match call.method.as_str() {
                     "Play" | "PlayIfQuiet" | "PlayFile" | "SetStreamVolume" => return Ok(None),
                     "SetVolume" => "Volume",
@@ -1085,6 +1092,7 @@ const DEFAULT: &str = "[('network', 'medium'), ('media', 'large'), ('bluetooth',
 struct Center {
     session: Session,
     daemon: Service,
+    hold_volume: Arc<AtomicBool>,
     profiles: Service,
     battery: Service,
     network: Option<Service>,
@@ -1211,8 +1219,10 @@ impl Center {
         let logind = Service::builder("org.freedesktop.login1")
             .object("/org/freedesktop/login1", LOGIND_MANAGER_XML, |_| Ok(None))
             .start(session.system_bus().address());
+        let hold_volume = Arc::new(AtomicBool::new(false));
         let center = Self {
-            daemon: daemon(&session),
+            daemon: daemon(&session, Arc::clone(&hold_volume)),
+            hold_volume,
             profiles,
             battery,
             network: wanted("org.freedesktop.NetworkManager")
@@ -1354,6 +1364,17 @@ fn wait_set(service: &Service, name: &str, value: &Variant) {
     });
 }
 
+#[track_caller]
+fn wait_set_volume(daemon: &Service, label: &str, wanted: f64, tolerance: f64) {
+    wait_until(label, || {
+        daemon
+            .calls_to("SetVolume")
+            .last()
+            .and_then(|call| call.parameters.get::<(f64,)>())
+            .is_some_and(|(volume,)| (volume - wanted).abs() < tolerance)
+    });
+}
+
 #[test]
 fn the_slider_sets_the_volume() {
     let center = Center::start();
@@ -1362,6 +1383,41 @@ fn the_slider_sets_the_volume() {
     wait_until("the volume at a quarter", || {
         (center.volume() - 0.25).abs() < 0.06
     });
+}
+
+#[test]
+fn a_finger_releasing_the_volume_slider_keeps_what_it_set_until_the_service_catches_up() {
+    let center = Center::start();
+    let compositor = center.session.compositor();
+    compositor.fake(Fake::Touchscreen(true));
+    center.open_menu();
+    center.hold_volume.store(true, Ordering::Release);
+    let width = SLIDER_RIGHT - SLIDER_LEFT;
+    let start = (SLIDER_LEFT + width / 3, VOLUME_Y);
+    compositor.touch_drag(&[(start, (start.0 + width / 4, VOLUME_Y))], false);
+    wait_set_volume(
+        &center.daemon,
+        "SetVolume after first touch drag",
+        0.75,
+        0.05,
+    );
+    compositor.settle();
+    let check_x = SLIDER_LEFT + (f64::from(width) * 0.68) as i32;
+    assert!(
+        close_to(
+            center.screenshot().pixel(check_x, VOLUME_Y - ABOVE_NAME),
+            FILLED,
+            6,
+        ),
+        "slider fill snapped back to cached volume on release"
+    );
+    compositor.touch_drag(&[(start, (start.0 + width / 10, VOLUME_Y))], false);
+    wait_set_volume(
+        &center.daemon,
+        "SetVolume after second touch drag",
+        0.85,
+        0.06,
+    );
 }
 
 #[test]
@@ -3658,6 +3714,47 @@ fn a_finger_slides_the_on_screen_level_by_as_far_as_it_goes() {
     compositor.touch(TouchAction::Up { finger: 0 });
     wait_until("the level to go", || !center.shows(OSD, MENU_COLOR));
     assert!((center.volume() - 0.65).abs() < 0.02, "{}", center.volume());
+}
+
+#[test]
+fn a_finger_releasing_the_on_screen_level_keeps_what_it_set() {
+    let center = Center::start();
+    let compositor = center.session.compositor();
+    compositor.fake(Fake::Touchscreen(true));
+    center.key("XF86AudioLowerVolume");
+    center.wait_volume(0.45);
+    wait_until("the level to show", || center.shows(OSD, MENU_COLOR));
+    compositor.settle();
+    center.hold_volume.store(true, Ordering::Release);
+    let from = (OSD.0 - 160, LEVEL_Y);
+    compositor.touch(TouchAction::Down {
+        finger: 0,
+        x: f64::from(from.0),
+        y: f64::from(from.1),
+    });
+    for step in 1..=20 {
+        compositor.touch(TouchAction::Move {
+            finger: 0,
+            x: f64::from(from.0 + step * 4),
+            y: f64::from(from.1),
+        });
+    }
+    compositor.touch(TouchAction::Up { finger: 0 });
+    wait_set_volume(&center.daemon, "SetVolume after OSD touch drag", 0.85, 0.03);
+    compositor.settle();
+    let end = level_end(&center).expect("a level");
+    assert!(
+        end >= OSD.0 - 20,
+        "on-screen level jumped back on release: end={end}, osd_x={}",
+        OSD.0
+    );
+    center.key("XF86AudioRaiseVolume");
+    wait_set_volume(
+        &center.daemon,
+        "SetVolume steps from released OSD level",
+        0.90,
+        0.03,
+    );
 }
 
 fn level_end(center: &Center) -> Option<i32> {
