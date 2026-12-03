@@ -113,7 +113,7 @@ do several placed at once.
 
 Where systemd runs the user's services, each start is a scope of its own in
 `session-meridian\x2dapplets.slice`, beside the shell. The program and what it
-starts may use 256 MiB of memory, and are slowed past 128 MiB; all applets
+starts may use 512 MiB of memory, and are slowed past 256 MiB; all applets
 together have a fifth of the shell's share of the processor when it is short,
 and 64 processes and threads. Whatever is left in the scope is killed when the
 program ends, when the applet is removed, and when the shell stops.

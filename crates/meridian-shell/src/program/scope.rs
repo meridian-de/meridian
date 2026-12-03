@@ -9,8 +9,10 @@ use std::{cell::Cell, ffi::OsString, path::Path, sync::OnceLock};
 /// make another slice its parent.
 pub const SLICE: &str = "session-meridian\\x2dapplets.slice";
 /// What an applet's processes may use together: past the first they are
-/// slowed while memory is taken back, past the second killed.
-const LIMITS: [&str; 2] = ["MemoryHigh=128M", "MemoryMax=256M"];
+/// slowed while memory is taken back, past the second killed. Sized above
+/// short-lived CLI applet peaks (~140 MiB) to avoid direct reclaim and zram
+/// thrash while bounding runaway applets.
+const LIMITS: [&str; 2] = ["MemoryHigh=256M", "MemoryMax=512M"];
 
 thread_local! {
     static MADE: Cell<u64> = const { Cell::new(0) };
@@ -38,22 +40,25 @@ impl Scope {
     /// systemd-run puts itself in the scope before it becomes the program,
     /// so nothing the program starts is left outside.
     pub fn command(&self, instance: &str, program: &Path) -> Vec<OsString> {
-        let mut command: Vec<OsString> =
-            ["systemd-run", "--user", "--scope", "--quiet", "--collect"]
-                .map(OsString::from)
-                .into();
-        command.push(format!("--unit={}", self.unit).into());
-        command.push(format!("--description={instance}").into());
-        command.push(format!("--slice={SLICE}").into());
-        let bound = own_service().map(|service| format!("BindsTo={service}"));
-        for property in LIMITS.map(str::to_owned).into_iter().chain(bound) {
-            command.push("-p".into());
-            command.push(property.into());
-        }
-        command.push("--".into());
-        command.push(program.as_os_str().to_owned());
-        command
+        command_for(&self.unit, instance, program)
     }
+}
+
+fn command_for(unit: &str, instance: &str, program: &Path) -> Vec<OsString> {
+    let mut command: Vec<OsString> = ["systemd-run", "--user", "--scope", "--quiet", "--collect"]
+        .map(OsString::from)
+        .into();
+    command.push(format!("--unit={unit}").into());
+    command.push(format!("--description={instance}").into());
+    command.push(format!("--slice={SLICE}").into());
+    let bound = own_service().map(|service| format!("BindsTo={service}"));
+    for property in LIMITS.map(str::to_owned).into_iter().chain(bound) {
+        command.push("-p".into());
+        command.push(property.into());
+    }
+    command.push("--".into());
+    command.push(program.as_os_str().to_owned());
+    command
 }
 
 impl Drop for Scope {
@@ -113,5 +118,21 @@ mod tests {
             "0::/user.slice/user-1000.slice/user@1000.service/app.slice/vte-spawn-1.scope\n";
         assert_eq!(service_of(terminal), None);
         assert_eq!(service_of("1:name=systemd:/user.slice/a.service\n"), None);
+    }
+
+    #[test]
+    fn scope_command_sets_raised_memory_limits_and_applet_slice() {
+        let args = command_for(
+            "meridian-applet-1-0.scope",
+            "weather",
+            Path::new("/tmp/applet"),
+        );
+        let strings: Vec<String> = args
+            .into_iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(strings.contains(&"MemoryHigh=256M".to_owned()));
+        assert!(strings.contains(&"MemoryMax=512M".to_owned()));
+        assert!(strings.contains(&format!("--slice={SLICE}")));
     }
 }

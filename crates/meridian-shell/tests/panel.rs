@@ -3875,7 +3875,7 @@ fn an_applet_runs_in_a_scope_killed_with_it() {
     for start in &starts {
         assert!(start.starts_with("--user --scope "), "{start}");
         assert!(
-            start.contains(" --description=someone/scoped --slice=session-meridian\\x2dapplets.slice -p MemoryHigh=128M -p MemoryMax=256M "),
+            start.contains(" --description=someone/scoped --slice=session-meridian\\x2dapplets.slice -p MemoryHigh=256M -p MemoryMax=512M "),
             "{start}"
         );
         assert!(
