@@ -69,6 +69,12 @@ impl Heart {
         self.socket.as_ref().and(self.every)
     }
 
+    /// Time remaining until the next heartbeat is due.
+    pub fn until_beat(&self) -> Option<Duration> {
+        self.every()
+            .map(|every| every.saturating_sub(self.last.elapsed()))
+    }
+
     /// Tells systemd the part is alive, if that is due.
     pub fn beat(&mut self) {
         if let (Some(socket), Some(every)) = (&self.socket, self.every)
@@ -158,5 +164,17 @@ mod tests {
         let mut heard = [0; 64];
         let length = systemd.recv(&mut heard).unwrap();
         assert_eq!(&heard[..length], b"WATCHDOG=1");
+    }
+
+    #[test]
+    fn until_beat_tracks_remaining_time_until_next_heartbeat() {
+        let heart = Heart {
+            socket: Some(OsString::from("@unused")),
+            every: Some(Duration::from_secs(10)),
+            last: Instant::now().checked_sub(Duration::from_secs(6)).unwrap(),
+        };
+        let remaining = heart.until_beat().expect("watchdog active");
+        assert!(remaining <= Duration::from_secs(4));
+        assert!(remaining >= Duration::from_secs(2));
     }
 }

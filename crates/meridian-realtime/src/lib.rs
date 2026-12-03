@@ -75,6 +75,7 @@ static THREADS: [AtomicI32; MAX_THREADS] = [const { AtomicI32::new(0) }; MAX_THR
 static SOFT_LIMIT: AtomicU64 = AtomicU64::new(HARD / 2);
 static HARD_LIMIT: AtomicU64 = AtomicU64::new(HARD);
 static RAN_LONG: AtomicBool = AtomicBool::new(false);
+static GENERATION: AtomicU64 = AtomicU64::new(0);
 static KEEPER: Mutex<Option<Keeper>> = Mutex::new(None);
 static JOINED: Mutex<Vec<i32>> = Mutex::new(Vec::new());
 
@@ -86,6 +87,7 @@ enum Answer {
 }
 
 struct Keeper {
+    generation: u64,
     threads: Vec<i32>,
     bus: Option<Arc<str>>,
     asking: bool,
@@ -101,15 +103,22 @@ struct Keeper {
 /// system bus at `bus`, or the system's own with none.
 pub fn start(bus: Option<&str>) {
     let bus: Option<Arc<str>> = bus.map(Arc::from);
-    if let Err(error) = limit_time(HARD) {
+    if let Err(error) = limit_time(HARD_LIMIT.load(Ordering::Relaxed)) {
         warn!("the loop is not realtime: the time it may run is not limited: {error}");
         return;
     }
     let mut threads = vec![rustix::thread::gettid().as_raw_nonzero().get()];
     threads.extend(driver_threads());
-    threads.extend(std::mem::take(
-        &mut *JOINED.lock().unwrap_or_else(PoisonError::into_inner),
-    ));
+    for tid in JOINED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .copied()
+    {
+        if !threads.contains(&tid) {
+            threads.push(tid);
+        }
+    }
     threads.truncate(MAX_THREADS);
     put_back_on_signal(&threads);
     if let Err(error) = put_back_when_too_long() {
@@ -118,31 +127,72 @@ pub fn start(bus: Option<&str>) {
     }
     RAN_LONG.store(false, Ordering::Relaxed);
     let now = Instant::now();
-    *keeper() = Some(Keeper {
-        threads: threads.clone(),
-        bus: bus.clone(),
-        asking: true,
-        had: false,
-        due: false,
-        next_ask: now,
-        looked: now,
-        ran_long: None,
-        refused: 0,
-    });
-    ask(&threads, bus);
+    let generation = {
+        let mut guard = keeper();
+        let generation = GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
+        *guard = Some(Keeper {
+            generation,
+            threads: threads.clone(),
+            bus: bus.clone(),
+            asking: true,
+            had: false,
+            due: false,
+            next_ask: now,
+            looked: now,
+            ran_long: None,
+            refused: 0,
+        });
+        generation
+    };
+    ask(&threads, bus, generation);
+}
+
+/// Restores every thread promoted by [`start`] back to `SCHED_OTHER` and stops
+/// renewing realtime scheduling until [`start`] is called again.
+pub fn stop() {
+    let keeper = {
+        let mut guard = keeper();
+        GENERATION.fetch_add(1, Ordering::AcqRel);
+        guard.take()
+    };
+    let Some(keeper) = keeper else {
+        return;
+    };
+    demote_to_normal(&keeper.threads);
+    put_back_on_signal(&[]);
+}
+
+fn demote_to_normal(threads: &[i32]) {
+    // SAFETY: zeroed `sched_param` is priority 0 for `SCHED_OTHER`.
+    let normal: libc::sched_param = unsafe { std::mem::zeroed() };
+    for &tid in threads {
+        // SAFETY: `sched_setscheduler` on a tracked thread id with `SCHED_OTHER`.
+        unsafe {
+            libc::sched_setscheduler(
+                tid,
+                libc::SCHED_OTHER | libc::SCHED_RESET_ON_FORK,
+                &raw const normal,
+            );
+        }
+    }
 }
 
 /// Has thread `tid` run at realtime priority with the loop, asked for as
 /// the loop next turns, unless it has as many as it keeps already.
 pub fn join(tid: i32) {
+    {
+        let mut joined = JOINED.lock().unwrap_or_else(PoisonError::into_inner);
+        if !joined.contains(&tid) {
+            joined.push(tid);
+        }
+    }
     let mut keeper = keeper();
     let Some(keeper) = keeper.as_mut() else {
-        JOINED
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(tid);
         return;
     };
+    if keeper.threads.contains(&tid) {
+        return;
+    }
     if keeper.threads.len() >= MAX_THREADS {
         warn!("thread {tid} is not realtime: the loop has {MAX_THREADS} already");
         return;
@@ -154,16 +204,14 @@ pub fn join(tid: i32) {
 
 /// Lets thread `tid`, about to end, go from those run at realtime priority.
 pub fn leave(tid: i32) {
+    JOINED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .retain(|&kept| kept != tid);
     let mut keeper = keeper();
-    match keeper.as_mut() {
-        Some(keeper) => {
-            keeper.threads.retain(|&kept| kept != tid);
-            put_back_on_signal(&keeper.threads);
-        }
-        None => JOINED
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .retain(|&kept| kept != tid),
+    if let Some(keeper) = keeper.as_mut() {
+        keeper.threads.retain(|&kept| kept != tid);
+        put_back_on_signal(&keeper.threads);
     }
 }
 
@@ -228,7 +276,7 @@ pub fn keep() {
     if keeper.due && !has {
         keeper.due = false;
         keeper.asking = true;
-        ask(&keeper.threads, keeper.bus.clone());
+        ask(&keeper.threads, keeper.bus.clone(), keeper.generation);
     }
 }
 
@@ -255,7 +303,8 @@ fn limit_time(hard: u64) -> rustix::io::Result<()> {
     Ok(())
 }
 
-fn ask(threads: &[i32], bus: Option<Arc<str>>) {
+fn ask(threads: &[i32], bus: Option<Arc<str>>, generation: u64) {
+    let raw_tids: Vec<i32> = threads.to_vec();
     let threads: Vec<u64> = threads
         .iter()
         .map(|tid| u64::from(tid.unsigned_abs()))
@@ -263,13 +312,16 @@ fn ask(threads: &[i32], bus: Option<Arc<str>>) {
     let asked = thread::Builder::new()
         .name("realtime".to_owned())
         .spawn(move || {
+            if GENERATION.load(Ordering::Acquire) != generation {
+                return;
+            }
             let answer =
                 system_bus(bus.as_deref()).map_or(Answer::Absent, |bus| ask_rtkit(&bus, &threads));
-            answered(answer);
+            answered(generation, &raw_tids, answer);
         });
     if let Err(error) = asked {
         warn!("the loop is not realtime: {error}");
-        answered(Answer::Refused);
+        answered(generation, &[], Answer::Refused);
     }
 }
 
@@ -350,11 +402,18 @@ fn limits(most_time: Option<i64>, least_nice: Option<i32>) -> (u64, i32) {
     (hard, nice)
 }
 
-fn answered(answer: Answer) {
-    let mut keeper = keeper();
-    let Some(keeper) = keeper.as_mut() else {
+fn answered(generation: u64, threads: &[i32], answer: Answer) {
+    let mut guard = keeper();
+    let Some(keeper) = guard.as_mut() else {
+        drop(guard);
+        if answer == Answer::Granted {
+            demote_to_normal(threads);
+        }
         return;
     };
+    if keeper.generation != generation {
+        return;
+    }
     keeper.asking = false;
     if answer == Answer::Granted {
         keeper.refused = 0;
@@ -420,5 +479,52 @@ mod tests {
         assert_eq!(limits(Some(1_000_000), Some(-20)), (200_000, -11));
         assert_eq!(limits(Some(0), None), (200_000, -11));
         assert_eq!(limits(Some(-1), None), (200_000, -11));
+    }
+
+    #[test]
+    fn join_persists_across_stop_and_leave_removes_it() {
+        let tid = 999_999_001;
+        join(tid);
+        stop();
+        assert!(JOINED.lock().unwrap().contains(&tid));
+        leave(tid);
+        assert!(!JOINED.lock().unwrap().contains(&tid));
+    }
+
+    #[test]
+    fn stale_rtkit_answer_does_not_clobber_newer_generation() {
+        let now = Instant::now();
+        let new_gen = {
+            let mut guard = keeper();
+            let generation = GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
+            *guard = Some(Keeper {
+                generation,
+                threads: Vec::new(),
+                bus: None,
+                asking: true,
+                had: false,
+                due: false,
+                next_ask: now,
+                looked: now,
+                ran_long: None,
+                refused: 0,
+            });
+            generation
+        };
+        answered(new_gen - 1, &[], Answer::Refused);
+        {
+            let guard = keeper();
+            let current = guard.as_ref().expect("keeper active");
+            assert!(current.asking);
+            assert_eq!(current.refused, 0);
+        }
+        answered(new_gen, &[], Answer::Refused);
+        {
+            let guard = keeper();
+            let current = guard.as_ref().expect("keeper active");
+            assert!(!current.asking);
+            assert_eq!(current.refused, 1);
+        }
+        stop();
     }
 }

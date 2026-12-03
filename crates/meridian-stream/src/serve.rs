@@ -951,7 +951,7 @@ impl Server<'_> {
         }
     }
 
-    fn wait(&mut self) -> Result<(), ServeError> {
+    fn wait(&mut self, watchdog: Option<Duration>) -> Result<(), ServeError> {
         if let Some(active) = &mut self.active {
             let now = Instant::now();
             let mut within = active.refinement.next().map_or(LOOK_EVERY, |next| {
@@ -969,15 +969,22 @@ impl Server<'_> {
                 .wait(self.arrivals.wake().as_fd(), Some(within))?;
             return Ok(());
         }
+        let knock_in = self.cli.knock.map(|_| {
+            self.last_knock.map_or(Duration::ZERO, |last| {
+                KNOCK_EVERY.saturating_sub(last.elapsed())
+            })
+        });
+        let timeout = idle_wait_timeout(!self.pending.is_empty(), knock_in, watchdog).map(|wait| {
+            rustix::time::Timespec {
+                tv_sec: i64::try_from(wait.as_secs()).unwrap_or(i64::MAX),
+                tv_nsec: i64::from(wait.subsec_nanos()),
+            }
+        });
         let mut fds = [rustix::event::PollFd::new(
             self.arrivals.wake(),
             rustix::event::PollFlags::IN,
         )];
-        let timeout = rustix::time::Timespec {
-            tv_sec: 0,
-            tv_nsec: i64::from(LOOK_EVERY.subsec_nanos()),
-        };
-        match rustix::event::poll(&mut fds, Some(&timeout)) {
+        match rustix::event::poll(&mut fds, timeout.as_ref()) {
             Ok(_) | Err(rustix::io::Errno::INTR) => Ok(()),
             Err(error) => Err(io::Error::from(error).into()),
         }
@@ -1395,10 +1402,7 @@ pub fn run(cli: &ServeArgs) -> Result<(), ServeError> {
         opened_log(cli.log.as_ref())?,
     )?;
     let mut heart = Heart::start();
-    // Each picture goes from the compositor through the encoder to the network
-    // on this thread and the sending one, and input back through the one taking
-    // arrivals: behind whatever else runs on the PC, each would wait for it.
-    meridian_realtime::start(None);
+    let mut realtime = false;
     let mut server = Server {
         cli,
         socket,
@@ -1422,15 +1426,41 @@ pub fn run(cli: &ServeArgs) -> Result<(), ServeError> {
     };
     loop {
         heart.beat();
-        server.wait()?;
+        server.wait(heart.until_beat())?;
         server.take_arrivals()?;
         server.check_passwords()?;
         server.say_what_is_due()?;
         server.stream_step();
         server.end_if_over();
         server.knock()?;
-        meridian_realtime::keep();
+        if server.active.is_some() {
+            if !realtime {
+                meridian_realtime::start(None);
+                realtime = true;
+            }
+            meridian_realtime::keep();
+        } else if realtime {
+            meridian_realtime::stop();
+            realtime = false;
+        }
     }
+}
+
+fn idle_wait_timeout(
+    has_pending: bool,
+    knock_in: Option<Duration>,
+    watchdog: Option<Duration>,
+) -> Option<Duration> {
+    let mut timeout = match (knock_in, watchdog) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
+    };
+    if has_pending {
+        timeout = Some(timeout.map_or(LOOK_EVERY, |current| current.min(LOOK_EVERY)));
+    }
+    timeout
 }
 
 #[cfg(test)]
@@ -1522,5 +1552,26 @@ mod tests {
             ))),
         );
         assert_eq!(evictable_pending(&pending), Some(unpaired));
+    }
+
+    #[test]
+    fn idle_server_sleeps_indefinitely_without_pending_knock_or_watchdog() {
+        assert_eq!(idle_wait_timeout(false, None, None), None);
+        assert_eq!(
+            idle_wait_timeout(false, None, Some(Duration::from_secs(15))),
+            Some(Duration::from_secs(15))
+        );
+        assert_eq!(
+            idle_wait_timeout(
+                false,
+                Some(Duration::from_millis(200)),
+                Some(Duration::from_secs(15))
+            ),
+            Some(Duration::from_millis(200))
+        );
+        assert_eq!(
+            idle_wait_timeout(true, None, Some(Duration::from_secs(15))),
+            Some(LOOK_EVERY)
+        );
     }
 }
