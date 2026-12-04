@@ -829,6 +829,7 @@ pub struct AppWindow {
     about: About,
     shortcuts: Vec<ShortcutSection>,
     body_shortcuts: RefCell<Vec<ShortcutSection>>,
+    body_bound_shortcuts: RefCell<Vec<String>>,
     layout: ButtonLayout,
     _following: Following,
     state: WindowState,
@@ -1081,7 +1082,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             .into();
         let handlers = button.handlers_mut();
         handlers.opens_popover = true;
-        if self.window.default_shortcuts.get() {
+        if self.window.default_shortcuts.get() && !self.window.app_overrides_shortcut("F10") {
             handlers.opened_by = Some("F10".to_owned());
         }
         let about = tr!("about-name", name = &self.window.about.name);
@@ -1870,6 +1871,7 @@ impl AppWindow {
             about,
             shortcuts: Vec::new(),
             body_shortcuts: RefCell::new(Vec::new()),
+            body_bound_shortcuts: RefCell::new(Vec::new()),
             layout: ButtonLayout::of_session(),
             _following: following,
             state: WindowState::default(),
@@ -2358,6 +2360,12 @@ impl AppWindow {
             options.title = title;
         }
         self.default_shortcuts.set(default_shortcuts);
+        self.body_bound_shortcuts.replace(
+            shortcuts
+                .iter()
+                .filter_map(|(accel, _)| crate::accelerator::canonical(accel))
+                .collect(),
+        );
         {
             let mut sections: Vec<ShortcutSection> = Vec::new();
             for (section, label, accel) in documented_shortcuts {
@@ -2489,10 +2497,22 @@ impl AppWindow {
                 root.shortcut(&accelerator, message)
             });
         let root = if default_shortcuts {
-            let root = close.clone().attach_shortcut(root, "<Control>w");
-            let root = close.clone().attach_shortcut(root, "<Control>q");
-            told.sink(AppWindowMessage::Shortcuts)
-                .attach_shortcut(root, "<Control>question")
+            let root = if self.app_overrides_shortcut("<Control>w") {
+                root
+            } else {
+                close.clone().attach_shortcut(root, "<Control>w")
+            };
+            let root = if self.app_overrides_shortcut("<Control>q") {
+                root
+            } else {
+                close.clone().attach_shortcut(root, "<Control>q")
+            };
+            if self.app_overrides_shortcut("<Control>question") {
+                root
+            } else {
+                told.sink(AppWindowMessage::Shortcuts)
+                    .attach_shortcut(root, "<Control>question")
+            }
         } else {
             root
         };
@@ -2575,22 +2595,54 @@ impl AppWindow {
         Some(toast.key(("app-toast", active.generation)).into())
     }
 
+    fn app_overrides_shortcut(&self, accel: &str) -> bool {
+        let Some(target) = crate::accelerator::canonical(accel) else {
+            return false;
+        };
+        let matches = |candidate: &str| {
+            crate::accelerator::canonical(candidate).as_deref() == Some(target.as_str())
+        };
+        self.body_bound_shortcuts
+            .borrow()
+            .iter()
+            .any(|bound| bound == &target)
+            || self
+                .shortcuts
+                .iter()
+                .flat_map(|section| &section.shortcuts)
+                .flat_map(|(_, accels)| accels)
+                .any(|candidate| matches(candidate))
+            || self
+                .body_shortcuts
+                .borrow()
+                .iter()
+                .flat_map(|section| &section.shortcuts)
+                .flat_map(|(_, accels)| accels)
+                .any(|candidate| matches(candidate))
+    }
+
     fn all_shortcuts(&self) -> Vec<ShortcutSection> {
-        let mut shortcuts = if self.default_shortcuts.get() {
-            vec![
-                (
+        let mut shortcuts = Vec::new();
+        let mut has_help = false;
+        if self.default_shortcuts.get() {
+            if !self.app_overrides_shortcut("<Control>question") {
+                shortcuts.push((
                     tr!("keyboard-shortcuts"),
                     vec!["<Control>question".to_owned()],
-                ),
-                (tr!("close-window"), vec!["<Control>w".to_owned()]),
-                (tr!("quit"), vec!["<Control>q".to_owned()]),
-            ]
-        } else {
-            Vec::new()
-        };
+                ));
+                has_help = true;
+            }
+            if !self.app_overrides_shortcut("<Control>w") {
+                shortcuts.push((tr!("close-window"), vec!["<Control>w".to_owned()]));
+            }
+            if !self.app_overrides_shortcut("<Control>q") {
+                shortcuts.push((tr!("quit"), vec!["<Control>q".to_owned()]));
+            }
+        }
+        let insert_at = usize::from(has_help);
         if self.has_info.get() {
             shortcuts.insert(
-                usize::from(self.default_shortcuts.get()),
+                insert_at,
                 (
                     tr!("show-or-hide-the-info-sidebar"),
                     vec![INFO_KEY.to_owned()],
@@ -2599,7 +2651,7 @@ impl AppWindow {
         }
         if self.has_sidebar.get() || (self.has_list.get() && !self.narrow()) {
             shortcuts.insert(
-                usize::from(self.default_shortcuts.get()),
+                insert_at,
                 (
                     tr!("show-or-hide-the-sidebar"),
                     vec![SIDEBAR_KEY.to_owned()],
@@ -3008,6 +3060,87 @@ mod tests {
             "must not prepend an empty General heading: {all:?}"
         );
         assert_eq!(all[0].title, "Общие");
+    }
+
+    #[test]
+    fn overriding_ctrl_w_omits_builtin_close_window_while_keeping_f10_and_details_label() {
+        fn has_f10_menu<M>(node: &crate::tree::Node<M>) -> bool {
+            node.handlers.get().and_then(|h| h.opened_by.as_deref()) == Some("F10")
+                || node.children.iter().any(has_f10_menu)
+        }
+
+        let _loop = meridian_loop::Loop::new().expect("loop");
+        let win = AppWindow::on_run(None, About::default(), &noop_run());
+        let closed = Rc::new(Cell::new(false));
+        let mark_closed = Rc::clone(&closed);
+        let body = Body::page(Page::new(empty::<&'static str>().expand()))
+            .info(empty::<&'static str>().expand())
+            .shortcut_in("Tabs", "Close Tab", "<Control>w", "close-tab")
+            .shortcut_in("General", "Close Window", "<Control><Shift>w", "close-win");
+        let surface = win.managed_window(
+            "tabs",
+            WindowOptions::default(),
+            body,
+            noop_run(),
+            Rc::new(move || mark_closed.set(true)),
+            1.0,
+        );
+        let mut root = drawn(surface.into_root(), 900.0, 600.0);
+
+        assert!(
+            has_f10_menu(&root),
+            "overriding Ctrl+W must not require disabling F10"
+        );
+
+        let mut focus = focus::Focus::default();
+        let mut typesetter = meridian_text::Typesetter::default();
+        focus.keyboard(true);
+        let ctrl_w = Keystroke {
+            keysym: crate::view::Keysym::w,
+            plain: crate::view::Keysym::w,
+            text: String::new(),
+            modifiers: Modifiers {
+                control: true,
+                ..Modifiers::default()
+            },
+            pressed: true,
+            repeat: false,
+            keycode: 0,
+            latin_keysym: None,
+        };
+        let mut told = Vec::new();
+        focus.key(&mut root, &ctrl_w, &mut typesetter, &mut told);
+        assert_eq!(
+            told,
+            ["close-tab"],
+            "overridden Ctrl+W must deliver the app shortcut"
+        );
+        assert!(
+            !closed.get(),
+            "built-in Ctrl+W close handler must not run when overridden by app"
+        );
+
+        let all = win.all_shortcuts();
+        let general = all
+            .iter()
+            .find(|s| s.title == tr!("general"))
+            .expect("General section");
+        let close_window = general
+            .shortcuts
+            .iter()
+            .find(|(label, _)| label == &tr!("close-window"))
+            .expect("Close Window entry");
+        assert_eq!(
+            close_window.1,
+            vec!["<Control><Shift>w".to_owned()],
+            "built-in Ctrl+W must be omitted when overridden by app"
+        );
+        let details = general
+            .shortcuts
+            .iter()
+            .find(|(_, accels)| accels.iter().any(|a| a == INFO_KEY))
+            .expect("F8 Details shortcut");
+        assert_eq!(details.0, "Show or Hide Details");
     }
 
     #[test]
