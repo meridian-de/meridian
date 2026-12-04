@@ -136,7 +136,14 @@ impl Drop for Loop {
 
 /// Ends `Loop::run`.
 pub fn quit() {
-    with(|running| running.signal.stop());
+    // Callbacks dropped during loop teardown may still request shutdown.
+    let _ = RUNNING.try_with(|running| {
+        if let Ok(running) = running.try_borrow()
+            && let Some(running) = running.as_ref()
+        {
+            running.signal.stop();
+        }
+    });
 }
 
 /// Ends `Loop::run` when the process is asked to end, by SIGTERM or
@@ -823,5 +830,26 @@ mod tests {
         });
         running.turn_until(|| outcome.borrow().is_some());
         assert_eq!(*outcome.borrow(), Some(true));
+    }
+
+    #[test]
+    fn quit_during_loop_teardown_does_not_panic() {
+        struct QuitOnDrop;
+        impl Drop for QuitOnDrop {
+            fn drop(&mut self) {
+                quit();
+            }
+        }
+
+        {
+            let running = Loop::new().expect("a loop");
+            let guard = QuitOnDrop;
+            spawn(async move {
+                let _guard = guard;
+                std::future::pending::<()>().await;
+            });
+            drop(running);
+        }
+        quit();
     }
 }
