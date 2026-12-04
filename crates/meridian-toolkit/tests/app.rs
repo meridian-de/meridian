@@ -3455,6 +3455,66 @@ fn a_picture_is_read_within_the_limit_and_from_files_alone() {
     .unwrap();
 }
 
+/// Many file pictures requested together drain through the bounded decode
+/// queue, evict oldest unshown entries past the LRU cap, and drop warm entries
+/// when their backing file changes on disk.
+#[test]
+fn file_pictures_drain_bounded_queue_and_stay_warm_in_lru_after_drop() {
+    let folder = tempfile::tempdir().unwrap();
+    let paths: Vec<std::path::PathBuf> = (0..65)
+        .map(|i| {
+            let path = folder.path().join(format!("tile-{i}.png"));
+            write_png(&path, 16, 16, |_| [0x40, 0x80, 0xC0, 0xFF]);
+            path
+        })
+        .collect();
+    let session = Session::start();
+    let compositor = session.compositor();
+    crate::looping::on_loop(|| {
+        let display = Display::from_socket(compositor.connect()).unwrap();
+        let done = Rc::new(Cell::new(0_usize));
+        let mut kept = Vec::new();
+        for path in &paths {
+            let bump = Rc::clone(&done);
+            kept.push(display.read_picture(path, move |ok| {
+                assert!(ok);
+                bump.set(bump.get() + 1);
+            }));
+        }
+        run_until("all queued pictures decoded", || done.get() == paths.len());
+        drop(kept);
+
+        assert_eq!(
+            display.picture_size(&paths[0]),
+            None,
+            "oldest unshown picture past MAX_CACHED_PICTURES (64) must be evicted"
+        );
+        for path in &paths[1..] {
+            assert_eq!(
+                display.picture_size(path),
+                Some((16, 16)),
+                "recent unshown picture {} should remain warm in LRU cache",
+                path.display()
+            );
+        }
+
+        let updated = &paths[64];
+        write_png(updated, 32, 16, |_| [0xC0, 0x40, 0x80, 0xFF]);
+        run_until("changed unshown picture evicted from LRU", || {
+            display.picture_size(updated).is_none()
+        });
+        let reloaded = Rc::new(Cell::new(false));
+        let mark = Rc::clone(&reloaded);
+        let _keep = display.read_picture(updated, move |ok| {
+            assert!(ok);
+            mark.set(true);
+        });
+        run_until("updated picture reloaded", || reloaded.get());
+        assert_eq!(display.picture_size(updated), Some((32, 16)));
+    })
+    .unwrap();
+}
+
 struct Dark;
 
 impl Component for Dark {
