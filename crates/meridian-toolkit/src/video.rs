@@ -13,7 +13,7 @@ use std::{
         mpsc::{self, Sender},
     },
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use meridian_canvas::Transform;
@@ -21,7 +21,7 @@ use meridian_style::Tier;
 use meridian_text::Font;
 use meridian_video::{
     container::{MediaError, MediaIndex},
-    decode::{DecodeBuffers, DecodeError, Decoder, cpu::CpuDecoder},
+    decode::{DecodeBuffers, DecodeError, Decoder, Fed, cpu::CpuDecoder},
 };
 pub use meridian_video::{
     decode::VideoCodec,
@@ -31,6 +31,7 @@ pub use meridian_video::{
     },
     vpx::available as vpx_available,
 };
+use rustix::event::{PollFd, PollFlags, poll};
 
 use crate::{
     FrameSink, View,
@@ -132,33 +133,165 @@ impl PosterFrame {
     }
 }
 
+/// Maximum time spent waiting for an asynchronous hardware decoder (V4L2 M2M)
+/// to produce the first frame during [`extract_poster`].
+const POSTER_HARDWARE_DEADLINE: Duration = Duration::from_secs(2);
+
 /// Extracts the first decodable frame of an MP4, MKV, or `WebM` file as RGBA8
 /// pixels along with its display [`Transform`] and duration.
 ///
+/// Decodes on the CPU first (`libavcodec` / `openh264` / `libde265` / `libvpx` /
+/// `dav1d`), falling back to hardware decode (V4L2 M2M or Vulkan Video) when
+/// software decode is unavailable or rejects a profile (such as High-profile
+/// H.264 on OpenH264-only systems).
+///
 /// # Errors
-/// When the file cannot be demuxed or decoded on the CPU.
+/// When the file cannot be demuxed or decoded by any available decoder.
 pub fn extract_poster(path: impl AsRef<Path>) -> Result<PosterFrame, VideoError> {
     let (index, mut file) = MediaIndex::open(path)?;
     if index.video.samples.is_empty() {
         return Err(VideoError::NoFrames);
     }
     let size = (index.video.width, index.video.height);
-    let mut decoder = CpuDecoder::open(index.video.codec, size)?;
+    let cpu_err = match CpuDecoder::open(index.video.codec, size) {
+        Ok(mut decoder) => match decode_first_poster(&mut decoder, &index, &mut file) {
+            Ok(poster) => return Ok(poster),
+            Err(err) => err,
+        },
+        Err(err) => VideoError::Decode(err),
+    };
+    if let Some(nal_codec) = index.video.codec.as_nal_codec() {
+        let largest = index.video.largest_packet_bytes();
+        if let Ok(mut v4l2) = meridian_video::decode::v4l2::V4l2::open(nal_codec, size, largest)
+            && let Ok(poster) = decode_first_poster(&mut v4l2, &index, &mut file)
+        {
+            return Ok(poster);
+        }
+        let mut first_packet = Vec::new();
+        index.read_video_packet(&mut file, 0, true, &mut first_packet)?;
+        if let Some(mut vulkan) = worker::open_vulkan_decoder(
+            nal_codec,
+            &first_packet,
+            largest,
+            meridian_video::video_decode::Output::Rgb,
+        ) && let Ok(poster) = decode_first_vulkan_poster(&mut vulkan, &index, &mut file)
+        {
+            return Ok(poster);
+        }
+    }
+    Err(cpu_err)
+}
+
+fn decode_first_vulkan_poster(
+    decoder: &mut meridian_video::video_decode::VideoDecoder,
+    index: &MediaIndex,
+    file: &mut std::fs::File,
+) -> Result<PosterFrame, VideoError> {
     let mut packet = Vec::new();
     let max_probe = index.video.samples.len().min(16);
+    let mut ready_slot = None;
     for sample_idx in 0..max_probe {
         let include_sets = sample_idx == 0 || index.video.samples[sample_idx].keyframe;
-        index.read_video_packet(&mut file, sample_idx, include_sets, &mut packet)?;
+        index.read_video_packet(file, sample_idx, include_sets, &mut packet)?;
         let _ = decoder.feed(sample_idx as u64, &packet)?;
+        if let Some((slot, _)) = decoder.take() {
+            ready_slot = Some(slot);
+            break;
+        }
+    }
+    if ready_slot.is_none() {
+        decoder.flush();
+        ready_slot = decoder.take().map(|(slot, _)| slot);
+    }
+    let slot = ready_slot.ok_or(VideoError::NoFrames)?;
+    let planes = decoder.buffers().get(slot).ok_or(VideoError::NoFrames)?;
+    let width = planes.width;
+    let height = planes.height;
+    let stride = planes.planes.first().ok_or(VideoError::NoFrames)?.2 as usize;
+    let raw = decoder
+        .read_back_slot(slot)
+        .map_err(meridian_video::decode::DecodeError::Gpu)?;
+    let row_bytes = (width as usize)
+        .checked_mul(4)
+        .ok_or(VideoError::NoFrames)?;
+    let required_src = stride
+        .checked_mul(height as usize)
+        .ok_or(VideoError::NoFrames)?;
+    if stride < row_bytes || raw.len() < required_src {
+        return Err(VideoError::NoFrames);
+    }
+    let total_dst = row_bytes
+        .checked_mul(height as usize)
+        .ok_or(VideoError::NoFrames)?;
+    let mut rgba = vec![0u8; total_dst];
+    for row in 0..(height as usize) {
+        let src = &raw[row * stride..row * stride + row_bytes];
+        let dst = &mut rgba[row * row_bytes..(row + 1) * row_bytes];
+        dst.copy_from_slice(src);
+    }
+    bgrx_to_rgba_in_place(&mut rgba);
+    Ok(PosterFrame {
+        width,
+        height,
+        transform: Transform::from_wire(index.video.orientation.transform_wire())
+            .unwrap_or_default(),
+        duration: index.duration(),
+        rgba,
+    })
+}
+
+fn poll_decoder_until(decoder: &dyn Decoder, deadline: Instant) -> bool {
+    let Some(fd) = decoder.ready_on() else {
+        return false;
+    };
+    let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+        return false;
+    };
+    let slice = remaining.min(Duration::from_millis(50));
+    let timeout = rustix::time::Timespec {
+        tv_sec: i64::try_from(slice.as_secs()).unwrap_or(0),
+        tv_nsec: i64::from(slice.subsec_nanos()),
+    };
+    let mut pfd = [PollFd::new(&fd, decoder.ready_for() | PollFlags::ERR)];
+    poll(&mut pfd, Some(&timeout)).is_ok_and(|ready| ready > 0)
+}
+
+fn decode_first_poster(
+    decoder: &mut dyn Decoder,
+    index: &MediaIndex,
+    file: &mut std::fs::File,
+) -> Result<PosterFrame, VideoError> {
+    let deadline = Instant::now() + POSTER_HARDWARE_DEADLINE;
+    let mut packet = Vec::new();
+    let max_probe = index.video.samples.len().min(16);
+    let mut sample_idx = 0usize;
+    while sample_idx < max_probe {
+        let include_sets = sample_idx == 0 || index.video.samples[sample_idx].keyframe;
+        index.read_video_packet(file, sample_idx, include_sets, &mut packet)?;
+        match decoder.feed(sample_idx as u64, &packet)? {
+            Fed::Accepted | Fed::Skipped => {
+                sample_idx += 1;
+            }
+            Fed::Full => {
+                if !poll_decoder_until(decoder, deadline) {
+                    break;
+                }
+            }
+        }
         if let Some((slot, _)) = decoder.take()? {
-            return read_poster_slot(&decoder, slot, &index);
+            return read_poster_slot(decoder, slot, index);
         }
     }
     decoder.flush()?;
-    let Some((slot, _)) = decoder.take()? else {
-        return Err(VideoError::NoFrames);
-    };
-    read_poster_slot(&decoder, slot, &index)
+    loop {
+        if let Some((slot, _)) = decoder.take()? {
+            return read_poster_slot(decoder, slot, index);
+        }
+        if decoder.ready_on().is_none() || Instant::now() >= deadline {
+            return Err(VideoError::NoFrames);
+        }
+        poll_decoder_until(decoder, deadline);
+    }
 }
 
 /// Extracts the first decodable frame of an MP4, MKV, or `WebM` file directly as
@@ -174,26 +307,78 @@ pub fn extract_poster_png(path: impl AsRef<Path>) -> Result<(Vec<u8>, Duration),
 }
 
 fn read_poster_slot(
-    decoder: &CpuDecoder,
+    decoder: &dyn Decoder,
     slot: usize,
     index: &MediaIndex,
 ) -> Result<PosterFrame, VideoError> {
-    let DecodeBuffers::Shm(buffers) = decoder.buffers() else {
-        return Err(VideoError::NoFrames);
-    };
-    let shm = buffers.get(slot).ok_or(VideoError::NoFrames)?;
-    let total = (shm.stride as usize).saturating_mul(shm.height as usize);
-    let mut rgba = vec![0u8; total];
-    shm.read_into(&mut rgba)?;
-    bgrx_to_rgba_in_place(&mut rgba);
-    Ok(PosterFrame {
-        width: shm.width,
-        height: shm.height,
-        transform: Transform::from_wire(index.video.orientation.transform_wire())
-            .unwrap_or_default(),
-        duration: index.duration(),
-        rgba,
-    })
+    let transform =
+        Transform::from_wire(index.video.orientation.transform_wire()).unwrap_or_default();
+    let duration = index.duration();
+    match decoder.buffers() {
+        DecodeBuffers::Shm(buffers) => {
+            let shm = buffers.get(slot).ok_or(VideoError::NoFrames)?;
+            let total = (shm.stride as usize).saturating_mul(shm.height as usize);
+            let mut rgba = vec![0u8; total];
+            shm.read_into(&mut rgba)?;
+            bgrx_to_rgba_in_place(&mut rgba);
+            Ok(PosterFrame {
+                width: shm.width,
+                height: shm.height,
+                transform,
+                duration,
+                rgba,
+            })
+        }
+        DecodeBuffers::Dmabuf(buffers) => {
+            let planes = buffers.get(slot).ok_or(VideoError::NoFrames)?;
+            let mut cam_planes = Vec::with_capacity(planes.planes.len());
+            for (fd, offset, stride) in &planes.planes {
+                cam_planes.push(crate::camera::CameraPlane {
+                    fd: fd.try_clone()?,
+                    offset: *offset,
+                    stride: *stride,
+                });
+            }
+            let frame = crate::camera::CameraFrame {
+                width: planes.width,
+                height: planes.height,
+                pts_ns: 0,
+                data: crate::camera::CameraFrameData::Dmabuf {
+                    fourcc: planes.fourcc,
+                    modifier: planes.modifier,
+                    planes: cam_planes,
+                    color_matrix: if planes.height >= 720 {
+                        crate::camera::CameraColorMatrix::Bt709
+                    } else {
+                        crate::camera::CameraColorMatrix::Bt601
+                    },
+                    full_range: false,
+                },
+            };
+            let Some(pixels) = frame.read_linear_pixels()? else {
+                return Err(VideoError::NoFrames);
+            };
+            let Some((_, mut rgba)) = crate::camera::camera_pixels_to_argb8888_with_color(
+                pixels.format,
+                planes.width,
+                planes.height,
+                pixels.stride,
+                pixels.color_matrix,
+                pixels.full_range,
+                &pixels.bytes,
+            ) else {
+                return Err(VideoError::NoFrames);
+            };
+            bgrx_to_rgba_in_place(&mut rgba);
+            Ok(PosterFrame {
+                width: planes.width,
+                height: planes.height,
+                transform,
+                duration,
+                rgba,
+            })
+        }
+    }
 }
 
 /// Controller for hardware-accelerated MP4, MKV, and `WebM` video playback
@@ -600,5 +785,73 @@ mod tests {
         assert!(notified.load(Ordering::Acquire));
         shared.clear_error();
         assert!(!shared.has_error());
+    }
+
+    #[test]
+    fn read_poster_slot_reads_linear_dmabuf_nv12() {
+        use meridian_video::{
+            container::MediaVideoTrack, gpu::Planes, mp4::Orientation, nal::ParameterSets,
+        };
+        use rustix::fs::{MemfdFlags, memfd_create};
+        use std::{io::Write, os::fd::OwnedFd};
+
+        struct StubDmabufDecoder(Vec<Planes>);
+        impl Decoder for StubDmabufDecoder {
+            fn ready_on(&self) -> Option<std::os::fd::BorrowedFd<'_>> {
+                None
+            }
+            fn ready_for(&self) -> PollFlags {
+                PollFlags::empty()
+            }
+            fn feed(&mut self, _: u64, _: &[u8]) -> Result<Fed, DecodeError> {
+                Ok(Fed::Accepted)
+            }
+            fn buffers(&self) -> DecodeBuffers<'_> {
+                DecodeBuffers::Dmabuf(&self.0)
+            }
+            fn take(&mut self) -> Result<Option<(usize, u64)>, DecodeError> {
+                Ok(Some((0, 0)))
+            }
+            fn give_back(&mut self, _: usize) -> Result<(), DecodeError> {
+                Ok(())
+            }
+            fn flush(&mut self) -> Result<(), DecodeError> {
+                Ok(())
+            }
+        }
+
+        // 4x2 neutral gray limited-range NV12 in a memfd-backed DMABUF plane.
+        let mut nv12 = vec![126u8; 4 * 2];
+        nv12.extend(std::iter::repeat_n(128u8, 4));
+        let fd = memfd_create("poster-nv12-test", MemfdFlags::CLOEXEC).expect("memfd");
+        let mut file = std::fs::File::from(fd);
+        file.write_all(&nv12).expect("write");
+        let decoder = StubDmabufDecoder(vec![Planes {
+            fourcc: crate::camera::CameraPixelFormat::Nv12.drm_fourcc(),
+            modifier: 0,
+            width: 4,
+            height: 2,
+            planes: vec![(OwnedFd::from(file), 0, 4)],
+        }]);
+        let index = MediaIndex {
+            video: MediaVideoTrack {
+                codec: VideoCodec::H264,
+                width: 4,
+                height: 2,
+                orientation: Orientation::Normal,
+                nal_length_size: 4,
+                parameter_sets: ParameterSets::default(),
+                parameter_sets_annex_b: Vec::new(),
+                duration: Duration::from_secs(3),
+                samples: Vec::new(),
+            },
+            audio: None,
+        };
+        let poster = read_poster_slot(&decoder, 0, &index).expect("dmabuf poster");
+        assert_eq!((poster.width, poster.height), (4, 2));
+        assert_eq!(poster.duration, Duration::from_secs(3));
+        assert_eq!(poster.rgba.len(), 4 * 2 * 4);
+        assert_eq!(poster.rgba[3], 0xff);
+        assert!((120..=136).contains(&poster.rgba[0]));
     }
 }

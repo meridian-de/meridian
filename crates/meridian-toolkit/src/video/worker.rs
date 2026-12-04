@@ -16,7 +16,7 @@ use std::{
 use meridian_video::{
     audio::{AudioDecoder, AudioOutput},
     container::MediaIndex,
-    decode::{DecodeBuffers, DecodeError, Decoder, Fed, VideoCodec, cpu::CpuDecoder, v4l2::V4l2},
+    decode::{DecodeBuffers, DecodeError, Decoder, Fed, cpu::CpuDecoder, v4l2::V4l2},
     gpu::{Gpu, Planes},
     video_decode::{Output, VideoDecoder},
 };
@@ -187,20 +187,23 @@ pub(super) fn open_hardware_first(
     let video = &index.video;
     let size = (video.width, video.height);
     let largest = video.largest_packet_bytes();
-    if let Some(nal_codec) = video.codec.as_nal_codec()
-        && let Ok(v4l2) = V4l2::open(nal_codec, size, largest)
-    {
-        return Ok(Box::new(v4l2));
-    }
-    if video.codec == VideoCodec::H265
-        && let Some(vulkan) = open_vulkan_decoder(first_keyframe, largest)
-    {
-        return Ok(Box::new(vulkan));
+    if let Some(nal_codec) = video.codec.as_nal_codec() {
+        if let Ok(v4l2) = V4l2::open(nal_codec, size, largest) {
+            return Ok(Box::new(v4l2));
+        }
+        if let Some(vulkan) = open_vulkan_decoder(nal_codec, first_keyframe, largest, Output::Yuv) {
+            return Ok(Box::new(vulkan));
+        }
     }
     Ok(Box::new(CpuDecoder::open(video.codec, size)?))
 }
 
-fn open_vulkan_decoder(first_keyframe: &[u8], largest: usize) -> Option<VideoDecoder> {
+pub(super) fn open_vulkan_decoder(
+    codec: meridian_video::nal::Codec,
+    first_keyframe: &[u8],
+    largest: usize,
+    output: Output,
+) -> Option<VideoDecoder> {
     let entries = fs::read_dir("/dev/dri").ok()?;
     for entry in entries.flatten() {
         let name = entry.file_name();
@@ -213,10 +216,17 @@ fn open_vulkan_decoder(first_keyframe: &[u8], largest: usize) -> Option<VideoDec
         let Ok(gpu) = Gpu::open(meta.rdev()) else {
             continue;
         };
-        if gpu.decoding.is_none() {
+        let Some(decoding) = gpu.decoding.as_ref() else {
+            continue;
+        };
+        let supported = match codec {
+            meridian_video::nal::Codec::H265 => decoding.h265,
+            meridian_video::nal::Codec::H264 => decoding.h264,
+        };
+        if !supported {
             continue;
         }
-        if let Ok(decoder) = VideoDecoder::new(&gpu, first_keyframe, largest, Output::Yuv) {
+        if let Ok(decoder) = VideoDecoder::new_for(codec, &gpu, first_keyframe, largest, output) {
             return Some(decoder);
         }
     }
