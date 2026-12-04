@@ -266,7 +266,7 @@ fn centred(room: f32, measures: &[(f32, f32)]) -> Vec<(f32, f32)> {
     // Short of room for the least of all three once all that gives way has
     // left, the middle shrinks past its least: the ends hold what cannot
     // leave, as a window's buttons.
-    let middle_width = middle.1.min((room - start.0 - end.0).max(0.0));
+    let middle_width = middle.1.ceil().min((room - start.0 - end.0).max(0.0));
     let sides = (room - middle_width).max(0.0);
     let middle_at = if start.1 + end.1 <= sides {
         ((room - middle_width) / 2.0).clamp(start.1, room - end.1 - middle_width)

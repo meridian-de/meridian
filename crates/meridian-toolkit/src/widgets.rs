@@ -459,6 +459,15 @@ impl<M> Scroll<M> {
         Self(self.0.preserve_anchor())
     }
 
+    /// Hides the overlay scrollbar while keeping scrolling and edge fades active.
+    pub fn hide_scrollbar(self) -> Self {
+        Self(self.0.hide_scrollbar())
+    }
+
+    pub(crate) fn cross_bleed(self, start: f32, end: f32) -> Self {
+        Self(self.0.scroll_cross_bleed(start, end))
+    }
+
     /// Has the component told `pulled` as a finger drags its content on
     /// past its start by `at`, once a drag: a list pulled down past its
     /// top.

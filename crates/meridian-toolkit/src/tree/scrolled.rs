@@ -16,7 +16,7 @@ impl Scrolled {
         paged: Option<usize>,
         (bar_ends, covered, covered_bottom): ((f32, f32), f32, f32),
         scroll_to: Option<ScrollOffsetTarget>,
-        preserve_anchor: bool,
+        (preserve_anchor, hide_scrollbar, cross_bleed): (bool, bool, (f32, f32)),
     ) -> Self {
         Self {
             axis,
@@ -51,12 +51,14 @@ impl Scrolled {
             scroll_to,
             applied_target: None,
             preserve_anchor,
+            hide_scrollbar,
+            cross_bleed,
             anchors: Vec::new(),
         }
     }
 
     pub(crate) fn has_bar(&self) -> bool {
-        self.paged.is_none() && self.most > 0.0
+        !self.hide_scrollbar && self.paged.is_none() && self.most > 0.0
     }
 
     pub(crate) fn bar_shows(&self) -> bool {

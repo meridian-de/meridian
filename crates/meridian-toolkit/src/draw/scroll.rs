@@ -131,7 +131,7 @@ impl Drawing<'_> {
     }
 
     pub(super) fn cut<M>(&mut self, node: &mut Node<M>, children: Vec<NodeId>) -> NodeId {
-        let (fade, covered_top, covered_bottom) = match &node.shown {
+        let (fade, covered_top, covered_bottom, bleed_x, bleed_y) = match &node.shown {
             Shown::Scroll(scrolled) if scrolled.axis == Axis::Across => (
                 Point {
                     x: SCROLL_FADE,
@@ -139,6 +139,8 @@ impl Drawing<'_> {
                 },
                 0.0,
                 0.0,
+                (0.0, 0.0),
+                scrolled.cross_bleed,
             ),
             Shown::Scroll(scrolled) => (
                 Point {
@@ -147,8 +149,10 @@ impl Drawing<'_> {
                 },
                 scrolled.covered,
                 scrolled.covered_bottom,
+                scrolled.cross_bleed,
+                (0.0, 0.0),
             ),
-            _ => (Point::default(), 0.0, 0.0),
+            _ => (Point::default(), 0.0, 0.0, (0.0, 0.0), (0.0, 0.0)),
         };
         let mut radii = node.look.drawn_radii(node.place.width, node.place.height);
         // Cut where what floats over its ends stops, content fades out going
@@ -164,10 +168,13 @@ impl Drawing<'_> {
         let group = NodeData::Group(Group {
             clip: Some(Clip {
                 rect: Rect {
-                    x: 0.0,
-                    y: covered_top,
-                    width: node.place.width,
-                    height: (node.place.height - covered_top - covered_bottom).max(0.0),
+                    x: -bleed_x.0,
+                    y: covered_top - bleed_y.0,
+                    width: (node.place.width + bleed_x.0 + bleed_x.1).max(0.0),
+                    height: (node.place.height - covered_top - covered_bottom
+                        + bleed_y.0
+                        + bleed_y.1)
+                        .max(0.0),
                 },
                 radii,
                 fade,

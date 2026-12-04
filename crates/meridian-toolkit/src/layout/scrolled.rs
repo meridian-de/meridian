@@ -210,7 +210,8 @@ pub(super) fn lay_out_scrolled<M>(
     let was_laid = scrolled.shown > 0.0;
     let was_offset = scrolled.offset;
     scrolled.shown = shown;
-    scrolled.most = length - shown;
+    let overflow = length - shown;
+    scrolled.most = if overflow < 0.5 { 0.0 } else { overflow };
     let pending_target = (shown > 0.0)
         .then_some(scrolled.scroll_to)
         .flatten()

@@ -137,7 +137,7 @@ pub(super) fn dims_text_only<M>(node: &Node<M>) -> bool {
         && !look.pulse
 }
 
-fn group_of<M>(node: &Node<M>, whole: Rect, keep_pivot: bool) -> NodeData {
+fn group_of<M>(node: &Node<M>, whole: Rect, keep_pivot: bool, hover_revealed: bool) -> NodeData {
     let look = &node.look;
     let sunk = if look.sinks && node.touched.pressed {
         SUNK
@@ -146,7 +146,10 @@ fn group_of<M>(node: &Node<M>, whole: Rect, keep_pivot: bool) -> NodeData {
     };
     let held = look.held_scale.filter(|_| node.touched.held).unwrap_or(1.0);
     let (translation, scale) = posed(look, node.place, sunk * held);
-    let base_opacity = if node.handlers.insensitive() {
+    let hidden_until_hover = look.reveal_on_hover && !hover_revealed;
+    let base_opacity = if hidden_until_hover {
+        0.0
+    } else if node.handlers.insensitive() {
         look.opacity * INSENSITIVE
     } else if dims_text_only(node) {
         1.0
@@ -491,6 +494,7 @@ pub(crate) struct DrawnFrom {
     link: Color,
     recolor: Option<Spring>,
     held: bool,
+    hover_revealed: bool,
     cut_spring: Option<Spring>,
     stuck: Option<meridian_canvas::Sticky>,
     slide: Option<Slide>,
@@ -505,6 +509,7 @@ impl DrawnFrom {
         link: Color,
         recolor: Option<Spring>,
         held: bool,
+        hover_revealed: bool,
     ) -> Self {
         let mut place = node.place;
         if width_free_label(node) {
@@ -517,6 +522,7 @@ impl DrawnFrom {
             link,
             recolor,
             held,
+            hover_revealed,
             cut_spring: node.cut_spring,
             stuck: node.stuck,
             slide: node.slide,
@@ -629,6 +635,7 @@ pub(crate) struct Drawing<'a> {
     pub(crate) recolor: Option<Spring>,
     pub(crate) parent_fade: Option<ParentFade>,
     pub(crate) held: bool,
+    pub(crate) hover_revealed: bool,
     pub(crate) afresh: bool,
     pub(crate) scale: f32,
     pub(crate) now: Instant,
@@ -689,22 +696,36 @@ impl Drawing<'_> {
         let (group, _) = node.sent.group.as_ref()?;
         if node.sent.subtree_clean
             && self.transition.is_none()
-            && from == DrawnFrom::of(node, self.foreground, self.link, self.recolor, self.held)
+            && from
+                == DrawnFrom::of(
+                    node,
+                    self.foreground,
+                    self.link,
+                    self.recolor,
+                    self.held,
+                    self.hover_revealed,
+                )
             && transition_settled(node)
         {
             return Some(*group);
         }
         let listed_as_shown = (node.children.iter())
             .all(|child| node.shown.shows(child) == child.sent.listed && child.leaving.is_none());
-        let settled = from
-            == DrawnFrom::of(node, self.foreground, self.link, self.recolor, self.held)
-            && transition_settled(node)
-            && self.transition.is_none()
-            && animate::starting_fold_spring(node, true).is_none()
-            && node.glide.is_none()
-            && node.dropped.is_empty()
-            && node.departing.is_empty()
-            && listed_as_shown;
+        let settled =
+            from == DrawnFrom::of(
+                node,
+                self.foreground,
+                self.link,
+                self.recolor,
+                self.held,
+                self.hover_revealed,
+            ) && transition_settled(node)
+                && self.transition.is_none()
+                && animate::starting_fold_spring(node, true).is_none()
+                && node.glide.is_none()
+                && node.dropped.is_empty()
+                && node.departing.is_empty()
+                && listed_as_shown;
         if !settled {
             return None;
         }
@@ -713,6 +734,7 @@ impl Drawing<'_> {
         let inherited_link = self.link;
         let inherited_recolor = self.recolor;
         let inherited_held = self.held;
+        let inherited_hover_revealed = self.hover_revealed;
         let touch = touched(node);
         self.foreground =
             own_foreground(&node.look, touch).map_or(inherited, |paint| paint.over(inherited));
@@ -725,6 +747,11 @@ impl Drawing<'_> {
         );
         self.recolor = node.look.recolor.or(inherited_recolor);
         self.held = inherited_held || node.touched.held;
+        self.hover_revealed = if node.look.hover_scope {
+            node.touched.hovered
+        } else {
+            inherited_hover_revealed
+        };
         let mut children_clean = true;
         for child in node.children.iter_mut().filter(|child| child.sent.listed) {
             self.node(child, None);
@@ -734,6 +761,7 @@ impl Drawing<'_> {
         self.link = inherited_link;
         self.recolor = inherited_recolor;
         self.held = inherited_held;
+        self.hover_revealed = inherited_hover_revealed;
         node.sent.subtree_clean = steady(node) && children_clean;
         Some(group)
     }
@@ -834,6 +862,7 @@ impl Drawing<'_> {
         let inherited_link = self.link;
         let inherited_recolor = self.recolor;
         let inherited_held = self.held;
+        let inherited_hover_revealed = self.hover_revealed;
         let drawn = self.in_full(node, fade);
         let steady_own = fade.is_none()
             && self.parent_fade.is_none()
@@ -846,6 +875,7 @@ impl Drawing<'_> {
                 inherited_link,
                 inherited_recolor,
                 inherited_held,
+                inherited_hover_revealed,
             )
         });
         node.sent.subtree_clean = steady_own
@@ -890,6 +920,7 @@ impl Drawing<'_> {
         let inherited_recolor = self.recolor;
         let inherited_parent_fade = self.parent_fade;
         let inherited_held = self.held;
+        let inherited_hover_revealed = self.hover_revealed;
         let touch = touched(node);
         let own = own_foreground(&node.look, touch);
         self.foreground = own.map_or(inherited, |own| own.over(inherited));
@@ -902,6 +933,11 @@ impl Drawing<'_> {
         );
         self.recolor = node.look.recolor.or(inherited_recolor);
         self.held = inherited_held || node.touched.held;
+        self.hover_revealed = if node.look.hover_scope {
+            node.touched.hovered
+        } else {
+            inherited_hover_revealed
+        };
         let drawn = node.sent.group.is_some();
         let inherited_transition = self.enter_transition(node, drawn);
         let (look, place) = (&node.look, node.place);
@@ -917,7 +953,12 @@ impl Drawing<'_> {
         };
         let turn = effective_turn(node);
         let keep_pivot = turn != 0.0 || node.sent.turned;
-        let mut group = group_of(node, whole, keep_pivot);
+        let hover_shown = !look.reveal_on_hover
+            || inherited_hover_revealed
+            || touch.hovered
+            || touch.pressed
+            || touch.focused;
+        let mut group = group_of(node, whole, keep_pivot, hover_shown);
         if turn != 0.0 {
             node.sent.turned = true;
         }
@@ -975,6 +1016,8 @@ impl Drawing<'_> {
         let sinking =
             spring.is_none() && drawn && (node.sent.sunk != sunk || node.sent.held != held);
         let toggling_enabled = spring.is_none() && drawn && node.sent.insensitive != insensitive;
+        let toggling_hover_reveal =
+            spring.is_none() && drawn && node.sent.hover_revealed != hover_shown;
         let ending_phased_pulse = spring.is_none()
             && drawn
             && node.sent.pulse.is_some_and(|(_, phase)| phase.is_some())
@@ -982,7 +1025,8 @@ impl Drawing<'_> {
         node.sent.sunk = sunk;
         node.sent.held = held;
         node.sent.insensitive = insensitive;
-        let opacity_glide = ending_phased_pulse || toggling_enabled;
+        node.sent.hover_revealed = hover_shown;
+        let opacity_glide = ending_phased_pulse || toggling_enabled || toggling_hover_reveal;
         let group = if sinking && opacity_glide {
             self.send_gliding(
                 &mut node.sent.group,
@@ -1072,6 +1116,7 @@ impl Drawing<'_> {
         self.recolor = inherited_recolor;
         self.parent_fade = inherited_parent_fade;
         self.held = inherited_held;
+        self.hover_revealed = inherited_hover_revealed;
         self.transition = inherited_transition;
         (group, faded)
     }
@@ -1883,6 +1928,7 @@ pub(crate) fn drawn_with<M>(
         recolor: None,
         parent_fade: None,
         held: false,
+        hover_revealed: false,
         afresh: false,
         scale: 1.0,
         now: Instant::now(),
@@ -2026,6 +2072,7 @@ mod tests {
                 recolor: None,
                 parent_fade: None,
                 held: false,
+                hover_revealed: false,
                 afresh: false,
                 scale: 1.0,
                 now: self.now,
@@ -5006,6 +5053,7 @@ mod tests {
                 recolor: None,
                 parent_fade: None,
                 held: false,
+                hover_revealed: false,
                 afresh: false,
                 scale: 1.0,
                 now: Instant::now(),

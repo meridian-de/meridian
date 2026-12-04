@@ -266,6 +266,8 @@ pub(crate) struct Scrolled {
     pub(crate) scroll_to: Option<ScrollOffsetTarget>,
     pub(crate) applied_target: Option<Key>,
     pub(crate) preserve_anchor: bool,
+    pub(crate) hide_scrollbar: bool,
+    pub(crate) cross_bleed: (f32, f32),
     pub(crate) anchors: Vec<ScrollAnchor>,
 }
 
@@ -475,6 +477,7 @@ pub(crate) struct Sent {
     pub(crate) sunk: bool,
     pub(crate) held: bool,
     pub(crate) insensitive: bool,
+    pub(crate) hover_revealed: bool,
     pub(crate) picture_loaded: bool,
     pub(crate) stack_shown: Option<usize>,
     pub(crate) stack_slide_dir: f32,

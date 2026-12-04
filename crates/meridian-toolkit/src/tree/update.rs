@@ -377,7 +377,10 @@ impl<M> Node<M> {
                     || target_changed
                     || anchor_changed;
                 let covered_changed = scrolled.base_covered.to_bits() != new.base_covered.to_bits()
-                    || scrolled.covered_bottom.to_bits() != new.covered_bottom.to_bits();
+                    || scrolled.covered_bottom.to_bits() != new.covered_bottom.to_bits()
+                    || scrolled.hide_scrollbar != new.hide_scrollbar
+                    || scrolled.cross_bleed.0.to_bits() != new.cross_bleed.0.to_bits()
+                    || scrolled.cross_bleed.1.to_bits() != new.cross_bleed.1.to_bits();
                 changed |= scroll_changed || covered_changed;
                 draw_dirty |= scroll_changed || covered_changed;
                 scrolled.axis = new.axis;
@@ -389,6 +392,8 @@ impl<M> Node<M> {
                 scrolled.covered_bottom = new.covered_bottom;
                 scrolled.scroll_to = new.scroll_to;
                 scrolled.preserve_anchor = new.preserve_anchor;
+                scrolled.hide_scrollbar = new.hide_scrollbar;
+                scrolled.cross_bleed = new.cross_bleed;
                 if !scrolled.preserve_anchor || axis_changed {
                     scrolled.anchors.clear();
                 }
@@ -873,7 +878,11 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
                         scroll.covered_bottom,
                     ),
                     scroll.scroll_to,
-                    scroll.preserve_anchor,
+                    (
+                        scroll.preserve_anchor,
+                        scroll.hide_scrollbar,
+                        scroll.cross_bleed,
+                    ),
                 ))),
                 children,
             )

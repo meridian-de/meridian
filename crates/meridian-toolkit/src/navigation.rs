@@ -644,6 +644,7 @@ impl<M: Clone + 'static> TabBar<M> {
         } else {
             tab.focusable(false)
         };
+        let tab = if chosen { tab } else { tab.hover_scope() };
         let tab = if closable {
             tab.on_middle_press(close)
         } else {
@@ -719,13 +720,15 @@ impl<M: Clone + 'static> From<TabBar<M>> for View<M> {
         let tabs = scroll(
             Axis::Across,
             crate::overlay![crate::row(tabs).margin(Insets::new(
-                room.top,
+                0.0,
                 room.right - half,
-                room.bottom,
+                0.0,
                 room.left - half,
             ))],
         )
         .max_content_size(f32::INFINITY)
+        .hide_scrollbar()
+        .cross_bleed(room.top, room.bottom)
         .role(Role::TabList)
         .expand_width();
         let tabs = match &bar.wheel {
@@ -754,7 +757,7 @@ impl<M: Clone + 'static> From<TabBar<M>> for View<M> {
             }
             capsule([btn]).margin(Insets {
                 left: TABS_SPACING,
-                ..room
+                ..Insets::default()
             })
         });
         let mut view = bar.bar;
@@ -794,7 +797,8 @@ fn tab_face<M: Clone + 'static>(
             Some(close) => {
                 let btn = crate::window_buttons::close_button_sink(crate::view::Sink::Tell(close))
                     .align(Align::End, Align::Center);
-                if focusable { btn } else { btn.focusable(false) }
+                let btn = if focusable { btn } else { btn.focusable(false) };
+                if chosen { btn } else { btn.reveal_on_hover() }
             }
             None => crate::overlay![icon("window-close-symbolic", 12.0)]
                 .min_size(TAB_CLOSE, TAB_CLOSE)
@@ -1283,6 +1287,283 @@ mod tests {
         assert!(
             !any_focusable(&node),
             "TabBar::focusable(false) must exclude tabs, close buttons, and new-tab button"
+        );
+    }
+
+    fn find_y<M>(
+        node: &Node<M>,
+        parent_y: f32,
+        matches: &impl Fn(&crate::access::Access<M>) -> bool,
+    ) -> Option<(f32, f32)> {
+        let y = parent_y + node.place.y;
+        if node
+            .handlers
+            .get()
+            .and_then(|h| h.access.as_deref())
+            .is_some_and(matches)
+        {
+            return Some((y, node.place.height));
+        }
+        node.children
+            .iter()
+            .find_map(|child| find_y(child, y, matches))
+    }
+
+    #[test]
+    fn tab_bar_hides_scrollbar_and_aligns_symmetrically_with_toolbar_capsules() {
+        use super::{CAPSULE, TabItem, tab_bar_items};
+        use crate::{
+            app_window::{AppWindow, Body, Page, TOOLBAR},
+            draw::{drawn, find_scroll},
+            view::{Align, Axis, WidgetLayout, empty},
+        };
+
+        // Overflowing TabBar suppresses the scrollbar thumb while keeping scroll range.
+        let overflowing: View<usize> = tab_bar_items(
+            (0..6).map(|i| TabItem::new(format!("Document {i}"))),
+            0,
+            |i| i,
+            |i| 100 + i,
+        )
+        .new_tab(99)
+        .into();
+        let node = drawn(overflowing, 260.0, 60.0);
+        let scrolled = find_scroll(&node).expect("tab list scroll");
+        assert!(scrolled.most > 0.0, "tabs should overflow at 260 px");
+        assert!(
+            !scrolled.has_bar(),
+            "TabBar must hide horizontal scrollbar even when overflowing"
+        );
+        assert!(
+            (node.place.height - CAPSULE).abs() < 0.01,
+            "TabBar height must equal CAPSULE ({CAPSULE}), got {}",
+            node.place.height
+        );
+
+        // Fractional middle width inside centered_row must not cause spurious overflow.
+        let fractional: View<()> = crate::centered_row(
+            empty().min_size(60.0, CAPSULE),
+            crate::scroll(
+                Axis::Across,
+                empty()
+                    .min_size(120.4, CAPSULE)
+                    .align(Align::Start, Align::Center),
+            )
+            .max_content_size(f32::INFINITY),
+            empty().min_size(60.0, CAPSULE),
+        );
+        let centered_node = drawn(fractional, 500.0, CAPSULE);
+        let centered_scroll = find_scroll(&centered_node).expect("centered scroll");
+        assert!(
+            centered_scroll.most.abs() < f32::EPSILON,
+            "fractional natural width must not leave spurious scroll overflow, got {}",
+            centered_scroll.most
+        );
+
+        // Inside Page::middle, TabBar aligns vertically with Window Menu and never bleeds past TOOLBAR.
+        let _loop = meridian_loop::Loop::new().expect("loop");
+        let noop: std::rc::Rc<dyn Fn(crate::app_window::AppWindowMessage)> =
+            std::rc::Rc::new(|_| {});
+        let window = AppWindow::on_run(None, crate::About::default(), &noop);
+        let bar = tab_bar_items([TabItem::new("First")], 0, |_| 1_u8, |_| 2_u8).new_tab(3);
+        let body = Body::page(Page::new(empty::<u8>().expand()).middle(bar));
+        let surface = window.managed_window(
+            "main",
+            crate::WindowOptions::default(),
+            body,
+            noop,
+            std::rc::Rc::new(|| {}),
+            1.0,
+        );
+        let root = drawn(surface.into_root(), 700.0, 400.0);
+        let (tab_y, tab_h) =
+            find_y(&root, 0.0, &|a| a.role == Some(crate::access::Role::Tab)).expect("tab");
+        let (menu_y, menu_h) =
+            find_y(&root, 0.0, &|a| a.name.as_deref() == Some("Window Menu")).expect("window menu");
+        assert!(
+            (tab_y - menu_y).abs() < 0.01 && (tab_h - menu_h).abs() < 0.01,
+            "tab ({tab_y}, {tab_h}) must align with Window Menu ({menu_y}, {menu_h})"
+        );
+        let (list_y, list_h) = find_y(&root, 0.0, &|a| {
+            a.role == Some(crate::access::Role::TabList)
+        })
+        .expect("tab list");
+        assert!(
+            list_y + list_h <= TOOLBAR + 0.01,
+            "tab list ({list_y}..{}) must stay within TOOLBAR ({TOOLBAR})",
+            list_y + list_h
+        );
+    }
+
+    fn find_tabs<'a, M>(
+        node: &'a Node<M>,
+        parent: crate::input::Frame,
+        out: &mut Vec<(crate::input::Frame, &'a Node<M>)>,
+    ) {
+        let frame = parent.of(node);
+        if node
+            .handlers
+            .get()
+            .and_then(|h| h.access.as_deref())
+            .is_some_and(|a| a.role == Some(crate::access::Role::Tab))
+        {
+            out.push((frame, node));
+            return;
+        }
+        for (idx, child) in node.children.iter().enumerate() {
+            find_tabs(child, frame.within_child(node, idx), out);
+        }
+    }
+
+    fn find_close<M>(
+        node: &Node<M>,
+        parent: crate::input::Frame,
+    ) -> Option<(crate::input::Frame, &Node<M>)> {
+        let frame = parent.of(node);
+        if node
+            .handlers
+            .get()
+            .and_then(|h| h.access.as_deref())
+            .and_then(|a| a.name.as_deref())
+            == Some("Close")
+        {
+            return Some((frame, node));
+        }
+        node.children
+            .iter()
+            .enumerate()
+            .find_map(|(idx, child)| find_close(child, frame.within_child(node, idx)))
+    }
+
+    fn sent_opacity<M>(node: &Node<M>) -> f32 {
+        match node.sent.group.as_ref() {
+            Some((_, meridian_canvas::NodeData::Group(group))) => group.opacity,
+            _ => panic!("missing sent group"),
+        }
+    }
+
+    fn send_tap(
+        fingers: &mut crate::input::Fingers,
+        root: &mut Node<usize>,
+        by: crate::view::Finger,
+        (x, y): (f32, f32),
+        now: std::time::Instant,
+    ) -> Vec<usize> {
+        let (mut told, mut lifts) = (Vec::new(), Vec::new());
+        fingers.take(
+            root,
+            &crate::seat::Input::Down {
+                by,
+                x,
+                y,
+                keys: crate::Modifiers::default(),
+            },
+            now,
+            now,
+            &mut told,
+            &mut lifts,
+        );
+        fingers.take(
+            root,
+            &crate::seat::Input::Up { by },
+            now,
+            now,
+            &mut told,
+            &mut lifts,
+        );
+        told
+    }
+
+    fn send_move(
+        fingers: &mut crate::input::Fingers,
+        root: &mut Node<usize>,
+        (x, y): (f32, f32),
+        now: std::time::Instant,
+    ) {
+        let (mut told, mut lifts) = (Vec::new(), Vec::new());
+        fingers.take(
+            root,
+            &crate::seat::Input::Moved {
+                by: crate::view::Finger::Pointer,
+                x,
+                y,
+            },
+            now,
+            now,
+            &mut told,
+            &mut lifts,
+        );
+        fingers.mark(root);
+    }
+
+    #[test]
+    fn inactive_tab_close_button_is_hidden_until_hovered_and_ignores_unhovered_presses() {
+        use super::{TabItem, tab_bar_items};
+        use crate::{
+            draw::drawn,
+            input::{Fingers, Frame},
+            view::Finger,
+        };
+        use meridian_canvas::Channel;
+
+        let bar: View<usize> = tab_bar_items(
+            [TabItem::new("Active"), TabItem::new("Inactive")],
+            0,
+            |i| i,
+            |i| 10 + i,
+        )
+        .into();
+        let mut root = drawn(bar, 500.0, 50.0);
+
+        let mut tabs = Vec::new();
+        find_tabs(&root, Frame::SURFACE, &mut tabs);
+        assert_eq!(tabs.len(), 2);
+        let (_, active_close) = find_close(tabs[0].1, tabs[0].0).expect("active close");
+        let (inactive_close_frame, inactive_close) =
+            find_close(tabs[1].1, tabs[1].0).expect("inactive close");
+        assert!((sent_opacity(active_close) - 1.0).abs() < f32::EPSILON);
+        assert!(sent_opacity(inactive_close).abs() < f32::EPSILON);
+        let close_pt = (
+            inactive_close_frame.x + inactive_close.place.width / 2.0,
+            inactive_close_frame.y + inactive_close.place.height / 2.0,
+        );
+        let label_pt = (
+            tabs[1].0.x + 12.0,
+            tabs[1].0.y + tabs[1].1.place.height / 2.0,
+        );
+
+        let mut fingers = Fingers::default();
+        let now = std::time::Instant::now();
+        assert_eq!(
+            send_tap(&mut fingers, &mut root, Finger::Touch(1), close_pt, now),
+            [1],
+            "unhovered tap over inactive close button must activate tab instead of closing"
+        );
+
+        // Moving pointer onto the inactive tab's label reveals its close button.
+        send_move(&mut fingers, &mut root, label_pt, now);
+        let mut typesetter = Typesetter::default();
+        let mut ids = crate::draw::Ids::default();
+        let mut edits = Vec::new();
+        crate::draw::drawn_with(&mut root, &mut typesetter, &mut ids, &mut edits);
+        let mut tabs = Vec::new();
+        find_tabs(&root, Frame::SURFACE, &mut tabs);
+        let (_, hovered_close) = find_close(tabs[1].1, tabs[1].0).expect("hovered close");
+        assert!((sent_opacity(hovered_close) - 1.0).abs() < f32::EPSILON);
+        assert!(
+            edits.iter().any(|edit| matches!(
+                edit,
+                meridian_canvas::Edit::Animate(a)
+                    if a.channel == Channel::Opacity && (a.target[0] - 1.0).abs() < f32::EPSILON
+            )),
+            "revealing close button should fade smoothly"
+        );
+
+        send_move(&mut fingers, &mut root, close_pt, now);
+        assert_eq!(
+            send_tap(&mut fingers, &mut root, Finger::Pointer, close_pt, now),
+            [11],
+            "clicking revealed close button on hovered inactive tab must close it"
         );
     }
 

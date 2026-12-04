@@ -128,6 +128,8 @@ fn kind<M: 'static, N: 'static>(kind: Kind<M>, told: &Told<M, N>) -> Kind<N> {
             covered_bottom: scroll.covered_bottom,
             scroll_to: scroll.scroll_to,
             preserve_anchor: scroll.preserve_anchor,
+            hide_scrollbar: scroll.hide_scrollbar,
+            cross_bleed: scroll.cross_bleed,
         })),
         Kind::LazyGrid(grid) => {
             let (build, told) = (grid.build, Rc::clone(told));

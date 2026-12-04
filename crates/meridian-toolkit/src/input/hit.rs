@@ -810,20 +810,47 @@ pub(crate) fn deepest<M>(
     at: (f32, f32),
     wanted: &dyn Fn(&Node<M>) -> bool,
 ) -> Option<NodeId> {
-    match hit(node, parent, at, wanted) {
+    match hit(node, parent, at, wanted, false) {
         Hit::Found(id) => Some(id),
         Hit::Blocked | Hit::Missed => None,
     }
 }
 
-fn hit<M>(node: &Node<M>, parent: Frame, at: (f32, f32), wanted: &dyn Fn(&Node<M>) -> bool) -> Hit {
+fn hit<M>(
+    node: &Node<M>,
+    parent: Frame,
+    at: (f32, f32),
+    wanted: &dyn Fn(&Node<M>) -> bool,
+    hover_revealed: bool,
+) -> Hit {
     let frame = parent.of(node);
-    if !frame.may_hold(node, at) || node.handlers.insensitive() || node.handlers.inert() {
+    if !frame.may_hold(node, at)
+        || node.handlers.insensitive()
+        || node.handlers.inert()
+        || (node.look.reveal_on_hover
+            && !(hover_revealed
+                || node.touched.hovered
+                || node.touched.pressed
+                || node.touched.focused))
+    {
         return Hit::Missed;
     }
     let covers = frame.covers(node, at);
+    let child_hover = if node.look.hover_scope {
+        node.touched.hovered
+    } else {
+        hover_revealed
+    };
     let under = topmost_first_indexed(node)
-        .map(|(idx, child)| hit(child, frame.within_child(node, idx), at, wanted))
+        .map(|(idx, child)| {
+            hit(
+                child,
+                frame.within_child(node, idx),
+                at,
+                wanted,
+                child_hover,
+            )
+        })
         .find(|hit| !matches!(hit, Hit::Missed))
         .unwrap_or(Hit::Missed);
     match (under, id_of(node).filter(|_| covers && wanted(node))) {

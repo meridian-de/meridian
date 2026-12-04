@@ -831,6 +831,7 @@ impl Drawn {
                 recolor: None,
                 parent_fade: None,
                 held: false,
+                hover_revealed: false,
                 afresh: self.style.replace(*style) != Some(*style),
                 scale: on.surface.scale(),
                 now: Instant::now(),

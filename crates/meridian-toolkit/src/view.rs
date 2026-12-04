@@ -528,6 +528,8 @@ pub(crate) struct Look {
     pub(crate) focus_within: bool,
     pub(crate) ringless: bool,
     pub(crate) touched_only: bool,
+    pub(crate) hover_scope: bool,
+    pub(crate) reveal_on_hover: bool,
     pub(crate) radii: [f32; 4],
     pub(crate) corner_scale: Option<CornerScaling>,
     pub(crate) border: Option<(f32, Paint)>,
@@ -583,6 +585,8 @@ impl Default for Look {
             focus_within: false,
             ringless: false,
             touched_only: false,
+            hover_scope: false,
+            reveal_on_hover: false,
             radii: [0.0; 4],
             corner_scale: None,
             border: None,
@@ -833,6 +837,8 @@ pub(crate) struct Scroll<M> {
     pub(crate) covered_bottom: f32,
     pub(crate) scroll_to: Option<ScrollOffsetTarget>,
     pub(crate) preserve_anchor: bool,
+    pub(crate) hide_scrollbar: bool,
+    pub(crate) cross_bleed: (f32, f32),
 }
 
 pub(crate) enum Kind<M> {
@@ -2006,6 +2012,34 @@ impl<M> View<M> {
         if let Kind::Scroll(scroll) = &mut self.kind {
             scroll.preserve_anchor = true;
         }
+        self
+    }
+
+    #[must_use]
+    pub(crate) fn hide_scrollbar(mut self) -> Self {
+        if let Kind::Scroll(scroll) = &mut self.kind {
+            scroll.hide_scrollbar = true;
+        }
+        self
+    }
+
+    #[must_use]
+    pub(crate) fn scroll_cross_bleed(mut self, start: f32, end: f32) -> Self {
+        if let Kind::Scroll(scroll) = &mut self.kind {
+            scroll.cross_bleed = (start.max(0.0), end.max(0.0));
+        }
+        self
+    }
+
+    #[must_use]
+    pub(crate) fn hover_scope(mut self) -> Self {
+        self.look.hover_scope = true;
+        self
+    }
+
+    #[must_use]
+    pub(crate) fn reveal_on_hover(mut self) -> Self {
+        self.look.reveal_on_hover = true;
         self
     }
 
