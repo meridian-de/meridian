@@ -2606,11 +2606,13 @@ impl AppWindow {
                 ),
             );
         }
-        let general = ShortcutSection {
-            title: tr!("general"),
-            shortcuts,
-        };
-        let mut merged = vec![general];
+        let mut merged = Vec::new();
+        if !shortcuts.is_empty() {
+            merged.push(ShortcutSection {
+                title: tr!("general"),
+                shortcuts,
+            });
+        }
         for section in &self.shortcuts {
             merge_shortcut_section(&mut merged, section);
         }
@@ -2978,11 +2980,34 @@ mod tests {
         );
         let _root = drawn(surface.into_root(), 800.0, 600.0);
         let all = win.all_shortcuts();
-        let general = all.iter().find(|s| s.title == tr!("general"));
         assert!(
-            general.is_none_or(|s| s.shortcuts.is_empty()),
-            "no default shortcuts in General: {all:?}"
+            all.is_empty(),
+            "no default shortcuts or empty General section: {all:?}"
         );
+
+        let localized = AppWindow::on_run(None, About::default(), &noop_run()).shortcuts(vec![
+            ShortcutSection {
+                title: "Общие".to_owned(),
+                shortcuts: vec![("Новая вкладка".to_owned(), vec!["<Control>t".to_owned()])],
+            },
+        ]);
+        let body = Body::page(Page::new(empty::<&'static str>().expand())).default_shortcuts(false);
+        let surface = localized.managed_window(
+            "localized",
+            WindowOptions::default(),
+            body,
+            noop_run(),
+            Rc::new(|| {}),
+            1.0,
+        );
+        let _root = drawn(surface.into_root(), 800.0, 600.0);
+        let all = localized.all_shortcuts();
+        assert_eq!(
+            all.len(),
+            1,
+            "must not prepend an empty General heading: {all:?}"
+        );
+        assert_eq!(all[0].title, "Общие");
     }
 
     #[test]
