@@ -315,6 +315,35 @@ fn id_in(space: u32, id: NodeId) -> AccessId {
 
 pub(crate) type Origins = Vec<(u32, (f32, f32))>;
 
+fn modal_framed<M>(
+    node: &Node<M>,
+    parent: Frame,
+    insensitive: bool,
+) -> Option<(&Node<M>, Frame, bool)> {
+    if !node.holds.modal || node.leaving.is_some() {
+        return None;
+    }
+    let hidden = node
+        .handlers
+        .get()
+        .and_then(|h| h.access.as_deref())
+        .is_some_and(|access| access.hidden);
+    if hidden {
+        return None;
+    }
+    let frame = parent.of(node);
+    let inner_insensitive = insensitive || node.handlers.insensitive();
+    node.children
+        .iter()
+        .enumerate()
+        .filter(|(_, child)| node.shown.shows(child))
+        .filter_map(|(idx, child)| {
+            modal_framed(child, frame.within_child(node, idx), inner_insensitive)
+        })
+        .next_back()
+        .or_else(|| node.handlers.modal().then_some((node, parent, insensitive)))
+}
+
 pub(crate) fn tree<M>(
     root: &Node<M>,
     (role, name): (Role, &str),
@@ -323,11 +352,15 @@ pub(crate) fn tree<M>(
 ) -> TreeUpdate {
     let mut nodes = Vec::new();
     let mut children = Vec::new();
+    let (scope, frame, insensitive) =
+        modal_framed(root, Frame::SURFACE, false).unwrap_or((root, Frame::SURFACE, false));
     let surface = Within {
+        frame,
+        insensitive,
         origins,
         ..Within::SURFACE
     };
-    walk(root, surface, &mut None, &mut nodes, &mut children);
+    walk(scope, surface, &mut None, &mut nodes, &mut children);
     let mut own = Described::new(role.kind());
     if !name.is_empty() {
         own.set_label(name);
@@ -689,7 +722,12 @@ pub(crate) enum Asked<M> {
 }
 
 pub(crate) fn act<M: Clone>(root: &Node<M>, request: &ActionRequest) -> Option<Asked<M>> {
-    let (node, space, anchor) = find(root, 0, request.target_node, None)?;
+    let (scope, insensitive) = modal_framed(root, Frame::SURFACE, false)
+        .map_or((root, false), |(node, _, ins)| (node, ins));
+    if insensitive {
+        return None;
+    }
+    let (node, space, anchor) = find(scope, 0, request.target_node, None)?;
     if node.handlers.insensitive() {
         return None;
     }
@@ -747,7 +785,8 @@ pub(crate) fn act<M: Clone>(root: &Node<M>, request: &ActionRequest) -> Option<A
 }
 
 pub(crate) fn view_of<M>(root: &Node<M>, id: AccessId) -> Option<&Node<M>> {
-    find(root, 0, id, None).map(|(node, ..)| node)
+    let scope = modal_framed(root, Frame::SURFACE, false).map_or(root, |(node, ..)| node);
+    find(scope, 0, id, None).map(|(node, ..)| node)
 }
 
 fn find<M>(
@@ -1169,6 +1208,66 @@ mod tests {
         assert_eq!(with(&nodes, Kind::AlertDialog)[0].label(), Some("Join"));
         let buttons = with(&nodes, Kind::Button);
         assert_eq!(buttons.len(), 1, "only the answer, not the shade");
+    }
+
+    #[test]
+    fn modal_dialog_hides_and_blocks_underlying_views_in_accessibility_tree() {
+        use crate::button;
+
+        let background = View::from(crate::column![
+            button("Desktop").on_press(Told::Opened),
+            button("Home").on_press(Told::Flipped),
+        ]);
+        let (bg_root, _) = described(background.styled_in(&style()));
+        let bg_tree = tree(&bg_root, (Role::Window, ""), None, &[]);
+        let bg_desktop_id = bg_tree
+            .nodes
+            .iter()
+            .find(|(_, n)| n.role() == Kind::Button && n.label() == Some("Desktop"))
+            .map(|(id, _)| *id)
+            .expect("background Desktop button");
+
+        let dialog = View::from(
+            alert("Preferences")
+                .content(button("Desktop").on_press(Told::Closed))
+                .answer("Done", Answer::Plain, Told::Closed),
+        )
+        .styled_in(&style());
+        let with_modal = crate::overlay![
+            View::from(crate::column![
+                button("Desktop").on_press(Told::Opened),
+                button("Home").on_press(Told::Flipped),
+            ])
+            .styled_in(&style()),
+            scrim(Some(Told::Closed)).styled_in(&style()),
+            dialog,
+        ];
+        let (modal_root, modal_nodes) = described(with_modal);
+        let buttons = with(&modal_nodes, Kind::Button);
+        let names: Vec<_> = buttons.iter().filter_map(|b| b.label()).collect();
+        assert_eq!(
+            names,
+            ["Desktop", "Done"],
+            "background sidebar and duplicate views must be excluded behind a modal dialog"
+        );
+        let modal_dialog = with(&modal_nodes, Kind::AlertDialog);
+        assert_eq!(modal_dialog.len(), 1);
+        assert!(
+            modal_dialog[0]
+                .bounds()
+                .is_some_and(|b| b.x0 > 0.0 || b.y0 > 0.0),
+            "modal dialog must preserve surface-relative bounds when scoped"
+        );
+        let stale_request = ActionRequest {
+            action: Action::Click,
+            target_tree: TreeId::ROOT,
+            target_node: bg_desktop_id,
+            data: None,
+        };
+        assert!(
+            act(&modal_root, &stale_request).is_none(),
+            "stale action targeting a background node behind an active modal must be ignored"
+        );
     }
 
     #[test]
