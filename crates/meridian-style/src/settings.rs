@@ -1,4 +1,8 @@
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+};
 
 use futures_util::{Stream, StreamExt};
 use meridian_config::{
@@ -60,6 +64,7 @@ enum Source {
     Settings {
         config: Store,
         following: RefCell<Vec<meridian_loop::Source>>,
+        cached_choices: Rc<Cell<Option<Choices>>>,
     },
     Portal(Rc<Portal>),
 }
@@ -105,6 +110,7 @@ impl Session {
         Self(Source::Settings {
             config: Store::desktop(),
             following: RefCell::default(),
+            cached_choices: Rc::new(Cell::new(None)),
         })
     }
 
@@ -123,8 +129,21 @@ impl Session {
 
     pub fn choices(&self) -> Choices {
         match &self.0 {
-            Source::Settings { config, .. } => {
-                choices(&config.get(), &config.get(), &config.get(), &config.get())
+            Source::Settings {
+                config,
+                following,
+                cached_choices,
+            } => {
+                if !following.borrow().is_empty()
+                    && let Some(cached) = cached_choices.get()
+                {
+                    return cached;
+                }
+                let loaded = choices(&config.get(), &config.get(), &config.get(), &config.get());
+                if !following.borrow().is_empty() {
+                    cached_choices.set(Some(loaded));
+                }
+                loaded
             }
             Source::Portal(portal) => portal.choices(),
         }
@@ -200,7 +219,13 @@ impl Session {
     /// rendering are read from changes.
     pub fn connect_changed(&self, changed: impl Fn() + Clone + 'static) {
         match &self.0 {
-            Source::Settings { config, following } => {
+            Source::Settings {
+                config,
+                following,
+                cached_choices,
+            } => {
+                cached_choices.set(None);
+                let invalidate = Rc::clone(cached_choices);
                 following.borrow_mut().extend(meridian_loop::follow(
                     config,
                     &[
@@ -212,7 +237,10 @@ impl Session {
                         Themes::NAME,
                         WallpaperAccent::NAME,
                     ],
-                    move |_| changed(),
+                    move |_| {
+                        invalidate.set(None);
+                        changed();
+                    },
                 ));
             }
             Source::Portal(portal) => portal.told.borrow_mut().push(Box::new(changed)),
@@ -539,5 +567,52 @@ mod tests {
             &Surfaces::default(),
         );
         assert!(chosen.surface_tint.abs() < f32::EPSILON && chosen.glass_tint > 0.0);
+    }
+
+    #[test]
+    fn session_choices_caches_while_following_and_invalidates_on_change() {
+        use super::{Cell, Rc, RefCell, Session, Source};
+        use meridian_config::{
+            Store,
+            groups::{Appearance, Style},
+        };
+
+        let mut looping = meridian_loop::Loop::new().expect("loop");
+        let dir = tempfile::tempdir().unwrap();
+        let config = Store::at(dir.path());
+        let cached = Rc::new(Cell::new(None));
+        let session = Session(Source::Settings {
+            config: config.clone(),
+            following: RefCell::default(),
+            cached_choices: Rc::clone(&cached),
+        });
+
+        let notified = Rc::new(Cell::new(0_usize));
+        let bump = Rc::clone(&notified);
+        session.connect_changed(move || bump.set(bump.get() + 1));
+
+        assert_eq!(session.choices().scheme, Scheme::Light);
+        assert!(
+            cached.get().is_some(),
+            "Session::choices must cache parsed TOML while file watcher is active"
+        );
+
+        config
+            .update::<Appearance>(|appearance| appearance.style = Style::Dark)
+            .unwrap();
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while notified.get() == 0 && std::time::Instant::now() < deadline {
+            looping
+                .turn(Some(std::time::Duration::from_millis(20)))
+                .unwrap();
+        }
+        assert!(notified.get() > 0, "watcher must fire on Appearance update");
+        assert!(
+            cached.get().is_none(),
+            "watcher must invalidate cached choices before next read"
+        );
+        assert_eq!(session.choices().scheme, Scheme::Dark);
+        assert_eq!(cached.get().map(|c| c.scheme), Some(Scheme::Dark));
     }
 }
