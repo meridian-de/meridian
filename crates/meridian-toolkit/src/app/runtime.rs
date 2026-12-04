@@ -34,17 +34,24 @@ pub(super) fn schedule<C: Component + 'static>(running: &Rc<Runtime<C>>) {
 }
 
 impl<C: Component + 'static> Runtime<C> {
-    fn restyle(&self, state: &mut State<C>) {
+    fn follow_choices(&self, state: &mut State<C>, force_rendering: bool) {
         let choices = state.component.choices(self.session.choices());
         let style = Style::new(choices);
-        if self.style.replace(style) != style {
+        let changed = self.style.replace(style) != style;
+        if changed {
             state.described = false;
         }
-        self.display.follow_rendering(
-            &self.session.rendering(),
-            style.glass(meridian_style::Tier::Card).fill,
-            &choices,
-        );
+        if changed || force_rendering {
+            self.display.follow_rendering(
+                &self.session.rendering(),
+                style.glass(meridian_style::Tier::Card).fill,
+                &choices,
+            );
+        }
+    }
+
+    fn restyle(&self, state: &mut State<C>) {
+        self.follow_choices(state, true);
         let (interface, scale) = self.session.text();
         if state.typesetter.follow_session(&interface, scale) {
             for shown in &mut state.shown {
@@ -130,6 +137,8 @@ impl<C: Component + 'static> Runtime<C> {
         }
         if self.restyled.take() {
             self.restyle(state);
+        } else if !state.described {
+            self.follow_choices(state, false);
         }
         let style = self.style.get();
         let mut told = Vec::new();

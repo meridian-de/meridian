@@ -784,4 +784,45 @@ mod tests {
             Some(rotated)
         );
     }
+
+    #[test]
+    fn app_choices_re_evaluated_after_update() {
+        struct SchemeApp {
+            dark: bool,
+        }
+
+        impl App for SchemeApp {
+            type Message = bool;
+
+            fn update(&mut self, dark: bool) {
+                self.dark = dark;
+            }
+
+            fn choices(&self, session: Choices) -> Choices {
+                Choices {
+                    scheme: if self.dark {
+                        meridian_style::Scheme::Dark
+                    } else {
+                        meridian_style::Scheme::Light
+                    },
+                    ..session
+                }
+            }
+
+            fn body(&self, cx: &Context) -> Body<bool> {
+                let text = match cx.style.scheme {
+                    meridian_style::Scheme::Dark => "scheme-dark",
+                    meridian_style::Scheme::Light => "scheme-light",
+                };
+                Body::page(Page::new(label(text)))
+            }
+        }
+
+        let mut driver = crate::testing::AppDriver::new(|_| SchemeApp { dark: false });
+        assert!(driver.shows("scheme-light"));
+        driver.send(true);
+        assert!(driver.shows("scheme-dark"));
+        driver.send(false);
+        assert!(driver.shows("scheme-light"));
+    }
 }

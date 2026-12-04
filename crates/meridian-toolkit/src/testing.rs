@@ -503,6 +503,7 @@ impl<C: Component + 'static> Driver<C> {
 
     fn describe(&mut self) {
         self.described = true;
+        self.style = Style::new(self.component.choices(Choices::default()));
         let cx = Context::of(&self.style);
         let surfaces = self.component.view(&cx);
         let mut laid_out = Vec::with_capacity(surfaces.len());
