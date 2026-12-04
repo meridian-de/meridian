@@ -11,7 +11,7 @@ publish = false
 [dependencies]
 drm-fourcc.workspace = true
 pipewire = { workspace = true, features = ["v1_2_0"] }
-rustix = { workspace = true, features = ["fs"] }
+rustix = { workspace = true, features = ["fs", "mm"] }
 thiserror.workspace = true
 tracing.workspace = true
 

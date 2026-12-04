@@ -4,7 +4,9 @@
 
 use std::{
     cell::Cell,
-    os::fd::{BorrowedFd, OwnedFd, RawFd},
+    io,
+    os::fd::{AsFd, BorrowedFd, OwnedFd, RawFd},
+    ptr,
     rc::Rc,
     sync::{
         Arc,
@@ -39,6 +41,13 @@ use pipewire::{
 use crate::{PipeWireError, object_of, property, serialized};
 
 const DRM_MOD_LINEAR: u64 = 0;
+/// Maximum bytes mapped from a single DMABUF camera plane (128 MiB, enough for
+/// 4K RGBA/YUV planes while bounding untrusted sizes before `mmap`).
+const MAX_DMABUF_PLANE_BYTES: usize = 128 << 20;
+const DMA_BUF_SYNC_READ: u64 = 1 << 0;
+const DMA_BUF_SYNC_START: u64 = 0 << 2;
+const DMA_BUF_SYNC_END: u64 = 1 << 2;
+const DMA_BUF_IOCTL_SYNC: rustix::ioctl::Opcode = rustix::ioctl::opcode::write::<u64>(b'b', 0);
 
 /// YUV color matrix negotiated for a camera stream.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -98,6 +107,28 @@ impl CameraPixelFormat {
             Self::Yuy2 => DrmFourcc::Yuyv as u32,
         }
     }
+
+    /// Resolves a [`CameraPixelFormat`] from a DRM fourcc value.
+    #[must_use]
+    pub const fn from_drm_fourcc(fourcc: u32) -> Option<Self> {
+        const NV12: u32 = DrmFourcc::Nv12 as u32;
+        const I420: u32 = DrmFourcc::Yuv420 as u32;
+        const BGRA: u32 = DrmFourcc::Argb8888 as u32;
+        const RGBA: u32 = DrmFourcc::Abgr8888 as u32;
+        const BGRX: u32 = DrmFourcc::Xrgb8888 as u32;
+        const RGBX: u32 = DrmFourcc::Xbgr8888 as u32;
+        const YUY2: u32 = DrmFourcc::Yuyv as u32;
+        match fourcc {
+            NV12 => Some(Self::Nv12),
+            I420 => Some(Self::I420),
+            BGRA => Some(Self::Bgra),
+            RGBA => Some(Self::Rgba),
+            BGRX => Some(Self::Bgrx),
+            RGBX => Some(Self::Rgbx),
+            YUY2 => Some(Self::Yuy2),
+            _ => None,
+        }
+    }
 }
 
 /// One plane of a DMABUF camera frame.
@@ -127,6 +158,16 @@ pub enum CameraFrameData {
     },
 }
 
+/// CPU-accessible packed pixel payload read from a [`CameraFrame`].
+#[derive(Debug, Clone)]
+pub struct CameraPixels {
+    pub format: CameraPixelFormat,
+    pub stride: u32,
+    pub color_matrix: CameraColorMatrix,
+    pub full_range: bool,
+    pub bytes: Vec<u8>,
+}
+
 /// One frame captured from a PipeWire camera node.
 #[derive(Debug)]
 pub struct CameraFrame {
@@ -134,6 +175,59 @@ pub struct CameraFrame {
     pub height: u32,
     pub pts_ns: u64,
     pub data: CameraFrameData,
+}
+
+impl CameraFrame {
+    /// Reads CPU-accessible packed pixel bytes from either [`CameraFrameData::Pixels`]
+    /// or a linear [`CameraFrameData::Dmabuf`].
+    ///
+    /// Returns `Ok(None)` when the frame is a non-linear (tiled) DMABUF or uses an
+    /// unrecognized fourcc.
+    ///
+    /// # Errors
+    /// When mapping or inspecting a linear DMABUF file descriptor fails.
+    pub fn read_linear_pixels(&self) -> io::Result<Option<CameraPixels>> {
+        match &self.data {
+            CameraFrameData::Pixels {
+                format,
+                stride,
+                color_matrix,
+                full_range,
+                bytes,
+            } => Ok(Some(CameraPixels {
+                format: *format,
+                stride: *stride,
+                color_matrix: *color_matrix,
+                full_range: *full_range,
+                bytes: bytes.clone(),
+            })),
+            CameraFrameData::Dmabuf {
+                fourcc,
+                modifier,
+                planes,
+                color_matrix,
+                full_range,
+            } => {
+                if *modifier != DRM_MOD_LINEAR {
+                    return Ok(None);
+                }
+                let Some(format) = CameraPixelFormat::from_drm_fourcc(*fourcc) else {
+                    return Ok(None);
+                };
+                if planes.is_empty() || self.width == 0 || self.height == 0 {
+                    return Ok(None);
+                }
+                let packed = read_linear_dmabuf_planes(format, self.width, self.height, planes)?;
+                Ok(packed.map(|(stride, bytes)| CameraPixels {
+                    format,
+                    stride,
+                    color_matrix: *color_matrix,
+                    full_range: *full_range,
+                    bytes,
+                }))
+            }
+        }
+    }
 }
 
 /// Configuration for [`CameraStream`].
@@ -147,6 +241,9 @@ pub struct CameraConfig {
     pub preferred_fps: u32,
     /// Optional PipeWire fd from `org.freedesktop.portal.Camera::OpenPipeWireRemote`.
     pub portal_fd: Option<OwnedFd>,
+    /// Negotiates CPU-mapped shared memory ahead of DMABUF when `true`, for
+    /// callers feeding frames directly to a CPU video encoder.
+    pub prefer_cpu: bool,
 }
 
 impl Default for CameraConfig {
@@ -158,6 +255,7 @@ impl Default for CameraConfig {
             preferred_height: 720,
             preferred_fps: 30,
             portal_fd: None,
+            prefer_cpu: false,
         }
     }
 }
@@ -314,11 +412,16 @@ fn setup_camera_stream(
     let shm_bytes = video_enum_format_pod(pref_w, pref_h, pref_fps);
     let dmabuf_pod = Pod::from_bytes(&dmabuf_bytes).ok_or(pipewire::Error::CreationFailed)?;
     let shm_pod = Pod::from_bytes(&shm_bytes).ok_or(pipewire::Error::CreationFailed)?;
+    let mut params = if config.prefer_cpu {
+        [shm_pod, dmabuf_pod]
+    } else {
+        [dmabuf_pod, shm_pod]
+    };
     stream.connect(
         Direction::Input,
         None,
         StreamFlags::AUTOCONNECT | StreamFlags::MAP_BUFFERS,
-        &mut [dmabuf_pod, shm_pod],
+        &mut params,
     )?;
     Ok(CameraSetup {
         main_loop,
@@ -484,6 +587,113 @@ fn extract_frame(
             bytes,
         },
     })
+}
+
+#[expect(
+    unsafe_code,
+    reason = "issues Linux DMA_BUF_IOCTL_SYNC to synchronize CPU read access"
+)]
+fn dmabuf_sync(fd: BorrowedFd<'_>, flags: u64) -> io::Result<()> {
+    loop {
+        // SAFETY: `DMA_BUF_IOCTL_SYNC` takes a `struct dma_buf_sync { __u64 flags; }`.
+        let result = unsafe {
+            rustix::ioctl::ioctl(
+                fd,
+                rustix::ioctl::Setter::<DMA_BUF_IOCTL_SYNC, u64>::new(flags),
+            )
+        };
+        match result {
+            // Non-dmabuf fds (such as memfds in tests) do not implement DMA_BUF_IOCTL_SYNC.
+            Ok(()) | Err(rustix::io::Errno::NOTTY | rustix::io::Errno::INVAL) => return Ok(()),
+            // Retry when interrupted waiting on an active GPU/ISP fence.
+            Err(rustix::io::Errno::INTR) => {}
+            Err(err) => return Err(io::Error::from(err)),
+        }
+    }
+}
+
+struct DmabufMap<'a> {
+    ptr: *mut core::ffi::c_void,
+    len: usize,
+    fd: BorrowedFd<'a>,
+}
+
+impl<'a> DmabufMap<'a> {
+    #[expect(
+        unsafe_code,
+        reason = "maps a linear DMABUF fd read-only for CPU readback"
+    )]
+    fn map(fd: BorrowedFd<'a>, len: usize) -> io::Result<Self> {
+        // SAFETY: `fd` is open and `len` is bounded by the fd's `fstat` size.
+        let ptr = unsafe {
+            rustix::mm::mmap(
+                ptr::null_mut(),
+                len,
+                rustix::mm::ProtFlags::READ,
+                rustix::mm::MapFlags::SHARED,
+                fd,
+                0,
+            )
+        }
+        .map_err(io::Error::from)?;
+        if let Err(err) = dmabuf_sync(fd, DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ) {
+            // SAFETY: `ptr` and `len` just came from `rustix::mm::mmap`.
+            let _ = unsafe { rustix::mm::munmap(ptr, len) };
+            return Err(err);
+        }
+        Ok(Self { ptr, len, fd })
+    }
+
+    #[expect(
+        unsafe_code,
+        reason = "reads the read-only mmap slice while Self is alive"
+    )]
+    fn as_slice(&self) -> &[u8] {
+        // SAFETY: `self.ptr` is a valid read-only mapping of `self.len` bytes for `&self`.
+        unsafe { std::slice::from_raw_parts(self.ptr.cast::<u8>(), self.len) }
+    }
+}
+
+impl Drop for DmabufMap<'_> {
+    #[expect(
+        unsafe_code,
+        reason = "ends CPU read sync and unmaps the DMABUF mapping"
+    )]
+    fn drop(&mut self) {
+        let _ = dmabuf_sync(self.fd, DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ);
+        // SAFETY: `self.ptr` and `self.len` came from `rustix::mm::mmap`.
+        let _ = unsafe { rustix::mm::munmap(self.ptr, self.len) };
+    }
+}
+
+fn read_linear_dmabuf_planes(
+    format: CameraPixelFormat,
+    width: u32,
+    height: u32,
+    planes: &[CameraPlane],
+) -> io::Result<Option<(u32, Vec<u8>)>> {
+    let mut maps = Vec::with_capacity(planes.len());
+    for plane in planes {
+        let stat = rustix::fs::fstat(&plane.fd).map_err(io::Error::from)?;
+        let file_len = usize::try_from(stat.st_size).unwrap_or(0);
+        if file_len == 0 || file_len > MAX_DMABUF_PLANE_BYTES {
+            return Ok(None);
+        }
+        let offset = plane.offset as usize;
+        if offset >= file_len {
+            return Ok(None);
+        }
+        maps.push((
+            DmabufMap::map(plane.fd.as_fd(), file_len)?,
+            offset,
+            plane.stride,
+        ));
+    }
+    let raw_planes: Vec<(&[u8], u32)> = maps
+        .iter()
+        .map(|(map, offset, stride)| (&map.as_slice()[*offset..], *stride))
+        .collect();
+    Ok(pack_cpu_planes(format, width, height, &raw_planes))
 }
 
 fn pack_cpu_planes(
@@ -770,5 +980,99 @@ mod tests {
                 .expect("i420");
         assert_eq!(stride, 2);
         assert_eq!(packed, vec![10, 20, 30, 40, 110, 220]);
+    }
+
+    #[test]
+    fn read_linear_pixels_reads_multiplane_dmabuf_and_rejects_tiled() {
+        use rustix::fs::{MemfdFlags, memfd_create};
+        use std::io::Write;
+
+        let make_fd = |bytes: &[u8]| -> OwnedFd {
+            let fd = memfd_create("cam-test", MemfdFlags::CLOEXEC).expect("memfd");
+            let mut file = std::fs::File::from(fd);
+            file.write_all(bytes).expect("write");
+            OwnedFd::from(file)
+        };
+
+        // 2x2 NV12 split across two planes with 4-byte padded strides and non-zero offset.
+        let y_fd = make_fd(&[0, 0, 10, 20, 0, 0, 30, 40, 0, 0]);
+        let uv_fd = make_fd(&[99, 120, 140, 0, 0]);
+        let frame = CameraFrame {
+            width: 2,
+            height: 2,
+            pts_ns: 1_000,
+            data: CameraFrameData::Dmabuf {
+                fourcc: CameraPixelFormat::Nv12.drm_fourcc(),
+                modifier: DRM_MOD_LINEAR,
+                planes: vec![
+                    CameraPlane {
+                        fd: y_fd,
+                        offset: 2,
+                        stride: 4,
+                    },
+                    CameraPlane {
+                        fd: uv_fd,
+                        offset: 1,
+                        stride: 4,
+                    },
+                ],
+                color_matrix: CameraColorMatrix::Bt709,
+                full_range: false,
+            },
+        };
+        let pixels = frame
+            .read_linear_pixels()
+            .expect("linear read")
+            .expect("some pixels");
+        assert_eq!(pixels.format, CameraPixelFormat::Nv12);
+        assert_eq!(pixels.stride, 2);
+        assert_eq!(pixels.color_matrix, CameraColorMatrix::Bt709);
+        assert!(!pixels.full_range);
+        assert_eq!(pixels.bytes, vec![10, 20, 30, 40, 120, 140]);
+
+        // Tiled modifier returns Ok(None) instead of misinterpreting swizzled bytes.
+        let tiled_fd = make_fd(&[0u8; 16]);
+        let tiled = CameraFrame {
+            width: 2,
+            height: 2,
+            pts_ns: 2_000,
+            data: CameraFrameData::Dmabuf {
+                fourcc: CameraPixelFormat::Rgba.drm_fourcc(),
+                modifier: 0x0100_0000_0000_0001,
+                planes: vec![CameraPlane {
+                    fd: tiled_fd,
+                    offset: 0,
+                    stride: 8,
+                }],
+                color_matrix: CameraColorMatrix::Bt601,
+                full_range: true,
+            },
+        };
+        assert!(tiled.read_linear_pixels().expect("tiled ok").is_none());
+
+        // Implicit/invalid DRM modifier (DRM_FORMAT_MOD_INVALID) is not guaranteed linear.
+        let invalid_mod_fd = make_fd(&[0u8; 16]);
+        let invalid_mod = CameraFrame {
+            width: 2,
+            height: 2,
+            pts_ns: 3_000,
+            data: CameraFrameData::Dmabuf {
+                fourcc: CameraPixelFormat::Rgba.drm_fourcc(),
+                modifier: 0x00ff_ffff_ffff_ffff,
+                planes: vec![CameraPlane {
+                    fd: invalid_mod_fd,
+                    offset: 0,
+                    stride: 8,
+                }],
+                color_matrix: CameraColorMatrix::Bt601,
+                full_range: true,
+            },
+        };
+        assert!(
+            invalid_mod
+                .read_linear_pixels()
+                .expect("invalid modifier ok")
+                .is_none()
+        );
     }
 }

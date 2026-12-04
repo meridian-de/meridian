@@ -1,13 +1,14 @@
 //! Camera portal access (`org.freedesktop.portal.Camera`) and PipeWire camera
 //! capture with direct [`FramePusher`] preview presentation.
 
-use std::{collections::HashMap, os::fd::OwnedFd};
+use std::{collections::HashMap, io, os::fd::OwnedFd, time::Duration};
 
+use meridian_video::live::{EncodedFrame, LiveCodecError, LiveVideoEncoder};
 use zbus::zvariant::{OwnedFd as ZbusOwnedFd, Value};
 
 pub use meridian_pipewire::{
     CameraColorMatrix, CameraConfig, CameraDevice, CameraFrame, CameraFrameData, CameraPixelFormat,
-    CameraPlane, CameraStream, PipeWireError,
+    CameraPixels, CameraPlane, CameraStream, PipeWireError,
 };
 
 use crate::{
@@ -192,6 +193,112 @@ pub fn push_camera_frame(pusher: &FramePusher, frame: CameraFrame) -> bool {
             pusher.push_pixels(frame.width, frame.height, out_stride, argb)
         }
     }
+}
+
+/// Encodes one [`CameraFrame`] (CPU `Pixels` or linear `Dmabuf`) with `encoder`.
+///
+/// Accepts `&CameraFrame` so callers can also pass the same frame to
+/// [`push_camera_frame`] for local self-view preview. When the camera negotiates
+/// a tiled DMABUF that cannot be read linearly on the CPU, set
+/// `CameraConfig::prefer_cpu = true` to negotiate shared memory instead.
+///
+/// # Errors
+/// When the frame size differs from `encoder.size()`, the frame is a non-linear
+/// DMABUF, mapping fails, or encoding fails.
+pub fn encode_camera_frame(
+    encoder: &mut LiveVideoEncoder,
+    frame: &CameraFrame,
+) -> Result<EncodedFrame, LiveCodecError> {
+    if (frame.width, frame.height) != encoder.size() {
+        return Err(LiveCodecError::InvalidDimensions(frame.width, frame.height));
+    }
+    let pts = Duration::from_nanos(frame.pts_ns);
+    match &frame.data {
+        CameraFrameData::Pixels {
+            format,
+            stride,
+            bytes,
+            ..
+        } => encode_camera_pixels(encoder, *format, *stride, bytes, pts),
+        CameraFrameData::Dmabuf { .. } => {
+            let Some(pixels) = frame.read_linear_pixels()? else {
+                return Err(LiveCodecError::Io(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "camera DMABUF is non-linear or uses an unsupported pixel format; set CameraConfig::prefer_cpu = true",
+                )));
+            };
+            encode_camera_pixels(encoder, pixels.format, pixels.stride, &pixels.bytes, pts)
+        }
+    }
+}
+
+fn encode_camera_pixels(
+    encoder: &mut LiveVideoEncoder,
+    format: CameraPixelFormat,
+    stride: u32,
+    bytes: &[u8],
+    pts: Duration,
+) -> Result<EncodedFrame, LiveCodecError> {
+    let (width, height) = encoder.size();
+    let stride_usize = stride as usize;
+    match format {
+        CameraPixelFormat::Nv12 => encoder.encode_nv12(bytes, stride_usize, height as usize, pts),
+        CameraPixelFormat::I420 => {
+            let y_len = stride_usize.saturating_mul(height as usize);
+            let uv_stride = stride_usize.div_ceil(2);
+            let uv_len = uv_stride.saturating_mul((height as usize).div_ceil(2));
+            let total = y_len.saturating_add(uv_len.saturating_mul(2));
+            if bytes.len() < total {
+                return Err(LiveCodecError::ShortInput(width, height));
+            }
+            let y = &bytes[..y_len];
+            let u = &bytes[y_len..y_len + uv_len];
+            let v = &bytes[y_len + uv_len..y_len + uv_len * 2];
+            encoder.encode_i420(y, u, v, stride_usize, uv_stride, pts)
+        }
+        CameraPixelFormat::Rgba | CameraPixelFormat::Rgbx => {
+            encoder.encode_rgba(bytes, stride_usize, pts)
+        }
+        CameraPixelFormat::Bgra | CameraPixelFormat::Bgrx => {
+            encoder.encode_bgra(bytes, stride_usize, pts)
+        }
+        CameraPixelFormat::Yuy2 => {
+            let w = width as usize;
+            let h = height as usize;
+            if stride_usize < w.saturating_mul(2) || bytes.len() < stride_usize.saturating_mul(h) {
+                return Err(LiveCodecError::ShortInput(width, height));
+            }
+            let nv12 = yuy2_to_nv12(bytes, w, h, stride_usize);
+            encoder.encode_nv12(&nv12, w, h, pts)
+        }
+    }
+}
+
+fn yuy2_to_nv12(src: &[u8], width: usize, height: usize, src_stride: usize) -> Vec<u8> {
+    let y_len = width * height;
+    let uv_h = height / 2;
+    let mut out = vec![0u8; y_len + width * uv_h];
+    for row in 0..height {
+        let src_row = &src[row * src_stride..row * src_stride + width * 2];
+        let y_dst = &mut out[row * width..(row + 1) * width];
+        for pair in 0..(width / 2) {
+            y_dst[pair * 2] = src_row[pair * 4];
+            y_dst[pair * 2 + 1] = src_row[pair * 4 + 2];
+        }
+    }
+    let uv_dst = &mut out[y_len..];
+    for uv_row in 0..uv_h {
+        let r0 = &src[(uv_row * 2) * src_stride..(uv_row * 2) * src_stride + width * 2];
+        let r1 = &src[(uv_row * 2 + 1) * src_stride..(uv_row * 2 + 1) * src_stride + width * 2];
+        let dst_row = &mut uv_dst[uv_row * width..(uv_row + 1) * width];
+        for pair in 0..(width / 2) {
+            let u = (u16::from(r0[pair * 4 + 1]) + u16::from(r1[pair * 4 + 1])).div_ceil(2);
+            let v = (u16::from(r0[pair * 4 + 3]) + u16::from(r1[pair * 4 + 3])).div_ceil(2);
+            dst_row[pair * 2] = u as u8;
+            dst_row[pair * 2 + 1] = v as u8;
+        }
+    }
+    out
 }
 
 /// Converts a CPU-mapped camera frame to premultiplied opaque ARGB8888 (`BGRA` in
@@ -505,5 +612,186 @@ mod tests {
         .expect("full");
         assert_eq!(&limited[0..4], &[0, 0, 0, 255]);
         assert_eq!(&full[0..4], &[16, 16, 16, 255]);
+    }
+
+    #[test]
+    fn encodes_camera_pixels_and_linear_dmabuf_frames() {
+        use meridian_video::live::{LiveEncoderConfig, supported_live_encoders};
+        use rustix::fs::{MemfdFlags, memfd_create};
+        use std::io::Write;
+
+        let Some(&codec) = supported_live_encoders().first() else {
+            return;
+        };
+        let mut encoder = LiveVideoEncoder::open(LiveEncoderConfig {
+            codec,
+            width: 64,
+            height: 48,
+            fps: 30,
+            bitrate_bps: 250_000,
+        })
+        .expect("encoder opens");
+
+        // CPU YUY2 frame
+        let yuy2_frame = CameraFrame {
+            width: 64,
+            height: 48,
+            pts_ns: 0,
+            data: CameraFrameData::Pixels {
+                format: CameraPixelFormat::Yuy2,
+                stride: 128,
+                color_matrix: CameraColorMatrix::Bt601,
+                full_range: true,
+                bytes: vec![128u8; 128 * 48],
+            },
+        };
+        let encoded_yuy2 = encode_camera_frame(&mut encoder, &yuy2_frame).expect("encode yuy2");
+        assert!(!encoded_yuy2.data.is_empty());
+
+        // Linear NV12 DMABUF frame (memfd-backed)
+        let mut nv12 = vec![120u8; 64 * 48];
+        nv12.extend(std::iter::repeat_n(128u8, 64 * 24));
+        let fd = memfd_create("cam-dmabuf-test", MemfdFlags::CLOEXEC).expect("memfd");
+        let mut file = std::fs::File::from(fd);
+        file.write_all(&nv12).expect("write");
+        let dmabuf_frame = CameraFrame {
+            width: 64,
+            height: 48,
+            pts_ns: 33_333_333,
+            data: CameraFrameData::Dmabuf {
+                fourcc: CameraPixelFormat::Nv12.drm_fourcc(),
+                modifier: 0,
+                planes: vec![CameraPlane {
+                    fd: OwnedFd::from(file),
+                    offset: 0,
+                    stride: 64,
+                }],
+                color_matrix: CameraColorMatrix::Bt709,
+                full_range: false,
+            },
+        };
+        let encoded_dmabuf =
+            encode_camera_frame(&mut encoder, &dmabuf_frame).expect("encode linear dmabuf");
+        assert!(!encoded_dmabuf.data.is_empty());
+
+        // Dimension mismatch returns InvalidDimensions.
+        let wrong_size = CameraFrame {
+            width: 32,
+            height: 24,
+            pts_ns: 66_000_000,
+            data: CameraFrameData::Pixels {
+                format: CameraPixelFormat::Rgba,
+                stride: 128,
+                color_matrix: CameraColorMatrix::Bt601,
+                full_range: true,
+                bytes: vec![0u8; 128 * 24],
+            },
+        };
+        assert!(matches!(
+            encode_camera_frame(&mut encoder, &wrong_size),
+            Err(LiveCodecError::InvalidDimensions(32, 24))
+        ));
+    }
+
+    #[test]
+    fn encodes_i420_rgb_and_rejects_short_or_tiled_frames() {
+        use meridian_video::live::{LiveEncoderConfig, supported_live_encoders};
+        use rustix::fs::{MemfdFlags, memfd_create};
+        use std::io::Write;
+
+        let Some(&codec) = supported_live_encoders().first() else {
+            return;
+        };
+        let mut encoder = LiveVideoEncoder::open(LiveEncoderConfig {
+            codec,
+            width: 64,
+            height: 48,
+            fps: 30,
+            bitrate_bps: 250_000,
+        })
+        .expect("encoder opens");
+
+        let pixel_frame = |format, stride, bytes, pts_ns| CameraFrame {
+            width: 64,
+            height: 48,
+            pts_ns,
+            data: CameraFrameData::Pixels {
+                format,
+                stride,
+                color_matrix: CameraColorMatrix::Bt601,
+                full_range: true,
+                bytes,
+            },
+        };
+
+        // I420, RGBA, and BGRA pixel paths all encode cleanly.
+        let i420_frame = pixel_frame(
+            CameraPixelFormat::I420,
+            64,
+            vec![128u8; 64 * 48 * 3 / 2],
+            100_000_000,
+        );
+        assert!(
+            !encode_camera_frame(&mut encoder, &i420_frame)
+                .expect("i420")
+                .data
+                .is_empty()
+        );
+        let rgba_frame = pixel_frame(
+            CameraPixelFormat::Rgba,
+            64 * 4,
+            vec![100u8; 64 * 48 * 4],
+            133_000_000,
+        );
+        assert!(
+            !encode_camera_frame(&mut encoder, &rgba_frame)
+                .expect("rgba")
+                .data
+                .is_empty()
+        );
+        let bgra_frame = pixel_frame(
+            CameraPixelFormat::Bgra,
+            64 * 4,
+            vec![100u8; 64 * 48 * 4],
+            166_000_000,
+        );
+        assert!(
+            !encode_camera_frame(&mut encoder, &bgra_frame)
+                .expect("bgra")
+                .data
+                .is_empty()
+        );
+
+        // Short YUY2 input returns ShortInput.
+        let short_yuy2 = pixel_frame(CameraPixelFormat::Yuy2, 128, vec![0u8; 16], 200_000_000);
+        assert!(matches!(
+            encode_camera_frame(&mut encoder, &short_yuy2),
+            Err(LiveCodecError::ShortInput(64, 48))
+        ));
+
+        // Tiled DMABUF returns Io(Unsupported).
+        let tiled_fd = memfd_create("cam-tiled-test", MemfdFlags::CLOEXEC).expect("memfd");
+        let mut tiled_file = std::fs::File::from(tiled_fd);
+        tiled_file.write_all(&[0u8; 64 * 48 * 4]).expect("write");
+        let tiled_dmabuf = CameraFrame {
+            width: 64,
+            height: 48,
+            pts_ns: 233_000_000,
+            data: CameraFrameData::Dmabuf {
+                fourcc: CameraPixelFormat::Rgba.drm_fourcc(),
+                modifier: 0x0100_0000_0000_0001,
+                planes: vec![CameraPlane {
+                    fd: OwnedFd::from(tiled_file),
+                    offset: 0,
+                    stride: 64 * 4,
+                }],
+                color_matrix: CameraColorMatrix::Bt601,
+                full_range: true,
+            },
+        };
+        assert!(matches!(
+            encode_camera_frame(&mut encoder, &tiled_dmabuf),
+            Err(LiveCodecError::Io(ref e)) if e.kind() == io::ErrorKind::Unsupported
+        ));
     }
 }
