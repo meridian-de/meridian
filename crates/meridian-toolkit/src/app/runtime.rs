@@ -34,14 +34,17 @@ pub(super) fn schedule<C: Component + 'static>(running: &Rc<Runtime<C>>) {
 }
 
 impl<C: Component + 'static> Runtime<C> {
-    fn follow_choices(&self, state: &mut State<C>, force_rendering: bool) {
-        let choices = state.component.choices(self.session.choices());
+    fn follow_choices(&self, state: &mut State<C>, refresh_session: bool) {
+        if refresh_session {
+            self.session_choices.set(self.session.choices());
+        }
+        let choices = state.component.choices(self.session_choices.get());
         let style = Style::new(choices);
         let changed = self.style.replace(style) != style;
         if changed {
             state.described = false;
         }
-        if changed || force_rendering {
+        if changed || refresh_session {
             self.display.follow_rendering(
                 &self.session.rendering(),
                 style.glass(meridian_style::Tier::Card).fill,

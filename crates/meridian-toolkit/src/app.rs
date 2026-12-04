@@ -589,6 +589,7 @@ pub struct Running<C: Component>(Rc<Runtime<C>>);
 struct Runtime<C: Component> {
     display: Display,
     session: Session,
+    session_choices: Cell<meridian_style::Choices>,
     style: Cell<Style>,
     /// Whether the session's choices changed since the style was made.
     restyled: Cell<bool>,
@@ -1042,9 +1043,11 @@ impl<C: Component + 'static> Running<C> {
                     running.accessed(key, request);
                 }
             });
+            let session_choices = session.choices();
             Runtime {
                 display: display.clone(),
-                style: Cell::new(Style::new(component.choices(session.choices()))),
+                session_choices: Cell::new(session_choices),
+                style: Cell::new(Style::new(component.choices(session_choices))),
                 // The session's fonts are taken as it first draws.
                 restyled: Cell::new(true),
                 session,
