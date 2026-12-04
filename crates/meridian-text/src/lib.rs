@@ -69,9 +69,20 @@ pub enum Breaks {
     BetweenWords,
 }
 
+/// How a paragraph is wrapped: in `font`, to `width`, each line put along
+/// the widest as `justify` says, broken where `breaks` lets it, the
+/// last line cut in its middle when text is left over and `in_middle`.
+/// Minimum characters kept on the trailing line of a mid-word emergency wrap
+/// when pulling the break back still fits within the line width, preventing
+/// single-character orphans and split filename extensions.
+const MIN_BROKEN_TAIL: usize = 3;
+
+type RebalancedSplit = (Range<usize>, usize, usize);
+
 struct Wrapping<'a> {
     font: &'a Font,
     width: f32,
+    align_width: f32,
     justify: Justify,
     breaks: Breaks,
     in_middle: bool,
@@ -694,22 +705,47 @@ impl Typesetter {
         (justify, breaks): (Justify, Breaks),
         in_middle: bool,
     ) -> Set {
-        // Lines are centered along the widest of them, which wrapping them
-        // to it again leaves as they are.
-        let width = match justify {
+        // Lines are centered along the widest of them, which re-breaking them
+        // to that width aligns without re-shaping.
+        let mut prelaid: Vec<(Layout<()>, Option<RebalancedSplit>)> = Vec::new();
+        let align_width = match justify {
             Justify::Start => width,
-            Justify::Centre => text
-                .split('\n')
-                .map(|paragraph| {
-                    self.lay_out_breaking(paragraph, font, Some(width), breaks, Alignment::Start)
-                        .width()
+            Justify::Centre => {
+                let mut widest_all = 0.0_f32;
+                for paragraph in text.split('\n') {
+                    let laid = self.lay_out_breaking(
+                        paragraph,
+                        font,
+                        Some(width),
+                        breaks,
+                        Alignment::Start,
+                    );
+                    let rebalanced = (breaks == Breaks::Anywhere
+                        && lines.is_none_or(|limit| laid.len() <= limit))
+                    .then(|| self.rebalanced_split(paragraph, &laid, font, width))
+                    .flatten();
+                    let para_width = if let Some((ref prev_slice, new_split, last_end)) = rebalanced
+                    {
+                        self.rebalanced_width(
+                            paragraph,
+                            &laid,
+                            (prev_slice.clone(), new_split, last_end),
+                            font,
+                        )
                         .min(width)
-                })
-                .fold(0.0, f32::max),
+                    } else {
+                        laid.width().min(width)
+                    };
+                    widest_all = widest_all.max(para_width);
+                    prelaid.push((laid, rebalanced));
+                }
+                widest_all
+            }
         };
         let wrapping = Wrapping {
             font,
             width,
+            align_width,
             justify,
             breaks,
             in_middle,
@@ -718,9 +754,17 @@ impl Typesetter {
         let mut left = lines.unwrap_or(usize::MAX);
         let mut at = 0;
         let mut paragraphs = text.split('\n').peekable();
+        let mut prelaid = prelaid.into_iter();
         while let Some(paragraph) = paragraphs.next() {
             let more = paragraphs.peek().is_some();
-            if !self.wrap_paragraph(&mut set, (paragraph, at), &wrapping, &mut left, more) {
+            if !self.wrap_paragraph(
+                &mut set,
+                (paragraph, at),
+                prelaid.next(),
+                &wrapping,
+                &mut left,
+                more,
+            ) {
                 break;
             }
             at += paragraph.len() + 1;
@@ -728,10 +772,33 @@ impl Typesetter {
         set
     }
 
+    fn rebalanced_width(
+        &mut self,
+        paragraph: &str,
+        laid: &Layout<()>,
+        (prev_slice, new_split, last_end): RebalancedSplit,
+        font: &Font,
+    ) -> f32 {
+        let prefix_widest = laid
+            .lines()
+            .take(laid.len().saturating_sub(2))
+            .map(|line| {
+                let metrics = line.metrics();
+                metrics.advance - metrics.hanging_advance
+            })
+            .fold(0.0_f32, f32::max);
+        let prev_width = self.lay_out(&paragraph[prev_slice], font, None).width();
+        let last_width = self
+            .lay_out(&paragraph[new_split..last_end], font, None)
+            .width();
+        prefix_widest.max(prev_width).max(last_width)
+    }
+
     fn wrap_paragraph(
         &mut self,
         set: &mut Set,
         (paragraph, at): (&str, usize),
+        mut prelaid: Option<(Layout<()>, Option<RebalancedSplit>)>,
         wrapping: &Wrapping,
         left: &mut usize,
         more: bool,
@@ -739,18 +806,20 @@ impl Typesetter {
         let Wrapping {
             font,
             width,
+            align_width,
             justify,
             breaks,
             in_middle,
         } = *wrapping;
         let (mut rest, mut from) = (paragraph, at);
         loop {
-            let alignment = if justify == Justify::Centre {
-                Alignment::Center
-            } else {
-                Alignment::Start
+            let (mut laid, pre_rebalanced) = match prelaid.take() {
+                Some((laid, rebalanced)) => (laid, Some(rebalanced)),
+                None => (
+                    self.lay_out_breaking(rest, font, Some(width), breaks, Alignment::Start),
+                    None,
+                ),
             };
-            let laid = self.lay_out_breaking(rest, font, Some(width), breaks, alignment);
             // A word kept whole that is wider than its line overhangs it.
             let over = laid.lines().position(|line| {
                 let metrics = line.metrics();
@@ -758,10 +827,24 @@ impl Typesetter {
             });
             let Some(over) = over.filter(|&over| over < *left) else {
                 if over.is_none() && (laid.len() < *left || (laid.len() == *left && !more)) {
+                    let rebalanced = match pre_rebalanced {
+                        Some(cached) => cached,
+                        None if breaks == Breaks::Anywhere => {
+                            self.rebalanced_split(rest, &laid, font, width)
+                        }
+                        None => None,
+                    };
+                    if let Some(rebalanced) = rebalanced {
+                        *left -=
+                            self.add_rebalanced_lines(set, rest, from, laid, rebalanced, wrapping);
+                        return true;
+                    }
+                    align_in_place(&mut laid, align_width, justify);
                     *left -= laid.len();
                     set.add(&laid, Kept::Whole, from);
                     return true;
                 }
+                align_in_place(&mut laid, align_width, justify);
                 let kept = left.saturating_sub(1);
                 set.add_lines(laid.lines().take(kept), from);
                 if let Some(last) = laid.get(kept) {
@@ -775,6 +858,7 @@ impl Typesetter {
                 }
                 return false;
             };
+            align_in_place(&mut laid, align_width, justify);
             set.add_lines(laid.lines().take(over), from);
             let range = line_range(&laid.get(over).expect("the line overhanging"), rest);
             let (cut, cut_kept) = self.fitted(rest[range.clone()].trim_end(), font, width, false);
@@ -789,6 +873,161 @@ impl Typesetter {
                 return false;
             }
         }
+    }
+
+    fn lay_out_single_line(
+        &mut self,
+        slice: &str,
+        font: &Font,
+        align_width: f32,
+        justify: Justify,
+    ) -> Layout<()> {
+        let mut laid = self.lay_out(slice, font, None);
+        if justify == Justify::Centre {
+            let target = align_width.max(laid.width());
+            laid.set_alignment(Alignment::Center, AlignmentOptions::default());
+            laid.break_all_lines(Some(target));
+            if laid.len() > 1 {
+                laid.break_all_lines(None);
+            }
+        }
+        laid
+    }
+
+    fn add_rebalanced_lines(
+        &mut self,
+        set: &mut Set,
+        rest: &str,
+        from: usize,
+        mut laid: Layout<()>,
+        (prev_slice, new_split, last_end): RebalancedSplit,
+        wrapping: &Wrapping,
+    ) -> usize {
+        let line_count = laid.len();
+        if line_count > 2 {
+            align_in_place(&mut laid, wrapping.align_width, wrapping.justify);
+            set.add_lines(laid.lines().take(line_count - 2), from);
+        }
+        let prev_laid = self.lay_out_single_line(
+            &rest[prev_slice.clone()],
+            wrapping.font,
+            wrapping.align_width,
+            wrapping.justify,
+        );
+        set.add(&prev_laid, Kept::Whole, from + prev_slice.start);
+        let last_laid = self.lay_out_single_line(
+            &rest[new_split..last_end],
+            wrapping.font,
+            wrapping.align_width,
+            wrapping.justify,
+        );
+        set.add(&last_laid, Kept::Whole, from + new_split);
+        line_count
+    }
+
+    fn rebalanced_split(
+        &mut self,
+        rest: &str,
+        laid: &Layout<()>,
+        font: &Font,
+        width: f32,
+    ) -> Option<RebalancedSplit> {
+        let count = laid.len();
+        if count < 2 {
+            return None;
+        }
+        let prev_range = line_range(&laid.get(count - 2)?, rest);
+        let last_range = line_range(&laid.get(count - 1)?, rest);
+        let split_at = last_range.start;
+        if prev_range.end != split_at || prev_range.start >= split_at || split_at >= last_range.end
+        {
+            return None;
+        }
+        let before = rest[prev_range.start..split_at].chars().next_back()?;
+        let after = rest[split_at..last_range.end].chars().next()?;
+        if before.is_whitespace() || after.is_whitespace() {
+            return None;
+        }
+        let word_start = word_start_before(rest, prev_range.start, split_at);
+        let prefix = &rest[word_start..split_at];
+        let tail_chars = rest[split_at..last_range.end].trim_end().chars().count();
+        let split_extension = before == '.'
+            || prefix
+                .rfind('.')
+                .is_some_and(|dot| dot > 0 && prefix[dot + 1..].chars().count() <= 4);
+        if tail_chars >= MIN_BROKEN_TAIL && !split_extension {
+            return None;
+        }
+        if let Some(cand) =
+            self.delimiter_split(rest, word_start..split_at, last_range.end, font, width)
+        {
+            return Some((prev_range.start..cand, cand, last_range.end));
+        }
+        if tail_chars >= MIN_BROKEN_TAIL {
+            return None;
+        }
+        let cand = self.character_pullback_split(
+            rest,
+            word_start..split_at,
+            last_range.end,
+            tail_chars,
+            font,
+            width,
+        )?;
+        Some((prev_range.start..cand, cand, last_range.end))
+    }
+
+    fn delimiter_split(
+        &mut self,
+        rest: &str,
+        prefix_range: Range<usize>,
+        last_end: usize,
+        font: &Font,
+        width: f32,
+    ) -> Option<usize> {
+        let mut delimiters = Vec::new();
+        for (idx, ch) in rest[prefix_range.clone()].char_indices() {
+            let cand = match ch {
+                '.' => prefix_range.start + idx,
+                '_' | '-' | '/' => prefix_range.start + idx + ch.len_utf8(),
+                _ => continue,
+            };
+            if cand > prefix_range.start && cand < prefix_range.end {
+                delimiters.push(cand);
+            }
+        }
+        delimiters.into_iter().rev().find(|&cand| {
+            let new_tail = rest[cand..last_end].trim_end();
+            new_tail.chars().count() >= MIN_BROKEN_TAIL
+                && self.lay_out(new_tail, font, None).width() <= width
+        })
+    }
+
+    fn character_pullback_split(
+        &mut self,
+        rest: &str,
+        prefix_range: Range<usize>,
+        last_end: usize,
+        tail_chars: usize,
+        font: &Font,
+        width: f32,
+    ) -> Option<usize> {
+        let char_starts: Vec<usize> = rest[prefix_range.clone()]
+            .char_indices()
+            .map(|(idx, _)| prefix_range.start + idx)
+            .collect();
+        for target_tail in (tail_chars + 1..=MIN_BROKEN_TAIL).rev() {
+            let pull = target_tail - tail_chars;
+            if char_starts.len() < pull + 2 {
+                continue;
+            }
+            let cand = char_starts[char_starts.len() - pull];
+            let new_tail = rest[cand..last_end].trim_end();
+            if self.lay_out(new_tail, font, None).width() <= width {
+                return Some(cand);
+            }
+        }
+        None
     }
 
     /// `text` set in `font` with inline `spans`, wrapped to `width` when
@@ -1204,6 +1443,25 @@ impl Typesetter {
 fn line_range(line: &Line<'_, ()>, text: &str) -> Range<usize> {
     let range = line.text_range();
     range.start.min(text.len())..range.end.min(text.len())
+}
+
+fn align_in_place(laid: &mut Layout<()>, align_width: f32, justify: Justify) {
+    if justify == Justify::Centre {
+        laid.set_alignment(Alignment::Center, AlignmentOptions::default());
+        laid.break_all_lines(Some(align_width));
+    }
+}
+
+fn word_start_before(text: &str, line_start: usize, split_at: usize) -> usize {
+    text[line_start..split_at]
+        .rfind(char::is_whitespace)
+        .map_or(line_start, |idx| {
+            let ch_len = text[line_start + idx..]
+                .chars()
+                .next()
+                .map_or(1, char::len_utf8);
+            line_start + idx + ch_len
+        })
 }
 
 fn partition_paragraph_spans(slices: &[&str], spans: &[StyleSpan]) -> Vec<Vec<StyleSpan>> {
@@ -2251,6 +2509,57 @@ mod tests {
             Some(name.len()),
             "cut at its end without"
         );
+    }
+
+    #[test]
+    fn unbroken_filenames_avoid_single_character_orphan_second_lines() {
+        let mut typesetter = Typesetter::default();
+        let line_texts = |text: &str, set: &Set| -> Vec<String> {
+            let mut lines: Vec<(f32, usize, usize)> = Vec::new();
+            for spot in &set.spots {
+                if spot.text.is_empty() {
+                    continue;
+                }
+                if let Some(last) = lines
+                    .last_mut()
+                    .filter(|(top, _, _)| (*top - spot.top).abs() < 1.0)
+                {
+                    last.1 = last.1.min(spot.text.start);
+                    last.2 = last.2.max(spot.text.end);
+                } else {
+                    lines.push((spot.top, spot.text.start, spot.text.end));
+                }
+            }
+            lines
+                .into_iter()
+                .map(|(_, start, end)| text[start..end].to_owned())
+                .collect()
+        };
+
+        for (name, prefix) in [
+            ("portrait_photo.jpg", "portrait_photo.jp"),
+            ("archive_sample.tar.gz", "archive_sample.tar.g"),
+            ("abcdefghijklmnopq", "abcdefghijklmnop"),
+        ] {
+            let width = typesetter.set(prefix, &sans(), None).width + 0.5;
+            for justify in [Justify::Start, Justify::Centre] {
+                let set = typesetter.wrapped_cut_in_middle(
+                    name,
+                    &sans(),
+                    width,
+                    Some(2),
+                    (justify, Breaks::Anywhere),
+                );
+                assert!(set.width <= width + 0.01, "{name}: {} > {width}", set.width);
+                let lines = line_texts(name, &set);
+                assert_eq!(lines.len(), 2, "{name} ({justify:?}): {lines:?}");
+                assert!(
+                    lines[1].chars().count() >= MIN_BROKEN_TAIL,
+                    "{name} ({justify:?}) produced orphan second line: {lines:?}"
+                );
+                assert_eq!(format!("{}{}", lines[0], lines[1]), name);
+            }
+        }
     }
 
     #[test]
