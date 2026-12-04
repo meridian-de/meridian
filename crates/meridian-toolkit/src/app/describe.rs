@@ -235,14 +235,17 @@ pub(super) fn chosen<M>(
 pub(super) fn placement<M>(
     popover: &mut Popover<M>,
     anchor: Bounds,
+    parent_size: (i32, i32),
     typesetter: &mut Typesetter,
     touch: bool,
 ) -> Placement {
     let width = whole(popover.root.measure(Axis::Across, None, typesetter).1);
-    let height = popover
-        .root
-        .measure(Axis::Down, Some(width as f32), typesetter)
-        .1;
+    let height = whole(
+        popover
+            .root
+            .measure(Axis::Down, Some(width as f32), typesetter)
+            .1,
+    );
     let (dx, dy) = popover.options.offset;
     let (offset, gap) = (
         (dx.round() as i32, dy.round() as i32),
@@ -258,11 +261,19 @@ pub(super) fn placement<M>(
             dx = dx.max(tdx.round() as i32);
             dy = dy.max(tdy.round() as i32);
         }
+        let (align, side) = flip_pointer_placement(
+            anchor,
+            (dx, dy),
+            (width, height),
+            parent_size,
+            popover.options.align,
+            popover.side,
+        );
         return Placement {
             anchor: (x - dx, y - dy, (w + 2 * dx).max(1), (h + 2 * dy).max(1)),
-            size: (width, whole(height)),
-            side: popover.side,
-            align: popover.options.align,
+            size: (width, height),
+            side,
+            align,
             offset: (0, 0),
             pointer: true,
         };
@@ -275,12 +286,57 @@ pub(super) fn placement<M>(
     };
     Placement {
         anchor,
-        size: (width, whole(height)),
+        size: (width, height),
         side: popover.side,
         align: popover.options.align,
         offset,
         pointer: false,
     }
+}
+
+fn flip_pointer_placement(
+    (x, y, w, h): Bounds,
+    (dx, dy): (i32, i32),
+    (width, height): (u32, u32),
+    (parent_w, parent_h): (i32, i32),
+    mut align: crate::view::Align,
+    mut side: Side,
+) -> (crate::view::Align, Side) {
+    let width_i = i32::try_from(width).unwrap_or(i32::MAX);
+    let height_i = i32::try_from(height).unwrap_or(i32::MAX);
+    if parent_w > 0 {
+        let right_edge = x
+            .saturating_add(w)
+            .saturating_add(dx)
+            .saturating_add(width_i);
+        let left_room = x.saturating_sub(dx);
+        match align {
+            crate::view::Align::Start if right_edge > parent_w && left_room >= width_i => {
+                align = crate::view::Align::End;
+            }
+            crate::view::Align::End if left_room < width_i && right_edge <= parent_w => {
+                align = crate::view::Align::Start;
+            }
+            _ => {}
+        }
+    }
+    if parent_h > 0 {
+        let bottom_edge = y
+            .saturating_add(h)
+            .saturating_add(dy)
+            .saturating_add(height_i);
+        let top_room = y.saturating_sub(dy);
+        match side {
+            Side::Bottom if bottom_edge > parent_h && top_room >= height_i => {
+                side = Side::Top;
+            }
+            Side::Top if top_room < height_i && bottom_edge <= parent_h => {
+                side = Side::Bottom;
+            }
+            _ => {}
+        }
+    }
+    (align, side)
 }
 pub(super) fn whole(size: f32) -> u32 {
     // Never 0, which asks to be stretched between edges it is not

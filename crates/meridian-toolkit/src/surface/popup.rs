@@ -158,11 +158,17 @@ fn positioner(display: &Display, placement: Placement) -> XdgPositioner {
         | ConstraintAdjustment::ResizeX
         | ConstraintAdjustment::ResizeY;
     let (anchor, gravity, adjustment) = if placement.pointer {
-        let (anchor, gravity) = match placement.side {
-            Side::Top => (positioner::Anchor::TopRight, positioner::Gravity::TopRight),
-            _ => (
+        let end_x = matches!(placement.align, Align::End);
+        let (anchor, gravity) = match (placement.side, end_x) {
+            (Side::Top, false) => (positioner::Anchor::TopRight, positioner::Gravity::TopRight),
+            (Side::Top, true) => (positioner::Anchor::TopLeft, positioner::Gravity::TopLeft),
+            (_, false) => (
                 positioner::Anchor::BottomRight,
                 positioner::Gravity::BottomRight,
+            ),
+            (_, true) => (
+                positioner::Anchor::BottomLeft,
+                positioner::Gravity::BottomLeft,
             ),
         };
         (

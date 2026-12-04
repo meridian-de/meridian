@@ -1255,7 +1255,7 @@ mod tests {
                 None,
             );
             let pointer_place =
-                describe::placement(&mut pointer_pop, anchor, &mut typesetter, false);
+                describe::placement(&mut pointer_pop, anchor, (800, 600), &mut typesetter, false);
             assert_eq!(
                 pointer_place.anchor,
                 (
@@ -1273,7 +1273,8 @@ mod tests {
             false,
             Some(crate::view::Finger::Touch(0)),
         );
-        let touch_place = describe::placement(&mut touch_pop, anchor, &mut typesetter, true);
+        let touch_place =
+            describe::placement(&mut touch_pop, anchor, (800, 600), &mut typesetter, true);
         assert_eq!(
             touch_place.anchor,
             (
@@ -1282,6 +1283,88 @@ mod tests {
                 1 + 2 * tdx as i32,
                 1 + 2 * tdy as i32,
             )
+        );
+    }
+
+    #[test]
+    fn pointer_menu_flips_inward_near_parent_edges() {
+        use crate::{
+            WidgetLayout,
+            view::{Align, Side, empty},
+        };
+
+        let mut typesetter = Typesetter::default();
+        let make_menu = || {
+            let mut pop = crate::tree::Popover::<()>::context_menu(
+                empty().min_size(180.0, 140.0),
+                (0.0, 0.0),
+                false,
+                None,
+            );
+            pop.options.pointer = true;
+            pop
+        };
+
+        // Plenty of room right and below: stays Start / Bottom.
+        let center = describe::placement(
+            &mut make_menu(),
+            (100, 100, 1, 1),
+            (800, 600),
+            &mut typesetter,
+            false,
+        );
+        assert_eq!((center.align, center.side), (Align::Start, Side::Bottom));
+
+        // Near right edge of parent window: flips horizontally to Align::End.
+        let near_right = describe::placement(
+            &mut make_menu(),
+            (740, 100, 1, 1),
+            (800, 600),
+            &mut typesetter,
+            false,
+        );
+        assert_eq!(
+            (near_right.align, near_right.side),
+            (Align::End, Side::Bottom)
+        );
+
+        // Near bottom-right corner: flips both inward.
+        let near_bottom_right = describe::placement(
+            &mut make_menu(),
+            (740, 560, 1, 1),
+            (800, 600),
+            &mut typesetter,
+            false,
+        );
+        assert_eq!(
+            (near_bottom_right.align, near_bottom_right.side),
+            (Align::End, Side::Top)
+        );
+
+        // Narrow parent where neither side fits inside parent bounds: does not flip off left edge.
+        let narrow = describe::placement(
+            &mut make_menu(),
+            (120, 80, 1, 1),
+            (200, 160),
+            &mut typesetter,
+            false,
+        );
+        assert_eq!((narrow.align, narrow.side), (Align::Start, Side::Bottom));
+
+        // Explicit End / Top near top-left edge flips back to Start / Bottom.
+        let mut reverse_menu = make_menu();
+        reverse_menu.options.align = Align::End;
+        reverse_menu.side = Side::Top;
+        let near_top_left = describe::placement(
+            &mut reverse_menu,
+            (40, 40, 1, 1),
+            (800, 600),
+            &mut typesetter,
+            false,
+        );
+        assert_eq!(
+            (near_top_left.align, near_top_left.side),
+            (Align::Start, Side::Bottom)
         );
     }
 }

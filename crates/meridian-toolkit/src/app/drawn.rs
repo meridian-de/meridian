@@ -860,8 +860,7 @@ impl Drawn {
         on.surface.want_cursor(self.fingers.cursor(root));
         self.ids.sent();
         self.content_origin = (on.content.x, on.content.y);
-        let origin = (-on.content.x, -on.content.y);
-        self.popovers(on.parent, origin, root, display, typesetter, style);
+        self.popovers(on.parent, on.content, root, display, typesetter, style);
         faded
     }
 
@@ -874,7 +873,7 @@ impl Drawn {
     fn popovers<M: 'static>(
         &mut self,
         parent: Option<Parent<'_>>,
-        origin: (f32, f32),
+        content: Place,
         root: &mut Node<M>,
         display: &Display,
         typesetter: &mut Typesetter,
@@ -888,8 +887,8 @@ impl Drawn {
         self.tooltips(root, style);
         let mut anchors = Vec::new();
         let frame = Frame {
-            x: origin.0,
-            y: origin.1,
+            x: -content.x,
+            y: -content.y,
             scale: 1.0,
             top: None,
         };
@@ -911,6 +910,7 @@ impl Drawn {
             display,
             typesetter,
             style,
+            parent_size: (content.width.round() as i32, content.height.round() as i32),
         };
         for (anchor, rect) in anchors {
             self.draw_popover(parent, root, anchor, rect, &mut ctx);
@@ -928,7 +928,13 @@ impl Drawn {
     ) -> (&mut Popup, Placement) {
         if let Some(at) = self.popups.iter().position(|popup| popup.anchor == anchor) {
             let popup = &mut self.popups[at];
-            let placement = placement(popover, rect, ctx.typesetter, popup.touch_placed);
+            let placement = placement(
+                popover,
+                rect,
+                ctx.parent_size,
+                ctx.typesetter,
+                popup.touch_placed,
+            );
             if popup.placement != placement {
                 popup.surface.reposition(placement);
                 popup.placement = placement;
@@ -946,7 +952,7 @@ impl Drawn {
         let touch_placed = touch_finger.is_some();
         let deferred_touch = touch_finger
             .filter(|&finger| self.fingers.is_pressed(finger) && !self.fingers.moved_away(finger));
-        let placement = placement(popover, rect, ctx.typesetter, touch_placed);
+        let placement = placement(popover, rect, ctx.parent_size, ctx.typesetter, touch_placed);
         let opened = Popup::new(
             anchor,
             placement,
@@ -1027,6 +1033,7 @@ struct DrawContext<'a> {
     display: &'a Display,
     typesetter: &'a mut Typesetter,
     style: &'a Style,
+    parent_size: (i32, i32),
 }
 
 impl Popup {
