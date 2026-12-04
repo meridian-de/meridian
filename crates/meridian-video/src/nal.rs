@@ -453,6 +453,21 @@ impl<'a> Bits<'a> {
             -magnitude
         })
     }
+
+    /// ITU-T H.264 `more_rbsp_data()`: true while bits remain before the final
+    /// `rbsp_stop_one_bit` (`1` followed by zero padding).
+    pub(crate) fn more_rbsp_data(&self) -> bool {
+        let mut end = self.bytes.len();
+        while end > 0 && self.bytes[end - 1] == 0 {
+            end -= 1;
+        }
+        if end == 0 {
+            return false;
+        }
+        let trailing_zeros = self.bytes[end - 1].trailing_zeros() as usize;
+        let stop_bit_pos = end * 8 - 1 - trailing_zeros;
+        self.at < stop_bit_pos
+    }
 }
 
 #[cfg(test)]

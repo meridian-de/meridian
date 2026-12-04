@@ -12,6 +12,7 @@ use std::{
 };
 
 use crate::{
+    avcodec::AvcodecError,
     cpu::CpuError,
     dav1d::Dav1dError,
     de265::De265Error,
@@ -105,6 +106,8 @@ pub enum DecodeError {
     Gpu(#[from] GpuError),
     #[error(transparent)]
     Cpu(#[from] CpuError),
+    #[error(transparent)]
+    Avcodec(#[from] AvcodecError),
     #[error(transparent)]
     De265(#[from] De265Error),
     #[error(transparent)]

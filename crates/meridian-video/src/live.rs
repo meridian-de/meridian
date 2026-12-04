@@ -346,7 +346,7 @@ impl LiveVideoDecoder {
         if width < 2 || height < 2 || width > MAX_LIVE_DIMENSION || height > MAX_LIVE_DIMENSION {
             return Err(LiveCodecError::InvalidDimensions(width, height));
         }
-        let decoder = CpuDecoder::open(codec, (width, height))?;
+        let decoder = CpuDecoder::open(codec, (width, height))?.with_auto_resize(true);
         Ok(Self {
             codec,
             size: (width, height),
@@ -387,10 +387,12 @@ impl LiveVideoDecoder {
     }
 
     /// Feeds one compressed frame and returns the next decoded ARGB8888 frame if ready.
+    /// Automatically reallocates internal buffers if the stream's resolution differs
+    /// from the initial size or changes mid-call.
     /// Call [`Self::next_frame`] to drain additional buffered frames if a packet yields more than one.
     ///
     /// # Errors
-    /// When decoding fails or the stream changes size.
+    /// When decoding fails.
     pub fn decode(
         &mut self,
         pts: Duration,
@@ -448,6 +450,9 @@ impl LiveVideoDecoder {
         let give_back_res = self.decoder.give_back(slot);
         let frame = result?;
         give_back_res?;
+        if let Some(decoded) = &frame {
+            self.size = (decoded.width, decoded.height);
+        }
         Ok(frame)
     }
 }
@@ -604,6 +609,51 @@ mod tests {
     #[test]
     fn live_vp9_roundtrip() {
         test_roundtrip(VideoCodec::Vp9);
+    }
+
+    fn test_resolution_adaptation(codec: VideoCodec) {
+        if !supported_live_encoders().contains(&codec) {
+            return;
+        }
+        // Start with a mismatched initial size and then switch resolutions mid-stream.
+        let mut decoder = LiveVideoDecoder::open(codec, 32, 32).expect("decoder opens");
+
+        for (index, &(width, height)) in [(64u32, 48u32), (96, 64), (48, 32)].iter().enumerate() {
+            let mut encoder = LiveVideoEncoder::open(LiveEncoderConfig {
+                codec,
+                width,
+                height,
+                fps: 30,
+                bitrate_bps: 300_000,
+            })
+            .expect("encoder opens");
+            let rgba = vec![140u8; (width as usize) * (height as usize) * 4];
+            let packet = encoder
+                .encode_rgba(
+                    &rgba,
+                    (width as usize) * 4,
+                    Duration::from_millis((index as u64) * 33),
+                )
+                .expect("encode");
+            let frame = decoder
+                .decode(packet.pts, &packet.data)
+                .expect("decode resized frame")
+                .or_else(|| decoder.next_frame().expect("next_frame"))
+                .expect("decoded frame at new resolution");
+            assert_eq!((frame.width, frame.height), (width, height));
+            assert_eq!(decoder.size(), (width, height));
+            assert_eq!(
+                frame.argb8888.len(),
+                (width as usize) * (height as usize) * 4
+            );
+        }
+    }
+
+    #[test]
+    fn live_decoder_adapts_h264_vp8_and_vp9_resolutions() {
+        test_resolution_adaptation(VideoCodec::H264);
+        test_resolution_adaptation(VideoCodec::Vp8);
+        test_resolution_adaptation(VideoCodec::Vp9);
     }
 
     #[test]

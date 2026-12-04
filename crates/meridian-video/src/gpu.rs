@@ -31,12 +31,14 @@ pub enum GpuError {
     TooLarge((u32, u32)),
     #[error("encoding failed with status {0}")]
     Encode(i32),
-    #[error("the GPU decodes no H.265 through Vulkan Video")]
+    #[error("the GPU decodes nothing Vulkan Video offers")]
     NoDecoder,
     #[error("the stream changed size, which the decoder cannot follow yet")]
     SizeChanged,
     #[error(transparent)]
     Stream(#[from] crate::h265::H265Error),
+    #[error(transparent)]
+    H264Stream(#[from] crate::h264::H264Error),
 }
 
 pub(crate) trait Called<T> {
@@ -62,10 +64,12 @@ pub struct Encoding {
     pub delta_maps: bool,
 }
 
-/// The queue family that decodes H.265.
+/// The codecs the GPU decodes, with the queue family that does.
 pub struct Decoding {
     pub family: u32,
     pub queue: vk::Queue,
+    pub h265: bool,
+    pub h264: bool,
     pub video_instance: khr::video_queue::Instance,
     pub video: khr::video_queue::Device,
     pub decode: khr::video_decode_queue::Device,
@@ -132,6 +136,8 @@ impl Gpu {
         let decoding = shared.video_decode.map(|dec| Decoding {
             family: dec.queue.family,
             queue: dec.queue.queue,
+            h265: dec.h265,
+            h264: dec.h264,
             video_instance: khr::video_queue::Instance::new(&shared.entry, &shared.instance),
             video: khr::video_queue::Device::new(&shared.instance, &shared.device),
             decode: khr::video_decode_queue::Device::new(&shared.instance, &shared.device),

@@ -63,6 +63,8 @@ pub struct VideoEncode {
 #[derive(Debug, Clone, Copy)]
 pub struct VideoDecode {
     pub queue: Queue,
+    pub h265: bool,
+    pub h264: bool,
 }
 
 const QUANTIZATION_MAP_EXT: &CStr = c"VK_KHR_video_encode_quantization_map";
@@ -133,6 +135,8 @@ struct VideoFamilies {
     decode: Option<u32>,
     h265: bool,
     h264: bool,
+    decode_h265: bool,
+    decode_h264: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -506,6 +510,8 @@ impl Device {
                 // SAFETY: as above.
                 queue: unsafe { device.get_device_queue(decode_family, 0) },
             },
+            h265: video.decode_h265,
+            h264: video.decode_h264,
         });
         Ok(Opened {
             physical,
@@ -596,22 +602,39 @@ impl Device {
                     .1
                     .contains(vk::VideoCodecOperationFlagsKHR::ENCODE_H264)
             });
-        let decode = (has(extensions, khr::video_queue::NAME)
-            && has(extensions, khr::video_decode_queue::NAME)
-            && has(extensions, khr::video_decode_h265::NAME))
-        .then(|| {
-            families.iter().position(|(flags, codecs)| {
+        let video_decode_ext = has(extensions, khr::video_queue::NAME)
+            && has(extensions, khr::video_decode_queue::NAME);
+        let decode_h265_ext = video_decode_ext && has(extensions, khr::video_decode_h265::NAME);
+        let decode_h264_ext = video_decode_ext && has(extensions, khr::video_decode_h264::NAME);
+        let decode = families
+            .iter()
+            .position(|(flags, codecs)| {
                 flags.contains(vk::QueueFlags::VIDEO_DECODE_KHR)
-                    && codecs.contains(vk::VideoCodecOperationFlagsKHR::DECODE_H265)
+                    && ((decode_h265_ext
+                        && codecs.contains(vk::VideoCodecOperationFlagsKHR::DECODE_H265))
+                        || (decode_h264_ext
+                            && codecs.contains(vk::VideoCodecOperationFlagsKHR::DECODE_H264)))
             })
-        })
-        .flatten()
-        .and_then(|index| u32::try_from(index).ok());
+            .and_then(|index| u32::try_from(index).ok());
+        let decode_h265 = decode_h265_ext
+            && decode.is_some_and(|index| {
+                families[index as usize]
+                    .1
+                    .contains(vk::VideoCodecOperationFlagsKHR::DECODE_H265)
+            });
+        let decode_h264 = decode_h264_ext
+            && decode.is_some_and(|index| {
+                families[index as usize]
+                    .1
+                    .contains(vk::VideoCodecOperationFlagsKHR::DECODE_H264)
+            });
         VideoFamilies {
             encode,
             decode,
             h265,
             h264,
+            decode_h265,
+            decode_h264,
         }
     }
 
@@ -657,7 +680,12 @@ impl Device {
         }
         if video.decode.is_some() {
             names.push(khr::video_decode_queue::NAME.as_ptr());
-            names.push(khr::video_decode_h265::NAME.as_ptr());
+            if video.decode_h265 {
+                names.push(khr::video_decode_h265::NAME.as_ptr());
+            }
+            if video.decode_h264 {
+                names.push(khr::video_decode_h264::NAME.as_ptr());
+            }
         }
         if delta_maps {
             names.push(QUANTIZATION_MAP_EXT.as_ptr());

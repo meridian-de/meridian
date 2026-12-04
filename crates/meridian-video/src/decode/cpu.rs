@@ -17,7 +17,8 @@ use rustix::{
 };
 
 use crate::{
-    cpu::{Decoded, Openh264Decoder},
+    avcodec::{AvcodecH264, SendStatus},
+    cpu::Openh264Decoder,
     dav1d::{Dav1d, Dav1dError},
     de265::De265,
     nal::{self, Codec},
@@ -47,19 +48,67 @@ impl Drop for Mapped {
 }
 
 enum Backend {
-    H264(Box<Openh264Decoder>),
+    H264Avcodec(AvcodecH264),
+    H264Openh264(Box<Openh264Decoder>),
     H265(De265),
     Av1(Dav1d),
     Vpx(VpxDecoder),
 }
 
-pub struct CpuDecoder {
-    backend: Backend,
+struct SlotPool {
+    device: &'static str,
     size: (u32, u32),
+    auto_resize: bool,
     buffers: Vec<ShmBuffer>,
     mapped: Vec<Mapped>,
     free: Vec<usize>,
     done: VecDeque<(usize, u64)>,
+}
+
+impl SlotPool {
+    fn new(size: (u32, u32), device: &'static str) -> Result<Self, DecodeError> {
+        let (buffers, mapped) = allocate_shm_buffers(size, device)?;
+        Ok(Self {
+            device,
+            size,
+            auto_resize: false,
+            buffers,
+            mapped,
+            free: (0..BUFFERS).rev().collect(),
+            done: VecDeque::new(),
+        })
+    }
+
+    fn write_planes(&mut self, planes: &Planes<'_>, pts: u64) -> Result<bool, DecodeError> {
+        let actual = (planes.luma.width, planes.luma.height);
+        if actual != self.size {
+            if !self.auto_resize {
+                return Err(DecodeError::SizeChanged);
+            }
+            let (buffers, mapped) = allocate_shm_buffers(actual, self.device)?;
+            self.size = actual;
+            self.buffers = buffers;
+            self.mapped = mapped;
+            self.free = (0..BUFFERS).rev().collect();
+            self.done.clear();
+        }
+        let Some(index) = self.free.last().copied() else {
+            return Ok(false);
+        };
+        let mapped = &self.mapped[index];
+        // SAFETY: buffer is in `self.free`, so the caller is not reading it,
+        // and the mapping covers `mapped.length` bytes.
+        let target = unsafe { std::slice::from_raw_parts_mut(mapped.at, mapped.length) };
+        yuv_planes_to_bgrx(planes, target, self.size)?;
+        self.free.pop();
+        self.done.push_back((index, pts));
+        Ok(true)
+    }
+}
+
+pub struct CpuDecoder {
+    backend: Backend,
+    slots: SlotPool,
 }
 
 impl CpuDecoder {
@@ -72,15 +121,21 @@ impl CpuDecoder {
         Self::open(Codec::H264, size)
     }
 
-    /// Creates a CPU decoder for `codec` (openh264 for H.264, libde265 for
-    /// H.265, dav1d for AV1, libvpx for VP8/VP9) outputting `size` XRGB8888
-    /// shared-memory buffers.
+    /// Creates a CPU decoder for `codec` (native `libavcodec` H.264 falling back to
+    /// openh264 for H.264, libde265 for H.265, dav1d for AV1, libvpx for VP8/VP9)
+    /// outputting `size` XRGB8888 shared-memory buffers.
     ///
     /// # Errors
     /// When the CPU library or shared-memory allocation fails.
     pub fn open(codec: impl Into<VideoCodec>, size: (u32, u32)) -> Result<Self, DecodeError> {
         let (backend, device) = match codec.into() {
-            VideoCodec::H264 => (Backend::H264(Box::new(Openh264Decoder::new()?)), "openh264"),
+            VideoCodec::H264 => match AvcodecH264::new() {
+                Ok(dec) => (Backend::H264Avcodec(dec), "libavcodec"),
+                Err(_) => (
+                    Backend::H264Openh264(Box::new(Openh264Decoder::new()?)),
+                    "openh264",
+                ),
+            },
             VideoCodec::H265 => (Backend::H265(De265::new()?), "libde265"),
             VideoCodec::Av1 => (
                 Backend::Av1(Dav1d::with_limit(
@@ -92,15 +147,39 @@ impl CpuDecoder {
             VideoCodec::Vp8 => (Backend::Vpx(VpxDecoder::new(VpxCodec::Vp8)?), "libvpx"),
             VideoCodec::Vp9 => (Backend::Vpx(VpxDecoder::new(VpxCodec::Vp9)?), "libvpx"),
         };
-        let (buffers, mapped) = allocate_shm_buffers(size, device)?;
-        Ok(Self {
-            backend,
-            size,
-            buffers,
-            mapped,
-            free: (0..BUFFERS).rev().collect(),
-            done: VecDeque::new(),
-        })
+        let slots = SlotPool::new(size, device)?;
+        Ok(Self { backend, slots })
+    }
+
+    /// Reallocates internal shared-memory buffers automatically when a decoded
+    /// frame's dimensions differ from the initial or previous size, instead of
+    /// returning [`DecodeError::SizeChanged`].
+    #[must_use]
+    pub fn with_auto_resize(mut self, enabled: bool) -> Self {
+        self.slots.auto_resize = enabled;
+        self
+    }
+
+    fn drain_avcodec(&mut self, fallback_pts: u64) -> Result<bool, DecodeError> {
+        let Backend::H264Avcodec(decoder) = &mut self.backend else {
+            return Ok(false);
+        };
+        let fallback_i64 = i64::try_from(fallback_pts).unwrap_or(i64::MAX);
+        let mut produced = false;
+        while !self.slots.free.is_empty() {
+            let slots = &mut self.slots;
+            let Some(wrote) = decoder.receive_frame(fallback_i64, |planes, out_pts| {
+                let out_number = u64::try_from(out_pts).unwrap_or(fallback_pts);
+                slots.write_planes(planes, out_number)
+            })?
+            else {
+                break;
+            };
+            if wrote? {
+                produced = true;
+            }
+        }
+        Ok(produced)
     }
 
     fn drain_de265(&mut self) -> Result<bool, DecodeError> {
@@ -108,20 +187,15 @@ impl CpuDecoder {
             return Ok(false);
         };
         let mut produced = false;
-        while let Some(&index) = self.free.last() {
+        while !self.slots.free.is_empty() {
             let Some(picture) = decoder.picture()? else {
                 break;
             };
             let planes = picture.planes();
             let pts = u64::try_from(picture.pts()).unwrap_or(0);
-            let mapped = &self.mapped[index];
-            // SAFETY: buffer is in `self.free`, so the caller is not reading it,
-            // and the mapping covers `mapped.length` bytes.
-            let target = unsafe { std::slice::from_raw_parts_mut(mapped.at, mapped.length) };
-            yuv_planes_to_bgrx(&planes, target, self.size)?;
-            self.free.pop();
-            self.done.push_back((index, pts));
-            produced = true;
+            if self.slots.write_planes(&planes, pts)? {
+                produced = true;
+            }
         }
         Ok(produced)
     }
@@ -329,26 +403,52 @@ impl Decoder for CpuDecoder {
 
     fn feed(&mut self, number: u64, picture: &[u8]) -> Result<Fed, DecodeError> {
         match &mut self.backend {
-            Backend::H264(decoder) => {
-                let Some(index) = self.free.last().copied() else {
+            Backend::H264Avcodec(_) => {
+                self.drain_avcodec(number)?;
+                if self.slots.free.is_empty() {
                     return Ok(Fed::Full);
+                }
+                let pts = i64::try_from(number).unwrap_or(i64::MAX);
+                let status = {
+                    let Backend::H264Avcodec(decoder) = &mut self.backend else {
+                        unreachable!();
+                    };
+                    decoder.send_packet(pts, picture)?
                 };
-                let mapped = &self.mapped[index];
-                // SAFETY: buffer is in `self.free`, so the caller is not reading it,
-                // and the mapping covers `mapped.length` bytes.
-                let target = unsafe { std::slice::from_raw_parts_mut(mapped.at, mapped.length) };
-                match decoder.decode_bgrx(picture, target, self.size)? {
-                    Decoded::Ready => {
-                        self.free.pop();
-                        self.done.push_back((index, number));
-                        Ok(Fed::Accepted)
+                match status {
+                    SendStatus::Full => {
+                        self.drain_avcodec(number)?;
+                        if self.slots.free.is_empty() {
+                            return Ok(Fed::Full);
+                        }
+                        let Backend::H264Avcodec(decoder) = &mut self.backend else {
+                            unreachable!();
+                        };
+                        match decoder.send_packet(pts, picture)? {
+                            SendStatus::Full => return Ok(Fed::Full),
+                            SendStatus::Accepted => {}
+                        }
                     }
-                    Decoded::None => Ok(Fed::Skipped),
-                    Decoded::SizeChanged(..) => Err(DecodeError::SizeChanged),
+                    SendStatus::Accepted => {}
+                }
+                self.drain_avcodec(number)?;
+                Ok(Fed::Accepted)
+            }
+            Backend::H264Openh264(decoder) => {
+                if self.slots.free.is_empty() {
+                    return Ok(Fed::Full);
+                }
+                match decoder
+                    .decode_planes(picture, |planes| self.slots.write_planes(planes, number))?
+                {
+                    Some(Ok(true)) => Ok(Fed::Accepted),
+                    Some(Ok(false)) => Ok(Fed::Full),
+                    Some(Err(error)) => Err(error),
+                    None => Ok(Fed::Skipped),
                 }
             }
             Backend::H265(decoder) => {
-                if self.free.is_empty() {
+                if self.slots.free.is_empty() {
                     return Ok(Fed::Full);
                 }
                 let pts = i64::try_from(number).unwrap_or(i64::MAX);
@@ -359,19 +459,12 @@ impl Decoder for CpuDecoder {
                 Ok(Fed::Accepted)
             }
             Backend::Av1(decoder) => {
-                let Some(index) = self.free.last().copied() else {
+                if self.slots.free.is_empty() {
                     return Ok(Fed::Full);
-                };
+                }
                 match decoder.decode(picture) {
                     Ok(frame) => {
-                        let mapped = &self.mapped[index];
-                        // SAFETY: buffer is in `self.free`, so the caller is not reading it,
-                        // and the mapping covers `mapped.length` bytes.
-                        let target =
-                            unsafe { std::slice::from_raw_parts_mut(mapped.at, mapped.length) };
-                        yuv_planes_to_bgrx(&frame.planes(), target, self.size)?;
-                        self.free.pop();
-                        self.done.push_back((index, number));
+                        self.slots.write_planes(&frame.planes(), number)?;
                         Ok(Fed::Accepted)
                     }
                     Err(Dav1dError::NoPicture) => Ok(Fed::Skipped),
@@ -379,34 +472,25 @@ impl Decoder for CpuDecoder {
                 }
             }
             Backend::Vpx(decoder) => {
-                if self.free.is_empty() {
+                if self.slots.free.is_empty() {
                     return Ok(Fed::Full);
                 }
                 let mut produced = false;
-                let mut size_err = false;
-                let free = &mut self.free;
-                let done = &mut self.done;
-                let mapped = &self.mapped;
-                let size = self.size;
+                let mut write_err: Option<DecodeError> = None;
+                let slots = &mut self.slots;
                 decoder.decode_each(picture, |planes| {
-                    let Some(index) = free.last().copied() else {
-                        return Ok(());
-                    };
-                    let slot = &mapped[index];
-                    // SAFETY: buffer is in `free`, so the caller is not reading it,
-                    // and the mapping covers `slot.length` bytes.
-                    let target = unsafe { std::slice::from_raw_parts_mut(slot.at, slot.length) };
-                    if yuv_planes_to_bgrx(planes, target, size).is_err() {
-                        size_err = true;
+                    if write_err.is_some() {
                         return Ok(());
                     }
-                    free.pop();
-                    done.push_back((index, number));
-                    produced = true;
+                    match slots.write_planes(planes, number) {
+                        Ok(true) => produced = true,
+                        Ok(false) => {}
+                        Err(err) => write_err = Some(err),
+                    }
                     Ok(())
                 })?;
-                if size_err {
-                    return Err(DecodeError::SizeChanged);
+                if let Some(err) = write_err {
+                    return Err(err);
                 }
                 Ok(if produced {
                     Fed::Accepted
@@ -418,27 +502,38 @@ impl Decoder for CpuDecoder {
     }
 
     fn buffers(&self) -> DecodeBuffers<'_> {
-        DecodeBuffers::Shm(&self.buffers)
+        DecodeBuffers::Shm(&self.slots.buffers)
     }
 
     fn take(&mut self) -> Result<Option<(usize, u64)>, DecodeError> {
-        if self.done.is_empty() {
+        if self.slots.done.is_empty() {
+            self.drain_avcodec(0)?;
             self.drain_de265()?;
         }
-        Ok(self.done.pop_front())
+        Ok(self.slots.done.pop_front())
     }
 
     fn give_back(&mut self, buffer: usize) -> Result<(), DecodeError> {
-        if buffer < self.mapped.len() && !self.free.contains(&buffer) {
-            self.free.push(buffer);
+        if buffer < self.slots.mapped.len()
+            && !self.slots.free.contains(&buffer)
+            && !self.slots.done.iter().any(|(slot, _)| *slot == buffer)
+        {
+            self.slots.free.push(buffer);
         }
         Ok(())
     }
 
     fn flush(&mut self) -> Result<(), DecodeError> {
-        if let Backend::H265(decoder) = &mut self.backend {
-            decoder.flush()?;
-            self.drain_de265()?;
+        match &mut self.backend {
+            Backend::H264Avcodec(decoder) => {
+                decoder.send_eof()?;
+                self.drain_avcodec(0)?;
+            }
+            Backend::H265(decoder) => {
+                decoder.flush()?;
+                self.drain_de265()?;
+            }
+            Backend::H264Openh264(_) | Backend::Av1(_) | Backend::Vpx(_) => {}
         }
         Ok(())
     }

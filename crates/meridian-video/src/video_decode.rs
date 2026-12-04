@@ -1,5 +1,5 @@
-//! H.265 decoded on the GPU through Vulkan Video, each picture copied into a
-//! buffer the compositor takes: a decoder's own images are rarely ones a
+//! H.265 and H.264 decoded on the GPU through Vulkan Video, each picture copied
+//! into a buffer the compositor takes: a decoder's own images are rarely ones a
 //! display or another process can use.
 
 #![expect(
@@ -7,6 +7,7 @@
     reason = "Vulkan Video is called through raw function pointers"
 )]
 
+mod h264_sets;
 mod sets;
 mod to_rgb;
 
@@ -19,13 +20,19 @@ use std::{
 
 use ash::vk::{
     self,
-    native::{StdVideoDecodeH265PictureInfo, StdVideoDecodeH265ReferenceInfo},
+    native::{
+        self, StdVideoDecodeH264PictureInfo, StdVideoDecodeH264ReferenceInfo,
+        StdVideoDecodeH265PictureInfo, StdVideoDecodeH265ReferenceInfo,
+    },
 };
 
 use crate::{
-    gpu::{Called, Commands, Decoding, Gpu, GpuError, Image, Planes, Timeline, color_range},
+    gpu::{
+        Called, Commands, Decoding, Gpu, GpuError, Image, Planes, Readable, Timeline, color_range,
+    },
+    h264,
     h265::{self, PictureReferences, References, SliceHeader},
-    nal,
+    nal::{self, Codec},
     place::Depth,
     video::{component_bits, h265_profile, picture_format, zeroed},
 };
@@ -53,18 +60,49 @@ pub enum Output {
     Rgb,
 }
 
-fn with_profile<R>(depth: Depth, then: impl FnOnce(&vk::VideoProfileInfoKHR<'_>) -> R) -> R {
+#[derive(Clone, Copy)]
+enum Profile {
+    H265(Depth),
+    H264(native::StdVideoH264ProfileIdc),
+}
+
+impl Profile {
+    fn depth(self) -> Depth {
+        match self {
+            Self::H265(depth) => depth,
+            Self::H264(_) => Depth::Eight,
+        }
+    }
+}
+
+fn with_profile<R>(
+    profile_kind: Profile,
+    then: impl FnOnce(&vk::VideoProfileInfoKHR<'_>) -> R,
+) -> R {
+    let depth = profile_kind.depth();
     let mut h265 =
         vk::VideoDecodeH265ProfileInfoKHR::default().std_profile_idc(h265_profile(depth));
+    let mut h264 = vk::VideoDecodeH264ProfileInfoKHR::default()
+        .std_profile_idc(match profile_kind {
+            Profile::H264(idc) => idc,
+            Profile::H265(_) => native::StdVideoH264ProfileIdc_STD_VIDEO_H264_PROFILE_IDC_HIGH,
+        })
+        .picture_layout(vk::VideoDecodeH264PictureLayoutFlagsKHR::PROGRESSIVE);
     let mut usage = vk::VideoDecodeUsageInfoKHR::default()
         .video_usage_hints(vk::VideoDecodeUsageFlagsKHR::STREAMING);
     let profile = vk::VideoProfileInfoKHR::default()
         .chroma_subsampling(vk::VideoChromaSubsamplingFlagsKHR::TYPE_420)
         .luma_bit_depth(component_bits(depth))
-        .chroma_bit_depth(component_bits(depth))
-        .video_codec_operation(vk::VideoCodecOperationFlagsKHR::DECODE_H265)
-        .push_next(&mut h265)
-        .push_next(&mut usage);
+        .chroma_bit_depth(component_bits(depth));
+    let profile = match profile_kind {
+        Profile::H265(_) => profile
+            .video_codec_operation(vk::VideoCodecOperationFlagsKHR::DECODE_H265)
+            .push_next(&mut h265),
+        Profile::H264(_) => profile
+            .video_codec_operation(vk::VideoCodecOperationFlagsKHR::DECODE_H264)
+            .push_next(&mut h264),
+    }
+    .push_next(&mut usage);
     then(&profile)
 }
 
@@ -79,13 +117,20 @@ struct Capabilities {
     coincide: bool,
 }
 
-fn capabilities(gpu: &Gpu, decoding: &Decoding, depth: Depth) -> Result<Capabilities, GpuError> {
-    with_profile(depth, |profile| {
+fn capabilities(
+    gpu: &Gpu,
+    decoding: &Decoding,
+    profile_kind: Profile,
+) -> Result<Capabilities, GpuError> {
+    with_profile(profile_kind, |profile| {
         let mut h265 = vk::VideoDecodeH265CapabilitiesKHR::default();
+        let mut h264 = vk::VideoDecodeH264CapabilitiesKHR::default();
         let mut decode = vk::VideoDecodeCapabilitiesKHR::default();
-        let mut video = vk::VideoCapabilitiesKHR::default()
-            .push_next(&mut decode)
-            .push_next(&mut h265);
+        let mut video = vk::VideoCapabilitiesKHR::default().push_next(&mut decode);
+        video = match profile_kind {
+            Profile::H265(_) => video.push_next(&mut h265),
+            Profile::H264(_) => video.push_next(&mut h264),
+        };
         // SAFETY: the profile and the chain are valid for the call.
         let asked = unsafe {
             (decoding
@@ -125,10 +170,10 @@ fn capabilities(gpu: &Gpu, decoding: &Decoding, depth: Depth) -> Result<Capabili
 fn format(
     gpu: &Gpu,
     decoding: &Decoding,
-    depth: Depth,
+    profile_kind: Profile,
     usage: vk::ImageUsageFlags,
 ) -> Result<vk::VideoFormatPropertiesKHR<'static>, GpuError> {
-    with_profile(depth, |profile| {
+    with_profile(profile_kind, |profile| {
         let profiles = std::slice::from_ref(profile);
         let mut list = vk::VideoProfileListInfoKHR::default().profiles(profiles);
         let info = vk::PhysicalDeviceVideoFormatInfoKHR::default()
@@ -163,9 +208,10 @@ fn format(
         }
         .result()
         .called("asking for the decoder's formats")?;
+        let wanted = picture_format(profile_kind.depth());
         formats
             .into_iter()
-            .find(|format| format.format == picture_format(depth))
+            .find(|format| format.format == wanted)
             .map(|format| {
                 vk::VideoFormatPropertiesKHR::default()
                     .format(format.format)
@@ -180,13 +226,13 @@ fn format(
 
 fn video_image(
     gpu: &Rc<Gpu>,
-    (decoding, depth): (&Decoding, Depth),
+    (decoding, profile_kind): (&Decoding, Profile),
     format: &vk::VideoFormatPropertiesKHR<'_>,
     usage: vk::ImageUsageFlags,
     (width, height): (u32, u32),
     layers: u32,
 ) -> Result<Image, GpuError> {
-    with_profile(depth, |profile| {
+    with_profile(profile_kind, |profile| {
         let profiles = std::slice::from_ref(profile);
         let mut list = vk::VideoProfileListInfoKHR::default().profiles(profiles);
         let families = [gpu.family, decoding.family];
@@ -231,9 +277,9 @@ struct Bitstream {
 }
 
 impl Bitstream {
-    fn new(gpu: &Rc<Gpu>, size: usize, depth: Depth) -> Result<Self, GpuError> {
+    fn new(gpu: &Rc<Gpu>, size: usize, profile_kind: Profile) -> Result<Self, GpuError> {
         let device = &gpu.device;
-        let buffer = with_profile(depth, |profile| {
+        let buffer = with_profile(profile_kind, |profile| {
             let profiles = std::slice::from_ref(profile);
             let mut list = vk::VideoProfileListInfoKHR::default().profiles(profiles);
             let info = vk::BufferCreateInfo::default()
@@ -320,6 +366,7 @@ struct Exported {
     gpu: Rc<Gpu>,
     buffer: vk::Buffer,
     memory: vk::DeviceMemory,
+    size: u64,
 }
 
 impl Exported {
@@ -378,6 +425,7 @@ impl Exported {
             gpu: Rc::clone(gpu),
             buffer,
             memory,
+            size,
         };
         // SAFETY: the memory was allocated for this buffer.
         unsafe { device.bind_buffer_memory(buffer, memory, 0) }
@@ -421,12 +469,7 @@ struct Layout {
 }
 
 impl Layout {
-    fn of(sps: &h265::Sps) -> Self {
-        let shown = sps.shown_size();
-        let offset = sps
-            .crop
-            .map_or((0, 0), |[left, _, top, _]| (2 * left, 2 * top));
-        let bytes = sps.depth().bytes();
+    fn of_parts(shown: (u32, u32), offset: (u32, u32), bytes: u32) -> Self {
         let stride = (shown.0 * bytes).next_multiple_of(ROW_ALIGNMENT);
         let chroma_at = (stride * shown.1).next_multiple_of(PLANE_ALIGNMENT);
         Self {
@@ -437,6 +480,18 @@ impl Layout {
             chroma_at,
             size: u64::from(chroma_at) + u64::from(stride * shown.1 / 2),
         }
+    }
+
+    fn of(sps: &h265::Sps) -> Self {
+        let shown = sps.shown_size();
+        let offset = sps
+            .crop
+            .map_or((0, 0), |[left, _, top, _]| (2 * left, 2 * top));
+        Self::of_parts(shown, offset, sps.depth().bytes())
+    }
+
+    fn of_h264(sps: &h264::Sps) -> Self {
+        Self::of_parts(sps.shown_size(), sps.crop_offset(), 1)
     }
 }
 
@@ -466,15 +521,25 @@ pub enum DecodeStatus {
     Full,
 }
 
+enum CodecState {
+    H265 {
+        told: ParameterSets,
+        references: References,
+        log2_max_poc_lsb: u32,
+    },
+    H264 {
+        told: h264_sets::ParameterSets,
+        references: h264::References,
+    },
+}
+
 /// Decodes a stream's pictures one at a time, each waited for.
 pub struct VideoDecoder {
     gpu: Rc<Gpu>,
     session: vk::VideoSessionKHR,
     memory: Vec<vk::DeviceMemory>,
     parameters: vk::VideoSessionParametersKHR,
-    told: ParameterSets,
-    references: References,
-    log2_max_poc_lsb: u32,
+    codec: CodecState,
     coded: (u32, u32),
     depth: Depth,
     layout: Layout,
@@ -496,7 +561,7 @@ pub struct VideoDecoder {
 }
 
 impl VideoDecoder {
-    /// A decoder for the stream starting with `first`, whose pictures come to
+    /// An H.265 decoder for the stream starting with `first`, whose pictures come to
     /// `largest` bytes at most, into buffers of `output`.
     ///
     /// # Errors
@@ -507,23 +572,144 @@ impl VideoDecoder {
         largest: usize,
         output: Output,
     ) -> Result<Self, GpuError> {
+        Self::new_for(Codec::H265, gpu, first, largest, output)
+    }
+
+    /// A Vulkan Video decoder for `codec` (H.265 or H.264) starting with `first`,
+    /// whose pictures come to `largest` bytes at most, into buffers of `output`.
+    ///
+    /// # Errors
+    /// When the GPU does not decode `codec`, or `first` has no sequence.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "initializes Vulkan Video session, DPB slots, and outputs for H.265 or H.264"
+    )]
+    pub fn new_for(
+        stream_codec: Codec,
+        gpu: &Rc<Gpu>,
+        first: &[u8],
+        largest: usize,
+        output: Output,
+    ) -> Result<Self, GpuError> {
         let decoding = gpu.decoding.as_ref().ok_or(GpuError::NoDecoder)?;
-        let mut told = ParameterSets::default();
-        for unit in nal::units(first) {
-            told.hear(unit)?;
-        }
-        let sps = told
-            .sps
-            .values()
-            .next()
-            .cloned()
-            .ok_or(h265::H265Error::Short("stream's start"))?;
-        let depth = sps.depth();
-        if depth == Depth::Ten && output == Output::Rgb {
-            return Err(h265::H265Error::Unsupported("ten bits a sample turned into RGB").into());
-        }
-        let capabilities = capabilities(gpu, decoding, depth)?;
-        let coded = (sps.width, sps.height);
+        let (
+            codec_state,
+            profile_kind,
+            capabilities,
+            coded,
+            depth,
+            layout,
+            slot_count,
+            reorder_depth,
+            signal,
+        ) = match stream_codec {
+            Codec::H265 => {
+                if !decoding.h265 {
+                    return Err(GpuError::NoDecoder);
+                }
+                let mut told = ParameterSets::default();
+                for unit in nal::units(first) {
+                    told.hear(unit)?;
+                }
+                let sps = told
+                    .sps
+                    .values()
+                    .next()
+                    .cloned()
+                    .ok_or(h265::H265Error::Short("stream's start"))?;
+                let depth = sps.depth();
+                if depth == Depth::Ten && output == Output::Rgb {
+                    return Err(
+                        h265::H265Error::Unsupported("ten bits a sample turned into RGB").into(),
+                    );
+                }
+                let profile_kind = Profile::H265(depth);
+                let capabilities = capabilities(gpu, decoding, profile_kind)?;
+                let coded = (sps.width, sps.height);
+                let slot_count = sps.references().min(capabilities.dpb_slots as usize);
+                let layout = Layout::of(&sps);
+                let reorder_depth =
+                    usize::from(sps.buffering.max_reorder[usize::from(sps.sub_layers_minus1)])
+                        .min(16);
+                let signal = sps.signal;
+                let log2_max_poc_lsb = u32::from(sps.log2_max_poc_lsb_minus4) + 4;
+                (
+                    CodecState::H265 {
+                        told,
+                        references: References::default(),
+                        log2_max_poc_lsb,
+                    },
+                    profile_kind,
+                    capabilities,
+                    coded,
+                    depth,
+                    layout,
+                    slot_count,
+                    reorder_depth,
+                    signal,
+                )
+            }
+            Codec::H264 => {
+                if !decoding.h264 {
+                    return Err(GpuError::NoDecoder);
+                }
+                let mut told = h264_sets::ParameterSets::default();
+                for unit in nal::units(first) {
+                    told.hear(unit)?;
+                }
+                let sps = told
+                    .sps
+                    .values()
+                    .next()
+                    .cloned()
+                    .ok_or(h264::H264Error::Short("stream's start"))?;
+                let requested = h264_sets::profile_idc(sps.profile_idc);
+                // Only widen upward (Baseline -> Main -> High) when a driver omits
+                // a narrower profile; never downgrade High to Main.
+                let candidates: &[native::StdVideoH264ProfileIdc] = match requested {
+                    native::StdVideoH264ProfileIdc_STD_VIDEO_H264_PROFILE_IDC_BASELINE => &[
+                        native::StdVideoH264ProfileIdc_STD_VIDEO_H264_PROFILE_IDC_BASELINE,
+                        native::StdVideoH264ProfileIdc_STD_VIDEO_H264_PROFILE_IDC_MAIN,
+                        native::StdVideoH264ProfileIdc_STD_VIDEO_H264_PROFILE_IDC_HIGH,
+                    ],
+                    native::StdVideoH264ProfileIdc_STD_VIDEO_H264_PROFILE_IDC_MAIN => &[
+                        native::StdVideoH264ProfileIdc_STD_VIDEO_H264_PROFILE_IDC_MAIN,
+                        native::StdVideoH264ProfileIdc_STD_VIDEO_H264_PROFILE_IDC_HIGH,
+                    ],
+                    _ => &[native::StdVideoH264ProfileIdc_STD_VIDEO_H264_PROFILE_IDC_HIGH],
+                };
+                let (profile_kind, capabilities) = candidates
+                    .iter()
+                    .copied()
+                    .find_map(|idc| {
+                        let kind = Profile::H264(idc);
+                        capabilities(gpu, decoding, kind)
+                            .ok()
+                            .map(|cap| (kind, cap))
+                    })
+                    .ok_or(GpuError::NoDecoder)?;
+                let coded = sps.coded_size();
+                let slot_count = sps.dpb_slots().min(capabilities.dpb_slots as usize);
+                let layout = Layout::of_h264(&sps);
+                let reorder_depth = sps.reorder_depth();
+                let signal = sps.signal;
+                (
+                    CodecState::H264 {
+                        told,
+                        references: h264::References::default(),
+                    },
+                    profile_kind,
+                    capabilities,
+                    coded,
+                    Depth::Eight,
+                    layout,
+                    slot_count,
+                    reorder_depth,
+                    signal,
+                )
+            }
+        };
+
         if coded.0 > capabilities.largest.width
             || coded.1 > capabilities.largest.height
             || coded.0 < capabilities.smallest.width
@@ -531,10 +717,15 @@ impl VideoDecoder {
         {
             return Err(GpuError::TooLarge(coded));
         }
-        let slot_count = sps.references().min(capabilities.dpb_slots as usize);
-        let slots = make_slots(gpu, (decoding, depth), &capabilities, coded, slot_count)?;
+        let slots = make_slots(
+            gpu,
+            (decoding, profile_kind),
+            &capabilities,
+            coded,
+            slot_count,
+        )?;
         let device = &gpu.device;
-        let session = with_profile(depth, |profile| {
+        let session = with_profile(profile_kind, |profile| {
             let info = vk::VideoSessionCreateInfoKHR::default()
                 .queue_family_index(decoding.family)
                 .video_profile(profile)
@@ -563,26 +754,21 @@ impl VideoDecoder {
             .called("starting the decoder")
             .map(|()| session)
         })?;
-        let layout = Layout::of(&sps);
-        let reorder_depth =
-            usize::from(sps.buffering.max_reorder[usize::from(sps.sub_layers_minus1)]).min(16);
         let output_count = OUTPUTS + reorder_depth;
         let (outputs, planes, converting) =
-            make_outputs(gpu, layout, output, sps.signal, output_count)?;
+            make_outputs(gpu, layout, output, signal, output_count)?;
         let bitstream_size = largest.next_multiple_of(4096) + 4096;
         let mut decoder = Self {
             gpu: Rc::clone(gpu),
             session,
             memory: Vec::new(),
             parameters: vk::VideoSessionParametersKHR::null(),
-            told,
-            references: References::default(),
-            log2_max_poc_lsb: u32::from(sps.log2_max_poc_lsb_minus4) + 4,
+            codec: codec_state,
             coded,
             depth,
             layout,
             slots,
-            bitstream: Bitstream::new(gpu, bitstream_size, depth)?,
+            bitstream: Bitstream::new(gpu, bitstream_size, profile_kind)?,
             alignment: capabilities.alignment,
             decoding: Commands::new(gpu, decoding.family)?,
             copying: Commands::new(gpu, gpu.family)?,
@@ -660,34 +846,64 @@ impl VideoDecoder {
         let decoding = self.gpu.decoding.as_ref().ok_or(GpuError::NoDecoder)?;
         let device = self.gpu.device.handle();
         let session = self.session;
-        let counts = (
-            self.told.vps.len() as u32,
-            self.told.sps.len() as u32,
-            self.told.pps.len() as u32,
-        );
-        let made = sets::with_add_info(&self.told, |add| {
-            let mut h265 = vk::VideoDecodeH265SessionParametersCreateInfoKHR::default()
-                .max_std_vps_count(counts.0)
-                .max_std_sps_count(counts.1)
-                .max_std_pps_count(counts.2)
-                .parameters_add_info(add);
-            let info = vk::VideoSessionParametersCreateInfoKHR::default()
-                .video_session(session)
-                .push_next(&mut h265);
-            let mut parameters = vk::VideoSessionParametersKHR::null();
-            // SAFETY: the info and its chain are valid for the call.
-            unsafe {
-                (decoding.video.fp().create_video_session_parameters_khr)(
-                    device,
-                    &raw const info,
-                    ptr::null(),
-                    &raw mut parameters,
-                )
+        let made = match &self.codec {
+            CodecState::H265 { told, .. } => {
+                let counts = (
+                    told.vps.len() as u32,
+                    told.sps.len() as u32,
+                    told.pps.len() as u32,
+                );
+                sets::with_add_info(told, |add| {
+                    let mut h265 = vk::VideoDecodeH265SessionParametersCreateInfoKHR::default()
+                        .max_std_vps_count(counts.0)
+                        .max_std_sps_count(counts.1)
+                        .max_std_pps_count(counts.2)
+                        .parameters_add_info(add);
+                    let info = vk::VideoSessionParametersCreateInfoKHR::default()
+                        .video_session(session)
+                        .push_next(&mut h265);
+                    let mut parameters = vk::VideoSessionParametersKHR::null();
+                    // SAFETY: the info and its chain are valid for the call.
+                    unsafe {
+                        (decoding.video.fp().create_video_session_parameters_khr)(
+                            device,
+                            &raw const info,
+                            ptr::null(),
+                            &raw mut parameters,
+                        )
+                    }
+                    .result()
+                    .called("telling the decoder a stream's parameters")
+                    .map(|()| parameters)
+                })?
             }
-            .result()
-            .called("telling the decoder a stream's parameters")
-            .map(|()| parameters)
-        })?;
+            CodecState::H264 { told, .. } => {
+                let sps_count = told.sps.len().max(1) as u32;
+                let pps_count = told.pps.len().max(1) as u32;
+                h264_sets::with_add_info(told, |add| {
+                    let mut h264 = vk::VideoDecodeH264SessionParametersCreateInfoKHR::default()
+                        .max_std_sps_count(sps_count)
+                        .max_std_pps_count(pps_count)
+                        .parameters_add_info(add);
+                    let info = vk::VideoSessionParametersCreateInfoKHR::default()
+                        .video_session(session)
+                        .push_next(&mut h264);
+                    let mut parameters = vk::VideoSessionParametersKHR::null();
+                    // SAFETY: the info and its chain are valid for the call.
+                    unsafe {
+                        (decoding.video.fp().create_video_session_parameters_khr)(
+                            device,
+                            &raw const info,
+                            ptr::null(),
+                            &raw mut parameters,
+                        )
+                    }
+                    .result()
+                    .called("telling the decoder a stream's parameters")
+                    .map(|()| parameters)
+                })?
+            }
+        };
         if self.parameters != vk::VideoSessionParametersKHR::null() {
             // SAFETY: no run uses them: each is waited for.
             unsafe {
@@ -705,6 +921,63 @@ impl VideoDecoder {
     /// The buffers pictures come in.
     pub fn buffers(&self) -> &[Planes] {
         &self.planes
+    }
+
+    /// Copies the decoded output buffer at `slot` from device memory into a
+    /// host-readable `Vec<u8>` via a GPU staging copy. Works even when exported
+    /// DMABUFs reside in non-mappable `DEVICE_LOCAL` VRAM.
+    ///
+    /// # Errors
+    /// When `slot` is out of range or the GPU copy fails.
+    pub fn read_back_slot(&self, slot: usize) -> Result<Vec<u8>, GpuError> {
+        let exported = self.outputs.get(slot).ok_or(GpuError::NoDecoder)?;
+        let size = exported.size;
+        let readable = Readable::new(&self.gpu, size as usize, vk::BufferUsageFlags::TRANSFER_DST)?;
+        let commands = Commands::new(&self.gpu, self.gpu.family)?;
+        let cmd = commands.begin()?;
+        let region = vk::BufferCopy::default().size(size);
+        let acquire = vk::BufferMemoryBarrier2::default()
+            .src_stage_mask(vk::PipelineStageFlags2::TOP_OF_PIPE)
+            .dst_stage_mask(vk::PipelineStageFlags2::COPY)
+            .dst_access_mask(vk::AccessFlags2::TRANSFER_READ)
+            .src_queue_family_index(vk::QUEUE_FAMILY_FOREIGN_EXT)
+            .dst_queue_family_index(self.gpu.family)
+            .buffer(exported.buffer)
+            .size(vk::WHOLE_SIZE);
+        let release = vk::BufferMemoryBarrier2::default()
+            .src_stage_mask(vk::PipelineStageFlags2::COPY)
+            .src_access_mask(vk::AccessFlags2::TRANSFER_READ)
+            .dst_stage_mask(vk::PipelineStageFlags2::BOTTOM_OF_PIPE)
+            .src_queue_family_index(self.gpu.family)
+            .dst_queue_family_index(vk::QUEUE_FAMILY_FOREIGN_EXT)
+            .buffer(exported.buffer)
+            .size(vk::WHOLE_SIZE);
+        let to_host = vk::MemoryBarrier2::default()
+            .src_stage_mask(vk::PipelineStageFlags2::COPY)
+            .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
+            .dst_stage_mask(vk::PipelineStageFlags2::HOST)
+            .dst_access_mask(vk::AccessFlags2::HOST_READ);
+        // SAFETY: `exported.buffer` was created with `TRANSFER_SRC` and previous
+        // decode/copy submissions have already completed before `take()`.
+        unsafe {
+            self.gpu.device.cmd_pipeline_barrier2(
+                cmd,
+                &vk::DependencyInfo::default()
+                    .buffer_memory_barriers(std::slice::from_ref(&acquire)),
+            );
+            self.gpu
+                .device
+                .cmd_copy_buffer(cmd, exported.buffer, readable.buffer, &[region]);
+            self.gpu.device.cmd_pipeline_barrier2(
+                cmd,
+                &vk::DependencyInfo::default()
+                    .memory_barriers(std::slice::from_ref(&to_host))
+                    .buffer_memory_barriers(std::slice::from_ref(&release)),
+            );
+        }
+        commands.run(self.gpu.queue, &[], &[])?;
+        commands.wait()?;
+        Ok(readable.bytes().to_vec())
     }
 
     /// The next buffer holding a decoded picture and its picture number.
@@ -730,39 +1003,62 @@ impl VideoDecoder {
     /// # Errors
     /// When the stream cannot be read or the GPU fails.
     pub fn decode(&mut self, number: u64, picture: &[u8]) -> Result<DecodeStatus, GpuError> {
+        match &self.codec {
+            CodecState::H265 { .. } => self.decode_h265(number, picture),
+            CodecState::H264 { .. } => self.decode_h264(number, picture),
+        }
+    }
+
+    fn decode_h265(&mut self, number: u64, picture: &[u8]) -> Result<DecodeStatus, GpuError> {
         let Some(output) = self.free.last().copied() else {
             return Ok(DecodeStatus::Full);
         };
         let mut changed = false;
         let mut slices = Vec::new();
-        for unit in nal::units(picture) {
-            if h265::nal_type(unit).is_some_and(h265::is_slice) {
-                slices.push(unit);
-            } else {
-                changed |= self.told.hear(unit)?;
+        {
+            let CodecState::H265 { told, .. } = &mut self.codec else {
+                unreachable!();
+            };
+            for unit in nal::units(picture) {
+                if h265::nal_type(unit).is_some_and(h265::is_slice) {
+                    slices.push(unit);
+                } else {
+                    changed |= told.hear(unit)?;
+                }
             }
         }
         let Some(first) = slices.first().copied() else {
             return Ok(DecodeStatus::Skipped);
         };
         if changed {
-            if self
-                .told
-                .sps
-                .values()
-                .any(|sps| (sps.width, sps.height) != self.coded || sps.depth() != self.depth)
-            {
+            let size_changed = match &self.codec {
+                CodecState::H265 { told, .. } => told
+                    .sps
+                    .values()
+                    .any(|sps| (sps.width, sps.height) != self.coded || sps.depth() != self.depth),
+                CodecState::H264 { .. } => false,
+            };
+            if size_changed {
                 return Err(GpuError::SizeChanged);
             }
             self.make_parameters()?;
         }
-        let told = &self.told;
-        let header = h265::parse_slice(first, |id| told.of_picture(id))?;
         let slot_count = self.slots.views.len();
-        let references = self
-            .references
-            .picture(&header, self.log2_max_poc_lsb, slot_count)
-            .ok_or(h265::H265Error::Unsupported("more references than it said"))?;
+        let (header, references) = {
+            let CodecState::H265 {
+                told,
+                references,
+                log2_max_poc_lsb,
+            } = &mut self.codec
+            else {
+                unreachable!();
+            };
+            let header = h265::parse_slice(first, |id| told.of_picture(id))?;
+            let refs = references
+                .picture(&header, *log2_max_poc_lsb, slot_count)
+                .ok_or(h265::H265Error::Unsupported("more references than it said"))?;
+            (header, refs)
+        };
         if references.missing {
             tracing::warn!(poc = references.poc, "a picture's reference was lost");
             self.lost = true;
@@ -778,7 +1074,7 @@ impl VideoDecoder {
                 "a picture larger than it said",
             ))?;
         self.free.pop();
-        self.record_decoding(&header, &references, &offsets, bytes)?;
+        self.record_decoding_h265(&header, &references, &offsets, bytes)?;
         self.record_copying(usize::from(references.slot), output)?;
         self.copying.wait()?;
         self.decoding.wait()?;
@@ -787,6 +1083,79 @@ impl VideoDecoder {
         }
         self.reorder
             .push(output, number, references.poc, &mut self.done);
+        Ok(DecodeStatus::Accepted)
+    }
+
+    fn decode_h264(&mut self, number: u64, picture: &[u8]) -> Result<DecodeStatus, GpuError> {
+        let Some(output) = self.free.last().copied() else {
+            return Ok(DecodeStatus::Full);
+        };
+        let mut changed = false;
+        let mut slices = Vec::new();
+        {
+            let CodecState::H264 { told, .. } = &mut self.codec else {
+                unreachable!();
+            };
+            for unit in nal::units(picture) {
+                if h264::nal_type(unit).is_some_and(h264::is_slice) {
+                    slices.push(unit);
+                } else {
+                    changed |= told.hear(unit)?;
+                }
+            }
+        }
+        let Some(first) = slices.first().copied() else {
+            return Ok(DecodeStatus::Skipped);
+        };
+        if changed {
+            let size_changed = match &self.codec {
+                CodecState::H264 { told, .. } => told.sps.values().any(|sps| {
+                    sps.coded_size() != self.coded
+                        || sps.shown_size() != self.layout.shown
+                        || sps.crop_offset() != self.layout.offset
+                }),
+                CodecState::H265 { .. } => false,
+            };
+            if size_changed {
+                return Err(GpuError::SizeChanged);
+            }
+            self.make_parameters()?;
+        }
+        let slot_count = self.slots.views.len();
+        let (header, sps_id, references) = {
+            let CodecState::H264 { told, references } = &mut self.codec else {
+                unreachable!();
+            };
+            let header = h264::parse_slice(first, |id| told.of_picture(id))?;
+            let (_, sps) = told
+                .of_picture(u32::from(header.pps_id))
+                .ok_or(h264::H264Error::NoParameterSet(u32::from(header.pps_id)))?;
+            let refs = references
+                .picture(&header, &sps, slot_count)
+                .ok_or(h264::H264Error::Unsupported("more references than it said"))?;
+            (header, sps.id, refs)
+        };
+        let (offsets, bytes) = self
+            .bitstream
+            .fill(&slices)
+            .ok_or(h264::H264Error::Unsupported(
+                "a picture larger than it said",
+            ))?;
+        self.free.pop();
+        self.record_decoding_h264(&header, sps_id, &references, &offsets, bytes)?;
+        self.record_copying(usize::from(references.slot), output)?;
+        self.copying.wait()?;
+        self.decoding.wait()?;
+        if header.is_idr || header.has_mmco5() {
+            self.reorder.drain_into(&mut self.done);
+        }
+        let reorder_poc = if header.has_mmco5() {
+            0
+        } else {
+            references.poc
+        };
+        self.reorder
+            .push(output, number, reorder_poc, &mut self.done);
         Ok(DecodeStatus::Accepted)
     }
 
@@ -799,21 +1168,17 @@ impl VideoDecoder {
             .image_view_binding(self.slots.views[slot])
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "what Vulkan Video is told of a picture, each part borrowing the one before"
-    )]
-    fn record_decoding(
+    fn record_decoding_h265(
         &mut self,
         header: &SliceHeader,
         references: &PictureReferences,
         offsets: &[u32],
         bytes: usize,
     ) -> Result<(), GpuError> {
-        let decoding = self.gpu.decoding.as_ref().ok_or(GpuError::NoDecoder)?;
-        let device = &self.gpu.device;
         let slot = usize::from(references.slot);
-        let told = &self.told;
+        let CodecState::H265 { told, .. } = &self.codec else {
+            unreachable!();
+        };
         let (pps, sps) = told
             .of_picture(u32::from(header.pps_id))
             .ok_or(h265::H265Error::NoParameterSet(u32::from(header.pps_id)))?;
@@ -847,7 +1212,7 @@ impl VideoDecoder {
             .slice_segment_offsets(offsets);
 
         let resources: Vec<_> = (0..self.slots.views.len())
-            .map(|slot| self.slot_picture(slot))
+            .map(|s| self.slot_picture(s))
             .collect();
         // List every kept reference, including those retained for later frames:
         // omitting a reference lets the driver discard it and output gray.
@@ -855,16 +1220,19 @@ impl VideoDecoder {
             .kept
             .iter()
             .map(|kept| {
-                let mut info: StdVideoDecodeH265ReferenceInfo = zeroed();
-                info.flags
+                let mut ref_info: StdVideoDecodeH265ReferenceInfo = zeroed();
+                ref_info
+                    .flags
                     .set_used_for_long_term_reference(u32::from(kept.long_term));
-                info.PicOrderCntVal = kept.poc;
-                info
+                ref_info.PicOrderCntVal = kept.poc;
+                ref_info
             })
             .collect();
         let mut read_dpb: Vec<_> = read_infos
             .iter()
-            .map(|info| vk::VideoDecodeH265DpbSlotInfoKHR::default().std_reference_info(info))
+            .map(|ref_info| {
+                vk::VideoDecodeH265DpbSlotInfoKHR::default().std_reference_info(ref_info)
+            })
             .collect();
         let read_slots: Vec<_> = references
             .kept
@@ -885,15 +1253,136 @@ impl VideoDecoder {
             .slot_index(i32::from(references.slot))
             .picture_resource(&resources[slot])
             .push_next(&mut own_dpb);
-        // Every picture kept stays bound, those not read now too, then the slot
-        // written, which is not active yet.
-        let mut bound: Vec<_> = references
+        let kept_slots: Vec<u8> = references.kept.iter().map(|kept| kept.slot).collect();
+        self.submit_decode(
+            slot,
+            &kept_slots,
+            &resources,
+            &read_slots,
+            &setup,
+            bytes,
+            &mut picture,
+        )
+    }
+
+    fn record_decoding_h264(
+        &mut self,
+        header: &h264::SliceHeader,
+        sps_id: u8,
+        references: &h264::PictureReferences,
+        offsets: &[u32],
+        bytes: usize,
+    ) -> Result<(), GpuError> {
+        let slot = usize::from(references.slot);
+
+        let mut info: StdVideoDecodeH264PictureInfo = zeroed();
+        info.flags.set_is_intra(u32::from(references.is_intra));
+        info.flags.set_IdrPicFlag(u32::from(references.is_idr));
+        info.flags
+            .set_is_reference(u32::from(references.is_reference));
+        info.seq_parameter_set_id = sps_id;
+        info.pic_parameter_set_id = header.pps_id;
+        info.frame_num = references.frame_num;
+        info.idr_pic_id = header.idr_pic_id;
+        info.PicOrderCnt = [references.poc, references.poc];
+
+        let mut picture = vk::VideoDecodeH264PictureInfoKHR::default()
+            .std_picture_info(&info)
+            .slice_offsets(offsets);
+
+        let resources: Vec<_> = (0..self.slots.views.len())
+            .map(|s| self.slot_picture(s))
+            .collect();
+
+        // Progressive frames leave top_field_flag and bottom_field_flag zeroed.
+        let read_infos: Vec<StdVideoDecodeH264ReferenceInfo> = references
             .kept
             .iter()
             .map(|kept| {
+                let mut ref_info: StdVideoDecodeH264ReferenceInfo = zeroed();
+                ref_info
+                    .flags
+                    .set_used_for_long_term_reference(u32::from(kept.long_term));
+                ref_info.FrameNum = if kept.long_term {
+                    kept.long_term_frame_idx
+                } else {
+                    kept.frame_num
+                };
+                ref_info.PicOrderCnt = [kept.poc, kept.poc];
+                ref_info
+            })
+            .collect();
+        let mut read_dpb: Vec<_> = read_infos
+            .iter()
+            .map(|ref_info| {
+                vk::VideoDecodeH264DpbSlotInfoKHR::default().std_reference_info(ref_info)
+            })
+            .collect();
+        let read_slots: Vec<_> = references
+            .kept
+            .iter()
+            .zip(&mut read_dpb)
+            .map(|(kept, dpb)| {
                 vk::VideoReferenceSlotInfoKHR::default()
                     .slot_index(i32::from(kept.slot))
                     .picture_resource(&resources[usize::from(kept.slot)])
+                    .push_next(dpb)
+            })
+            .collect();
+
+        let mut own_info: StdVideoDecodeH264ReferenceInfo = zeroed();
+        own_info
+            .flags
+            .set_used_for_long_term_reference(u32::from(references.long_term));
+        own_info.FrameNum = if references.long_term {
+            references.long_term_frame_idx
+        } else {
+            references.frame_num
+        };
+        own_info.PicOrderCnt = [references.poc, references.poc];
+        let mut own_dpb =
+            vk::VideoDecodeH264DpbSlotInfoKHR::default().std_reference_info(&own_info);
+        let setup = vk::VideoReferenceSlotInfoKHR::default()
+            .slot_index(i32::from(references.slot))
+            .picture_resource(&resources[slot])
+            .push_next(&mut own_dpb);
+        let kept_slots: Vec<u8> = references.kept.iter().map(|kept| kept.slot).collect();
+        self.submit_decode(
+            slot,
+            &kept_slots,
+            &resources,
+            &read_slots,
+            &setup,
+            bytes,
+            &mut picture,
+        )
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "shared Vulkan Video command submission borrowing codec-specific decode structs"
+    )]
+    fn submit_decode<P: vk::ExtendsVideoDecodeInfoKHR>(
+        &mut self,
+        slot: usize,
+        kept_slots: &[u8],
+        resources: &[vk::VideoPictureResourceInfoKHR<'static>],
+        read_slots: &[vk::VideoReferenceSlotInfoKHR<'_>],
+        setup: &vk::VideoReferenceSlotInfoKHR<'_>,
+        bytes: usize,
+        picture: &mut P,
+    ) -> Result<(), GpuError> {
+        let decoding = self.gpu.decoding.as_ref().ok_or(GpuError::NoDecoder)?;
+        let device = &self.gpu.device;
+
+        // Every picture kept stays bound, those not read now too, then the slot
+        // written, which is not active yet.
+        let mut bound: Vec<_> = kept_slots
+            .iter()
+            .map(|&kept_slot| {
+                vk::VideoReferenceSlotInfoKHR::default()
+                    .slot_index(i32::from(kept_slot))
+                    .picture_resource(&resources[usize::from(kept_slot)])
             })
             .collect();
         bound.push(
@@ -919,9 +1408,9 @@ impl VideoDecoder {
             .src_buffer(self.bitstream.buffer)
             .src_buffer_range((bytes as u64).next_multiple_of(self.alignment))
             .dst_picture_resource(destination)
-            .setup_reference_slot(&setup)
-            .reference_slots(&read_slots)
-            .push_next(&mut picture);
+            .setup_reference_slot(setup)
+            .reference_slots(read_slots)
+            .push_next(picture);
 
         let stage = vk::PipelineStageFlags2::VIDEO_DECODE_KHR;
         let mut barriers = Vec::new();
@@ -1162,7 +1651,7 @@ impl Drop for VideoDecoder {
 
 fn make_slots(
     gpu: &Rc<Gpu>,
-    (decoding, depth): (&Decoding, Depth),
+    (decoding, profile_kind): (&Decoding, Profile),
     capabilities: &Capabilities,
     coded: (u32, u32),
     count: usize,
@@ -1174,15 +1663,24 @@ fn make_slots(
     } else {
         dpb
     };
-    let slot_format = format(gpu, decoding, depth, slot_usage)?;
+    let slot_format = format(gpu, decoding, profile_kind, slot_usage)?;
     let images = if capabilities.separate_references {
         (0..count)
-            .map(|_| video_image(gpu, (decoding, depth), &slot_format, slot_usage, coded, 1))
+            .map(|_| {
+                video_image(
+                    gpu,
+                    (decoding, profile_kind),
+                    &slot_format,
+                    slot_usage,
+                    coded,
+                    1,
+                )
+            })
             .collect::<Result<Vec<_>, _>>()?
     } else {
         vec![video_image(
             gpu,
-            (decoding, depth),
+            (decoding, profile_kind),
             &slot_format,
             slot_usage,
             coded,
@@ -1192,10 +1690,10 @@ fn make_slots(
     let apart = if capabilities.coincide {
         None
     } else {
-        let format = format(gpu, decoding, depth, written)?;
+        let format = format(gpu, decoding, profile_kind, written)?;
         Some(video_image(
             gpu,
-            (decoding, depth),
+            (decoding, profile_kind),
             &format,
             written,
             coded,
@@ -1234,10 +1732,13 @@ fn make_outputs(
     let (width, height) = layout.shown;
     let rgb_stride = (width * 4).next_multiple_of(ROW_ALIGNMENT);
     let (size, usage) = match output {
-        Output::Yuv => (layout.size, vk::BufferUsageFlags::TRANSFER_DST),
+        Output::Yuv => (
+            layout.size,
+            vk::BufferUsageFlags::TRANSFER_DST | vk::BufferUsageFlags::TRANSFER_SRC,
+        ),
         Output::Rgb => (
             u64::from(rgb_stride) * u64::from(height),
-            vk::BufferUsageFlags::STORAGE_BUFFER,
+            vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_SRC,
         ),
     };
     let mut outputs = Vec::with_capacity(count);
@@ -1357,5 +1858,22 @@ mod tests {
         assert_eq!(out.pop_front(), Some((3, 60)));
         assert_eq!(out.pop_front(), Some((1, 90)));
         assert!(out.is_empty());
+    }
+
+    #[test]
+    fn reorder_queue_preserves_order_across_mmco5_poc_reset() {
+        let mut queue = ReorderQueue::new(2);
+        let mut out = VecDeque::new();
+        // Pre-reset frames POC 0 and POC 4.
+        queue.push(0, 10, 0, &mut out);
+        queue.push(1, 20, 4, &mut out);
+        // MMCO5 frame: drain prior frames, then push with post-reset POC 0.
+        queue.drain_into(&mut out);
+        queue.push(2, 30, 0, &mut out);
+        // Next frame after MMCO5 has POC 2.
+        queue.push(3, 40, 2, &mut out);
+        queue.drain_into(&mut out);
+        let numbers: Vec<u64> = out.into_iter().map(|(_, n)| n).collect();
+        assert_eq!(numbers, vec![10, 20, 30, 40]);
     }
 }

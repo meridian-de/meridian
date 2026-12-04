@@ -22,6 +22,7 @@ use crate::{
     Encoded, Quality,
     nal::{self, Codec, ParameterSets},
     place::Place,
+    planes::{Chroma, Colour, Plane, Planes, Siting},
 };
 
 /// The largest picture openh264 encodes, either way round.
@@ -243,19 +244,9 @@ fn make_bitrate_encoder(bits: u64, rate: u32) -> Result<Encoder, CpuError> {
     Encoder::with_api_config(api, config).map_err(|error| CpuError::Encode(error.to_string()))
 }
 
-/// Decodes H.264 on the CPU through openh264 into XRGB8888 (BGRX in memory).
+/// Decodes H.264 on the CPU through openh264.
 pub struct Openh264Decoder {
     decoder: Decoder,
-}
-
-/// Outcome of decoding one H.264 Annex B picture into BGRX.
-pub enum Decoded {
-    /// Picture decoded into `target`.
-    Ready,
-    /// No output produced for this packet.
-    None,
-    /// Decoded picture dimensions differ from the caller's buffer.
-    SizeChanged(u32, u32),
 }
 
 impl Openh264Decoder {
@@ -268,51 +259,57 @@ impl Openh264Decoder {
         Ok(Self { decoder })
     }
 
-    /// Decodes an Annex B H.264 picture into `target` (`expected.0 * expected.1 * 4`
-    /// bytes of XRGB8888 / BGRX).
+    /// Decodes an Annex B H.264 picture and invokes `on_frame` with its 8-bit
+    /// 4:2:0 YUV planes when a picture is produced.
     ///
     /// # Errors
     /// When openh264 fails to decode.
-    pub fn decode_bgrx(
+    pub fn decode_planes<T, E>(
         &mut self,
         picture: &[u8],
-        target: &mut [u8],
-        expected: (u32, u32),
-    ) -> Result<Decoded, CpuError> {
+        on_frame: impl FnOnce(&Planes<'_>) -> Result<T, E>,
+    ) -> Result<Option<Result<T, E>>, CpuError> {
         let Some(yuv) = self
             .decoder
             .decode(picture)
             .map_err(|error| CpuError::Encode(error.to_string()))?
         else {
-            return Ok(Decoded::None);
+            return Ok(None);
         };
         let (width, height) = yuv.dimensions();
-        let actual = (width as u32, height as u32);
-        if actual != expected {
-            return Ok(Decoded::SizeChanged(actual.0, actual.1));
-        }
         let (y_stride, u_stride, v_stride) = yuv.strides();
-        let (y_plane, u_plane, v_plane) = (yuv.y(), yuv.u(), yuv.v());
-        for row in 0..height {
-            let y_row = &y_plane[row * y_stride..row * y_stride + width];
-            let u_row = &u_plane[(row / 2) * u_stride..(row / 2) * u_stride + width / 2];
-            let v_row = &v_plane[(row / 2) * v_stride..(row / 2) * v_stride + width / 2];
-            let dst_row = &mut target[row * width * 4..(row + 1) * width * 4];
-            for col in 0..width {
-                let luma = i32::from(y_row[col]) - 16;
-                let cb = i32::from(u_row[col / 2]) - 128;
-                let cr = i32::from(v_row[col / 2]) - 128;
-                let red = ((298 * luma + 409 * cr + 128) >> 8).clamp(0, 255) as u8;
-                let green = ((298 * luma - 100 * cb - 208 * cr + 128) >> 8).clamp(0, 255) as u8;
-                let blue = ((298 * luma + 516 * cb + 128) >> 8).clamp(0, 255) as u8;
-                let at = col * 4;
-                dst_row[at] = blue;
-                dst_row[at + 1] = green;
-                dst_row[at + 2] = red;
-                dst_row[at + 3] = 0xff;
-            }
-        }
-        Ok(Decoded::Ready)
+        let chroma_w = width.div_ceil(2) as u32;
+        let chroma_h = height.div_ceil(2) as u32;
+        let planes = Planes {
+            luma: Plane {
+                samples: yuv.y(),
+                stride: y_stride,
+                width: width as u32,
+                height: height as u32,
+            },
+            chroma: Some([
+                Plane {
+                    samples: yuv.u(),
+                    stride: u_stride,
+                    width: chroma_w,
+                    height: chroma_h,
+                },
+                Plane {
+                    samples: yuv.v(),
+                    stride: v_stride,
+                    width: chroma_w,
+                    height: chroma_h,
+                },
+            ]),
+            layout: Chroma::Half,
+            depth: 8,
+            siting: Siting::Left,
+            colour: Colour {
+                matrix: 6,
+                ..Colour::default()
+            },
+        };
+        Ok(Some(on_frame(&planes)))
     }
 }
 
@@ -354,6 +351,45 @@ pub fn convert(bgrx: &[u8], size: (u32, u32), place: &Place, coded: (u32, u32), 
             let at = block_y * width + block_x * 2;
             chroma_plane[at] = byte(128.0 + 224.0 * (sum[2] - y) / 1.8556);
             chroma_plane[at + 1] = byte(128.0 + 224.0 * (sum[0] - y) / 1.5748);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        decode::VideoCodec,
+        live::{LiveEncoderConfig, LiveVideoEncoder, supported_live_encoders},
+    };
+
+    #[test]
+    fn openh264_decode_planes_handles_resolution_change() {
+        if !supported_live_encoders().contains(&VideoCodec::H264) {
+            return;
+        }
+        let mut decoder = Openh264Decoder::new().expect("openh264 opens");
+        for (width, height) in [(64u32, 48u32), (96, 64)] {
+            let mut encoder = LiveVideoEncoder::open(LiveEncoderConfig {
+                codec: VideoCodec::H264,
+                width,
+                height,
+                fps: 30,
+                bitrate_bps: 250_000,
+            })
+            .expect("encoder opens");
+            let rgba = vec![140u8; (width as usize) * (height as usize) * 4];
+            let packet = encoder
+                .encode_rgba(&rgba, (width as usize) * 4, std::time::Duration::ZERO)
+                .expect("encode");
+            let dims = decoder
+                .decode_planes(&packet.data, |planes| {
+                    Ok::<_, ()>((planes.luma.width, planes.luma.height, planes.depth))
+                })
+                .expect("decode_planes")
+                .expect("frame produced")
+                .expect("callback ok");
+            assert_eq!(dims, (width, height, 8));
         }
     }
 }

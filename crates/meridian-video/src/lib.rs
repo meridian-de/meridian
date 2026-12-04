@@ -3,6 +3,7 @@
 
 #[cfg(feature = "audio")]
 pub mod audio;
+pub mod avcodec;
 pub mod container;
 pub mod convert;
 pub mod cpu;
@@ -10,6 +11,7 @@ pub mod dav1d;
 pub mod de265;
 pub mod decode;
 pub mod gpu;
+pub mod h264;
 pub mod h265;
 pub mod live;
 pub mod mkv;

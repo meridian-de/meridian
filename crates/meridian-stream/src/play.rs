@@ -128,7 +128,7 @@ pub(crate) fn available_codecs() -> u32 {
                 .metadata()
                 .ok()
                 .and_then(|meta| Gpu::open(meta.rdev()).ok())
-                .is_some_and(|gpu| gpu.decoding.is_some())
+                .is_some_and(|gpu| gpu.decoding.as_ref().is_some_and(|d| d.h265))
         });
     if has_vulkan_h265 || V4l2::supports(nal::Codec::H265) {
         codecs |= wire::CODEC_H265;

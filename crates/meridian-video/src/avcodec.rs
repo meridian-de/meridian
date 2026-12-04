@@ -1,0 +1,544 @@
+//! Runtime-loaded `libavcodec` software H.264 decoder for High-profile,
+//! B-frame, 8x8dct, and scaling-list streams that `OpenH264` cannot decode.
+//!
+//! Only selects `libavcodec`'s native `"h264"` software decoder so distributions
+//! shipping `libavcodec-free` without native H.264 cleanly fall back to
+//! `Openh264Decoder`.
+
+#![expect(
+    unsafe_code,
+    reason = "libavcodec is loaded dynamically through its C ABI via libloading"
+)]
+
+use std::{
+    ffi::{CStr, c_char, c_int, c_uint, c_void},
+    ptr,
+    sync::OnceLock,
+};
+
+use crate::planes::{Chroma, Colour, Plane, Planes, Siting};
+
+const LIBRARIES: [&str; 7] = [
+    "libavcodec.so.63",
+    "libavcodec.so.62",
+    "libavcodec.so.61",
+    "libavcodec.so.60",
+    "libavcodec.so.59",
+    "libavcodec.so.58",
+    "libavcodec.so",
+];
+
+const MAX_DIMENSION: u32 = 16_384;
+/// Maximum input packet size accepted by `av_new_packet` (64 MiB).
+const MAX_PACKET_BYTES: usize = 64 << 20;
+const AV_NOPTS_VALUE: i64 = i64::MIN;
+const AVERROR_EOF: c_int =
+    -((b'E' as c_int) | ((b'O' as c_int) << 8) | ((b'F' as c_int) << 16) | ((b' ' as c_int) << 24));
+
+#[derive(Debug, thiserror::Error)]
+pub enum AvcodecError {
+    #[error("native libavcodec H.264 decoder is unavailable: {0}")]
+    Unavailable(String),
+    #[error("libavcodec {what} failed (code {code})")]
+    Call { what: &'static str, code: c_int },
+    #[error("unsupported decoded pixel format ({0}) or invalid dimensions")]
+    UnsupportedFrame(c_int),
+}
+
+#[repr(C)]
+struct AvPacketHead {
+    buf: *mut c_void,
+    pts: i64,
+    dts: i64,
+    data: *mut u8,
+    size: c_int,
+}
+
+/// Outcome of submitting one packet to [`AvcodecH264::send_packet`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SendStatus {
+    /// The decoder accepted the packet.
+    Accepted,
+    /// The decoder's internal output queue is full; drain with [`AvcodecH264::receive_frame`]
+    /// and resubmit the same packet.
+    Full,
+}
+
+#[repr(C)]
+struct AvFrameHeadV60 {
+    data: [*mut u8; 8],
+    linesize: [c_int; 8],
+    extended_data: *mut *mut u8,
+    width: c_int,
+    height: c_int,
+    nb_samples: c_int,
+    format: c_int,
+    pict_type: c_int,
+    sample_aspect_ratio: [c_int; 2],
+    pts: i64,
+}
+
+#[repr(C)]
+struct AvFrameHeadV59 {
+    data: [*mut u8; 8],
+    linesize: [c_int; 8],
+    extended_data: *mut *mut u8,
+    width: c_int,
+    height: c_int,
+    nb_samples: c_int,
+    format: c_int,
+    key_frame: c_int,
+    pict_type: c_int,
+    sample_aspect_ratio: [c_int; 2],
+    pts: i64,
+}
+
+struct PixFmts {
+    yuv420p: c_int,
+    yuvj420p: c_int,
+    yuv420p10le: c_int,
+    yuv422p: c_int,
+    yuvj422p: c_int,
+    yuv444p: c_int,
+    yuvj444p: c_int,
+    gray8: c_int,
+}
+
+struct Api {
+    _lib: libloading::Library,
+    avutil_major: u32,
+    pix: PixFmts,
+    find_decoder_by_name: unsafe extern "C" fn(*const c_char) -> *const c_void,
+    alloc_context3: unsafe extern "C" fn(*const c_void) -> *mut c_void,
+    open2: unsafe extern "C" fn(*mut c_void, *const c_void, *mut *mut c_void) -> c_int,
+    send_packet: unsafe extern "C" fn(*mut c_void, *const AvPacketHead) -> c_int,
+    receive_frame: unsafe extern "C" fn(*mut c_void, *mut c_void) -> c_int,
+    flush_buffers: unsafe extern "C" fn(*mut c_void),
+    free_context: unsafe extern "C" fn(*mut *mut c_void),
+    packet_alloc: unsafe extern "C" fn() -> *mut AvPacketHead,
+    new_packet: unsafe extern "C" fn(*mut AvPacketHead, c_int) -> c_int,
+    packet_unref: unsafe extern "C" fn(*mut AvPacketHead),
+    packet_free: unsafe extern "C" fn(*mut *mut AvPacketHead),
+    frame_alloc: unsafe extern "C" fn() -> *mut c_void,
+    frame_unref: unsafe extern "C" fn(*mut c_void),
+    frame_free: unsafe extern "C" fn(*mut *mut c_void),
+}
+
+// SAFETY: `Api` holds function pointers resolved from a process-lifetime shared library.
+unsafe impl Send for Api {}
+// SAFETY: all resolved C entry points are safe to invoke concurrently on independent contexts.
+unsafe impl Sync for Api {}
+
+static API: OnceLock<Result<Api, String>> = OnceLock::new();
+
+fn load_symbol<T: Copy>(lib: &libloading::Library, name: &[u8]) -> Result<T, String> {
+    // SAFETY: caller provides the exact C function pointer signature for `name`.
+    let sym = unsafe { lib.get::<T>(name) }.map_err(|err| err.to_string())?;
+    Ok(*sym)
+}
+
+fn load_api() -> Result<&'static Api, AvcodecError> {
+    API.get_or_init(|| {
+        let mut last = String::new();
+        for name in LIBRARIES {
+            // SAFETY: loading a standard system shared library by soname.
+            match unsafe { libloading::Library::new(name) } {
+                Ok(lib) => {
+                    let avutil_version: unsafe extern "C" fn() -> c_uint =
+                        match load_symbol(&lib, b"avutil_version\0") {
+                            Ok(f) => f,
+                            Err(err) => {
+                                last = err;
+                                continue;
+                            }
+                        };
+                    let get_pix_fmt: unsafe extern "C" fn(*const c_char) -> c_int =
+                        match load_symbol(&lib, b"av_get_pix_fmt\0") {
+                            Ok(f) => f,
+                            Err(err) => {
+                                last = err;
+                                continue;
+                            }
+                        };
+                    // SAFETY: pure version query.
+                    let avutil_major = unsafe { avutil_version() } >> 16;
+                    let pix_id = |fmt: &CStr| -> c_int {
+                        // SAFETY: static NUL-terminated ASCII name.
+                        unsafe { get_pix_fmt(fmt.as_ptr()) }
+                    };
+                    let pix = PixFmts {
+                        yuv420p: pix_id(c"yuv420p"),
+                        yuvj420p: pix_id(c"yuvj420p"),
+                        yuv420p10le: pix_id(c"yuv420p10le"),
+                        yuv422p: pix_id(c"yuv422p"),
+                        yuvj422p: pix_id(c"yuvj422p"),
+                        yuv444p: pix_id(c"yuv444p"),
+                        yuvj444p: pix_id(c"yuvj444p"),
+                        gray8: pix_id(c"gray"),
+                    };
+                    let api = (|| -> Result<Api, String> {
+                        Ok(Api {
+                            avutil_major,
+                            pix,
+                            find_decoder_by_name: load_symbol(
+                                &lib,
+                                b"avcodec_find_decoder_by_name\0",
+                            )?,
+                            alloc_context3: load_symbol(&lib, b"avcodec_alloc_context3\0")?,
+                            open2: load_symbol(&lib, b"avcodec_open2\0")?,
+                            send_packet: load_symbol(&lib, b"avcodec_send_packet\0")?,
+                            receive_frame: load_symbol(&lib, b"avcodec_receive_frame\0")?,
+                            flush_buffers: load_symbol(&lib, b"avcodec_flush_buffers\0")?,
+                            free_context: load_symbol(&lib, b"avcodec_free_context\0")?,
+                            packet_alloc: load_symbol(&lib, b"av_packet_alloc\0")?,
+                            new_packet: load_symbol(&lib, b"av_new_packet\0")?,
+                            packet_unref: load_symbol(&lib, b"av_packet_unref\0")?,
+                            packet_free: load_symbol(&lib, b"av_packet_free\0")?,
+                            frame_alloc: load_symbol(&lib, b"av_frame_alloc\0")?,
+                            frame_unref: load_symbol(&lib, b"av_frame_unref\0")?,
+                            frame_free: load_symbol(&lib, b"av_frame_free\0")?,
+                            _lib: lib,
+                        })
+                    })();
+                    match api {
+                        Ok(api) => {
+                            // Verify native software `h264` decoder is compiled in (skip libavcodec-free
+                            // builds that lack native H.264).
+                            // SAFETY: static NUL-terminated codec name.
+                            let codec = unsafe { (api.find_decoder_by_name)(c"h264".as_ptr()) };
+                            if codec.is_null() {
+                                "native 'h264' decoder not built into libavcodec"
+                                    .clone_into(&mut last);
+                                continue;
+                            }
+                            return Ok(api);
+                        }
+                        Err(err) => last = err,
+                    }
+                }
+                Err(err) => last = err.to_string(),
+            }
+        }
+        Err(last)
+    })
+    .as_ref()
+    .map_err(|err| AvcodecError::Unavailable(err.clone()))
+}
+
+/// Whether `libavcodec` with its native `"h264"` software decoder can be loaded.
+#[must_use]
+pub fn h264_available() -> bool {
+    load_api().is_ok()
+}
+
+/// Software H.264 decoder backed by runtime-loaded `libavcodec`'s native `"h264"`
+/// decoder (supporting Baseline, Main, High, High 10, 8x8dct, scaling lists, and B-frames).
+pub struct AvcodecH264 {
+    api: &'static Api,
+    ctx: *mut c_void,
+    packet: *mut AvPacketHead,
+    frame: *mut c_void,
+}
+
+// SAFETY: `AvcodecH264` owns its decoder context, packet, and frame exclusively.
+unsafe impl Send for AvcodecH264 {}
+
+impl AvcodecH264 {
+    /// Opens `libavcodec`'s native `"h264"` software decoder.
+    ///
+    /// # Errors
+    /// When `libavcodec` or its native `"h264"` decoder cannot be loaded or opened.
+    pub fn new() -> Result<Self, AvcodecError> {
+        let api = load_api()?;
+        // SAFETY: `c"h264"` is a valid NUL-terminated C string.
+        let codec = unsafe { (api.find_decoder_by_name)(c"h264".as_ptr()) };
+        if codec.is_null() {
+            return Err(AvcodecError::Unavailable(
+                "missing 'h264' decoder".to_owned(),
+            ));
+        }
+        // SAFETY: `codec` is non-null.
+        let ctx = unsafe { (api.alloc_context3)(codec) };
+        if ctx.is_null() {
+            return Err(AvcodecError::Call {
+                what: "avcodec_alloc_context3",
+                code: -libc::ENOMEM,
+            });
+        }
+        // SAFETY: `ctx` and `codec` are valid and uninitialized.
+        let opened = unsafe { (api.open2)(ctx, codec, ptr::null_mut()) };
+        if opened < 0 {
+            let mut ctx_ptr = ctx;
+            // SAFETY: freeing freshly allocated context on failure.
+            unsafe { (api.free_context)(&raw mut ctx_ptr) };
+            return Err(AvcodecError::Call {
+                what: "avcodec_open2",
+                code: opened,
+            });
+        }
+        // SAFETY: allocates an empty AVPacket.
+        let packet = unsafe { (api.packet_alloc)() };
+        // SAFETY: allocates an empty AVFrame.
+        let frame = unsafe { (api.frame_alloc)() };
+        if packet.is_null() || frame.is_null() {
+            let mut ctx_ptr = ctx;
+            let mut pkt_ptr = packet;
+            let mut frm_ptr = frame;
+            // SAFETY: freeing any non-null libavcodec objects on allocation failure.
+            unsafe {
+                if !pkt_ptr.is_null() {
+                    (api.packet_free)(&raw mut pkt_ptr);
+                }
+                if !frm_ptr.is_null() {
+                    (api.frame_free)(&raw mut frm_ptr);
+                }
+                (api.free_context)(&raw mut ctx_ptr);
+            }
+            return Err(AvcodecError::Call {
+                what: "av_packet_alloc/av_frame_alloc",
+                code: -libc::ENOMEM,
+            });
+        }
+        Ok(Self {
+            api,
+            ctx,
+            packet,
+            frame,
+        })
+    }
+
+    /// Submits one Annex B H.264 packet with presentation timestamp `pts`.
+    ///
+    /// Returns [`SendStatus::Full`] without consuming the packet if internal
+    /// decoded frames must be drained with [`Self::receive_frame`] first.
+    ///
+    /// # Errors
+    /// When `libavcodec` rejects the packet or allocation fails.
+    pub fn send_packet(&mut self, pts: i64, picture: &[u8]) -> Result<SendStatus, AvcodecError> {
+        if picture.is_empty() {
+            return Ok(SendStatus::Accepted);
+        }
+        if picture.len() > MAX_PACKET_BYTES {
+            return Err(AvcodecError::Call {
+                what: "packet too large",
+                code: -libc::EINVAL,
+            });
+        }
+        let len = c_int::try_from(picture.len()).map_err(|_| AvcodecError::Call {
+            what: "packet length overflow",
+            code: -libc::EINVAL,
+        })?;
+        // SAFETY: `self.packet` is owned and unreferenced between calls.
+        unsafe {
+            (self.api.packet_unref)(self.packet);
+            let alloc = (self.api.new_packet)(self.packet, len);
+            if alloc < 0 {
+                return Err(AvcodecError::Call {
+                    what: "av_new_packet",
+                    code: alloc,
+                });
+            }
+            ptr::copy_nonoverlapping(picture.as_ptr(), (*self.packet).data, picture.len());
+            (*self.packet).pts = pts;
+            (*self.packet).dts = AV_NOPTS_VALUE;
+        }
+        // SAFETY: `self.ctx` is open and `self.packet` holds `picture`.
+        let sent = unsafe { (self.api.send_packet)(self.ctx, self.packet) };
+        // SAFETY: release our reference to packet buffer immediately.
+        unsafe { (self.api.packet_unref)(self.packet) };
+        if sent == -libc::EAGAIN {
+            return Ok(SendStatus::Full);
+        }
+        if sent < 0 {
+            return Err(AvcodecError::Call {
+                what: "avcodec_send_packet",
+                code: sent,
+            });
+        }
+        Ok(SendStatus::Accepted)
+    }
+
+    /// Enters drain mode so buffered reordered frames (e.g. B-frames) can be
+    /// pulled with [`Self::receive_frame`].
+    ///
+    /// # Errors
+    /// When `libavcodec` rejects the drain signal.
+    pub fn send_eof(&mut self) -> Result<(), AvcodecError> {
+        // SAFETY: sending NULL packet enters libavcodec drain mode.
+        let sent = unsafe { (self.api.send_packet)(self.ctx, ptr::null()) };
+        if sent < 0 && sent != AVERROR_EOF {
+            return Err(AvcodecError::Call {
+                what: "avcodec_send_packet(flush)",
+                code: sent,
+            });
+        }
+        Ok(())
+    }
+
+    /// Pulls at most one decoded picture and passes its planes and PTS to `on_frame`.
+    ///
+    /// Automatically calls `avcodec_flush_buffers` once EOF is reached so the
+    /// decoder can accept new packets after draining.
+    ///
+    /// # Errors
+    /// When `libavcodec` returns a decode error or an unsupported frame layout.
+    pub fn receive_frame<T, E>(
+        &mut self,
+        fallback_pts: i64,
+        on_frame: impl FnOnce(&Planes<'_>, i64) -> Result<T, E>,
+    ) -> Result<Option<Result<T, E>>, AvcodecError> {
+        // SAFETY: `self.ctx` is open and `self.frame` is valid.
+        let got = unsafe { (self.api.receive_frame)(self.ctx, self.frame) };
+        if got == -libc::EAGAIN {
+            return Ok(None);
+        }
+        if got == AVERROR_EOF {
+            // SAFETY: resets decoder state so it can accept new packets after flush.
+            unsafe { (self.api.flush_buffers)(self.ctx) };
+            return Ok(None);
+        }
+        if got < 0 {
+            return Err(AvcodecError::Call {
+                what: "avcodec_receive_frame",
+                code: got,
+            });
+        }
+        let res = self.emit_current_frame(fallback_pts, on_frame);
+        // SAFETY: release frame buffers before next receive.
+        unsafe { (self.api.frame_unref)(self.frame) };
+        res.map(Some)
+    }
+
+    fn emit_current_frame<T, E>(
+        &self,
+        fallback_pts: i64,
+        on_frame: impl FnOnce(&Planes<'_>, i64) -> Result<T, E>,
+    ) -> Result<Result<T, E>, AvcodecError> {
+        // SAFETY: `self.frame` was just filled by `avcodec_receive_frame` and matches
+        // the `libavutil` major version queried at load time.
+        let (data, linesize, width_i, height_i, format, raw_pts) = unsafe {
+            if self.api.avutil_major >= 60 {
+                let f = &*self.frame.cast::<AvFrameHeadV60>();
+                (f.data, f.linesize, f.width, f.height, f.format, f.pts)
+            } else {
+                let f = &*self.frame.cast::<AvFrameHeadV59>();
+                (f.data, f.linesize, f.width, f.height, f.format, f.pts)
+            }
+        };
+        if format < 0 {
+            return Err(AvcodecError::UnsupportedFrame(format));
+        }
+        let Ok(width) = u32::try_from(width_i) else {
+            return Err(AvcodecError::UnsupportedFrame(format));
+        };
+        let Ok(height) = u32::try_from(height_i) else {
+            return Err(AvcodecError::UnsupportedFrame(format));
+        };
+        if width == 0 || height == 0 || width > MAX_DIMENSION || height > MAX_DIMENSION {
+            return Err(AvcodecError::UnsupportedFrame(format));
+        }
+        let pix = &self.api.pix;
+        let (layout, depth, full_range) = if format == pix.yuv420p {
+            (Chroma::Half, 8u8, false)
+        } else if format == pix.yuvj420p {
+            (Chroma::Half, 8, true)
+        } else if format == pix.yuv420p10le {
+            (Chroma::Half, 10, false)
+        } else if format == pix.yuv422p {
+            (Chroma::HalfWidth, 8, false)
+        } else if format == pix.yuvj422p {
+            (Chroma::HalfWidth, 8, true)
+        } else if format == pix.yuv444p {
+            (Chroma::Full, 8, false)
+        } else if format == pix.yuvj444p {
+            (Chroma::Full, 8, true)
+        } else if format == pix.gray8 {
+            (Chroma::Mono, 8, true)
+        } else {
+            return Err(AvcodecError::UnsupportedFrame(format));
+        };
+        let bytes_per_sample = if depth > 8 { 2usize } else { 1usize };
+        let luma = slice_plane(
+            data[0],
+            linesize[0],
+            width,
+            height,
+            bytes_per_sample,
+            format,
+        )?;
+        let chroma = if layout == Chroma::Mono {
+            None
+        } else {
+            let (cw, ch) = match layout {
+                Chroma::Half => (width.div_ceil(2), height.div_ceil(2)),
+                Chroma::HalfWidth => (width.div_ceil(2), height),
+                Chroma::Full | Chroma::Mono => (width, height),
+            };
+            let u = slice_plane(data[1], linesize[1], cw, ch, bytes_per_sample, format)?;
+            let v = slice_plane(data[2], linesize[2], cw, ch, bytes_per_sample, format)?;
+            Some([u, v])
+        };
+        let planes = Planes {
+            luma,
+            chroma,
+            layout,
+            depth,
+            siting: Siting::Left,
+            colour: Colour {
+                full_range,
+                // BT.709 for HD (>= 720p), BT.601 for SD.
+                matrix: if height >= 720 { 1 } else { 6 },
+                ..Colour::default()
+            },
+        };
+        let pts = if raw_pts == AV_NOPTS_VALUE {
+            fallback_pts
+        } else {
+            raw_pts
+        };
+        Ok(on_frame(&planes, pts))
+    }
+}
+
+fn slice_plane<'a>(
+    ptr: *mut u8,
+    stride_i: c_int,
+    width: u32,
+    height: u32,
+    bytes_per_sample: usize,
+    format: c_int,
+) -> Result<Plane<'a>, AvcodecError> {
+    if ptr.is_null() || stride_i <= 0 {
+        return Err(AvcodecError::UnsupportedFrame(format));
+    }
+    let stride = stride_i as usize;
+    let row_bytes = (width as usize)
+        .checked_mul(bytes_per_sample)
+        .ok_or(AvcodecError::UnsupportedFrame(format))?;
+    if stride < row_bytes {
+        return Err(AvcodecError::UnsupportedFrame(format));
+    }
+    let len = stride
+        .checked_mul(height as usize)
+        .ok_or(AvcodecError::UnsupportedFrame(format))?;
+    // SAFETY: `ptr` points to an `AVFrame` plane valid until `av_frame_unref`, with
+    // `stride * height` readable bytes.
+    let samples = unsafe { std::slice::from_raw_parts(ptr.cast_const(), len) };
+    Ok(Plane {
+        samples,
+        stride,
+        width,
+        height,
+    })
+}
+
+impl Drop for AvcodecH264 {
+    fn drop(&mut self) {
+        // SAFETY: frees all libavcodec objects owned by `self`.
+        unsafe {
+            (self.api.frame_free)(&raw mut self.frame);
+            (self.api.packet_free)(&raw mut self.packet);
+            (self.api.free_context)(&raw mut self.ctx);
+        }
+    }
+}
