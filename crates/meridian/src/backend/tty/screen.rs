@@ -150,13 +150,14 @@ enum Queued {
 struct Scanned {
     framebuffer: Rc<Framebuffer>,
     held: ClientBuffer,
-    size: (u32, u32),
+    src: [u64; 4],
 }
 
 impl Scanned {
     fn laid_out_as(&self, other: &Self) -> bool {
         let (this, that) = (&self.held.dmabuf, &other.held.dmabuf);
-        self.size == other.size
+        self.src == other.src
+            && this.size() == that.size()
             && this.format() == that.format()
             && this
                 .planes()
@@ -794,7 +795,11 @@ impl Screen {
 
     fn takes(&self, device: &Device, swapchain: &Swapchain) -> bool {
         let mut request = Request::new();
-        let first = (swapchain.slot(0).framebuffer(), swapchain.size());
+        let (width, height) = swapchain.size();
+        let first = (
+            swapchain.slot(0).framebuffer(),
+            [0, 0, u64::from(width) << 16, u64::from(height) << 16],
+        );
         let Ok(_blobs) = self.build(&mut request, device, Some(first), None, None) else {
             return false;
         };
@@ -1136,9 +1141,9 @@ impl Screen {
                 .iter()
                 .any(|region| region.contains_rect(whole));
         let unturned = sampled.transform == turn && !dmabuf.y_inverted();
-        let whole_buffer = sampled.src == Rectangle::from_size(dmabuf.size().to_f64());
-        let unblended = element.geometry == whole
-            && element.alpha.to_bits() == 1.0f32.to_bits()
+        let whole_buffer =
+            direct_source_rect(element.geometry, whole, sampled.src, dmabuf.size(), turn).is_some();
+        let unblended = element.alpha.to_bits() == 1.0f32.to_bits()
             && element.clip.is_none_or(|clip| clip.contains_rect(whole))
             && opaque;
         let taken = self.plane.takes(format)
@@ -1169,13 +1174,23 @@ impl Screen {
         element: &OutputElement,
         tearing: bool,
     ) -> Option<bool> {
+        let Draw::Texture(sampled) = &element.draw else {
+            return None;
+        };
+        let (width, height) = self.wanted.mode?.size();
+        let turn = self.output.current_transform();
+        let whole = Rectangle::from_size(turn.transform_size(Size::<i32, Physical>::from((
+            i32::from(width),
+            i32::from(height),
+        ))));
         let held = scene::client_buffer(element)?.clone();
         let dmabuf = held.dmabuf.clone();
+        let src = direct_source_rect(element.geometry, whole, sampled.src, dmabuf.size(), turn)?;
         let framebuffer = self.framebuffer_of(device, &dmabuf)?;
         let same = self
             .direct_shown
             .as_ref()
-            .is_some_and(|shown| Rc::ptr_eq(&shown.framebuffer, &framebuffer));
+            .is_some_and(|shown| Rc::ptr_eq(&shown.framebuffer, &framebuffer) && shown.src == src);
         let signal_changed = self.committed.as_ref() != Some(&self.wanted);
         let cursor_changed = self.cursor.is_some() && self.committed_cursor != self.wanted_cursor;
         for overlay in &mut self.overlays {
@@ -1188,11 +1203,10 @@ impl Screen {
         let primary = if same {
             Primary::Kept
         } else {
-            let size = dmabuf.size();
             Primary::Client(Scanned {
                 framebuffer,
                 held,
-                size: (size.w.cast_unsigned(), size.h.cast_unsigned()),
+                src,
             })
         };
         // A flip at once may change the buffer alone, for one laid out as
@@ -1470,11 +1484,14 @@ impl Screen {
     ) -> Result<(), KmsError> {
         let framebuffer = match primary {
             Primary::Kept => None,
-            Primary::Slot(slot) => self
-                .swapchain
-                .as_ref()
-                .map(|swapchain| (swapchain.slot(*slot).framebuffer(), swapchain.size())),
-            Primary::Client(scanned) => Some((scanned.framebuffer.handle(), scanned.size)),
+            Primary::Slot(slot) => self.swapchain.as_ref().map(|swapchain| {
+                let (width, height) = swapchain.size();
+                (
+                    swapchain.slot(*slot).framebuffer(),
+                    [0, 0, u64::from(width) << 16, u64::from(height) << 16],
+                )
+            }),
+            Primary::Client(scanned) => Some((scanned.framebuffer.handle(), scanned.src)),
         };
         if modeset
             && matches!(self.committed_cursor, CursorShown::At(..))
@@ -1978,7 +1995,7 @@ impl Screen {
         &self,
         request: &mut Request,
         device: &Device,
-        framebuffer: Option<(framebuffer::Handle, (u32, u32))>,
+        framebuffer: Option<(framebuffer::Handle, [u64; 4])>,
         fence: Option<i32>,
         before: Option<&Signal>,
     ) -> Result<Vec<meridian_kms::Blob>, KmsError> {
@@ -2005,16 +2022,16 @@ impl Screen {
             blobs.push(blob);
         }
         blobs.extend(self.build_signal(request, device, before)?);
-        let Some((framebuffer, (width, height))) = framebuffer else {
+        let Some((framebuffer, [src_x, src_y, src_w, src_h])) = framebuffer else {
             return Ok(blobs);
         };
         let (plane, props) = (self.plane.handle, &self.plane.props);
         request.set(plane, props, "FB_ID", raw(framebuffer))?;
         request.set(plane, props, "CRTC_ID", raw(crtc))?;
-        request.set(plane, props, "SRC_X", 0)?;
-        request.set(plane, props, "SRC_Y", 0)?;
-        request.set(plane, props, "SRC_W", u64::from(width) << 16)?;
-        request.set(plane, props, "SRC_H", u64::from(height) << 16)?;
+        request.set(plane, props, "SRC_X", src_x)?;
+        request.set(plane, props, "SRC_Y", src_y)?;
+        request.set(plane, props, "SRC_W", src_w)?;
+        request.set(plane, props, "SRC_H", src_h)?;
         request.set(plane, props, "CRTC_X", 0)?;
         request.set(plane, props, "CRTC_Y", 0)?;
         let (shown_width, shown_height) = mode.size();
@@ -2339,6 +2356,48 @@ fn on_panel(
     on_panel_area(Rectangle::new(at, side), turn, display).loc
 }
 
+/// KMS 16.16 fixed-point `[src_x, src_y, src_w, src_h]` for direct scanout of
+/// a fullscreen client buffer covering `whole`. Allows the 1 px right/bottom
+/// overshoot produced by rounding a fractional-scale logical output size back
+/// to physical pixels, cropping the buffer to `whole` for 1:1 scanout.
+fn direct_source_rect(
+    geometry: Rectangle<i32, Physical>,
+    whole: Rectangle<i32, Physical>,
+    src: Rectangle<f64, Buffer>,
+    buffer: Size<i32, Buffer>,
+    turn: Transform,
+) -> Option<[u64; 4]> {
+    if src != Rectangle::from_size(buffer.to_f64())
+        || buffer.w <= 0
+        || buffer.h <= 0
+        || geometry.loc != Point::from((0, 0))
+        || !geometry.contains_rect(whole)
+        || geometry.size.w > whole.size.w + 1
+        || geometry.size.h > whole.size.h + 1
+    {
+        return None;
+    }
+    if geometry == whole {
+        return Some([
+            0,
+            0,
+            u64::from(buffer.w.cast_unsigned()) << 16,
+            u64::from(buffer.h.cast_unsigned()) << 16,
+        ]);
+    }
+    let geom_in_buf = turn.invert().transform_size(geometry.size);
+    let visible = turn.invert().transform_rect_in(whole, &geometry.size);
+    let scale_x = f64::from(buffer.w) / f64::from(geom_in_buf.w);
+    let scale_y = f64::from(buffer.h) / f64::from(geom_in_buf.h);
+    let fixed = |value: f64| (value * 65536.0).round().max(0.0) as u64;
+    Some([
+        fixed(f64::from(visible.loc.x) * scale_x),
+        fixed(f64::from(visible.loc.y) * scale_y),
+        fixed(f64::from(visible.size.w) * scale_x),
+        fixed(f64::from(visible.size.h) * scale_y),
+    ])
+}
+
 fn on_panel_area(
     area: Rectangle<i32, Physical>,
     turn: Transform,
@@ -2455,6 +2514,95 @@ mod tests {
         assert_eq!(
             on_panel(at, side, Transform::Normal, Size::from((2880, 1800))),
             at
+        );
+    }
+
+    #[test]
+    fn direct_scanout_crops_fractional_scale_one_pixel_overshoot_for_1_to_1() {
+        let whole_1440 = Rectangle::<i32, Physical>::from_size((2560, 1440).into());
+        let buf_1440 = Size::<i32, Buffer>::from((2561, 1440));
+        assert_eq!(
+            direct_source_rect(
+                Rectangle::from_size((2561, 1440).into()),
+                whole_1440,
+                Rectangle::from_size(buf_1440.to_f64()),
+                buf_1440,
+                Transform::Normal,
+            ),
+            Some([0, 0, 2560 << 16, 1440 << 16]),
+            "2560x1440 @ 1.5 fractional overshoot must crop to 2560x1440"
+        );
+
+        let whole_2880 = Rectangle::<i32, Physical>::from_size((2880, 1800).into());
+        let buf_2880_normal = Size::<i32, Buffer>::from((2881, 1801));
+        assert_eq!(
+            direct_source_rect(
+                Rectangle::from_size((2881, 1801).into()),
+                whole_2880,
+                Rectangle::from_size(buf_2880_normal.to_f64()),
+                buf_2880_normal,
+                Transform::Normal,
+            ),
+            Some([0, 0, 2880 << 16, 1800 << 16]),
+            "2880x1800 @ 1.75 unturned overshoot must crop to 2880x1800"
+        );
+
+        let buf_2880_turned = Size::<i32, Buffer>::from((1801, 2881));
+        assert_eq!(
+            direct_source_rect(
+                Rectangle::from_size((2881, 1801).into()),
+                whole_2880,
+                Rectangle::from_size(buf_2880_turned.to_f64()),
+                buf_2880_turned,
+                Transform::_270,
+            ),
+            Some([1 << 16, 0, 1800 << 16, 2880 << 16]),
+            "2880x1800 @ 1.75 turned 270 overshoot must crop the bottom row at bx=0"
+        );
+
+        // Exact match keeps scaled fullscreen buffers working unchanged.
+        let buf_720 = Size::<i32, Buffer>::from((1280, 720));
+        assert_eq!(
+            direct_source_rect(
+                whole_1440,
+                whole_1440,
+                Rectangle::from_size(buf_720.to_f64()),
+                buf_720,
+                Transform::Normal,
+            ),
+            Some([0, 0, 1280 << 16, 720 << 16]),
+        );
+
+        // Larger overshoot, offset origin, undersized geometry, or cropped src are rejected.
+        assert_eq!(
+            direct_source_rect(
+                Rectangle::from_size((2562, 1440).into()),
+                whole_1440,
+                Rectangle::from_size((2562.0, 1440.0).into()),
+                (2562, 1440).into(),
+                Transform::Normal,
+            ),
+            None
+        );
+        assert_eq!(
+            direct_source_rect(
+                Rectangle::new((1, 0).into(), (2560, 1440).into()),
+                whole_1440,
+                Rectangle::from_size((2560.0, 1440.0).into()),
+                (2560, 1440).into(),
+                Transform::Normal,
+            ),
+            None
+        );
+        assert_eq!(
+            direct_source_rect(
+                Rectangle::from_size((2559, 1440).into()),
+                whole_1440,
+                Rectangle::from_size((2559.0, 1440.0).into()),
+                (2559, 1440).into(),
+                Transform::Normal,
+            ),
+            None
         );
     }
 }
