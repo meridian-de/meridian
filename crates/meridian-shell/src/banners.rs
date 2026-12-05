@@ -8,8 +8,8 @@ use std::{rc::Rc, time::Duration};
 
 use meridian_toolkit::{
     Anchor, Component, Context, DragPhase, Insets, KeyboardInteractivity, Layer, LayerOptions,
-    Running, Sender, Spring, Surface, Timer, Widget, WidgetInput, WidgetLayout, WidgetMotion,
-    column, layer,
+    Running, Sender, Spring, Surface, Timer, Widget, WidgetInput, WidgetLayout, WidgetLook,
+    WidgetMotion, column, layer,
 };
 
 use crate::{
@@ -75,7 +75,7 @@ struct Card {
     notice: Notice,
     stays: Option<Duration>,
     staying: Option<Timer>,
-    going: Option<(f32, Timer)>,
+    going: Option<(f32, f32)>,
     copied: bool,
     answer: Option<String>,
 }
@@ -128,16 +128,19 @@ impl Showing {
                 .find(*oldest)
                 .is_some_and(|shown| shown.answer.is_none())
             {
-                self.slide_out(*oldest, 1.0);
+                self.slide_out(*oldest, 1.0, 0.0);
             }
         }
     }
 
-    fn slide_out(&mut self, id: u32, toward: f32) {
-        let gone = self.sender.after(motion::lingers(SLIDE), Message::Gone(id));
+    fn slide_out(&mut self, id: u32, toward: f32, vx: f32) {
+        if self.hidden {
+            self.shown.retain(|shown| shown.notice.id != id);
+            return;
+        }
         if let Some(shown) = self.find(id) {
             shown.staying = None;
-            shown.going = Some((toward, gone));
+            shown.going = Some((toward, vx));
         }
     }
 
@@ -148,7 +151,7 @@ impl Showing {
             notice::Event::Activate(id, action) => notice::activate(&self.shell, id, &action),
             notice::Event::OpenLink(id, link) => {
                 apps::open_uri(&link);
-                self.slide_out(id, 1.0);
+                self.slide_out(id, 1.0, 0.0);
             }
             notice::Event::Copy(id, code) => {
                 self.shell.wayland.copy(&code);
@@ -160,8 +163,17 @@ impl Showing {
                 DragPhase::Began | DragPhase::Moved => self.dragged = Some((id, drag.dx)),
                 DragPhase::Ended | DragPhase::Refused => {
                     self.dragged = None;
-                    if drag.phase == DragPhase::Ended && notice::thrown(drag.dx, WIDTH) {
-                        self.slide_out(id, drag.dx.signum());
+                    if drag.phase == DragPhase::Ended && notice::thrown(drag.dx, drag.vx, WIDTH) {
+                        let toward = if drag.dx == 0.0 {
+                            drag.vx.signum()
+                        } else {
+                            drag.dx.signum()
+                        };
+                        if drag.dx.abs() >= WIDTH + EDGE {
+                            self.shown.retain(|shown| shown.notice.id != id);
+                        } else {
+                            self.slide_out(id, toward, drag.vx);
+                        }
                     }
                 }
             },
@@ -217,12 +229,17 @@ impl Component for Showing {
                     shown.notice = notice;
                 }
             }
-            Message::Banner(Banner::Went(id)) => self.slide_out(id, 1.0),
-            Message::Banner(Banner::Hidden(hidden)) => self.hidden = hidden,
+            Message::Banner(Banner::Went(id)) => self.slide_out(id, 1.0, 0.0),
+            Message::Banner(Banner::Hidden(hidden)) => {
+                self.hidden = hidden;
+                if hidden {
+                    self.shown.retain(|shown| shown.going.is_none());
+                }
+            }
             Message::Row(heard) => self.row_heard(heard),
             Message::Stayed(id) => {
                 self.notifications().expire(id);
-                self.slide_out(id, 1.0);
+                self.slide_out(id, 1.0, 0.0);
             }
             Message::Gone(id) => self.shown.retain(|shown| shown.notice.id != id),
             Message::Pointed(id, on) => self.pointed(id, on),
@@ -243,19 +260,27 @@ impl Component for Showing {
                     .dragged
                     .filter(|(dragged, _)| *dragged == id)
                     .map(|(_, dx)| dx),
-                going: shown.going.as_ref().map(|(toward, _)| *toward),
+                going: shown.going.map(|(toward, _)| toward),
+                going_velocity: shown.going.map(|(_, vx)| vx),
                 banner: true,
                 answer: shown.answer.as_deref(),
                 ..Shown::default()
             };
-            notice::view(style, &shown.notice, drawn, WIDTH, &heard)
+            let mut view = notice::view(style, &shown.notice, drawn, WIDTH, &heard)
                 .min_size(WIDTH, 0.0)
                 .max_width(WIDTH)
                 .on_pointer(move |at| Message::Pointed(id, at.is_some()))
                 .input_region()
                 .key(id)
-                .animate(SLIDE)
-                .enter_from(WIDTH + EDGE, 0.0, id)
+                .animate(SLIDE);
+            if let Some((toward, _)) = shown.going {
+                view = view
+                    .offset(toward * (WIDTH + EDGE), 0.0)
+                    .on_settled(Message::Gone(id));
+            } else {
+                view = view.enter_from(WIDTH + EDGE, 0.0, id);
+            }
+            view
         });
         // The keyboard only while one can be answered, for its field.
         let keyboard = if self.shown.iter().any(|shown| shown.notice.reply.is_some()) {

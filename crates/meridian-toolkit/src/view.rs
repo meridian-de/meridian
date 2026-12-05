@@ -543,6 +543,7 @@ pub(crate) struct Look {
     pub(crate) sinks: bool,
     pub(crate) sticky: bool,
     pub(crate) offset: Point,
+    pub(crate) offset_velocity: Option<Point>,
     pub(crate) drawn_at: Option<Point>,
     pub(crate) scale: f32,
     pub(crate) turn: f32,
@@ -600,6 +601,7 @@ impl Default for Look {
             sinks: false,
             sticky: false,
             offset: Point::default(),
+            offset_velocity: None,
             drawn_at: None,
             scale: 1.0,
             turn: 0.0,
@@ -1609,6 +1611,7 @@ pub(crate) struct Handlers<M> {
     pub(crate) reach: Insets,
     pub(crate) window: Option<WindowControl>,
     pub(crate) access: Option<Box<Access<M>>>,
+    pub(crate) settled: Option<M>,
     pub(crate) run: Option<Box<RunHandlers>>,
 }
 
@@ -1693,6 +1696,7 @@ impl<M> Default for Handlers<M> {
             reach: Insets::default(),
             window: None,
             access: None,
+            settled: None,
             run: None,
         }
     }

@@ -250,6 +250,26 @@ pub trait WidgetMotion: Widget {
             view
         })
     }
+
+    /// Initial translation velocity, in logical pixels per second, carried into
+    /// this widget's next animated offset change.
+    #[must_use]
+    fn offset_velocity(self, vx: f32, vy: f32) -> Self {
+        self.with_view(move |mut view| {
+            view.look.offset_velocity = Some(Point { x: vx, y: vy });
+            view
+        })
+    }
+
+    /// Tells `message` once the compositor reports that this widget's animated
+    /// transition has settled.
+    #[must_use]
+    fn on_settled(self, message: Self::Message) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.get_or_insert().settled = Some(message);
+            view
+        })
+    }
 }
 
 impl<W: Widget> WidgetMotion for W {}

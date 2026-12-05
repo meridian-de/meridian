@@ -348,6 +348,7 @@ impl<C: Component + 'static> Runtime<C> {
                 if draws {
                     again |= shown.drawn.tell_focus(&mut shown.root, told);
                     shown.root.tell_laid_out(told);
+                    shown.drawn.tell_settled(&mut shown.root, told);
                 }
                 told.extend(shown.output_told(&self.display));
                 told.extend(shown.covered_told());

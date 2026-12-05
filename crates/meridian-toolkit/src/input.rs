@@ -78,6 +78,7 @@ enum Held {
         long: Option<Instant>,
         held_long: bool,
         edged: Option<Instant>,
+        recent: Vec<(Instant, (f32, f32))>,
     },
     Lifted(Rc<Cell<bool>>),
     Scroll {
@@ -372,7 +373,38 @@ fn touch_of<'a, M>(root: &'a Node<M>, press: &Press, phase: Phase) -> Option<(&'
     Some((node, touch))
 }
 
-fn dragged<M>(node: &Node<M>, press: &Press, phase: DragPhase, told: &mut Vec<M>) {
+pub(super) fn latest_span<T: Copy>(recent: &[(Instant, T)], now: Instant) -> Option<(T, T, f32)> {
+    let &(last_at, last_pos) = recent.last()?;
+    if now.saturating_duration_since(last_at) > LATEST {
+        return None;
+    }
+    let first = recent
+        .iter()
+        .find(|&&(when, _)| last_at.saturating_duration_since(when) <= LATEST)
+        .filter(|&&(when, _)| when < last_at)
+        .or_else(|| recent.iter().rev().nth(1));
+    let &(first_at, first_pos) = first?;
+    let took = last_at.saturating_duration_since(first_at).as_secs_f32();
+    (took > 0.0).then_some((first_pos, last_pos, took))
+}
+
+fn drag_velocity(recent: &[(Instant, (f32, f32))], now: Instant) -> (f32, f32) {
+    let Some((first_pos, last_pos, took)) = latest_span(recent, now) else {
+        return (0.0, 0.0);
+    };
+    (
+        (last_pos.0 - first_pos.0) / took,
+        (last_pos.1 - first_pos.1) / took,
+    )
+}
+
+fn dragged<M>(
+    node: &Node<M>,
+    press: &Press,
+    phase: DragPhase,
+    (vx, vy): (f32, f32),
+    told: &mut Vec<M>,
+) {
     let event = Drag {
         finger: press.by,
         phase,
@@ -380,6 +412,8 @@ fn dragged<M>(node: &Node<M>, press: &Press, phase: DragPhase, told: &mut Vec<M>
         dy: press.at.1 - press.from.1,
         x: press.at.0,
         y: press.at.1,
+        vx,
+        vy,
         keys: press.keys,
     };
     if let Some(handlers) = node.handlers.get() {
@@ -491,7 +525,7 @@ fn drag_at_edge<M>(
         scroll_on(scrolled, depth, since, now);
     }
     if let Some((node, _)) = find(root, target, Frame::SURFACE) {
-        dragged(node, press, DragPhase::Moved, told);
+        dragged(node, press, DragPhase::Moved, (0.0, 0.0), told);
     }
     Some(now + EDGE_TICK)
 }
@@ -607,11 +641,15 @@ fn moved<M: Clone>(
         dragging,
         long,
         held_long,
+        recent,
         ..
     } = &mut press.held
     else {
         return None;
     };
+    recent.retain(|&(when, _)| at.saturating_duration_since(when) <= RECENT);
+    recent.push((at, press.at));
+    let velocity = drag_velocity(recent, at);
     // A finger lifts what a view carries once held long, moving what
     // scrolls before that, as the pointer does at once.
     let handlers = node.handlers.get();
@@ -624,7 +662,7 @@ fn moved<M: Clone>(
     };
     let list_moves_window = list_moves_window(root, node, press.by, press.from);
     if *dragging {
-        dragged(node, press, DragPhase::Moved, told);
+        dragged(node, press, DragPhase::Moved, velocity, told);
     } else if far {
         *long = None;
         if draggable
@@ -639,7 +677,7 @@ fn moved<M: Clone>(
         }
         if draggable {
             *dragging = true;
-            dragged(node, press, DragPhase::Began, told);
+            dragged(node, press, DragPhase::Began, (0.0, 0.0), told);
             if let Some(carries) = carries {
                 let (lift, turned_down) = build_lift(root, node, frame, press, carries);
                 press.held = Held::Lifted(turned_down);
@@ -661,8 +699,8 @@ fn build_lift<M: Clone>(
     carries: &crate::view::Carries<M>,
 ) -> (Lift<M>, Rc<Cell<bool>>) {
     let (mut ended, mut refused) = (Vec::new(), Vec::new());
-    dragged(node, press, DragPhase::Ended, &mut ended);
-    dragged(node, press, DragPhase::Refused, &mut refused);
+    dragged(node, press, DragPhase::Ended, (0.0, 0.0), &mut ended);
+    dragged(node, press, DragPhase::Refused, (0.0, 0.0), &mut refused);
     let turned_down = Rc::new(Cell::new(false));
     let (cell, fellows) = fellows(root, press.target).unwrap_or_default();
     let lift = Lift {
@@ -791,7 +829,18 @@ fn ended<M: Clone>(
             };
             touched(root, press, phase, told);
         }
-        Held::Gesture { dragging: true, .. } => dragged(node, press, DragPhase::Ended, told),
+        Held::Gesture {
+            dragging: true,
+            ref recent,
+            ..
+        } => {
+            let velocity = if cancelled {
+                (0.0, 0.0)
+            } else {
+                drag_velocity(recent, at)
+            };
+            dragged(node, press, DragPhase::Ended, velocity, told);
+        }
         Held::Gesture { done: false, .. } if !cancelled && frame.covers(node, press.at) => {
             activate_gesture_release(root, node, frame, press, told, felt, &mut pressed);
         }
@@ -3229,6 +3278,8 @@ mod tests {
                 dy,
                 x: 10.0 + dx,
                 y: 10.0 + dy,
+                vx: 0.0,
+                vy: 0.0,
                 keys: shift,
             })
         };
@@ -3945,6 +3996,83 @@ mod tests {
                 y: 60.0,
             }),
             []
+        );
+    }
+
+    #[test]
+    fn drag_reports_release_velocity_over_latest_window_and_zeros_after_pause() {
+        use std::time::Duration;
+
+        let mut surface = Surface::new(empty().on_drag(Told::Dragged));
+        surface.take(&down(10.0, 20.0));
+        surface.wait(Duration::from_millis(10));
+        surface.take(&moved(30.0, 20.0));
+        surface.wait(Duration::from_millis(20));
+        surface.take(&moved(50.0, 20.0));
+        surface.wait(Duration::from_millis(5));
+        let ended = surface.take(&UP);
+        let [Told::Dragged(drag)] = ended.as_slice() else {
+            panic!("expected DragPhase::Ended, got {ended:?}");
+        };
+        assert_eq!(drag.phase, DragPhase::Ended);
+        assert!(
+            (drag.vx - 1333.3).abs() < 15.0,
+            "expected ~1333 px/s across the 30 ms window, got {}",
+            drag.vx
+        );
+        assert!(drag.vy.abs() < 1e-3);
+
+        // Pausing past LATEST before lifting reports zero release velocity.
+        surface.take(&down(10.0, 20.0));
+        surface.wait(Duration::from_millis(10));
+        surface.take(&moved(40.0, 20.0));
+        surface.wait(Duration::from_millis(60));
+        let paused = surface.take(&UP);
+        let [Told::Dragged(paused)] = paused.as_slice() else {
+            panic!("expected paused DragPhase::Ended, got {paused:?}");
+        };
+        assert!(paused.vx.abs() < 1e-6);
+        assert!(paused.vy.abs() < 1e-6);
+
+        // Down and Moved batched before processing time `now` must keep event
+        // timestamps in order so elapsed duration stays nonzero.
+        let mut batched = Surface::new(empty().on_drag(Told::Dragged));
+        let t_down = batched.now;
+        let t_move = batched.now + Duration::from_millis(10);
+        let dispatch = batched.now + Duration::from_millis(12);
+        let (mut told, mut lifts) = (Vec::new(), Vec::new());
+        batched.fingers.take(
+            &mut batched.root,
+            &down(10.0, 20.0),
+            t_down,
+            dispatch,
+            &mut told,
+            &mut lifts,
+        );
+        batched.fingers.take(
+            &mut batched.root,
+            &moved(30.0, 20.0),
+            t_move,
+            dispatch,
+            &mut told,
+            &mut lifts,
+        );
+        told.clear();
+        batched.fingers.take(
+            &mut batched.root,
+            &UP,
+            dispatch,
+            dispatch,
+            &mut told,
+            &mut lifts,
+        );
+        let [Told::Dragged(drag)] = told.as_slice() else {
+            panic!("expected batched DragPhase::Ended, got {told:?}");
+        };
+        assert!(
+            (drag.vx - 2000.0).abs() < 20.0,
+            "expected ~2000 px/s from batched 10 ms flick, got {}",
+            drag.vx
         );
     }
 }

@@ -807,6 +807,20 @@ impl Drawing<'_> {
         spring: Option<Spring>,
         channels: &[Channel],
     ) -> NodeId {
+        self.send_gliding_with(slot, data, spring, channels, None, false)
+            .0
+    }
+
+    fn send_gliding_with(
+        &mut self,
+        slot: &mut Slot,
+        data: NodeData,
+        spring: Option<Spring>,
+        channels: &[Channel],
+        velocity: Option<Point>,
+        wants_settled: bool,
+    ) -> (NodeId, Vec<(Channel, u32)>) {
+        let mut cookies = Vec::new();
         if let (Some(spring), Some((id, sent))) = (spring, slot.as_mut())
             && std::mem::discriminant(sent) == std::mem::discriminant(&data)
         {
@@ -815,13 +829,25 @@ impl Drawing<'_> {
                     continue;
                 };
                 if was.map(f32::to_bits) != is.map(f32::to_bits) {
+                    let initial = if channel == Channel::Translation {
+                        velocity.map(|v| [v.x, v.y, 0.0, 0.0])
+                    } else {
+                        None
+                    };
+                    let tag = if wants_settled {
+                        let next = self.ids.cookie();
+                        cookies.push((channel, next));
+                        next
+                    } else {
+                        0
+                    };
                     self.edits.push(Edit::Animate(Animation {
                         node: *id,
                         channel,
                         target: is,
-                        velocity: None,
+                        velocity: initial,
                         curve: curve(spring),
-                        cookie: 0,
+                        cookie: tag,
                     }));
                     // The canvas holds a channel's target, so the node sent
                     // next keeps it moving.
@@ -829,7 +855,7 @@ impl Drawing<'_> {
                 }
             }
         }
-        self.send(slot, data)
+        (self.send(slot, data), cookies)
     }
 
     fn destroy(&mut self, id: NodeId) {
@@ -1051,7 +1077,42 @@ impl Drawing<'_> {
         } else if let (None, Some(cut)) = (spring, node.cut_spring) {
             self.send_gliding(&mut node.sent.group, group, Some(cut), &[Channel::Bounds])
         } else {
-            self.send_moving(&mut node.sent.group, group, spring)
+            let velocity = node.look.offset_velocity;
+            let wants_settled = node.handlers.get().is_some_and(|h| h.settled.is_some());
+            let (id, cookies) = self.send_gliding_with(
+                &mut node.sent.group,
+                group,
+                spring,
+                &CHANNELS,
+                velocity,
+                wants_settled,
+            );
+            if wants_settled {
+                for (channel, cookie) in cookies {
+                    if let Some(existing) = node
+                        .sent
+                        .settled_cookies
+                        .iter_mut()
+                        .find(|(ch, _)| *ch == channel)
+                    {
+                        existing.1 = cookie;
+                    } else {
+                        node.sent.settled_cookies.push((channel, cookie));
+                    }
+                }
+                if !node.sent.settled_cookies.is_empty() {
+                    node.sent.settled_armed = true;
+                    node.sent.settled_now = false;
+                } else if !node.sent.settled_armed {
+                    node.sent.settled_armed = true;
+                    node.sent.settled_now = true;
+                }
+            } else {
+                node.sent.settled_cookies.clear();
+                node.sent.settled_armed = false;
+                node.sent.settled_now = false;
+            }
+            id
         };
         self.go_on(node, translation, moved);
         self.pulse(node, opacity);
@@ -2030,8 +2091,16 @@ mod tests {
             }
         }
 
-        fn settle(&mut self, cookie: u32) {
-            self.root.settle(cookie, &mut self.gone);
+        fn settle(&mut self, cookie: u32) -> Vec<()> {
+            let mut told = Vec::new();
+            self.root.settle(cookie, &mut self.gone, &mut told);
+            told
+        }
+
+        fn tell_settled(&mut self) -> Vec<()> {
+            let mut told = Vec::new();
+            self.root.tell_settled(&mut told);
+            told
         }
 
         fn draw(&mut self, view: Option<View<()>>) -> Vec<Edit> {
@@ -5736,5 +5805,69 @@ mod tests {
             ),
             "releasing overscroll starts spring back to clamped offset"
         );
+    }
+
+    #[test]
+    fn offset_velocity_and_on_settled_carry_velocity_and_deliver_cookie_message() {
+        let mut canvas = Canvas::new(empty().min_size(100.0, 40.0).key(1).animate(Spring::SWIFT));
+        let _ = canvas.draw(None);
+
+        let dismissed = empty()
+            .min_size(100.0, 40.0)
+            .key(1)
+            .animate(Spring::SWIFT)
+            .offset(392.0, 0.0)
+            .offset_velocity(850.0, 0.0)
+            .opacity(0.0)
+            .on_settled(());
+        let edits = canvas.draw(Some(dismissed));
+        let mut cookies = Vec::new();
+        let mut trans_vel = None;
+        for edit in &edits {
+            if let Edit::Animate(anim) = edit {
+                if anim.channel == Channel::Translation {
+                    trans_vel = anim.velocity;
+                }
+                cookies.push((anim.channel, anim.cookie));
+            }
+        }
+        assert_eq!(trans_vel, Some([850.0, 0.0, 0.0, 0.0]));
+        assert_eq!(cookies.len(), 2, "both translation and opacity animate");
+        let trans_cookie = cookies
+            .iter()
+            .find_map(|&(ch, c)| (ch == Channel::Translation).then_some(c))
+            .expect("translation cookie");
+        let opacity_cookie = cookies
+            .iter()
+            .find_map(|&(ch, c)| (ch == Channel::Opacity).then_some(c))
+            .expect("opacity cookie");
+        assert_ne!(trans_cookie, 0);
+        assert_ne!(opacity_cookie, 0);
+        assert_ne!(trans_cookie, opacity_cookie);
+
+        // Settling translation alone (e.g. under reduced motion) must not fire
+        // on_settled while opacity is still fading.
+        assert!(canvas.settle(trans_cookie).is_empty());
+        assert_eq!(canvas.settle(opacity_cookie), [()]);
+        // Settling again with the same cookies does not fire a second time.
+        assert!(canvas.settle(opacity_cookie).is_empty());
+        assert!(canvas.tell_settled().is_empty());
+
+        // Arming on_settled on a node drawn for the first time (no transition
+        // starts) must report settled once without leaking the callback.
+        let mut never_drawn = Canvas::new(
+            empty()
+                .min_size(100.0, 40.0)
+                .key(2)
+                .animate(Spring::SWIFT)
+                .offset(392.0, 0.0)
+                .opacity(0.0)
+                .on_settled(()),
+        );
+        let _ = never_drawn.draw(None);
+        assert_eq!(never_drawn.tell_settled(), [()]);
+        // Subsequent redraws with on_settled still attached do not re-fire.
+        let _ = never_drawn.draw(None);
+        assert!(never_drawn.tell_settled().is_empty());
     }
 }

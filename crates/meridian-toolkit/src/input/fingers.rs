@@ -485,7 +485,7 @@ impl Fingers {
             .then(|| take_thumb(root, (x, y)).or_else(|| band_under(root, (x, y))))
             .flatten()
             .or_else(|| reading_fingers(root, (x, y)).map(|target| (target, Held::Touch)))
-            .or_else(|| gesture(root, by, (x, y), now))?;
+            .or_else(|| gesture(root, by, (x, y), (at, now)))?;
         let mut press = Press {
             by,
             target,

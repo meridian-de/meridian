@@ -458,6 +458,9 @@ pub(crate) struct Sent {
     pub(crate) glass: Option<(NodeId, NodeData)>,
     pub(crate) background: Option<(NodeId, NodeData)>,
     pub(crate) background_leaving: Option<u32>,
+    pub(crate) settled_cookies: Vec<(meridian_canvas::Channel, u32)>,
+    pub(crate) settled_armed: bool,
+    pub(crate) settled_now: bool,
     pub(crate) content: Vec<(NodeId, NodeData)>,
     pub(crate) ring_group: Option<(NodeId, NodeData)>,
     pub(crate) ring: Option<(NodeId, NodeData)>,
@@ -1522,11 +1525,28 @@ impl<M> Node<M> {
         }
     }
 
-    pub(crate) fn settle(&mut self, cookie: u32, gone: &mut Vec<Self>) {
+    pub(crate) fn settle(&mut self, cookie: u32, gone: &mut Vec<Self>, told: &mut Vec<M>)
+    where
+        M: Clone,
+    {
         let mut changed = false;
         if self.sent.background_leaving == Some(cookie) {
             self.sent.background_leaving = None;
             self.sent.drawn_from = None;
+            changed = true;
+        }
+        if let Some(pos) = self
+            .sent
+            .settled_cookies
+            .iter()
+            .position(|&(_, pending)| pending == cookie)
+        {
+            self.sent.settled_cookies.swap_remove(pos);
+            if self.sent.settled_cookies.is_empty()
+                && let Some(message) = self.handlers.get().and_then(|h| h.settled.clone())
+            {
+                told.push(message);
+            }
             changed = true;
         }
         if self.sent.attention_cookie == Some(cookie) {
@@ -1556,13 +1576,27 @@ impl<M> Node<M> {
                 child.leaving = None;
                 changed = true;
             }
-            child.settle(cookie, gone);
+            child.settle(cookie, gone, told);
             if !child.sent.subtree_clean {
                 changed = true;
             }
         }
         if changed {
             self.sent.subtree_clean = false;
+        }
+    }
+
+    pub(crate) fn tell_settled(&mut self, told: &mut Vec<M>)
+    where
+        M: Clone,
+    {
+        if std::mem::take(&mut self.sent.settled_now)
+            && let Some(message) = self.handlers.get().and_then(|h| h.settled.clone())
+        {
+            told.push(message);
+        }
+        for child in &mut self.children {
+            child.tell_settled(told);
         }
     }
 }

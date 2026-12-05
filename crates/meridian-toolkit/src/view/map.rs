@@ -314,6 +314,7 @@ fn handlers<M: 'static, N: 'static>(handlers: Handlers<M>, told: &Told<M, N>) ->
         access: handlers
             .access
             .map(|access| Box::new(self::access(*access, told))),
+        settled: message(handlers.settled),
         run: handlers.run,
     }
 }

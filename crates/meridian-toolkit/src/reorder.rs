@@ -580,6 +580,8 @@ mod tests {
             dy,
             x,
             y,
+            vx: 0.0,
+            vy: 0.0,
             keys: Modifiers::default(),
         }
     }

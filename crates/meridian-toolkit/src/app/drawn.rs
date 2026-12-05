@@ -455,7 +455,7 @@ impl Drawn {
     ) -> Vec<u32> {
         let settled = surface.take_settled();
         for &cookie in &settled {
-            root.settle(cookie, gone);
+            root.settle(cookie, gone, heard.told);
         }
         self.closing_popups.retain(|closing| {
             !closing.surface.closed() && !closing.surface.take_settled().contains(&closing.cookie)
@@ -776,6 +776,15 @@ impl Drawn {
             }
         }
         moved
+    }
+
+    pub(super) fn tell_settled<M: Clone>(&mut self, root: &mut Node<M>, told: &mut Vec<M>) {
+        root.tell_settled(told);
+        for popup in &mut self.popups {
+            if let Some(popover) = popover(root, popup.anchor) {
+                popup.drawn.tell_settled(&mut popover.root, told);
+            }
+        }
     }
 
     #[expect(

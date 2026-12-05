@@ -591,7 +591,7 @@ pub(super) fn gesture<M>(
     root: &Node<M>,
     by: Finger,
     at: (f32, f32),
-    now: Instant,
+    (happened, now): (Instant, Instant),
 ) -> Option<(NodeId, Held)> {
     let target = linked(root, at)
         .or_else(|| press_target(root, at))
@@ -618,6 +618,7 @@ pub(super) fn gesture<M>(
         long,
         held_long: false,
         edged: None,
+        recent: vec![(happened, at)],
     };
     Some((target, held))
 }

@@ -111,9 +111,14 @@ impl Bars {
                     DragPhase::Ended | DragPhase::Refused => {
                         self.center.notices.dragged = None;
                         if drag.phase == DragPhase::Ended
-                            && notice::thrown(moved, self.card_inside())
+                            && notice::thrown(moved, drag.vx, self.card_inside())
                         {
-                            self.slide_aside(id, moved.signum());
+                            let toward = if moved == 0.0 {
+                                drag.vx.signum()
+                            } else {
+                                moved.signum()
+                            };
+                            self.slide_aside(id, toward);
                         }
                     }
                 }

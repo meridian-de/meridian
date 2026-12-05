@@ -6,8 +6,9 @@ use meridian_canvas::{Curve, NodeId};
 use meridian_motion::Spring;
 
 use super::{
-    DECELERATION, Frame, Held, LATEST, Press, RECENT, TURNING, along,
+    DECELERATION, Frame, Held, Press, RECENT, TURNING, along,
     hit::{find, id_of, node_of, scrollable, scrollable_across, scrolled, scroller},
+    latest_span,
 };
 use crate::{
     tree::{BAR_REST, Glide, Node, Scrolled, Shown},
@@ -245,24 +246,9 @@ fn dragged_by(scrolled: &Scrolled, finger: Finger) -> bool {
 }
 
 pub(super) fn speed(recent: &[(Instant, f32)], now: Instant) -> f32 {
-    let Some(&(last_at, last_pos)) = recent.last() else {
+    let Some((first_pos, last_pos, took)) = latest_span(recent, now) else {
         return 0.0;
     };
-    if now.saturating_duration_since(last_at) > LATEST {
-        return 0.0;
-    }
-    let first = recent
-        .iter()
-        .find(|&&(when, _)| last_at.saturating_duration_since(when) <= LATEST)
-        .filter(|&&(when, _)| when < last_at)
-        .or_else(|| recent.iter().rev().nth(1));
-    let Some(&(first_at, first_pos)) = first else {
-        return 0.0;
-    };
-    let took = last_at.saturating_duration_since(first_at).as_secs_f32();
-    if took <= 0.0 {
-        return 0.0;
-    }
     -(last_pos - first_pos) / took
 }
 

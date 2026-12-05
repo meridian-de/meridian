@@ -11,7 +11,8 @@ use std::rc::Rc;
 
 use meridian_toolkit::{
     Align, Axis, Drag, DragPhase, Font, Insets, View, WidgetAccess, WidgetInput, WidgetLayout,
-    WidgetLook, WidgetMaterial, column, entry, icon, label, overlay, paint, picture, row,
+    WidgetLook, WidgetMaterial, WidgetMotion, column, entry, icon, label, overlay, paint, picture,
+    row,
     style::{Style, Tier},
 };
 
@@ -45,6 +46,9 @@ const SMALL_FONT: Font = Font::BODY.size(9.17);
 const PILL_FONT: Font = Font::BODY.size(10.0);
 const SMALL_OPACITY: f32 = 0.7;
 const THROWN: f32 = 1.0 / 3.0;
+/// How long a swipe's release velocity is projected forward to decide whether
+/// it throws a card away (matching the compositor's 150 ms gesture coast).
+const THROW_COAST: f32 = 0.15;
 const MENU_HEAD: f32 = 300.0;
 
 /// What is done with a notification drawn.
@@ -74,6 +78,7 @@ pub struct Shown<'a> {
     pub copied: bool,
     pub dragged: Option<f32>,
     pub going: Option<f32>,
+    pub going_velocity: Option<f32>,
     pub banner: bool,
     pub answer: Option<&'a str>,
     pub sideways: bool,
@@ -158,7 +163,7 @@ pub fn menu_head_heard(shell: &Shell, heard: Event, dragged: &mut Option<f32>) -
                 *dragged = Some(drag.dx);
             } else {
                 *dragged = None;
-                if drag.phase == DragPhase::Ended && thrown(drag.dx, MENU_HEAD) {
+                if drag.phase == DragPhase::Ended && thrown(drag.dx, drag.vx, MENU_HEAD) {
                     notifications.dismiss(id);
                 }
             }
@@ -169,9 +174,10 @@ pub fn menu_head_heard(shell: &Shell, heard: Event, dragged: &mut Option<f32>) -
     }
 }
 
-/// Whether one `width` wide let go `dx` aside is thrown away.
-pub fn thrown(dx: f32, width: f32) -> bool {
-    dx.abs() > width * THROWN
+/// Whether one `width` wide let go `dx` aside at `vx` px/s is thrown away.
+pub fn thrown(dx: f32, vx: f32, width: f32) -> bool {
+    let projected = dx + vx * THROW_COAST;
+    dx.abs() > width * THROWN || (dx * vx >= 0.0 && projected.abs() > width * THROWN)
 }
 
 /// `notice` drawn `width` wide as `shown` says, what is done with it
@@ -283,7 +289,11 @@ fn close<M: 'static>(tooltip: String, pressed: M) -> View<M> {
 
 fn moved<M>(card: View<M>, shown: Shown<'_>, width: f32) -> View<M> {
     if let Some(toward) = shown.going {
-        return card.offset(toward * width, 0.0).opacity(0.0);
+        let mut card = card.offset(toward * width, 0.0).opacity(0.0);
+        if let Some(vx) = shown.going_velocity.filter(|&vx| vx * toward > 0.0) {
+            card = card.offset_velocity(vx, 0.0);
+        }
+        return card;
     }
     match shown.dragged {
         Some(by) => card
@@ -410,5 +420,23 @@ fn icon_name(name: &str) -> &str {
         "dialog-information-symbolic"
     } else {
         name
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::thrown;
+
+    #[test]
+    fn thrown_accepts_fast_flicks_and_rejects_reversed_drag() {
+        let width = 360.0;
+        // Slow drag past 1/3 width throws.
+        assert!(thrown(130.0, 0.0, width));
+        // Short slow drag does not throw.
+        assert!(!thrown(60.0, 0.0, width));
+        // Short fast flick in drag direction throws via projected coast.
+        assert!(thrown(40.0, 800.0, width));
+        // Reversing direction mid-drag does not throw via velocity.
+        assert!(!thrown(80.0, -1000.0, width));
     }
 }
