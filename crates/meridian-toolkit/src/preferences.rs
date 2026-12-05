@@ -223,9 +223,23 @@ pub fn sidebar_item<M>(
 /// they do not fit.
 #[track_caller]
 pub fn sidebar<M>(sections: impl IntoIterator<Item = (View<M>, Vec<View<M>>)>) -> Scroll<M> {
-    let sections = sections
-        .into_iter()
-        .map(|(title, items)| column([title].into_iter().chain(items)).spacing(SIDEBAR_SPACING));
+    let sections = sections.into_iter().map(|(title, items)| {
+        let section_key = title.key;
+        let items = items.into_iter().map(|mut item| {
+            if item.key.is_some() && item.look.spring.is_none() {
+                item = item.animate(Spring::SWIFT);
+            }
+            item
+        });
+        let mut section: View<M> = column([title].into_iter().chain(items))
+            .spacing(SIDEBAR_SPACING)
+            .animate(Spring::SWIFT)
+            .into();
+        if let Some(key) = section_key {
+            section.key = Some(key);
+        }
+        section
+    });
     scroll(
         Axis::Down,
         column(sections).spacing(SIDEBAR_SECTIONS).margin(Insets {
@@ -1147,6 +1161,77 @@ mod tests {
                     && (list_scroll.bar_ends.1 - expected).abs() < 1e-4,
                 "scale={scale}: card list bar_ends {:?} expected {expected}",
                 list_scroll.bar_ends
+            );
+        }
+    }
+
+    #[test]
+    fn sidebar_reordered_keyed_items_glide_on_spring_swift() {
+        use crate::draw::{Ids, drawn_with};
+        use crate::tree::{Node, Place};
+        use meridian_canvas::{Channel, Curve, Edit};
+        use meridian_motion::Spring;
+        use meridian_text::Typesetter;
+
+        // Scroll -> column(sections) -> section column -> [title, item0, item1, item2]
+        fn items_of(node: &Node<()>) -> &[Node<()>] {
+            &node.children[0].children[0].children[1..]
+        }
+
+        let build = |names: &[&str]| -> View<()> {
+            let rows = names
+                .iter()
+                .map(|&name| sidebar_item("folder-symbolic", name, false, ()).key(("bm", name)))
+                .collect();
+            sidebar([(sidebar_title("Bookmarks").key("sec-bookmarks"), rows)]).into()
+        };
+
+        let area = Place {
+            x: 0.0,
+            y: 0.0,
+            width: 240.0,
+            height: 300.0,
+        };
+        let mut typesetter = Typesetter::default();
+        let mut ids = Ids::default();
+        let mut root = Node::new(build(&["First", "Second", "Third"]));
+        let mut edits = Vec::new();
+        root.allocate(area, &mut typesetter);
+        drawn_with(&mut root, &mut typesetter, &mut ids, &mut edits);
+
+        let initial_groups: Vec<_> = items_of(&root)
+            .iter()
+            .map(|n| n.sent.group.as_ref().map(|(id, _)| *id))
+            .collect();
+        assert_eq!(initial_groups.len(), 3);
+
+        let mut gone = Vec::new();
+        root.update(build(&["Second", "First", "Third"]), &mut gone);
+        edits.clear();
+        root.allocate(area, &mut typesetter);
+        drawn_with(&mut root, &mut typesetter, &mut ids, &mut edits);
+
+        let moved = items_of(&root);
+        assert_eq!(
+            moved[0].sent.group.as_ref().map(|(id, _)| *id),
+            initial_groups[1]
+        );
+        assert_eq!(
+            moved[1].sent.group.as_ref().map(|(id, _)| *id),
+            initial_groups[0]
+        );
+
+        let swift = Spring::SWIFT.response as f32;
+        for group in [initial_groups[0].unwrap(), initial_groups[1].unwrap()] {
+            assert!(
+                edits.iter().any(|edit| matches!(
+                    edit,
+                    Edit::Animate(anim)
+                        if anim.node == group
+                            && anim.channel == Channel::Translation
+                            && matches!(anim.curve, Curve::Spring { response } if (response - swift).abs() < 1e-4)
+                )),
+                "reordered sidebar row must glide on Spring::SWIFT Translation"
             );
         }
     }

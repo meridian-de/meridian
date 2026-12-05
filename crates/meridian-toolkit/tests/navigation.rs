@@ -1,9 +1,9 @@
 use meridian_testing::{Fake, Session, wait_until};
 use meridian_toolkit::{
     Anchor, Component, Context, Crumb, Display, DragPhase, KeyboardInteractivity, Layer,
-    LayerOptions, PillAction, Running, Surface, Widget, WidgetInput, WidgetLayout, WidgetLook,
-    action_pill, column, empty, index_bar, layer, list_section, navigation, path_bar,
-    path_bar_with_menu, scroll, tab_bar, view_switcher,
+    LayerOptions, PillAction, Running, Surface, TabItem, Widget, WidgetInput, WidgetLayout,
+    WidgetLook, action_pill, column, empty, index_bar, layer, list_section, navigation, path_bar,
+    path_bar_with_menu, scroll, tab_bar, tab_bar_items, view_switcher,
 };
 
 const COLORS: [[f32; 4]; 3] = [
@@ -316,6 +316,82 @@ fn a_tab_moved_along_its_bar_stays_on_it() {
         );
         assert_eq!(
             app.with(|reordered| reordered.titles.clone()),
+            ["Two", "Three", "One"]
+        );
+    })
+    .unwrap();
+}
+
+struct KeyedReordered {
+    tabs: Vec<(&'static str, u64)>,
+    dragged: Option<usize>,
+    told: Vec<Tabbed>,
+}
+
+impl Component for KeyedReordered {
+    type Message = Tabbed;
+
+    fn update(&mut self, told: Tabbed) {
+        match told {
+            Tabbed::Dragged(at, DragPhase::Began) => self.dragged = Some(at),
+            Tabbed::Dragged(_, DragPhase::Ended | DragPhase::Refused) => self.dragged = None,
+            Tabbed::Over(before) => {
+                if let Some(now) = self.dragged {
+                    let to = if before > now { before - 1 } else { before };
+                    if to != now {
+                        let tab = self.tabs.remove(now);
+                        self.tabs.insert(to, tab);
+                        self.dragged = Some(to);
+                    }
+                }
+            }
+            _ => {}
+        }
+        self.told.push(told);
+    }
+
+    fn view(&self, _: &Context) -> Vec<Surface<Tabbed>> {
+        let items = self
+            .tabs
+            .iter()
+            .map(|&(title, id)| TabItem::new(title).key(id));
+        let bar = tab_bar_items(items, 0, Tabbed::Show, Tabbed::Close)
+            .movable(Tabbed::Dragged, Tabbed::Over)
+            .dragged(self.dragged)
+            .detach(Tabbed::Detach);
+        vec![layer("tabs", options(), bar)]
+    }
+}
+
+#[test]
+fn a_keyed_recessed_tab_reorders_live_and_delivers_drag_end() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    crate::looping::on_loop(|| {
+        let bare = compositor.screenshot().pixel(30, 20);
+        let display = Display::from_socket(compositor.connect()).unwrap();
+        let app = Running::new(&display, |_| KeyedReordered {
+            tabs: vec![("One", 1), ("Two", 2), ("Three", 3)],
+            dragged: None,
+            told: Vec::new(),
+        });
+        let told = || app.with(|reordered| reordered.told.clone());
+        run_until("the tabs", || compositor.screenshot().pixel(30, 20) != bare);
+        compositor.press(30, 20);
+        for x in (50..=390).step_by(20) {
+            compositor.move_pointer(x, 20);
+        }
+        run_until("carried past the last", || {
+            told().contains(&Tabbed::Over(3))
+        });
+        assert_eq!(app.with(|r| r.dragged), Some(2));
+        compositor.release();
+        run_until("let go of", || {
+            told().last() == Some(&Tabbed::Dragged(0, DragPhase::Ended))
+        });
+        assert_eq!(app.with(|r| r.dragged), None);
+        assert_eq!(
+            app.with(|r| r.tabs.iter().map(|&(t, _)| t).collect::<Vec<_>>()),
             ["Two", "Three", "One"]
         );
     })

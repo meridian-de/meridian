@@ -3,6 +3,7 @@
 //! page shows when it has nothing to show.
 
 use meridian_text::{Font, Weight};
+use std::hash::Hash;
 use std::rc::Rc;
 
 use meridian_motion::Spring;
@@ -17,7 +18,7 @@ use crate::{
     menu::MenuItem,
     paint,
     view::{
-        Align, Axis, DragData, DragPhase, DropEvent, DropPhase, Insets, Paint, View, Widget,
+        Align, Axis, DragData, DragPhase, DropEvent, DropPhase, Insets, Key, Paint, View, Widget,
         carousel, icon, label, scroll,
     },
 };
@@ -454,6 +455,7 @@ pub struct TabItem<M> {
     pub tooltip: Option<String>,
     pub accent: Option<Color>,
     pub closable: bool,
+    pub key: Option<Key>,
 }
 
 impl<M> TabItem<M> {
@@ -465,6 +467,7 @@ impl<M> TabItem<M> {
             tooltip: None,
             accent: None,
             closable: true,
+            key: None,
         }
     }
 
@@ -489,6 +492,15 @@ impl<M> TabItem<M> {
     #[must_use]
     pub fn closable(mut self, closable: bool) -> Self {
         self.closable = closable;
+        self
+    }
+
+    /// Stable key matching this tab across reorders, insertions, and closes so
+    /// neighboring tabs glide on [`Spring::SWIFT`] instead of swapping labels
+    /// in place. Defaults to the tab's positional index when unset.
+    #[must_use]
+    pub fn key(mut self, key: impl Hash) -> Self {
+        self.key = Some(Key::of(key));
         self
     }
 }
@@ -533,6 +545,7 @@ pub fn tab_bar_items<M: Clone + 'static>(
         wheel: None,
         focusable: true,
         moving: None,
+        dragged: None,
         detach: None,
     }
 }
@@ -549,6 +562,7 @@ pub struct TabBar<M> {
     wheel: Option<Rc<dyn Fn(f32, f32) -> M>>,
     focusable: bool,
     moving: Option<Moving<M>>,
+    dragged: Option<usize>,
     detach: Option<Rc<dyn Fn(usize) -> M>>,
 }
 
@@ -611,6 +625,14 @@ impl<M: Clone + 'static> TabBar<M> {
         self
     }
 
+    /// Marks the tab at `at` as actively lifted by a drag so its slot in the
+    /// bar stays recessed while neighboring tabs glide around it on
+    /// [`Spring::SWIFT`].
+    pub fn dragged(mut self, at: Option<usize>) -> Self {
+        self.dragged = at;
+        self
+    }
+
     /// Has a movable tab carried off every window of the program tell what
     /// `detach` makes of its index, for the component to show it in a
     /// window of its own ([`WidgetInput::detaches`]).
@@ -621,6 +643,8 @@ impl<M: Clone + 'static> TabBar<M> {
 
     fn tab(&self, at: usize, item: TabItem<M>, show: M, close: M) -> View<M> {
         let chosen = at == self.shown;
+        let lifted = self.dragged == Some(at);
+        let tab_key = item.key.unwrap_or_else(|| Key::of(at));
         let title = item.title;
         let closable = item.closable;
         let tab = tab_face(
@@ -665,10 +689,11 @@ impl<M: Clone + 'static> TabBar<M> {
         // the bar to be between tabs.
         let room = Insets::new(0.0, TABS_SPACING / 2.0, 0.0, TABS_SPACING / 2.0);
         let Some(moving) = &self.moving else {
-            return pill(tab, Insets::all(CAPSULE_ROOM))
+            let mut view = pill(tab, Insets::all(CAPSULE_ROOM))
                 .margin(room)
-                .animate(Spring::SWIFT)
-                .key(at);
+                .animate(Spring::SWIFT);
+            view.key = Some(tab_key);
+            return view;
         };
         let dragged = Rc::clone(&moving.dragged);
         let tab = tab
@@ -683,15 +708,27 @@ impl<M: Clone + 'static> TabBar<M> {
             Some(detach) => tab.detaches(detach(at)),
             None => tab,
         };
+        let capsule = if lifted {
+            let size = capsule_height();
+            crate::overlay![tab.opacity(0.0).margin(Insets::all(CAPSULE_ROOM))]
+                .min_size(size, size)
+                .radius(capsule_radius())
+                .background(Paint::Foreground(0.04))
+                .margin(room)
+                .into()
+        } else {
+            pill(tab, Insets::all(CAPSULE_ROOM)).margin(room)
+        };
         let over = Rc::clone(&moving.over);
-        crate::overlay![pill(tab, Insets::all(CAPSULE_ROOM)).margin(room)]
+        let mut view: View<M> = crate::overlay![capsule]
             .on_drop(move |drop| {
                 let after = drop.x - drop.place.x > drop.place.width / 2.0;
                 carried_tab(&drop).then(|| over(at + usize::from(after)))
             })
             .animate(Spring::SWIFT)
-            .key(at)
-            .into()
+            .into();
+        view.key = Some(tab_key);
+        view
     }
 }
 
@@ -1799,5 +1836,105 @@ mod tests {
                 "touch tab_bar: outer={tab_outer} inner={tab_inner}"
             );
         });
+    }
+
+    #[test]
+    fn keyed_tabs_spring_shuffle_and_recess_dragged_slot_preserving_width() {
+        use super::{TabItem, tab_bar_items};
+        use crate::draw::{Ids, drawn_with};
+        use crate::tree::{Node, Place};
+        use meridian_canvas::{Channel, Curve, Edit};
+        use meridian_motion::Spring;
+        use meridian_text::Typesetter;
+
+        fn tab_row(node: &Node<usize>) -> &[Node<usize>] {
+            &node.children[0].children[0].children[0].children
+        }
+
+        let make = |order: &[(&str, u64)], dragged: Option<usize>| -> crate::View<usize> {
+            let items = order.iter().map(|&(title, id)| TabItem::new(title).key(id));
+            tab_bar_items(items, 0, |i| i, |i| 100 + i)
+                .movable(|i, _| 200 + i, |i| 300 + i)
+                .dragged(dragged)
+                .into()
+        };
+
+        let area = Place {
+            x: 0.0,
+            y: 0.0,
+            width: 600.0,
+            height: 50.0,
+        };
+        let mut typesetter = Typesetter::default();
+        let mut ids = Ids::default();
+        let mut root = Node::new(make(&[("Alpha", 10), ("Beta", 20), ("Gamma", 30)], None));
+        let mut edits = Vec::new();
+        root.allocate(area, &mut typesetter);
+        drawn_with(&mut root, &mut typesetter, &mut ids, &mut edits);
+
+        let initial_groups: Vec<_> = tab_row(&root)
+            .iter()
+            .map(|n| {
+                (
+                    n.key,
+                    n.sent.group.as_ref().map(|(id, _)| *id),
+                    n.place.width,
+                )
+            })
+            .collect();
+        assert_eq!(initial_groups.len(), 3);
+
+        // Reorder Alpha after Beta while Alpha is actively dragged (slot index 1).
+        let mut gone = Vec::new();
+        root.update(
+            make(&[("Beta", 20), ("Alpha", 10), ("Gamma", 30)], Some(1)),
+            &mut gone,
+        );
+        edits.clear();
+        root.allocate(area, &mut typesetter);
+        drawn_with(&mut root, &mut typesetter, &mut ids, &mut edits);
+
+        let moved_row = tab_row(&root);
+        // Beta kept its exact canvas group id and moved to index 0; Alpha kept its group id and width at index 1.
+        assert_eq!(
+            moved_row[0].sent.group.as_ref().map(|(id, _)| *id),
+            initial_groups[1].1,
+            "Beta must keep its node and canvas group across reorder"
+        );
+        assert_eq!(
+            moved_row[1].sent.group.as_ref().map(|(id, _)| *id),
+            initial_groups[0].1,
+            "Alpha must keep its node and canvas group across reorder"
+        );
+        assert!(
+            (moved_row[1].place.width - initial_groups[1].2).abs() < 1e-3,
+            "recessed dragged tab slot must preserve exact slot width: got {}, expected {}",
+            moved_row[1].place.width,
+            initial_groups[1].2
+        );
+
+        let beta_group = initial_groups[1].1.expect("beta group");
+        let alpha_group = initial_groups[0].1.expect("alpha group");
+        let swift = Spring::SWIFT.response as f32;
+        for (name, group) in [("Beta", beta_group), ("Alpha", alpha_group)] {
+            assert!(
+                edits.iter().any(|edit| matches!(
+                    edit,
+                    Edit::Animate(anim)
+                        if anim.node == group
+                            && anim.channel == Channel::Translation
+                            && matches!(anim.curve, Curve::Spring { response } if (response - swift).abs() < 1e-4)
+                )),
+                "{name} must glide on Spring::SWIFT Translation after keyed reorder"
+            );
+        }
+
+        // The dragged slot recesses its capsule with a transparent face.
+        let slot_capsule = &moved_row[1].children[0];
+        let slot_face = &slot_capsule.children[0];
+        assert!(
+            slot_face.look.opacity.abs() < f32::EPSILON,
+            "dragged tab face should be hidden inside recessed slot"
+        );
     }
 }
