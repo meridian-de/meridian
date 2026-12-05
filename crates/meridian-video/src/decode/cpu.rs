@@ -131,10 +131,13 @@ impl CpuDecoder {
         let (backend, device) = match codec.into() {
             VideoCodec::H264 => match AvcodecH264::new() {
                 Ok(dec) => (Backend::H264Avcodec(dec), "libavcodec"),
-                Err(_) => (
-                    Backend::H264Openh264(Box::new(Openh264Decoder::new()?)),
-                    "openh264",
-                ),
+                Err(err) => {
+                    tracing::debug!(%err, "libavcodec H.264 unavailable, falling back to openh264");
+                    (
+                        Backend::H264Openh264(Box::new(Openh264Decoder::new()?)),
+                        "openh264",
+                    )
+                }
             },
             VideoCodec::H265 => (Backend::H265(De265::new()?), "libde265"),
             VideoCodec::Av1 => (
@@ -164,22 +167,7 @@ impl CpuDecoder {
         let Backend::H264Avcodec(decoder) = &mut self.backend else {
             return Ok(false);
         };
-        let fallback_i64 = i64::try_from(fallback_pts).unwrap_or(i64::MAX);
-        let mut produced = false;
-        while !self.slots.free.is_empty() {
-            let slots = &mut self.slots;
-            let Some(wrote) = decoder.receive_frame(fallback_i64, |planes, out_pts| {
-                let out_number = u64::try_from(out_pts).unwrap_or(fallback_pts);
-                slots.write_planes(planes, out_number)
-            })?
-            else {
-                break;
-            };
-            if wrote? {
-                produced = true;
-            }
-        }
-        Ok(produced)
+        drain_avcodec_slots(decoder, &mut self.slots, fallback_pts)
     }
 
     fn drain_de265(&mut self) -> Result<bool, DecodeError> {
@@ -392,6 +380,81 @@ fn yuv_planes_to_bgrx(
     Ok(())
 }
 
+fn drain_avcodec_slots(
+    decoder: &mut AvcodecH264,
+    slots: &mut SlotPool,
+    fallback_pts: u64,
+) -> Result<bool, DecodeError> {
+    let fallback_i64 = i64::try_from(fallback_pts).unwrap_or(i64::MAX);
+    let mut produced = false;
+    while !slots.free.is_empty() {
+        let Some(wrote) = decoder.receive_frame(fallback_i64, |planes, out_pts| {
+            let out_number = u64::try_from(out_pts).unwrap_or(fallback_pts);
+            slots.write_planes(planes, out_number)
+        })?
+        else {
+            break;
+        };
+        if wrote? {
+            produced = true;
+        }
+    }
+    Ok(produced)
+}
+
+fn feed_avcodec(
+    decoder: &mut AvcodecH264,
+    slots: &mut SlotPool,
+    number: u64,
+    picture: &[u8],
+) -> Result<Fed, DecodeError> {
+    drain_avcodec_slots(decoder, slots, number)?;
+    if slots.free.is_empty() {
+        return Ok(Fed::Full);
+    }
+    let pts = i64::try_from(number).unwrap_or(i64::MAX);
+    if decoder.send_packet(pts, picture)? == SendStatus::Full {
+        drain_avcodec_slots(decoder, slots, number)?;
+        if slots.free.is_empty() || decoder.send_packet(pts, picture)? == SendStatus::Full {
+            return Ok(Fed::Full);
+        }
+    }
+    drain_avcodec_slots(decoder, slots, number)?;
+    Ok(Fed::Accepted)
+}
+
+fn feed_vpx(
+    decoder: &mut VpxDecoder,
+    slots: &mut SlotPool,
+    number: u64,
+    picture: &[u8],
+) -> Result<Fed, DecodeError> {
+    if slots.free.is_empty() {
+        return Ok(Fed::Full);
+    }
+    let mut produced = false;
+    let mut write_err: Option<DecodeError> = None;
+    decoder.decode_each(picture, |planes| {
+        if write_err.is_some() {
+            return Ok(());
+        }
+        match slots.write_planes(planes, number) {
+            Ok(true) => produced = true,
+            Ok(false) => {}
+            Err(err) => write_err = Some(err),
+        }
+        Ok(())
+    })?;
+    if let Some(err) = write_err {
+        return Err(err);
+    }
+    Ok(if produced {
+        Fed::Accepted
+    } else {
+        Fed::Skipped
+    })
+}
+
 impl Decoder for CpuDecoder {
     fn ready_on(&self) -> Option<std::os::fd::BorrowedFd<'_>> {
         None
@@ -403,36 +466,8 @@ impl Decoder for CpuDecoder {
 
     fn feed(&mut self, number: u64, picture: &[u8]) -> Result<Fed, DecodeError> {
         match &mut self.backend {
-            Backend::H264Avcodec(_) => {
-                self.drain_avcodec(number)?;
-                if self.slots.free.is_empty() {
-                    return Ok(Fed::Full);
-                }
-                let pts = i64::try_from(number).unwrap_or(i64::MAX);
-                let status = {
-                    let Backend::H264Avcodec(decoder) = &mut self.backend else {
-                        unreachable!();
-                    };
-                    decoder.send_packet(pts, picture)?
-                };
-                match status {
-                    SendStatus::Full => {
-                        self.drain_avcodec(number)?;
-                        if self.slots.free.is_empty() {
-                            return Ok(Fed::Full);
-                        }
-                        let Backend::H264Avcodec(decoder) = &mut self.backend else {
-                            unreachable!();
-                        };
-                        match decoder.send_packet(pts, picture)? {
-                            SendStatus::Full => return Ok(Fed::Full),
-                            SendStatus::Accepted => {}
-                        }
-                    }
-                    SendStatus::Accepted => {}
-                }
-                self.drain_avcodec(number)?;
-                Ok(Fed::Accepted)
+            Backend::H264Avcodec(decoder) => {
+                feed_avcodec(decoder, &mut self.slots, number, picture)
             }
             Backend::H264Openh264(decoder) => {
                 if self.slots.free.is_empty() {
@@ -471,33 +506,7 @@ impl Decoder for CpuDecoder {
                     Err(err) => Err(DecodeError::Dav1d(err)),
                 }
             }
-            Backend::Vpx(decoder) => {
-                if self.slots.free.is_empty() {
-                    return Ok(Fed::Full);
-                }
-                let mut produced = false;
-                let mut write_err: Option<DecodeError> = None;
-                let slots = &mut self.slots;
-                decoder.decode_each(picture, |planes| {
-                    if write_err.is_some() {
-                        return Ok(());
-                    }
-                    match slots.write_planes(planes, number) {
-                        Ok(true) => produced = true,
-                        Ok(false) => {}
-                        Err(err) => write_err = Some(err),
-                    }
-                    Ok(())
-                })?;
-                if let Some(err) = write_err {
-                    return Err(err);
-                }
-                Ok(if produced {
-                    Fed::Accepted
-                } else {
-                    Fed::Skipped
-                })
-            }
+            Backend::Vpx(decoder) => feed_vpx(decoder, &mut self.slots, number, picture),
         }
     }
 

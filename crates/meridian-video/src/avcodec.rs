@@ -35,7 +35,7 @@ const AV_NOPTS_VALUE: i64 = i64::MIN;
 const AVERROR_EOF: c_int =
     -((b'E' as c_int) | ((b'O' as c_int) << 8) | ((b'F' as c_int) << 16) | ((b' ' as c_int) << 24));
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, thiserror::Error)]
 pub enum AvcodecError {
     #[error("native libavcodec H.264 decoder is unavailable: {0}")]
     Unavailable(String),
@@ -129,100 +129,81 @@ unsafe impl Send for Api {}
 // SAFETY: all resolved C entry points are safe to invoke concurrently on independent contexts.
 unsafe impl Sync for Api {}
 
-static API: OnceLock<Result<Api, String>> = OnceLock::new();
+static API: OnceLock<Result<Api, AvcodecError>> = OnceLock::new();
 
-fn load_symbol<T: Copy>(lib: &libloading::Library, name: &[u8]) -> Result<T, String> {
+fn load_symbol<T: Copy>(lib: &libloading::Library, name: &[u8]) -> Result<T, AvcodecError> {
     // SAFETY: caller provides the exact C function pointer signature for `name`.
-    let sym = unsafe { lib.get::<T>(name) }.map_err(|err| err.to_string())?;
+    let sym =
+        unsafe { lib.get::<T>(name) }.map_err(|err| AvcodecError::Unavailable(err.to_string()))?;
     Ok(*sym)
+}
+
+fn try_load_library(name: &str) -> Result<Api, AvcodecError> {
+    // SAFETY: loading a standard system shared library by soname.
+    let lib = unsafe { libloading::Library::new(name) }
+        .map_err(|err| AvcodecError::Unavailable(err.to_string()))?;
+    let avutil_version: unsafe extern "C" fn() -> c_uint = load_symbol(&lib, b"avutil_version\0")?;
+    let get_pix_fmt: unsafe extern "C" fn(*const c_char) -> c_int =
+        load_symbol(&lib, b"av_get_pix_fmt\0")?;
+    // SAFETY: pure version query.
+    let avutil_major = unsafe { avutil_version() } >> 16;
+    let pix_id = |fmt: &CStr| -> c_int {
+        // SAFETY: static NUL-terminated ASCII name.
+        unsafe { get_pix_fmt(fmt.as_ptr()) }
+    };
+    let pix = PixFmts {
+        yuv420p: pix_id(c"yuv420p"),
+        yuvj420p: pix_id(c"yuvj420p"),
+        yuv420p10le: pix_id(c"yuv420p10le"),
+        yuv422p: pix_id(c"yuv422p"),
+        yuvj422p: pix_id(c"yuvj422p"),
+        yuv444p: pix_id(c"yuv444p"),
+        yuvj444p: pix_id(c"yuvj444p"),
+        gray8: pix_id(c"gray"),
+    };
+    let api = Api {
+        avutil_major,
+        pix,
+        find_decoder_by_name: load_symbol(&lib, b"avcodec_find_decoder_by_name\0")?,
+        alloc_context3: load_symbol(&lib, b"avcodec_alloc_context3\0")?,
+        open2: load_symbol(&lib, b"avcodec_open2\0")?,
+        send_packet: load_symbol(&lib, b"avcodec_send_packet\0")?,
+        receive_frame: load_symbol(&lib, b"avcodec_receive_frame\0")?,
+        flush_buffers: load_symbol(&lib, b"avcodec_flush_buffers\0")?,
+        free_context: load_symbol(&lib, b"avcodec_free_context\0")?,
+        packet_alloc: load_symbol(&lib, b"av_packet_alloc\0")?,
+        new_packet: load_symbol(&lib, b"av_new_packet\0")?,
+        packet_unref: load_symbol(&lib, b"av_packet_unref\0")?,
+        packet_free: load_symbol(&lib, b"av_packet_free\0")?,
+        frame_alloc: load_symbol(&lib, b"av_frame_alloc\0")?,
+        frame_unref: load_symbol(&lib, b"av_frame_unref\0")?,
+        frame_free: load_symbol(&lib, b"av_frame_free\0")?,
+        _lib: lib,
+    };
+    // Skip libavcodec-free builds that lack the native software `h264` decoder.
+    // SAFETY: static NUL-terminated codec name.
+    let codec = unsafe { (api.find_decoder_by_name)(c"h264".as_ptr()) };
+    if codec.is_null() {
+        return Err(AvcodecError::Unavailable(
+            "native 'h264' decoder not built into libavcodec".to_owned(),
+        ));
+    }
+    Ok(api)
 }
 
 fn load_api() -> Result<&'static Api, AvcodecError> {
     API.get_or_init(|| {
-        let mut last = String::new();
+        let mut last = AvcodecError::Unavailable("no libavcodec library found".to_owned());
         for name in LIBRARIES {
-            // SAFETY: loading a standard system shared library by soname.
-            match unsafe { libloading::Library::new(name) } {
-                Ok(lib) => {
-                    let avutil_version: unsafe extern "C" fn() -> c_uint =
-                        match load_symbol(&lib, b"avutil_version\0") {
-                            Ok(f) => f,
-                            Err(err) => {
-                                last = err;
-                                continue;
-                            }
-                        };
-                    let get_pix_fmt: unsafe extern "C" fn(*const c_char) -> c_int =
-                        match load_symbol(&lib, b"av_get_pix_fmt\0") {
-                            Ok(f) => f,
-                            Err(err) => {
-                                last = err;
-                                continue;
-                            }
-                        };
-                    // SAFETY: pure version query.
-                    let avutil_major = unsafe { avutil_version() } >> 16;
-                    let pix_id = |fmt: &CStr| -> c_int {
-                        // SAFETY: static NUL-terminated ASCII name.
-                        unsafe { get_pix_fmt(fmt.as_ptr()) }
-                    };
-                    let pix = PixFmts {
-                        yuv420p: pix_id(c"yuv420p"),
-                        yuvj420p: pix_id(c"yuvj420p"),
-                        yuv420p10le: pix_id(c"yuv420p10le"),
-                        yuv422p: pix_id(c"yuv422p"),
-                        yuvj422p: pix_id(c"yuvj422p"),
-                        yuv444p: pix_id(c"yuv444p"),
-                        yuvj444p: pix_id(c"yuvj444p"),
-                        gray8: pix_id(c"gray"),
-                    };
-                    let api = (|| -> Result<Api, String> {
-                        Ok(Api {
-                            avutil_major,
-                            pix,
-                            find_decoder_by_name: load_symbol(
-                                &lib,
-                                b"avcodec_find_decoder_by_name\0",
-                            )?,
-                            alloc_context3: load_symbol(&lib, b"avcodec_alloc_context3\0")?,
-                            open2: load_symbol(&lib, b"avcodec_open2\0")?,
-                            send_packet: load_symbol(&lib, b"avcodec_send_packet\0")?,
-                            receive_frame: load_symbol(&lib, b"avcodec_receive_frame\0")?,
-                            flush_buffers: load_symbol(&lib, b"avcodec_flush_buffers\0")?,
-                            free_context: load_symbol(&lib, b"avcodec_free_context\0")?,
-                            packet_alloc: load_symbol(&lib, b"av_packet_alloc\0")?,
-                            new_packet: load_symbol(&lib, b"av_new_packet\0")?,
-                            packet_unref: load_symbol(&lib, b"av_packet_unref\0")?,
-                            packet_free: load_symbol(&lib, b"av_packet_free\0")?,
-                            frame_alloc: load_symbol(&lib, b"av_frame_alloc\0")?,
-                            frame_unref: load_symbol(&lib, b"av_frame_unref\0")?,
-                            frame_free: load_symbol(&lib, b"av_frame_free\0")?,
-                            _lib: lib,
-                        })
-                    })();
-                    match api {
-                        Ok(api) => {
-                            // Verify native software `h264` decoder is compiled in (skip libavcodec-free
-                            // builds that lack native H.264).
-                            // SAFETY: static NUL-terminated codec name.
-                            let codec = unsafe { (api.find_decoder_by_name)(c"h264".as_ptr()) };
-                            if codec.is_null() {
-                                "native 'h264' decoder not built into libavcodec"
-                                    .clone_into(&mut last);
-                                continue;
-                            }
-                            return Ok(api);
-                        }
-                        Err(err) => last = err,
-                    }
-                }
-                Err(err) => last = err.to_string(),
+            match try_load_library(name) {
+                Ok(api) => return Ok(api),
+                Err(err) => last = err,
             }
         }
         Err(last)
     })
     .as_ref()
-    .map_err(|err| AvcodecError::Unavailable(err.clone()))
+    .map_err(Clone::clone)
 }
 
 /// Whether `libavcodec` with its native `"h264"` software decoder can be loaded.
@@ -409,14 +390,10 @@ impl AvcodecH264 {
         res.map(Some)
     }
 
-    fn emit_current_frame<T, E>(
-        &self,
-        fallback_pts: i64,
-        on_frame: impl FnOnce(&Planes<'_>, i64) -> Result<T, E>,
-    ) -> Result<Result<T, E>, AvcodecError> {
+    fn read_frame_head(&self) -> FrameHead {
         // SAFETY: `self.frame` was just filled by `avcodec_receive_frame` and matches
         // the `libavutil` major version queried at load time.
-        let (data, linesize, width_i, height_i, format, raw_pts) = unsafe {
+        let (data, linesize, width, height, format, pts) = unsafe {
             if self.api.avutil_major >= 60 {
                 let f = &*self.frame.cast::<AvFrameHeadV60>();
                 (f.data, f.linesize, f.width, f.height, f.format, f.pts)
@@ -425,59 +402,34 @@ impl AvcodecH264 {
                 (f.data, f.linesize, f.width, f.height, f.format, f.pts)
             }
         };
-        if format < 0 {
-            return Err(AvcodecError::UnsupportedFrame(format));
+        FrameHead {
+            data,
+            linesize,
+            width,
+            height,
+            format,
+            pts,
         }
-        let Ok(width) = u32::try_from(width_i) else {
-            return Err(AvcodecError::UnsupportedFrame(format));
-        };
-        let Ok(height) = u32::try_from(height_i) else {
-            return Err(AvcodecError::UnsupportedFrame(format));
-        };
-        if width == 0 || height == 0 || width > MAX_DIMENSION || height > MAX_DIMENSION {
-            return Err(AvcodecError::UnsupportedFrame(format));
-        }
-        let pix = &self.api.pix;
-        let (layout, depth, full_range) = if format == pix.yuv420p {
-            (Chroma::Half, 8u8, false)
-        } else if format == pix.yuvj420p {
-            (Chroma::Half, 8, true)
-        } else if format == pix.yuv420p10le {
-            (Chroma::Half, 10, false)
-        } else if format == pix.yuv422p {
-            (Chroma::HalfWidth, 8, false)
-        } else if format == pix.yuvj422p {
-            (Chroma::HalfWidth, 8, true)
-        } else if format == pix.yuv444p {
-            (Chroma::Full, 8, false)
-        } else if format == pix.yuvj444p {
-            (Chroma::Full, 8, true)
-        } else if format == pix.gray8 {
-            (Chroma::Mono, 8, true)
-        } else {
-            return Err(AvcodecError::UnsupportedFrame(format));
-        };
+    }
+
+    fn emit_current_frame<T, E>(
+        &self,
+        fallback_pts: i64,
+        on_frame: impl FnOnce(&Planes<'_>, i64) -> Result<T, E>,
+    ) -> Result<Result<T, E>, AvcodecError> {
+        let head = self.read_frame_head();
+        let (width, height) = validated_dimensions(head.width, head.height, head.format)?;
+        let (layout, depth, full_range) = resolve_pix_fmt(&self.api.pix, head.format)?;
         let bytes_per_sample = if depth > 8 { 2usize } else { 1usize };
         let luma = slice_plane(
-            data[0],
-            linesize[0],
+            head.data[0],
+            head.linesize[0],
             width,
             height,
             bytes_per_sample,
-            format,
+            head.format,
         )?;
-        let chroma = if layout == Chroma::Mono {
-            None
-        } else {
-            let (cw, ch) = match layout {
-                Chroma::Half => (width.div_ceil(2), height.div_ceil(2)),
-                Chroma::HalfWidth => (width.div_ceil(2), height),
-                Chroma::Full | Chroma::Mono => (width, height),
-            };
-            let u = slice_plane(data[1], linesize[1], cw, ch, bytes_per_sample, format)?;
-            let v = slice_plane(data[2], linesize[2], cw, ch, bytes_per_sample, format)?;
-            Some([u, v])
-        };
+        let chroma = slice_chroma_planes(&head, (width, height), layout, bytes_per_sample)?;
         let planes = Planes {
             luma,
             chroma,
@@ -491,13 +443,88 @@ impl AvcodecH264 {
                 ..Colour::default()
             },
         };
-        let pts = if raw_pts == AV_NOPTS_VALUE {
+        let pts = if head.pts == AV_NOPTS_VALUE {
             fallback_pts
         } else {
-            raw_pts
+            head.pts
         };
         Ok(on_frame(&planes, pts))
     }
+}
+
+fn slice_chroma_planes<'a>(
+    head: &FrameHead,
+    (width, height): (u32, u32),
+    layout: Chroma,
+    bytes_per_sample: usize,
+) -> Result<Option<[Plane<'a>; 2]>, AvcodecError> {
+    if layout == Chroma::Mono {
+        return Ok(None);
+    }
+    let (cw, ch) = match layout {
+        Chroma::Half => (width.div_ceil(2), height.div_ceil(2)),
+        Chroma::HalfWidth => (width.div_ceil(2), height),
+        Chroma::Full | Chroma::Mono => (width, height),
+    };
+    let u = slice_plane(
+        head.data[1],
+        head.linesize[1],
+        cw,
+        ch,
+        bytes_per_sample,
+        head.format,
+    )?;
+    let v = slice_plane(
+        head.data[2],
+        head.linesize[2],
+        cw,
+        ch,
+        bytes_per_sample,
+        head.format,
+    )?;
+    Ok(Some([u, v]))
+}
+
+struct FrameHead {
+    data: [*mut u8; 8],
+    linesize: [c_int; 8],
+    width: c_int,
+    height: c_int,
+    format: c_int,
+    pts: i64,
+}
+
+fn validated_dimensions(
+    width_i: c_int,
+    height_i: c_int,
+    format: c_int,
+) -> Result<(u32, u32), AvcodecError> {
+    if format < 0 {
+        return Err(AvcodecError::UnsupportedFrame(format));
+    }
+    let width = u32::try_from(width_i).map_err(|_| AvcodecError::UnsupportedFrame(format))?;
+    let height = u32::try_from(height_i).map_err(|_| AvcodecError::UnsupportedFrame(format))?;
+    if width == 0 || height == 0 || width > MAX_DIMENSION || height > MAX_DIMENSION {
+        return Err(AvcodecError::UnsupportedFrame(format));
+    }
+    Ok((width, height))
+}
+
+fn resolve_pix_fmt(pix: &PixFmts, format: c_int) -> Result<(Chroma, u8, bool), AvcodecError> {
+    let table = [
+        (pix.yuv420p, (Chroma::Half, 8u8, false)),
+        (pix.yuvj420p, (Chroma::Half, 8, true)),
+        (pix.yuv420p10le, (Chroma::Half, 10, false)),
+        (pix.yuv422p, (Chroma::HalfWidth, 8, false)),
+        (pix.yuvj422p, (Chroma::HalfWidth, 8, true)),
+        (pix.yuv444p, (Chroma::Full, 8, false)),
+        (pix.yuvj444p, (Chroma::Full, 8, true)),
+        (pix.gray8, (Chroma::Mono, 8, true)),
+    ];
+    table
+        .into_iter()
+        .find_map(|(id, spec)| (id >= 0 && format == id).then_some(spec))
+        .ok_or(AvcodecError::UnsupportedFrame(format))
 }
 
 fn slice_plane<'a>(
@@ -540,5 +567,59 @@ impl Drop for AvcodecH264 {
             (self.api.packet_free)(&raw mut self.packet);
             (self.api.free_context)(&raw mut self.ctx);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frame_validation_rejects_bad_dimensions_formats_and_planes() {
+        let pix = PixFmts {
+            yuv420p: 0,
+            yuvj420p: 12,
+            yuv420p10le: 62,
+            yuv422p: 4,
+            yuvj422p: 13,
+            yuv444p: 5,
+            yuvj444p: 14,
+            gray8: 8,
+        };
+        assert!(matches!(
+            resolve_pix_fmt(&pix, 999),
+            Err(AvcodecError::UnsupportedFrame(999))
+        ));
+        assert!(matches!(
+            resolve_pix_fmt(&pix, -1),
+            Err(AvcodecError::UnsupportedFrame(-1))
+        ));
+        assert!(matches!(
+            validated_dimensions(0, 16, 0),
+            Err(AvcodecError::UnsupportedFrame(0))
+        ));
+        assert!(matches!(
+            validated_dimensions(-4, 16, 0),
+            Err(AvcodecError::UnsupportedFrame(0))
+        ));
+        assert!(matches!(
+            validated_dimensions(MAX_DIMENSION.cast_signed() + 1, 16, 0),
+            Err(AvcodecError::UnsupportedFrame(0))
+        ));
+
+        let mut buf = [0u8; 32];
+        assert!(matches!(
+            slice_plane(ptr::null_mut(), 8, 8, 4, 1, 0),
+            Err(AvcodecError::UnsupportedFrame(0))
+        ));
+        assert!(matches!(
+            slice_plane(buf.as_mut_ptr(), 0, 8, 4, 1, 0),
+            Err(AvcodecError::UnsupportedFrame(0))
+        ));
+        assert!(matches!(
+            slice_plane(buf.as_mut_ptr(), 4, 8, 4, 1, 0),
+            Err(AvcodecError::UnsupportedFrame(0))
+        ));
+        assert!(slice_plane(buf.as_mut_ptr(), 8, 8, 4, 1, 0).is_ok());
     }
 }

@@ -112,58 +112,71 @@ fn read_scaling_list(bits: &mut Bits<'_>, dst: &mut [u8]) -> Result<bool, H264Er
     Ok(false)
 }
 
+fn fill_absent_scaling_list(lists: &mut ScalingLists, index: usize) {
+    if index < 6 {
+        lists.list_4x4[index] = match index {
+            0 => DEFAULT_4X4_INTRA,
+            3 => DEFAULT_4X4_INTER,
+            _ => lists.list_4x4[index - 1],
+        };
+    } else {
+        let idx = index - 6;
+        lists.list_8x8[idx] = match idx {
+            0 => DEFAULT_8X8_INTRA,
+            1 => DEFAULT_8X8_INTER,
+            _ => lists.list_8x8[idx - 2],
+        };
+    }
+}
+
+fn read_or_default_scaling_list(
+    bits: &mut Bits<'_>,
+    dst: &mut [u8],
+    default: &[u8],
+) -> Result<bool, H264Error> {
+    let use_default = read_scaling_list(bits, dst)?;
+    if use_default {
+        dst.copy_from_slice(default);
+    }
+    Ok(use_default)
+}
+
+fn read_scaling_entry(
+    bits: &mut Bits<'_>,
+    lists: &mut ScalingLists,
+    index: usize,
+) -> Result<(), H264Error> {
+    lists.present_mask |= 1u16 << index;
+    let use_default = if index < 6 {
+        let default = if index < 3 {
+            &DEFAULT_4X4_INTRA
+        } else {
+            &DEFAULT_4X4_INTER
+        };
+        read_or_default_scaling_list(bits, &mut lists.list_4x4[index], default)?
+    } else {
+        let idx = index - 6;
+        let default = if idx.is_multiple_of(2) {
+            &DEFAULT_8X8_INTRA
+        } else {
+            &DEFAULT_8X8_INTER
+        };
+        read_or_default_scaling_list(bits, &mut lists.list_8x8[idx], default)?
+    };
+    if use_default {
+        lists.use_default_mask |= 1u16 << index;
+    }
+    Ok(())
+}
+
 fn parse_scaling_lists(bits: &mut Bits<'_>, count: usize) -> Result<ScalingLists, H264Error> {
     let mut lists = ScalingLists::default();
     for i in 0..count {
         let present = bits.bit().ok_or(H264Error::Short("scaling list"))? == 1;
-        if !present {
-            if i < 6 {
-                lists.list_4x4[i] = match i {
-                    0 => DEFAULT_4X4_INTRA,
-                    3 => DEFAULT_4X4_INTER,
-                    1 | 2 | 4 | 5 => lists.list_4x4[i - 1],
-                    _ => unreachable!(),
-                };
-            } else {
-                let idx = i - 6;
-                lists.list_8x8[idx] = if idx == 0 {
-                    DEFAULT_8X8_INTRA
-                } else if idx == 1 {
-                    DEFAULT_8X8_INTER
-                } else {
-                    lists.list_8x8[idx - 2]
-                };
-            }
-            continue;
-        }
-        lists.present_mask |= 1u16 << i;
-        if i < 6 {
-            let mut buf = [0u8; 16];
-            let use_default = read_scaling_list(bits, &mut buf)?;
-            if use_default {
-                lists.use_default_mask |= 1u16 << i;
-                lists.list_4x4[i] = if i < 3 {
-                    DEFAULT_4X4_INTRA
-                } else {
-                    DEFAULT_4X4_INTER
-                };
-            } else {
-                lists.list_4x4[i] = buf;
-            }
+        if present {
+            read_scaling_entry(bits, &mut lists, i)?;
         } else {
-            let idx = i - 6;
-            let mut buf = [0u8; 64];
-            let use_default = read_scaling_list(bits, &mut buf)?;
-            if use_default {
-                lists.use_default_mask |= 1u16 << i;
-                lists.list_8x8[idx] = if idx % 2 == 0 {
-                    DEFAULT_8X8_INTRA
-                } else {
-                    DEFAULT_8X8_INTER
-                };
-            } else {
-                lists.list_8x8[idx] = buf;
-            }
+            fill_absent_scaling_list(&mut lists, i);
         }
     }
     Ok(lists)
@@ -276,109 +289,162 @@ fn skip_hrd(bits: &mut Bits<'_>) -> Option<()> {
     Some(())
 }
 
-/// Parses an H.264 Sequence Parameter Set NAL unit (starting at the 1-byte NAL header).
-///
-/// # Errors
-/// When the SPS is truncated, out of range, or uses unsupported chroma/bit depth.
-#[expect(
-    clippy::too_many_lines,
-    reason = "sequential bitstream fields of ITU-T H.264 seq_parameter_set_data"
-)]
-pub fn parse_sps(unit: &[u8]) -> Result<Sps, H264Error> {
-    if nal_type(unit) != Some(SPS) {
-        return Err(H264Error::Short("sequence parameter set"));
-    }
-    let rbsp = unescape(unit.get(1..).ok_or(H264Error::Short("SPS"))?);
-    let mut bits = Bits::new(&rbsp);
+struct SpsHighProfile {
+    chroma_format_idc: u8,
+    bit_depth_luma_minus8: u8,
+    bit_depth_chroma_minus8: u8,
+    qpprime_y_zero_transform_bypass: bool,
+    scaling_lists: Option<ScalingLists>,
+}
 
-    let profile_idc = bits.read(8).ok_or(H264Error::Short("SPS"))? as u8;
-    let constraint_flags = bits.read(6).ok_or(H264Error::Short("SPS"))? as u8;
-    bits.skip(2).ok_or(H264Error::Short("SPS"))?;
-    let level_idc = bits.read(8).ok_or(H264Error::Short("SPS"))? as u8;
-    let id = within(
-        bits.golomb().ok_or(H264Error::Short("SPS"))?,
-        31,
-        "seq_parameter_set_id",
-    )? as u8;
-
-    let mut chroma_format_idc = 1u8;
-    let mut bit_depth_luma_minus8 = 0u8;
-    let mut bit_depth_chroma_minus8 = 0u8;
-    let mut qpprime_y_zero_transform_bypass = false;
-    let mut scaling_lists = None;
-
-    if is_high_profile(profile_idc) {
-        chroma_format_idc = within(
-            bits.golomb().ok_or(H264Error::Short("SPS"))?,
-            3,
-            "chroma_format_idc",
-        )? as u8;
-        if chroma_format_idc == 3 {
-            let _separate = bits.bit().ok_or(H264Error::Short("SPS"))?;
-            return Err(H264Error::Unsupported("4:4:4 chroma"));
-        }
-        if chroma_format_idc != 1 {
-            return Err(H264Error::Unsupported("non-4:2:0 chroma"));
-        }
-        bit_depth_luma_minus8 = within(
-            bits.golomb().ok_or(H264Error::Short("SPS"))?,
-            6,
-            "bit_depth_luma_minus8",
-        )? as u8;
-        bit_depth_chroma_minus8 = within(
-            bits.golomb().ok_or(H264Error::Short("SPS"))?,
-            6,
-            "bit_depth_chroma_minus8",
-        )? as u8;
-        if bit_depth_luma_minus8 != 0 || bit_depth_chroma_minus8 != 0 {
-            return Err(H264Error::Unsupported("more than 8-bit H.264"));
-        }
-        qpprime_y_zero_transform_bypass = bits.bit().ok_or(H264Error::Short("SPS"))? == 1;
-        if bits.bit().ok_or(H264Error::Short("SPS"))? == 1 {
-            scaling_lists = Some(parse_scaling_lists(&mut bits, 8)?);
+impl Default for SpsHighProfile {
+    fn default() -> Self {
+        Self {
+            chroma_format_idc: 1,
+            bit_depth_luma_minus8: 0,
+            bit_depth_chroma_minus8: 0,
+            qpprime_y_zero_transform_bypass: false,
+            scaling_lists: None,
         }
     }
+}
 
-    let log2_max_frame_num_minus4 = within(
+fn parse_sps_high_profile(bits: &mut Bits<'_>) -> Result<SpsHighProfile, H264Error> {
+    let chroma_format_idc = within(
         bits.golomb().ok_or(H264Error::Short("SPS"))?,
-        12,
-        "log2_max_frame_num_minus4",
+        3,
+        "chroma_format_idc",
     )? as u8;
-    let pic_order_cnt_type = within(
+    if chroma_format_idc == 3 {
+        let _separate = bits.bit().ok_or(H264Error::Short("SPS"))?;
+        return Err(H264Error::Unsupported("4:4:4 chroma"));
+    }
+    if chroma_format_idc != 1 {
+        return Err(H264Error::Unsupported("non-4:2:0 chroma"));
+    }
+    let bit_depth_luma_minus8 = within(
+        bits.golomb().ok_or(H264Error::Short("SPS"))?,
+        6,
+        "bit_depth_luma_minus8",
+    )? as u8;
+    let bit_depth_chroma_minus8 = within(
+        bits.golomb().ok_or(H264Error::Short("SPS"))?,
+        6,
+        "bit_depth_chroma_minus8",
+    )? as u8;
+    if bit_depth_luma_minus8 != 0 || bit_depth_chroma_minus8 != 0 {
+        return Err(H264Error::Unsupported("more than 8-bit H.264"));
+    }
+    let qpprime_y_zero_transform_bypass = bits.bit().ok_or(H264Error::Short("SPS"))? == 1;
+    let scaling_lists = if bits.bit().ok_or(H264Error::Short("SPS"))? == 1 {
+        Some(parse_scaling_lists(bits, 8)?)
+    } else {
+        None
+    };
+    Ok(SpsHighProfile {
+        chroma_format_idc,
+        bit_depth_luma_minus8,
+        bit_depth_chroma_minus8,
+        qpprime_y_zero_transform_bypass,
+        scaling_lists,
+    })
+}
+
+#[derive(Default)]
+struct SpsPoc {
+    poc_type: u8,
+    log2_max_pic_order_cnt_lsb_minus4: u8,
+    delta_pic_order_always_zero: bool,
+    offset_for_non_ref_pic: i32,
+    offset_for_top_to_bottom_field: i32,
+    offset_for_ref_frame: Vec<i32>,
+}
+
+fn parse_sps_poc(bits: &mut Bits<'_>) -> Result<SpsPoc, H264Error> {
+    let poc_type = within(
         bits.golomb().ok_or(H264Error::Short("SPS"))?,
         2,
         "pic_order_cnt_type",
     )? as u8;
-    let mut log2_max_pic_order_cnt_lsb_minus4 = 0u8;
-    let mut delta_pic_order_always_zero = false;
-    let mut offset_for_non_ref_pic = 0i32;
-    let mut offset_for_top_to_bottom_field = 0i32;
-    let mut offset_for_ref_frame = Vec::new();
-    match pic_order_cnt_type {
+    let mut poc = SpsPoc {
+        poc_type,
+        ..SpsPoc::default()
+    };
+    match poc_type {
         0 => {
-            log2_max_pic_order_cnt_lsb_minus4 = within(
+            poc.log2_max_pic_order_cnt_lsb_minus4 = within(
                 bits.golomb().ok_or(H264Error::Short("SPS"))?,
                 12,
                 "log2_max_pic_order_cnt_lsb_minus4",
             )? as u8;
         }
         1 => {
-            delta_pic_order_always_zero = bits.bit().ok_or(H264Error::Short("SPS"))? == 1;
-            offset_for_non_ref_pic = bits.signed_golomb().ok_or(H264Error::Short("SPS"))?;
-            offset_for_top_to_bottom_field = bits.signed_golomb().ok_or(H264Error::Short("SPS"))?;
+            poc.delta_pic_order_always_zero = bits.bit().ok_or(H264Error::Short("SPS"))? == 1;
+            poc.offset_for_non_ref_pic = bits.signed_golomb().ok_or(H264Error::Short("SPS"))?;
+            poc.offset_for_top_to_bottom_field =
+                bits.signed_golomb().ok_or(H264Error::Short("SPS"))?;
             let cycle_len = within(
                 bits.golomb().ok_or(H264Error::Short("SPS"))?,
                 255,
                 "num_ref_frames_in_pic_order_cnt_cycle",
             )? as usize;
-            offset_for_ref_frame.reserve(cycle_len);
+            poc.offset_for_ref_frame.reserve(cycle_len);
             for _ in 0..cycle_len {
-                offset_for_ref_frame.push(bits.signed_golomb().ok_or(H264Error::Short("SPS"))?);
+                poc.offset_for_ref_frame
+                    .push(bits.signed_golomb().ok_or(H264Error::Short("SPS"))?);
             }
         }
         _ => {}
     }
+    Ok(poc)
+}
 
+fn parse_sps_crop(
+    bits: &mut Bits<'_>,
+    pic_width_in_mbs_minus1: u32,
+    pic_height_in_map_units_minus1: u32,
+    frame_mbs_only: bool,
+) -> Result<Option<[u32; 4]>, H264Error> {
+    if bits.bit().ok_or(H264Error::Short("SPS"))? != 1 {
+        return Ok(None);
+    }
+    let left = bits.golomb().ok_or(H264Error::Short("SPS"))?;
+    let right = bits.golomb().ok_or(H264Error::Short("SPS"))?;
+    let top = bits.golomb().ok_or(H264Error::Short("SPS"))?;
+    let bottom = bits.golomb().ok_or(H264Error::Short("SPS"))?;
+    let coded_w = (pic_width_in_mbs_minus1 + 1) * 16;
+    let coded_h = (pic_height_in_map_units_minus1 + 1) * if frame_mbs_only { 16 } else { 32 };
+    let unit_y = if frame_mbs_only { 2u32 } else { 4u32 };
+    let crop_w = left
+        .checked_add(right)
+        .and_then(|s| s.checked_mul(2))
+        .ok_or(H264Error::OutOfRange("frame_crop"))?;
+    let crop_h = top
+        .checked_add(bottom)
+        .and_then(|s| s.checked_mul(unit_y))
+        .ok_or(H264Error::OutOfRange("frame_crop"))?;
+    if crop_w >= coded_w || crop_h >= coded_h {
+        return Err(H264Error::OutOfRange("frame_crop"));
+    }
+    Ok(Some([left, right, top, bottom]))
+}
+
+#[derive(Clone, Copy)]
+struct SpsGeometry {
+    max_num_ref_frames: u8,
+    gaps_in_frame_num_allowed: bool,
+    pic_width_in_mbs_minus1: u32,
+    pic_height_in_map_units_minus1: u32,
+    frame_mbs_only: bool,
+    mb_adaptive_frame_field: bool,
+    direct_8x8_inference: bool,
+    crop: Option<[u32; 4]>,
+    signal: Signal,
+    max_num_reorder_frames: Option<u8>,
+    max_dec_frame_buffering: Option<u8>,
+}
+
+fn parse_sps_geometry(bits: &mut Bits<'_>) -> Result<SpsGeometry, H264Error> {
     let max_num_ref_frames = within(
         bits.golomb().ok_or(H264Error::Short("SPS"))?,
         MAX_DPB as u32,
@@ -396,66 +462,28 @@ pub fn parse_sps(unit: &[u8]) -> Result<Sps, H264Error> {
         "pic_height_in_map_units_minus1",
     )?;
     let frame_mbs_only = bits.bit().ok_or(H264Error::Short("SPS"))? == 1;
-    let mb_adaptive_frame_field = if frame_mbs_only {
-        false
-    } else {
-        bits.bit().ok_or(H264Error::Short("SPS"))? == 1
-    };
+    let mb_adaptive_frame_field =
+        !frame_mbs_only && bits.bit().ok_or(H264Error::Short("SPS"))? == 1;
     let direct_8x8_inference = bits.bit().ok_or(H264Error::Short("SPS"))? == 1;
-    let crop = if bits.bit().ok_or(H264Error::Short("SPS"))? == 1 {
-        let left = bits.golomb().ok_or(H264Error::Short("SPS"))?;
-        let right = bits.golomb().ok_or(H264Error::Short("SPS"))?;
-        let top = bits.golomb().ok_or(H264Error::Short("SPS"))?;
-        let bottom = bits.golomb().ok_or(H264Error::Short("SPS"))?;
-        let coded_w = (pic_width_in_mbs_minus1 + 1) * 16;
-        let coded_h = (pic_height_in_map_units_minus1 + 1) * if frame_mbs_only { 16 } else { 32 };
-        let unit_y = if frame_mbs_only { 2u32 } else { 4u32 };
-        let crop_w = left
-            .checked_add(right)
-            .and_then(|s| s.checked_mul(2))
-            .ok_or(H264Error::OutOfRange("frame_crop"))?;
-        let crop_h = top
-            .checked_add(bottom)
-            .and_then(|s| s.checked_mul(unit_y))
-            .ok_or(H264Error::OutOfRange("frame_crop"))?;
-        if crop_w >= coded_w || crop_h >= coded_h {
-            return Err(H264Error::OutOfRange("frame_crop"));
-        }
-        Some([left, right, top, bottom])
-    } else {
-        None
-    };
-
+    let crop = parse_sps_crop(
+        bits,
+        pic_width_in_mbs_minus1,
+        pic_height_in_map_units_minus1,
+        frame_mbs_only,
+    )?;
     let mut signal = Signal::default();
     let mut max_num_reorder_frames = None;
     let mut max_dec_frame_buffering = None;
     if bits.bit() == Some(1) {
         // VUI parameters: parse best-effort without rejecting minor trailing quirks.
         let _ = parse_vui(
-            &mut bits,
+            bits,
             &mut signal,
             &mut max_num_reorder_frames,
             &mut max_dec_frame_buffering,
         );
     }
-
-    Ok(Sps {
-        id,
-        profile_idc,
-        constraint_flags,
-        level_idc,
-        chroma_format_idc,
-        bit_depth_luma_minus8,
-        bit_depth_chroma_minus8,
-        qpprime_y_zero_transform_bypass,
-        scaling_lists,
-        log2_max_frame_num_minus4,
-        pic_order_cnt_type,
-        log2_max_pic_order_cnt_lsb_minus4,
-        delta_pic_order_always_zero,
-        offset_for_non_ref_pic,
-        offset_for_top_to_bottom_field,
-        offset_for_ref_frame,
+    Ok(SpsGeometry {
         max_num_ref_frames,
         gaps_in_frame_num_allowed,
         pic_width_in_mbs_minus1,
@@ -468,6 +496,88 @@ pub fn parse_sps(unit: &[u8]) -> Result<Sps, H264Error> {
         max_num_reorder_frames,
         max_dec_frame_buffering,
     })
+}
+
+/// Parses an H.264 Sequence Parameter Set NAL unit (starting at the 1-byte NAL header).
+///
+/// # Errors
+/// When the SPS is truncated, out of range, or uses unsupported chroma/bit depth.
+pub fn parse_sps(unit: &[u8]) -> Result<Sps, H264Error> {
+    if nal_type(unit) != Some(SPS) {
+        return Err(H264Error::Short("sequence parameter set"));
+    }
+    let rbsp = unescape(unit.get(1..).ok_or(H264Error::Short("SPS"))?);
+    let mut bits = Bits::new(&rbsp);
+    let profile_idc = bits.read(8).ok_or(H264Error::Short("SPS"))? as u8;
+    let constraint_flags = bits.read(6).ok_or(H264Error::Short("SPS"))? as u8;
+    bits.skip(2).ok_or(H264Error::Short("SPS"))?;
+    let level_idc = bits.read(8).ok_or(H264Error::Short("SPS"))? as u8;
+    let id = within(
+        bits.golomb().ok_or(H264Error::Short("SPS"))?,
+        31,
+        "seq_parameter_set_id",
+    )? as u8;
+    let high = if is_high_profile(profile_idc) {
+        parse_sps_high_profile(&mut bits)?
+    } else {
+        SpsHighProfile::default()
+    };
+    let log2_max_frame_num_minus4 = within(
+        bits.golomb().ok_or(H264Error::Short("SPS"))?,
+        12,
+        "log2_max_frame_num_minus4",
+    )? as u8;
+    let poc = parse_sps_poc(&mut bits)?;
+    let geom = parse_sps_geometry(&mut bits)?;
+    Ok(build_sps(
+        (
+            id,
+            profile_idc,
+            constraint_flags,
+            level_idc,
+            log2_max_frame_num_minus4,
+        ),
+        high,
+        poc,
+        geom,
+    ))
+}
+
+fn build_sps(
+    (id, profile_idc, constraint_flags, level_idc, log2_max_frame_num_minus4): (u8, u8, u8, u8, u8),
+    high: SpsHighProfile,
+    poc: SpsPoc,
+    geom: SpsGeometry,
+) -> Sps {
+    Sps {
+        id,
+        profile_idc,
+        constraint_flags,
+        level_idc,
+        chroma_format_idc: high.chroma_format_idc,
+        bit_depth_luma_minus8: high.bit_depth_luma_minus8,
+        bit_depth_chroma_minus8: high.bit_depth_chroma_minus8,
+        qpprime_y_zero_transform_bypass: high.qpprime_y_zero_transform_bypass,
+        scaling_lists: high.scaling_lists,
+        log2_max_frame_num_minus4,
+        pic_order_cnt_type: poc.poc_type,
+        log2_max_pic_order_cnt_lsb_minus4: poc.log2_max_pic_order_cnt_lsb_minus4,
+        delta_pic_order_always_zero: poc.delta_pic_order_always_zero,
+        offset_for_non_ref_pic: poc.offset_for_non_ref_pic,
+        offset_for_top_to_bottom_field: poc.offset_for_top_to_bottom_field,
+        offset_for_ref_frame: poc.offset_for_ref_frame,
+        max_num_ref_frames: geom.max_num_ref_frames,
+        gaps_in_frame_num_allowed: geom.gaps_in_frame_num_allowed,
+        pic_width_in_mbs_minus1: geom.pic_width_in_mbs_minus1,
+        pic_height_in_map_units_minus1: geom.pic_height_in_map_units_minus1,
+        frame_mbs_only: geom.frame_mbs_only,
+        mb_adaptive_frame_field: geom.mb_adaptive_frame_field,
+        direct_8x8_inference: geom.direct_8x8_inference,
+        crop: geom.crop,
+        signal: geom.signal,
+        max_num_reorder_frames: geom.max_num_reorder_frames,
+        max_dec_frame_buffering: geom.max_dec_frame_buffering,
+    }
 }
 
 fn parse_vui(
@@ -682,30 +792,41 @@ impl SliceHeader {
     }
 }
 
-fn skip_ref_pic_list_modification(bits: &mut Bits<'_>, slice_type: u8) -> Option<()> {
-    // List 0 for P(0), B(1), SP(3)
-    if matches!(slice_type, 0 | 1 | 3) && bits.bit()? == 1 {
-        loop {
-            let op = bits.golomb()?;
-            match op {
-                0..=2 => {
-                    bits.golomb()?;
-                }
-                3 => break,
-                _ => return None,
+fn skip_ref_list_mod(bits: &mut Bits<'_>) -> Option<()> {
+    if bits.bit()? != 1 {
+        return Some(());
+    }
+    loop {
+        match bits.golomb()? {
+            0..=2 => {
+                bits.golomb()?;
             }
+            3 => return Some(()),
+            _ => return None,
         }
     }
-    // List 1 for B(1)
-    if slice_type == 1 && bits.bit()? == 1 {
-        loop {
-            let op = bits.golomb()?;
-            match op {
-                0..=2 => {
-                    bits.golomb()?;
-                }
-                3 => break,
-                _ => return None,
+}
+
+fn skip_ref_pic_list_modification(bits: &mut Bits<'_>, slice_type: u8) -> Option<()> {
+    if matches!(slice_type, 0 | 1 | 3) {
+        skip_ref_list_mod(bits)?;
+    }
+    if slice_type == 1 {
+        skip_ref_list_mod(bits)?;
+    }
+    Some(())
+}
+
+fn skip_pred_weight_list(bits: &mut Bits<'_>, active_minus1: u32) -> Option<()> {
+    for _ in 0..=active_minus1 {
+        if bits.bit()? == 1 {
+            bits.signed_golomb()?;
+            bits.signed_golomb()?;
+        }
+        if bits.bit()? == 1 {
+            for _ in 0..2 {
+                bits.signed_golomb()?;
+                bits.signed_golomb()?;
             }
         }
     }
@@ -720,83 +841,18 @@ fn skip_pred_weight_table(
 ) -> Option<()> {
     bits.golomb()?; // luma_log2_weight_denom
     bits.golomb()?; // chroma_log2_weight_denom (4:2:0)
-    for _ in 0..=l0_active_minus1 {
-        if bits.bit()? == 1 {
-            bits.signed_golomb()?;
-            bits.signed_golomb()?;
-        }
-        if bits.bit()? == 1 {
-            for _ in 0..2 {
-                bits.signed_golomb()?;
-                bits.signed_golomb()?;
-            }
-        }
-    }
+    skip_pred_weight_list(bits, l0_active_minus1)?;
     if slice_type == 1 {
-        for _ in 0..=l1_active_minus1 {
-            if bits.bit()? == 1 {
-                bits.signed_golomb()?;
-                bits.signed_golomb()?;
-            }
-            if bits.bit()? == 1 {
-                for _ in 0..2 {
-                    bits.signed_golomb()?;
-                    bits.signed_golomb()?;
-                }
-            }
-        }
+        skip_pred_weight_list(bits, l1_active_minus1)?;
     }
     Some(())
 }
 
-/// Parses an H.264 slice header NAL unit (IDR = 5 or non-IDR = 1).
-///
-/// # Errors
-/// When the slice header is truncated, references an unknown PPS/SPS, or uses
-/// interlaced field coding.
-#[expect(
-    clippy::too_many_lines,
-    reason = "sequential bitstream fields of ITU-T H.264 slice_header"
-)]
-pub fn parse_slice(
-    unit: &[u8],
-    of_picture: impl Fn(u32) -> Option<(Pps, Sps)>,
-) -> Result<SliceHeader, H264Error> {
-    let first = *unit.first().ok_or(H264Error::Short("slice"))?;
-    let nal_ref_idc = (first >> 5) & 3;
-    let kind = first & 0x1f;
-    if !is_slice(kind) {
-        return Err(H264Error::Short("slice"));
-    }
-    let is_idr = kind == IDR;
-    let head = &unit[1..unit.len().min(1 + MAX_SLICE_HEADER_BYTES)];
-    let rbsp = unescape(head);
-    let mut bits = Bits::new(&rbsp);
-
-    let _first_mb_in_slice = bits.golomb().ok_or(H264Error::Short("slice"))?;
-    let raw_slice_type = bits.golomb().ok_or(H264Error::Short("slice"))?;
-    let slice_type = (raw_slice_type % 5) as u8;
-    let pps_id = bits.golomb().ok_or(H264Error::Short("slice"))?;
-    let (pps, sps) = of_picture(pps_id).ok_or(H264Error::NoParameterSet(pps_id))?;
-
-    let frame_num_bits = u32::from(sps.log2_max_frame_num_minus4) + 4;
-    let frame_num = bits.read(frame_num_bits).ok_or(H264Error::Short("slice"))? as u16;
-    if !sps.frame_mbs_only {
-        let field_pic_flag = bits.bit().ok_or(H264Error::Short("slice"))?;
-        if field_pic_flag == 1 {
-            return Err(H264Error::Unsupported("interlaced field pictures"));
-        }
-    }
-    let idr_pic_id = if is_idr {
-        within(
-            bits.golomb().ok_or(H264Error::Short("slice"))?,
-            65_535,
-            "idr_pic_id",
-        )? as u16
-    } else {
-        0
-    };
-
+fn parse_slice_poc(
+    bits: &mut Bits<'_>,
+    sps: &Sps,
+    pps: &Pps,
+) -> Result<(u32, [i32; 2]), H264Error> {
     let mut pic_order_cnt_lsb = 0u32;
     let mut delta_pic_order_cnt = [0i32; 2];
     match sps.pic_order_cnt_type {
@@ -815,114 +871,125 @@ pub fn parse_slice(
         }
         _ => {}
     }
+    Ok((pic_order_cnt_lsb, delta_pic_order_cnt))
+}
 
-    if pps.redundant_pic_cnt_present {
-        bits.golomb().ok_or(H264Error::Short("slice"))?;
+fn parse_mmco_op(bits: &mut Bits<'_>, op: u32) -> Result<Mmco, H264Error> {
+    match op {
+        1 => Ok(Mmco::UnusedShortTerm {
+            difference_of_pic_nums_minus1: within(
+                bits.golomb().ok_or(H264Error::Short("slice mmco 1"))?,
+                65_535,
+                "difference_of_pic_nums_minus1",
+            )?,
+        }),
+        2 => Ok(Mmco::UnusedLongTerm {
+            long_term_pic_num: within(
+                bits.golomb().ok_or(H264Error::Short("slice mmco 2"))?,
+                65_535,
+                "long_term_pic_num",
+            )?,
+        }),
+        3 => Ok(Mmco::AssignLongTerm {
+            difference_of_pic_nums_minus1: within(
+                bits.golomb().ok_or(H264Error::Short("slice mmco 3"))?,
+                65_535,
+                "difference_of_pic_nums_minus1",
+            )?,
+            long_term_frame_idx: within(
+                bits.golomb().ok_or(H264Error::Short("slice mmco 3"))?,
+                MAX_DPB as u32,
+                "long_term_frame_idx",
+            )?,
+        }),
+        4 => Ok(Mmco::MaxLongTerm {
+            max_long_term_frame_idx_plus1: within(
+                bits.golomb().ok_or(H264Error::Short("slice mmco 4"))?,
+                (MAX_DPB + 1) as u32,
+                "max_long_term_frame_idx_plus1",
+            )?,
+        }),
+        5 => Ok(Mmco::ClearAll),
+        6 => Ok(Mmco::MarkCurrentLongTerm {
+            long_term_frame_idx: within(
+                bits.golomb().ok_or(H264Error::Short("slice mmco 6"))?,
+                MAX_DPB as u32,
+                "long_term_frame_idx",
+            )?,
+        }),
+        _ => Err(H264Error::OutOfRange("memory_management_control_operation")),
     }
-    if slice_type == 1 {
-        bits.bit().ok_or(H264Error::Short("slice"))?; // direct_spatial_mv_pred_flag
+}
+
+fn parse_dec_ref_pic_marking(
+    bits: &mut Bits<'_>,
+    is_idr: bool,
+) -> Result<(bool, Vec<Mmco>), H264Error> {
+    if is_idr {
+        let _no_output_of_prior_pics = bits.bit().ok_or(H264Error::Short("slice marking"))?;
+        let long_term = bits.bit().ok_or(H264Error::Short("slice marking"))? == 1;
+        return Ok((long_term, Vec::new()));
     }
-
-    let mut l0_active_minus1 = u32::from(pps.num_ref_idx_l0_default_active_minus1);
-    let mut l1_active_minus1 = u32::from(pps.num_ref_idx_l1_default_active_minus1);
-    if matches!(slice_type, 0 | 1 | 3) && bits.bit().ok_or(H264Error::Short("slice"))? == 1 {
-        l0_active_minus1 = within(
-            bits.golomb().ok_or(H264Error::Short("slice"))?,
-            31,
-            "num_ref_idx_l0_active_minus1",
-        )?;
-        if slice_type == 1 {
-            l1_active_minus1 = within(
-                bits.golomb().ok_or(H264Error::Short("slice"))?,
-                31,
-                "num_ref_idx_l1_active_minus1",
-            )?;
-        }
-    }
-
-    skip_ref_pic_list_modification(&mut bits, slice_type)
-        .ok_or(H264Error::Short("slice ref list mod"))?;
-
-    if (pps.weighted_pred && matches!(slice_type, 0 | 3))
-        || (pps.weighted_bipred_idc == 1 && slice_type == 1)
-    {
-        skip_pred_weight_table(&mut bits, slice_type, l0_active_minus1, l1_active_minus1)
-            .ok_or(H264Error::Short("slice pred weight"))?;
-    }
-
-    let mut long_term_reference_flag = false;
     let mut mmco = Vec::new();
-    if nal_ref_idc != 0 {
-        if is_idr {
-            let _no_output_of_prior_pics = bits.bit().ok_or(H264Error::Short("slice marking"))?;
-            long_term_reference_flag = bits.bit().ok_or(H264Error::Short("slice marking"))? == 1;
-        } else if bits.bit().ok_or(H264Error::Short("slice marking"))? == 1 {
-            for _ in 0..64 {
-                let op = bits.golomb().ok_or(H264Error::Short("slice mmco"))?;
-                match op {
-                    0 => break,
-                    1 => {
-                        let diff = within(
-                            bits.golomb().ok_or(H264Error::Short("slice mmco 1"))?,
-                            65_535,
-                            "difference_of_pic_nums_minus1",
-                        )?;
-                        mmco.push(Mmco::UnusedShortTerm {
-                            difference_of_pic_nums_minus1: diff,
-                        });
-                    }
-                    2 => {
-                        let lt = within(
-                            bits.golomb().ok_or(H264Error::Short("slice mmco 2"))?,
-                            65_535,
-                            "long_term_pic_num",
-                        )?;
-                        mmco.push(Mmco::UnusedLongTerm {
-                            long_term_pic_num: lt,
-                        });
-                    }
-                    3 => {
-                        let diff = within(
-                            bits.golomb().ok_or(H264Error::Short("slice mmco 3"))?,
-                            65_535,
-                            "difference_of_pic_nums_minus1",
-                        )?;
-                        let idx = within(
-                            bits.golomb().ok_or(H264Error::Short("slice mmco 3"))?,
-                            MAX_DPB as u32,
-                            "long_term_frame_idx",
-                        )?;
-                        mmco.push(Mmco::AssignLongTerm {
-                            difference_of_pic_nums_minus1: diff,
-                            long_term_frame_idx: idx,
-                        });
-                    }
-                    4 => {
-                        let max_plus1 = within(
-                            bits.golomb().ok_or(H264Error::Short("slice mmco 4"))?,
-                            (MAX_DPB + 1) as u32,
-                            "max_long_term_frame_idx_plus1",
-                        )?;
-                        mmco.push(Mmco::MaxLongTerm {
-                            max_long_term_frame_idx_plus1: max_plus1,
-                        });
-                    }
-                    5 => mmco.push(Mmco::ClearAll),
-                    6 => {
-                        let idx = within(
-                            bits.golomb().ok_or(H264Error::Short("slice mmco 6"))?,
-                            MAX_DPB as u32,
-                            "long_term_frame_idx",
-                        )?;
-                        mmco.push(Mmco::MarkCurrentLongTerm {
-                            long_term_frame_idx: idx,
-                        });
-                    }
-                    _ => return Err(H264Error::OutOfRange("memory_management_control_operation")),
-                }
-            }
-        }
+    if bits.bit().ok_or(H264Error::Short("slice marking"))? != 1 {
+        return Ok((false, mmco));
     }
+    for _ in 0..64 {
+        let op = bits.golomb().ok_or(H264Error::Short("slice mmco"))?;
+        if op == 0 {
+            break;
+        }
+        mmco.push(parse_mmco_op(bits, op)?);
+    }
+    Ok((false, mmco))
+}
+
+/// Parses an H.264 slice header NAL unit (IDR = 5 or non-IDR = 1).
+///
+/// # Errors
+/// When the slice header is truncated, references an unknown PPS/SPS, or uses
+/// interlaced field coding.
+pub fn parse_slice(
+    unit: &[u8],
+    of_picture: impl Fn(u32) -> Option<(Pps, Sps)>,
+) -> Result<SliceHeader, H264Error> {
+    let first = *unit.first().ok_or(H264Error::Short("slice"))?;
+    let nal_ref_idc = (first >> 5) & 3;
+    let kind = first & 0x1f;
+    if !is_slice(kind) {
+        return Err(H264Error::Short("slice"));
+    }
+    let is_idr = kind == IDR;
+    let head = &unit[1..unit.len().min(1 + MAX_SLICE_HEADER_BYTES)];
+    let rbsp = unescape(head);
+    let mut bits = Bits::new(&rbsp);
+
+    let _first_mb_in_slice = bits.golomb().ok_or(H264Error::Short("slice"))?;
+    let slice_type = (bits.golomb().ok_or(H264Error::Short("slice"))? % 5) as u8;
+    let pps_id = bits.golomb().ok_or(H264Error::Short("slice"))?;
+    let (pps, sps) = of_picture(pps_id).ok_or(H264Error::NoParameterSet(pps_id))?;
+
+    let frame_num_bits = u32::from(sps.log2_max_frame_num_minus4) + 4;
+    let frame_num = bits.read(frame_num_bits).ok_or(H264Error::Short("slice"))? as u16;
+    if !sps.frame_mbs_only && bits.bit().ok_or(H264Error::Short("slice"))? == 1 {
+        return Err(H264Error::Unsupported("interlaced field pictures"));
+    }
+    let idr_pic_id = if is_idr {
+        within(
+            bits.golomb().ok_or(H264Error::Short("slice"))?,
+            65_535,
+            "idr_pic_id",
+        )? as u16
+    } else {
+        0
+    };
+    let (pic_order_cnt_lsb, delta_pic_order_cnt) = parse_slice_poc(&mut bits, &sps, &pps)?;
+    skip_slice_pred_tables(&mut bits, slice_type, &pps)?;
+    let (long_term_reference_flag, mmco) = if nal_ref_idc != 0 {
+        parse_dec_ref_pic_marking(&mut bits, is_idr)?
+    } else {
+        (false, Vec::new())
+    };
 
     Ok(SliceHeader {
         nal_ref_idc,
@@ -936,6 +1003,49 @@ pub fn parse_slice(
         long_term_reference_flag,
         mmco,
     })
+}
+
+fn skip_slice_pred_tables(bits: &mut Bits<'_>, slice_type: u8, pps: &Pps) -> Result<(), H264Error> {
+    if pps.redundant_pic_cnt_present {
+        bits.golomb().ok_or(H264Error::Short("slice"))?;
+    }
+    if slice_type == 1 {
+        bits.bit().ok_or(H264Error::Short("slice"))?; // direct_spatial_mv_pred_flag
+    }
+    let (l0_active_minus1, l1_active_minus1) = parse_ref_idx_overrides(bits, slice_type, pps)?;
+    skip_ref_pic_list_modification(bits, slice_type)
+        .ok_or(H264Error::Short("slice ref list mod"))?;
+    if (pps.weighted_pred && matches!(slice_type, 0 | 3))
+        || (pps.weighted_bipred_idc == 1 && slice_type == 1)
+    {
+        skip_pred_weight_table(bits, slice_type, l0_active_minus1, l1_active_minus1)
+            .ok_or(H264Error::Short("slice pred weight"))?;
+    }
+    Ok(())
+}
+
+fn parse_ref_idx_overrides(
+    bits: &mut Bits<'_>,
+    slice_type: u8,
+    pps: &Pps,
+) -> Result<(u32, u32), H264Error> {
+    let mut l0 = u32::from(pps.num_ref_idx_l0_default_active_minus1);
+    let mut l1 = u32::from(pps.num_ref_idx_l1_default_active_minus1);
+    if matches!(slice_type, 0 | 1 | 3) && bits.bit().ok_or(H264Error::Short("slice"))? == 1 {
+        l0 = within(
+            bits.golomb().ok_or(H264Error::Short("slice"))?,
+            31,
+            "num_ref_idx_l0_active_minus1",
+        )?;
+        if slice_type == 1 {
+            l1 = within(
+                bits.golomb().ok_or(H264Error::Short("slice"))?,
+                31,
+                "num_ref_idx_l1_active_minus1",
+            )?;
+        }
+    }
+    Ok((l0, l1))
 }
 
 /// One reference currently resident in the H.264 DPB.
@@ -977,10 +1087,6 @@ pub struct References {
 impl References {
     /// Computes POC, chooses a free DPB slot, snapshots active references for the
     /// current decode command, and applies post-decode DPB marking.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "ITU-T H.264 Clause 8.2.5 DPB marking and MMCO state transitions"
-    )]
     pub fn picture(
         &mut self,
         header: &SliceHeader,
@@ -993,11 +1099,7 @@ impl References {
         // An IDR clears prior references before decoding this picture.
         if header.is_idr {
             self.kept.clear();
-            self.max_long_term_frame_idx = if header.long_term_reference_flag {
-                Some(0)
-            } else {
-                None
-            };
+            self.max_long_term_frame_idx = header.long_term_reference_flag.then_some(0);
         }
 
         // Pick a DPB slot not currently occupied by an active reference; if all
@@ -1015,131 +1117,13 @@ impl References {
                     .map(usize::from)
             })? as u8;
 
-        // Snapshot references needed during decoding of this picture.
         let active_refs = self.kept.clone();
-
-        let mut current_long_term = false;
-        let mut current_lt_idx = 0u16;
-
-        // Post-decode DPB marking for reference pictures (Clause 8.2.5).
-        if header.is_reference() {
-            if header.is_idr {
-                if header.long_term_reference_flag {
-                    current_long_term = true;
-                    current_lt_idx = 0;
-                }
-            } else if !header.mmco.is_empty() {
-                for &op in &header.mmco {
-                    match op {
-                        Mmco::UnusedShortTerm {
-                            difference_of_pic_nums_minus1,
-                        } => {
-                            let target = (i64::from(header.frame_num)
-                                - (i64::from(difference_of_pic_nums_minus1) + 1))
-                                .rem_euclid(i64::from(max_frame_num))
-                                as u16;
-                            self.kept.retain(|r| r.long_term || r.frame_num != target);
-                        }
-                        Mmco::UnusedLongTerm { long_term_pic_num } => {
-                            self.kept.retain(|r| {
-                                !r.long_term
-                                    || u32::from(r.long_term_frame_idx) != long_term_pic_num
-                            });
-                        }
-                        Mmco::AssignLongTerm {
-                            difference_of_pic_nums_minus1,
-                            long_term_frame_idx,
-                        } => {
-                            let target = (i64::from(header.frame_num)
-                                - (i64::from(difference_of_pic_nums_minus1) + 1))
-                                .rem_euclid(i64::from(max_frame_num))
-                                as u16;
-                            self.kept.retain(|r| {
-                                !r.long_term
-                                    || u32::from(r.long_term_frame_idx) != long_term_frame_idx
-                            });
-                            if let Some(entry) = self
-                                .kept
-                                .iter_mut()
-                                .find(|r| !r.long_term && r.frame_num == target)
-                            {
-                                entry.long_term = true;
-                                entry.long_term_frame_idx = long_term_frame_idx as u16;
-                            }
-                        }
-                        Mmco::MaxLongTerm {
-                            max_long_term_frame_idx_plus1,
-                        } => {
-                            if max_long_term_frame_idx_plus1 == 0 {
-                                self.max_long_term_frame_idx = None;
-                                self.kept.retain(|r| !r.long_term);
-                            } else {
-                                let max_idx = max_long_term_frame_idx_plus1 - 1;
-                                self.max_long_term_frame_idx = Some(max_idx);
-                                self.kept.retain(|r| {
-                                    !r.long_term || u32::from(r.long_term_frame_idx) <= max_idx
-                                });
-                            }
-                        }
-                        Mmco::ClearAll => {
-                            self.kept.clear();
-                            self.max_long_term_frame_idx = None;
-                        }
-                        Mmco::MarkCurrentLongTerm {
-                            long_term_frame_idx,
-                        } => {
-                            self.kept.retain(|r| {
-                                !r.long_term
-                                    || u32::from(r.long_term_frame_idx) != long_term_frame_idx
-                            });
-                            current_long_term = true;
-                            current_lt_idx = long_term_frame_idx as u16;
-                        }
-                    }
-                }
-            } else {
-                // Sliding-window marking (Clause 8.2.5.3).
-                let max_refs = usize::from(sps.max_num_ref_frames).max(1);
-                while self.kept.len() >= max_refs {
-                    if self
-                        .evict_oldest_short_term(i32::from(header.frame_num), max_frame_num)
-                        .is_none()
-                    {
-                        break;
-                    }
-                }
-            }
-
-            let stored_poc = if header.has_mmco5() { 0 } else { poc };
-            let stored_frame_num = if header.has_mmco5() {
-                0
-            } else {
-                header.frame_num
-            };
-            self.kept.retain(|r| r.slot != slot);
-            self.kept.push(KeptRef {
-                slot,
-                frame_num: stored_frame_num,
-                long_term_frame_idx: current_lt_idx,
-                poc: stored_poc,
-                long_term: current_long_term,
-            });
-        }
-
-        // Update POC tracking for the next picture.
-        if header.has_mmco5() {
-            self.prev_poc_msb = 0;
-            self.prev_poc_lsb = 0;
-            self.prev_frame_num = 0;
-            self.prev_frame_num_offset = 0;
+        let (current_long_term, current_lt_idx) = if header.is_reference() {
+            self.mark_reference(header, sps, slot, poc, max_frame_num)
         } else {
-            if header.is_reference() && sps.pic_order_cnt_type == 0 {
-                let max_poc_lsb = 1i32 << (u32::from(sps.log2_max_pic_order_cnt_lsb_minus4) + 4);
-                self.prev_poc_lsb = header.pic_order_cnt_lsb.cast_signed() % max_poc_lsb;
-                self.prev_poc_msb = poc.wrapping_sub(self.prev_poc_lsb);
-            }
-            self.prev_frame_num = u32::from(header.frame_num);
-        }
+            (false, 0)
+        };
+        self.update_poc_state(header, sps, poc);
 
         Some(PictureReferences {
             slot,
@@ -1152,6 +1136,148 @@ impl References {
             long_term: current_long_term,
             kept: active_refs,
         })
+    }
+
+    fn mark_reference(
+        &mut self,
+        header: &SliceHeader,
+        sps: &Sps,
+        slot: u8,
+        poc: i32,
+        max_frame_num: i32,
+    ) -> (bool, u16) {
+        let mut current_long_term = false;
+        let mut current_lt_idx = 0u16;
+        if header.is_idr {
+            current_long_term = header.long_term_reference_flag;
+        } else if !header.mmco.is_empty() {
+            for &op in &header.mmco {
+                self.apply_mmco(
+                    op,
+                    header.frame_num,
+                    max_frame_num,
+                    &mut current_long_term,
+                    &mut current_lt_idx,
+                );
+            }
+        } else {
+            let max_refs = usize::from(sps.max_num_ref_frames).max(1);
+            while self.kept.len() >= max_refs
+                && self
+                    .evict_oldest_short_term(i32::from(header.frame_num), max_frame_num)
+                    .is_some()
+            {}
+        }
+        let stored_poc = if header.has_mmco5() { 0 } else { poc };
+        let stored_frame_num = if header.has_mmco5() {
+            0
+        } else {
+            header.frame_num
+        };
+        self.kept.retain(|r| r.slot != slot);
+        self.kept.push(KeptRef {
+            slot,
+            frame_num: stored_frame_num,
+            long_term_frame_idx: current_lt_idx,
+            poc: stored_poc,
+            long_term: current_long_term,
+        });
+        (current_long_term, current_lt_idx)
+    }
+
+    fn drop_long_term(&mut self, index: u32) {
+        self.kept
+            .retain(|r| !r.long_term || u32::from(r.long_term_frame_idx) != index);
+    }
+
+    fn assign_long_term(&mut self, target: u16, long_term_frame_idx: u32) {
+        self.drop_long_term(long_term_frame_idx);
+        if let Some(entry) = self
+            .kept
+            .iter_mut()
+            .find(|r| !r.long_term && r.frame_num == target)
+        {
+            entry.long_term = true;
+            entry.long_term_frame_idx = long_term_frame_idx as u16;
+        }
+    }
+
+    fn apply_mmco(
+        &mut self,
+        op: Mmco,
+        frame_num: u16,
+        max_frame_num: i32,
+        current_long_term: &mut bool,
+        current_lt_idx: &mut u16,
+    ) {
+        let short_term_target = |diff: u32| -> u16 {
+            (i64::from(frame_num) - (i64::from(diff) + 1)).rem_euclid(i64::from(max_frame_num))
+                as u16
+        };
+        match op {
+            Mmco::UnusedShortTerm {
+                difference_of_pic_nums_minus1,
+            } => {
+                let target = short_term_target(difference_of_pic_nums_minus1);
+                self.kept.retain(|r| r.long_term || r.frame_num != target);
+            }
+            Mmco::UnusedLongTerm { long_term_pic_num } => self.drop_long_term(long_term_pic_num),
+            Mmco::AssignLongTerm {
+                difference_of_pic_nums_minus1,
+                long_term_frame_idx,
+            } => self.assign_long_term(
+                short_term_target(difference_of_pic_nums_minus1),
+                long_term_frame_idx,
+            ),
+            Mmco::MaxLongTerm {
+                max_long_term_frame_idx_plus1,
+            } => {
+                self.max_long_term_frame_idx = max_long_term_frame_idx_plus1.checked_sub(1);
+                self.kept.retain(|r| {
+                    !r.long_term
+                        || self
+                            .max_long_term_frame_idx
+                            .is_some_and(|max| u32::from(r.long_term_frame_idx) <= max)
+                });
+            }
+            Mmco::ClearAll => {
+                self.kept.clear();
+                self.max_long_term_frame_idx = None;
+            }
+            Mmco::MarkCurrentLongTerm {
+                long_term_frame_idx,
+            } => {
+                self.drop_long_term(long_term_frame_idx);
+                *current_long_term = true;
+                *current_lt_idx = long_term_frame_idx as u16;
+            }
+        }
+    }
+
+    fn update_poc_state(&mut self, header: &SliceHeader, sps: &Sps, poc: i32) {
+        if header.has_mmco5() {
+            self.prev_poc_msb = 0;
+            self.prev_poc_lsb = 0;
+            self.prev_frame_num = 0;
+            self.prev_frame_num_offset = 0;
+            return;
+        }
+        if header.is_reference() && sps.pic_order_cnt_type == 0 {
+            let max_poc_lsb = 1i32 << (u32::from(sps.log2_max_pic_order_cnt_lsb_minus4) + 4);
+            self.prev_poc_lsb = header.pic_order_cnt_lsb.cast_signed() % max_poc_lsb;
+            self.prev_poc_msb = poc.wrapping_sub(self.prev_poc_lsb);
+        }
+        self.prev_frame_num = u32::from(header.frame_num);
+    }
+
+    fn next_frame_num_offset(&mut self, frame_num: u16, max_frame_num: i32) -> i32 {
+        let offset = if u32::from(frame_num) < self.prev_frame_num {
+            self.prev_frame_num_offset.wrapping_add(max_frame_num)
+        } else {
+            self.prev_frame_num_offset
+        };
+        self.prev_frame_num_offset = offset;
+        offset
     }
 
     fn compute_poc(&mut self, header: &SliceHeader, sps: &Sps, max_frame_num: i32) -> i32 {
@@ -1177,55 +1303,16 @@ impl References {
                 msb.wrapping_add(lsb)
             }
             1 => {
-                let frame_num_offset = if u32::from(header.frame_num) < self.prev_frame_num {
-                    self.prev_frame_num_offset.wrapping_add(max_frame_num)
-                } else {
-                    self.prev_frame_num_offset
-                };
-                self.prev_frame_num_offset = frame_num_offset;
-                let abs_frame_num = if sps.offset_for_ref_frame.is_empty() {
-                    0
-                } else {
-                    let mut n = frame_num_offset.wrapping_add(i32::from(header.frame_num));
-                    if !header.is_reference() && n > 0 {
-                        n -= 1;
-                    }
-                    n
-                };
-                let expected = if abs_frame_num > 0 && !sps.offset_for_ref_frame.is_empty() {
-                    let cycle_len = i32::try_from(sps.offset_for_ref_frame.len()).unwrap_or(1);
-                    let cycle_sum = sps
-                        .offset_for_ref_frame
-                        .iter()
-                        .fold(0i32, |acc, &v| acc.wrapping_add(v));
-                    let cycles = (abs_frame_num - 1) / cycle_len;
-                    let in_cycle = ((abs_frame_num - 1) % cycle_len) as usize;
-                    let partial = sps.offset_for_ref_frame[..=in_cycle]
-                        .iter()
-                        .fold(0i32, |acc, &v| acc.wrapping_add(v));
-                    cycles.wrapping_mul(cycle_sum).wrapping_add(partial)
-                } else {
-                    0
-                };
-                let expected = if header.is_reference() {
-                    expected
-                } else {
-                    expected.wrapping_add(sps.offset_for_non_ref_pic)
-                };
-                expected.wrapping_add(header.delta_pic_order_cnt[0])
+                let frame_num_offset = self.next_frame_num_offset(header.frame_num, max_frame_num);
+                compute_poc_type1(header, sps, frame_num_offset)
             }
             _ => {
-                let frame_num_offset = if u32::from(header.frame_num) < self.prev_frame_num {
-                    self.prev_frame_num_offset.wrapping_add(max_frame_num)
-                } else {
-                    self.prev_frame_num_offset
-                };
-                self.prev_frame_num_offset = frame_num_offset;
-                let temp = frame_num_offset.wrapping_add(i32::from(header.frame_num));
+                let frame_num_offset = self.next_frame_num_offset(header.frame_num, max_frame_num);
+                let abs_frame_num = frame_num_offset.wrapping_add(i32::from(header.frame_num));
                 if header.is_reference() {
-                    temp.wrapping_mul(2)
+                    abs_frame_num.wrapping_mul(2)
                 } else {
-                    temp.wrapping_mul(2).wrapping_sub(1)
+                    abs_frame_num.wrapping_mul(2).wrapping_sub(1)
                 }
             }
         }
@@ -1252,6 +1339,39 @@ impl References {
             .map(|(i, _)| i)?;
         Some(self.kept.remove(idx).slot)
     }
+}
+
+fn compute_poc_type1(header: &SliceHeader, sps: &Sps, frame_num_offset: i32) -> i32 {
+    let abs_frame_num = if sps.offset_for_ref_frame.is_empty() {
+        0
+    } else {
+        let mut n = frame_num_offset.wrapping_add(i32::from(header.frame_num));
+        if !header.is_reference() && n > 0 {
+            n -= 1;
+        }
+        n
+    };
+    let expected = if abs_frame_num > 0 && !sps.offset_for_ref_frame.is_empty() {
+        let cycle_len = i32::try_from(sps.offset_for_ref_frame.len()).unwrap_or(1);
+        let cycle_sum = sps
+            .offset_for_ref_frame
+            .iter()
+            .fold(0i32, |acc, &v| acc.wrapping_add(v));
+        let cycles = (abs_frame_num - 1) / cycle_len;
+        let in_cycle = ((abs_frame_num - 1) % cycle_len) as usize;
+        let partial = sps.offset_for_ref_frame[..=in_cycle]
+            .iter()
+            .fold(0i32, |acc, &v| acc.wrapping_add(v));
+        cycles.wrapping_mul(cycle_sum).wrapping_add(partial)
+    } else {
+        0
+    };
+    let expected = if header.is_reference() {
+        expected
+    } else {
+        expected.wrapping_add(sps.offset_for_non_ref_pic)
+    };
+    expected.wrapping_add(header.delta_pic_order_cnt[0])
 }
 
 #[cfg(test)]
@@ -1475,6 +1595,28 @@ mod tests {
         assert!(matches!(
             parse_slice(&[0x65], |_| None),
             Err(H264Error::Short(_))
+        ));
+
+        // High 4:4:4 profile (profile_idc=244, chroma_format_idc=3) is rejected as Unsupported.
+        // RBSP: profile=244, flags=0, level=31, sps_id=0 (1), chroma=3 (00100), separate=0 (0)
+        // Bits after 3 header bytes: 1_00100_0_0 = 0x90
+        assert!(matches!(
+            parse_sps(&[0x67, 244, 0, 31, 0x90]),
+            Err(H264Error::Unsupported("4:4:4 chroma"))
+        ));
+
+        // High 10 profile (profile_idc=110, chroma=1, bit_depth_luma_minus8=2) is rejected.
+        // Bits: sps_id=0 (1), chroma=1 (010), luma_minus8=2 (011), chroma_minus8=0 (1) => 1010_0111 = 0xa7
+        assert!(matches!(
+            parse_sps(&[0x67, 110, 0, 31, 0xa7]),
+            Err(H264Error::Unsupported("more than 8-bit H.264"))
+        ));
+
+        // PPS with num_slice_groups_minus1 = 1 (FMO) is rejected as Unsupported.
+        // Bits: pps_id=0 (1), sps_id=0 (1), cabac=0 (0), pic_order=0 (0), slice_groups_m1=1 (010), pad (0) => 1100_0100 = 0xc4
+        assert!(matches!(
+            parse_pps(&[0x68, 0xc4]),
+            Err(H264Error::Unsupported("slice groups (FMO)"))
         ));
     }
 
