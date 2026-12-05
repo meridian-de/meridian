@@ -71,6 +71,15 @@ impl Radii {
         ]
     }
 
+    pub(crate) fn from_params(radii: [f32; 4]) -> Self {
+        Self {
+            top_left: f64::from(radii[0]),
+            top_right: f64::from(radii[1]),
+            bottom_right: f64::from(radii[2]),
+            bottom_left: f64::from(radii[3]),
+        }
+    }
+
     fn span(&self, shorter: f64, radius: f64, simple_corners: bool) -> f64 {
         let radius = radius.min(shorter);
         if radius <= 0.0 {
@@ -143,6 +152,83 @@ pub fn shaped(
     faded(sampled, dst, shape, [0.0; 4], conversion)
 }
 
+fn is_whole(shape: Rectangle<f64, Physical>) -> bool {
+    shape.loc.x.fract() == 0.0
+        && shape.loc.y.fract() == 0.0
+        && shape.size.w.fract() == 0.0
+        && shape.size.h.fract() == 0.0
+}
+
+fn shape_corners(
+    shape: Rectangle<f64, Physical>,
+    radii: Radii,
+    in_place: bool,
+    simple_corners: Option<bool>,
+) -> Vec<Rectangle<i32, Physical>> {
+    let whole = is_whole(shape);
+    if in_place
+        && whole
+        && let Some(simple) = simple_corners
+    {
+        return radii.corners(shape.to_i32_round(), simple);
+    }
+    let (o_left, o_top) = (shape.loc.x.floor(), shape.loc.y.floor());
+    let o_right = (shape.loc.x + shape.size.w).ceil();
+    let o_bottom = (shape.loc.y + shape.size.h).ceil();
+    let outer = Rectangle::new(
+        (o_left as i32, o_top as i32).into(),
+        ((o_right - o_left) as i32, (o_bottom - o_top) as i32).into(),
+    );
+    let pad = if in_place && whole { 0.0 } else { 1.0 };
+    let most = shape.size.w.min(shape.size.h) / 2.0;
+    let limit = outer.size.w.min(outer.size.h);
+    let side = |radius: f64| {
+        let span = match simple_corners {
+            Some(simple) => radii.span(most, radius, simple),
+            None => radii
+                .span(most, radius, false)
+                .max(radii.span(most, radius, true)),
+        };
+        if span > 0.0 {
+            ((span + pad).ceil() as i32).min(limit)
+        } else {
+            0
+        }
+    };
+    corner_squares(
+        outer,
+        [
+            side(radii.top_left),
+            side(radii.top_right),
+            side(radii.bottom_right),
+            side(radii.bottom_left),
+        ],
+    )
+}
+
+pub(crate) fn uncut_region(
+    shape: Rectangle<f64, Physical>,
+    radii: Radii,
+    fade: [f32; 4],
+) -> Vec<Rectangle<i32, Physical>> {
+    let left = (shape.loc.x + f64::from(fade[0].max(0.0))).ceil();
+    let right = (shape.loc.x + shape.size.w - f64::from(fade[1].max(0.0))).floor();
+    let top = (shape.loc.y + f64::from(fade[2].max(0.0))).ceil();
+    let bottom = (shape.loc.y + shape.size.h - f64::from(fade[3].max(0.0))).floor();
+    if right <= left || bottom <= top {
+        return Vec::new();
+    }
+    let inner = Rectangle::new(
+        (left as i32, top as i32).into(),
+        ((right - left) as i32, (bottom - top) as i32).into(),
+    );
+    if radii.is_square() {
+        return vec![inner];
+    }
+    let corners = shape_corners(shape, radii, true, None);
+    Rectangle::subtract_rects_many([inner], corners)
+}
+
 /// The same, what reaches past the left, right, top and bottom of `shape`
 /// faded out over as many output pixels inside each as `fade` says.
 pub fn faded(
@@ -153,18 +239,27 @@ pub fn faded(
     conversion: Option<Conversion>,
 ) -> Draw<Texture> {
     let fades = fade.iter().any(|&width| width > 0.0);
-    let shape = shape.filter(|(_, radii)| fades || !radii.is_square());
+    let shape = shape.filter(|&(rect, radii)| {
+        (fades || !radii.is_square())
+            && !Rectangle::subtract_rects_many([dst], uncut_region(rect, radii, fade)).is_empty()
+    });
     if shape.is_none() && conversion.is_none() {
         return Draw::Texture(sampled);
     }
     // A shape no point lies within cuts nothing.
-    let (to_shape, shape_size, radii) = match shape {
+    let (to_shape, shape_size, radii, fade) = match shape {
         Some((shape, radii)) => (
             to_shape(&sampled, dst, shape).to_cols_array_2d(),
             [shape.size.w as f32, shape.size.h as f32],
             radii.params(),
+            fade,
         ),
-        None => (Mat3::IDENTITY.to_cols_array_2d(), [-1.0, -1.0], [0.0; 4]),
+        None => (
+            Mat3::IDENTITY.to_cols_array_2d(),
+            [-1.0, -1.0],
+            [0.0; 4],
+            [0.0; 4],
+        ),
     };
     let input = Input::Texture(sampled);
     match conversion {
@@ -224,41 +319,9 @@ pub fn rounded_surface(
     simple_corners: bool,
     conversion: Option<Conversion>,
 ) -> OutputElement {
-    let whole = shape.loc.x.fract() == 0.0
-        && shape.loc.y.fract() == 0.0
-        && shape.size.w.fract() == 0.0
-        && shape.size.h.fract() == 0.0;
+    let whole = is_whole(shape);
     if !radii.is_square() {
-        let corners = if in_place && whole {
-            radii.corners(shape.to_i32_round(), simple_corners)
-        } else {
-            let (left, top) = (shape.loc.x.floor(), shape.loc.y.floor());
-            let right = (shape.loc.x + shape.size.w).ceil();
-            let bottom = (shape.loc.y + shape.size.h).ceil();
-            let outer = Rectangle::new(
-                (left as i32, top as i32).into(),
-                ((right - left) as i32, (bottom - top) as i32).into(),
-            );
-            let most = shape.size.w.min(shape.size.h) / 2.0;
-            let limit = outer.size.w.min(outer.size.h);
-            let side = |radius: f64| {
-                let span = radii.span(most, radius, simple_corners);
-                if span > 0.0 {
-                    ((span + 1.0).ceil() as i32).min(limit)
-                } else {
-                    0
-                }
-            };
-            corner_squares(
-                outer,
-                [
-                    side(radii.top_left),
-                    side(radii.top_right),
-                    side(radii.bottom_right),
-                    side(radii.bottom_left),
-                ],
-            )
-        };
+        let corners = shape_corners(shape, radii, in_place, Some(simple_corners));
         element.opaque =
             Rectangle::subtract_rects_many(std::mem::take(&mut element.opaque), corners);
     }
@@ -412,7 +475,7 @@ impl RoundedRect {
         );
         element.alpha = self.alpha;
         if opaque {
-            element.opaque = Rectangle::subtract_rects_many([dst], radii.corners(dst, false));
+            element.opaque = uncut_region(dst.to_f64(), radii, [0.0; 4]);
         }
         if self.hollow.is_some() {
             // Clear of the inner corners, and of the pixel either side of
@@ -825,6 +888,78 @@ mod tests {
             cut.opaque.iter().all(|rect| rect.loc.x + rect.size.w <= 49),
             "right partial pixel x=49 must stay blended: {:?}",
             cut.opaque
+        );
+    }
+
+    #[test]
+    fn faded_skips_rounded_shader_for_tiles_clear_of_corners_and_fade() {
+        let mut gpu = crate::gpu::testing::Gpu::any().expect("a GPU");
+        let abgr = u32::from_le_bytes(*b"AB24");
+        let texture = gpu
+            .renderer
+            .create_texture(abgr, (64, 64), "tile")
+            .expect("tile");
+        let sampled = Sampled {
+            image: texture,
+            src: Rectangle::from_size((64.0, 64.0).into()),
+            transform: crate::geometry::Transform::Normal,
+            content: None,
+        };
+        let clip = Rectangle::new((0.0, 0.0).into(), (1000.0, 1000.0).into());
+        let radii = Radii::all(16.0);
+        // Interior tile well clear of corners and 20 px top/bottom fade emits plain Draw::Texture.
+        let interior = Rectangle::new((200, 200).into(), (512, 512).into());
+        assert!(matches!(
+            faded(
+                sampled.clone(),
+                interior,
+                Some((clip, radii)),
+                [0.0, 0.0, 20.0, 20.0],
+                None,
+            ),
+            Draw::Texture(_)
+        ));
+        // Corner tile keeps rounded_texture shader.
+        let corner = Rectangle::new((0, 0).into(), (512, 512).into());
+        assert!(matches!(
+            faded(sampled.clone(), corner, Some((clip, radii)), [0.0; 4], None,),
+            Draw::Effect { .. }
+        ));
+        // Tile touching top fade keeps rounded_texture shader.
+        let faded_top = Rectangle::new((200, 0).into(), (512, 512).into());
+        assert!(matches!(
+            faded(
+                sampled.clone(),
+                faded_top,
+                Some((clip, radii)),
+                [0.0, 0.0, 20.0, 0.0],
+                None,
+            ),
+            Draw::Effect { .. }
+        ));
+
+        // Color-converted interior tile zeroes fade when shape is elided so
+        // rounded_texture_converted does not multiply color by 0.
+        let conversion = Conversion {
+            transfer: (9.0, 0.0),
+            source: [0.2, 80.0, 80.0],
+            matrix: Mat3::IDENTITY.to_cols_array(),
+            output: [0.2, 80.0, 80.0],
+        };
+        let Draw::Effect { shader, params, .. } = faded(
+            sampled,
+            interior,
+            Some((clip, radii)),
+            [16.0, 16.0, 20.0, 20.0],
+            Some(conversion),
+        ) else {
+            panic!("color conversion must keep rounded_texture_converted shader");
+        };
+        assert_eq!(shader.name, rounded_texture_converted::SHADER.name);
+        assert_eq!(
+            &params[80..96],
+            &[0u8; 16],
+            "elided shape on color-converted tile must zero fade"
         );
     }
 }

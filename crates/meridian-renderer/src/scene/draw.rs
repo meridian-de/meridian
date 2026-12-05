@@ -2,7 +2,7 @@
 //! bottom first, with the matrices the compositor's shaders were written
 //! for, which the GLES renderer they come from gave them.
 
-use glam::{Affine2, Mat3, Vec2};
+use glam::{Affine2, Mat3, Vec2, Vec3};
 use meridian_vulkan::{
     self as vulkan, Ended, Params, Renderer, Shader, Standard, Texture, VulkanError,
 };
@@ -11,6 +11,7 @@ use super::{Draw, Drawn, Element, Image, Input, Sampled, Tracker};
 use crate::{
     geometry::{Buffer, Physical, Point, Rectangle, Size, Transform},
     gpu::programs::{rounded_rect, rounded_texture},
+    rounded::{Radii, uncut_region},
 };
 
 impl Image for Texture {
@@ -195,19 +196,26 @@ fn element_into(
             frame.solid(affine(projection), &quads, color, blend_solid);
             continue;
         }
-        let local: Vec<_> = rects
-            .iter()
-            .map(|rect| Rectangle::new(rect.loc - dst.loc, rect.size))
-            .collect();
-        let quads = instances(&local, dst.size, (0, 0));
-        if quads.is_empty() {
-            continue;
-        }
-        let matrix =
-            projection * Mat3::from_translation(Vec2::new(dst.loc.x as f32, dst.loc.y as f32));
-        draw_textured_or_effect(frame, matrix, dst, element, &quads, blend)?;
+        let target = DrawTarget {
+            projection,
+            matrix: projection
+                * Mat3::from_translation(Vec2::new(dst.loc.x as f32, dst.loc.y as f32)),
+            size,
+            dst,
+            alpha: element.alpha,
+        };
+        draw_textured_or_effect(frame, target, &element.draw, &rects, blend)?;
     }
     Ok(())
+}
+
+#[derive(Clone, Copy)]
+struct DrawTarget {
+    projection: Mat3,
+    matrix: Mat3,
+    size: Size<i32, Physical>,
+    dst: Rectangle<i32, Physical>,
+    alpha: f32,
 }
 
 fn solid_color(draw: &Draw<Texture>, alpha: f32, blend: bool) -> Option<([f32; 4], bool)> {
@@ -228,19 +236,34 @@ fn solid_color(draw: &Draw<Texture>, alpha: f32, blend: bool) -> Option<([f32; 4
     }
 }
 
+fn local_quads(rects: &[Rectangle<i32, Physical>], dst: Rectangle<i32, Physical>) -> Vec<[f32; 4]> {
+    let local: Vec<_> = rects
+        .iter()
+        .map(|rect| Rectangle::new(rect.loc - dst.loc, rect.size))
+        .collect();
+    instances(&local, dst.size, (0, 0))
+}
+
 fn draw_textured_or_effect(
     frame: &mut vulkan::Frame<'_>,
-    matrix: Mat3,
-    dst: Rectangle<i32, Physical>,
-    element: &Element<Texture>,
-    quads: &[[f32; 4]],
+    target: DrawTarget,
+    draw: &Draw<Texture>,
+    rects: &[Rectangle<i32, Physical>],
     blend: bool,
 ) -> Result<(), VulkanError> {
-    match &element.draw {
+    match draw {
         Draw::Solid(_) => unreachable!("drawn above"),
         Draw::Texture(sampled) => {
-            let standard = standard(matrix, sampling_matrix(sampled, dst.size), element.alpha);
-            frame.texture(&sampled.image, standard, quads, blend)
+            let quads = local_quads(rects, target.dst);
+            if !quads.is_empty() {
+                let standard = standard(
+                    target.matrix,
+                    sampling_matrix(sampled, target.dst.size),
+                    target.alpha,
+                );
+                frame.texture(&sampled.image, standard, &quads, blend)?;
+            }
+            Ok(())
         }
         Draw::Effect {
             shader,
@@ -251,21 +274,119 @@ fn draw_textured_or_effect(
                 && let Input::Texture(sampled) = input
                 && plain_rounded_texture(shader, params)
             {
-                let standard = standard(matrix, sampling_matrix(sampled, dst.size), element.alpha);
-                return frame.texture(&sampled.image, standard, quads, false);
+                let quads = local_quads(rects, target.dst);
+                if !quads.is_empty() {
+                    let standard = standard(
+                        target.matrix,
+                        sampling_matrix(sampled, target.dst.size),
+                        target.alpha,
+                    );
+                    frame.texture(&sampled.image, standard, &quads, false)?;
+                }
+                return Ok(());
+            }
+            if blend
+                && let Input::Texture(sampled) = input
+                && let Some(uncut) = rounded_texture_uncut(shader, params, sampled, target.dst)
+            {
+                return draw_split_rounded_texture(
+                    frame, target, shader, params, sampled, rects, uncut,
+                );
+            }
+            if blend
+                && let Input::Space { src, size: space } = input
+                && let Some(split) = rounded_rect_uncut(shader, params, *src, *space, target.dst)
+            {
+                return draw_split_rounded_rect(
+                    frame,
+                    target,
+                    split,
+                    (shader, params),
+                    (*src, *space),
+                    rects,
+                );
+            }
+            let quads = local_quads(rects, target.dst);
+            if quads.is_empty() {
+                return Ok(());
             }
             let (texture, tex_matrix) = match input {
-                Input::Texture(sampled) => {
-                    (Some(&sampled.image), sampling_matrix(sampled, dst.size))
-                }
-                Input::Space { src, size } => {
-                    (None, texture_matrix(*src, dst, *size, Transform::Normal))
-                }
+                Input::Texture(sampled) => (
+                    Some(&sampled.image),
+                    sampling_matrix(sampled, target.dst.size),
+                ),
+                Input::Space { src, size } => (
+                    None,
+                    texture_matrix(*src, target.dst, *size, Transform::Normal),
+                ),
             };
-            let standard = standard(matrix, tex_matrix, element.alpha);
-            frame.effect_block(shader, params, texture, standard, quads, blend)
+            let standard = standard(target.matrix, tex_matrix, target.alpha);
+            frame.effect_block(shader, params, texture, standard, &quads, blend)
         }
     }
+}
+
+fn draw_split_rounded_texture(
+    frame: &mut vulkan::Frame<'_>,
+    target: DrawTarget,
+    shader: &'static Shader,
+    params: &[u8],
+    sampled: &Sampled<Texture>,
+    rects: &[Rectangle<i32, Physical>],
+    uncut: Vec<Rectangle<i32, Physical>>,
+) -> Result<(), VulkanError> {
+    let shaped = Rectangle::subtract_rects_many(rects.iter().copied(), uncut);
+    let plain = Rectangle::subtract_rects_many(rects.iter().copied(), shaped.iter().copied());
+    let standard = standard(
+        target.matrix,
+        sampling_matrix(sampled, target.dst.size),
+        target.alpha,
+    );
+    let plain_quads = local_quads(&plain, target.dst);
+    if !plain_quads.is_empty() {
+        frame.texture(&sampled.image, standard, &plain_quads, true)?;
+    }
+    let shaped_quads = local_quads(&shaped, target.dst);
+    if !shaped_quads.is_empty() {
+        frame.effect_block(
+            shader,
+            params,
+            Some(&sampled.image),
+            standard,
+            &shaped_quads,
+            true,
+        )?;
+    }
+    Ok(())
+}
+
+struct SolidSplit {
+    color: [f32; 4],
+    uncut: Vec<Rectangle<i32, Physical>>,
+}
+
+fn draw_split_rounded_rect(
+    frame: &mut vulkan::Frame<'_>,
+    target: DrawTarget,
+    split: SolidSplit,
+    (shader, params): (&'static Shader, &[u8]),
+    (src, space): (Rectangle<f64, Buffer>, Size<i32, Buffer>),
+    rects: &[Rectangle<i32, Physical>],
+) -> Result<(), VulkanError> {
+    let shaped = Rectangle::subtract_rects_many(rects.iter().copied(), split.uncut);
+    let plain = Rectangle::subtract_rects_many(rects.iter().copied(), shaped.iter().copied());
+    if !plain.is_empty() {
+        let color = split.color.map(|channel| channel * target.alpha);
+        let quads = instances(&plain, target.size, (0, 0));
+        frame.solid(affine(target.projection), &quads, color, color[3] < 1.0);
+    }
+    let shaped_quads = local_quads(&shaped, target.dst);
+    if !shaped_quads.is_empty() {
+        let tex_matrix = texture_matrix(src, target.dst, space, Transform::Normal);
+        let standard = standard(target.matrix, tex_matrix, target.alpha);
+        frame.effect_block(shader, params, None, standard, &shaped_quads, true)?;
+    }
+    Ok(())
 }
 
 fn read_f32(block: &[u8], offset: usize) -> f32 {
@@ -286,11 +407,97 @@ fn read_vec4(block: &[u8], offset: usize) -> [f32; 4] {
     ]
 }
 
+fn read_mat3(block: &[u8], offset: usize) -> Mat3 {
+    let col = |at| {
+        Vec3::new(
+            read_f32(block, at),
+            read_f32(block, at + 4),
+            read_f32(block, at + 8),
+        )
+    };
+    Mat3::from_cols(col(offset), col(offset + 16), col(offset + 32))
+}
+
 fn plain_rounded_texture(shader: &Shader, params: &[u8]) -> bool {
     if shader.name != rounded_texture::SHADER.name || params.len() < rounded_texture::Params::SIZE {
         return false;
     }
     read_vec4(params, 80).iter().all(|&width| width <= 0.0)
+}
+
+/// Output pixels where a plain SDR `rounded_texture` effect evaluates to full
+/// coverage (`1.0`) and full fade (`1.0`), so translucent interior tiles can
+/// draw directly through `frame.texture` without running the SDF shader.
+fn rounded_texture_uncut(
+    shader: &Shader,
+    params: &[u8],
+    sampled: &Sampled<Texture>,
+    dst: Rectangle<i32, Physical>,
+) -> Option<Vec<Rectangle<i32, Physical>>> {
+    // Snap edges within f32 roundoff of an integer so integer-aligned shapes
+    // keep whole boundaries; inset genuinely fractional edges conservatively.
+    const SNAP: f64 = 1e-4;
+    const EPS: f64 = 1e-3;
+    if shader.name != rounded_texture::SHADER.name || params.len() < rounded_texture::Params::SIZE {
+        return None;
+    }
+    let shape_w = f64::from(read_f32(params, 48));
+    let shape_h = f64::from(read_f32(params, 52));
+    if !shape_w.is_finite() || !shape_h.is_finite() || shape_w <= 0.0 || shape_h <= 0.0 {
+        return None;
+    }
+    let m = read_mat3(params, 0) * sampling_matrix(sampled, dst.size);
+    let pure_translation = (m.x_axis - Vec3::X).length() < 1e-3
+        && (m.y_axis - Vec3::Y).length() < 1e-3
+        && (m.z_axis.z - 1.0).abs() < 1e-3;
+    if !pure_translation {
+        return None;
+    }
+    let edge = |value: f64, inset: f64| {
+        let rounded = value.round();
+        if (value - rounded).abs() < SNAP {
+            rounded
+        } else {
+            value + inset
+        }
+    };
+    let x = f64::from(dst.loc.x) - f64::from(m.z_axis.x);
+    let y = f64::from(dst.loc.y) - f64::from(m.z_axis.y);
+    let left = edge(x, EPS);
+    let top = edge(y, EPS);
+    let right = edge(x + shape_w, -EPS);
+    let bottom = edge(y + shape_h, -EPS);
+    if right <= left || bottom <= top {
+        return None;
+    }
+    let shape = Rectangle::new((left, top).into(), (right - left, bottom - top).into());
+    let radii = Radii::from_params(read_vec4(params, 64));
+    let fade = read_vec4(params, 80);
+    let uncut = uncut_region(shape, radii, fade);
+    (!uncut.is_empty()).then_some(uncut)
+}
+
+fn rounded_rect_uncut(
+    shader: &Shader,
+    params: &[u8],
+    src: Rectangle<f64, Buffer>,
+    space: Size<i32, Buffer>,
+    dst: Rectangle<i32, Physical>,
+) -> Option<SolidSplit> {
+    let color = solid_rounded_rect(shader, params)?;
+    if src != Rectangle::from_size(space.to_f64()) {
+        return None;
+    }
+    let shape_w = f64::from(read_f32(params, 40));
+    let shape_h = f64::from(read_f32(params, 44));
+    if (shape_w - f64::from(dst.size.w)).abs() > 1e-3
+        || (shape_h - f64::from(dst.size.h)).abs() > 1e-3
+    {
+        return None;
+    }
+    let radii = Radii::from_params(read_vec4(params, 48));
+    let uncut = uncut_region(dst.to_f64(), radii, [0.0; 4]);
+    (!uncut.is_empty()).then_some(SolidSplit { color, uncut })
 }
 
 fn solid_rounded_rect(shader: &Shader, params: &[u8]) -> Option<[f32; 4]> {
@@ -857,5 +1064,209 @@ mod tests {
                 "rounded_texture mismatch at byte {index}: fast={a} full={b}"
             );
         }
+    }
+
+    #[test]
+    fn translucent_rounded_texture_split_matches_shader() {
+        let mut gpu = gpu();
+        gpu.renderer
+            .register(&rounded_texture::SHADER)
+            .expect("rounded_texture registered");
+        let mut tex_data = vec![0u8; 40 * 32 * 4];
+        for (i, px) in tex_data.chunks_exact_mut(4).enumerate() {
+            px.copy_from_slice(&[((i * 3) % 128) as u8, ((i * 5) % 128) as u8, 100, 160]);
+        }
+        let image = gpu
+            .renderer
+            .import_memory(&tex_data, ABGR, (40, 32), 40 * 4, false)
+            .expect("texture imported");
+        let dst = rect(4, 4, 40, 32);
+        let shape = Rectangle::new((4.25, 4.0).into(), (39.5, 32.0).into());
+        let sampled = Sampled {
+            image,
+            src: Rectangle::from_size(Size::from((40.0, 32.0))),
+            transform: Transform::Normal,
+            content: None,
+        };
+        let draw = crate::rounded::faded(
+            sampled.clone(),
+            dst,
+            Some((shape, Radii::all(6.0))),
+            [0.0, 0.0, 4.0, 0.0],
+            None,
+        );
+        let Draw::Effect {
+            shader,
+            params,
+            input: Input::Texture(_),
+        } = &draw
+        else {
+            panic!("expected rounded_texture effect for corner+fade element");
+        };
+        let uncut = rounded_texture_uncut(shader, params, &sampled, dst)
+            .expect("translucent rounded_texture must expose an uncut interior");
+        assert!(!uncut.is_empty());
+
+        let bg = Element::new(
+            Id::new(),
+            rect(0, 0, SIZE.0, SIZE.1),
+            Draw::Solid([0.1, 0.2, 0.3, 1.0]),
+        );
+        let mut elem = Element::new(Id::new(), dst, draw.clone());
+        elem.alpha = 0.85;
+        let mut t1 = Tracker::default();
+        gpu.frame(&mut t1, &[elem.clone(), bg], 0);
+        let split_pixels = gpu.pixels();
+
+        let mut frame = gpu
+            .renderer
+            .frame(
+                &gpu.target,
+                (SIZE.0.cast_unsigned(), SIZE.1.cast_unsigned()),
+            )
+            .expect("ref frame");
+        let proj = projection(Size::from(SIZE), Transform::Normal);
+        let bg_quad = instances(&[rect(0, 0, SIZE.0, SIZE.1)], Size::from(SIZE), (0, 0));
+        frame.solid(affine(proj), &bg_quad, [0.1, 0.2, 0.3, 1.0], false);
+        let matrix = proj * Mat3::from_translation(Vec2::new(dst.loc.x as f32, dst.loc.y as f32));
+        let full_quad = local_quads(&[dst], dst);
+        let std_params = standard(matrix, sampling_matrix(&sampled, dst.size), elem.alpha);
+        frame
+            .effect_block(
+                shader,
+                params,
+                Some(&sampled.image),
+                std_params,
+                &full_quad,
+                true,
+            )
+            .expect("ref effect");
+        frame.finish().expect("ref finish");
+        let ref_pixels = gpu.pixels();
+        assert_eq!(split_pixels.len(), ref_pixels.len());
+        for (index, (&a, &b)) in split_pixels.iter().zip(&ref_pixels).enumerate() {
+            assert!(
+                a.abs_diff(b) <= 1,
+                "translucent rounded_texture mismatch at byte {index}: split={a} ref={b}"
+            );
+        }
+    }
+
+    #[test]
+    fn translucent_rounded_rect_split_matches_shader() {
+        let mut gpu = gpu();
+        let bg = Element::new(
+            Id::new(),
+            rect(0, 0, SIZE.0, SIZE.1),
+            Draw::Solid([0.1, 0.2, 0.3, 1.0]),
+        );
+        let rect_elem = crate::rounded::RoundedRect::new(
+            Id::new(),
+            Rectangle::new((6.0, 6.0).into(), (36.0, 28.0).into()),
+            [0.2, 0.3, 0.4, 0.6],
+            Radii::all(6.0),
+            0.8,
+        )
+        .element(crate::geometry::Scale::from(1.0));
+        assert!(rect_elem.opaque.is_empty());
+        let mut t2 = Tracker::default();
+        gpu.frame(&mut t2, &[rect_elem.clone(), bg], 0);
+        let split_rect = gpu.pixels();
+        let Draw::Effect {
+            shader: rect_shader,
+            params: rect_params,
+            input: Input::Space { src, size: space },
+        } = &rect_elem.draw
+        else {
+            panic!("expected rounded_rect effect");
+        };
+        let proj = projection(Size::from(SIZE), Transform::Normal);
+        let bg_quad = instances(&[rect(0, 0, SIZE.0, SIZE.1)], Size::from(SIZE), (0, 0));
+        let mut frame = gpu
+            .renderer
+            .frame(
+                &gpu.target,
+                (SIZE.0.cast_unsigned(), SIZE.1.cast_unsigned()),
+            )
+            .expect("rect ref frame");
+        frame.solid(affine(proj), &bg_quad, [0.1, 0.2, 0.3, 1.0], false);
+        let rdst = rect_elem.geometry;
+        let rmat = proj * Mat3::from_translation(Vec2::new(rdst.loc.x as f32, rdst.loc.y as f32));
+        let rstd = standard(
+            rmat,
+            texture_matrix(*src, rdst, *space, Transform::Normal),
+            rect_elem.alpha,
+        );
+        frame
+            .effect_block(
+                rect_shader,
+                rect_params,
+                None,
+                rstd,
+                &local_quads(&[rdst], rdst),
+                true,
+            )
+            .expect("rect ref effect");
+        frame.finish().expect("rect ref finish");
+        let ref_rect = gpu.pixels();
+        assert_eq!(split_rect.len(), ref_rect.len());
+        for (index, (&a, &b)) in split_rect.iter().zip(&ref_rect).enumerate() {
+            assert!(
+                a.abs_diff(b) <= 1,
+                "translucent rounded_rect mismatch at byte {index}: split={a} ref={b}"
+            );
+        }
+    }
+
+    #[test]
+    fn integer_rounded_texture_uncut_keeps_straight_edges_and_rounded_rect_guards_space() {
+        let mut gpu = gpu();
+        let image = gpu
+            .renderer
+            .create_texture(ABGR, (40, 32), "tex")
+            .expect("tex");
+        let dst = rect(4, 4, 40, 32);
+        let sampled = Sampled {
+            image,
+            src: Rectangle::from_size(Size::from((40.0, 32.0))),
+            transform: Transform::Normal,
+            content: None,
+        };
+        let draw = crate::rounded::faded(
+            sampled.clone(),
+            dst,
+            Some((dst.to_f64(), Radii::all(6.0))),
+            [0.0; 4],
+            None,
+        );
+        let Draw::Effect { shader, params, .. } = &draw else {
+            panic!("expected rounded_texture effect");
+        };
+        let uncut = rounded_texture_uncut(shader, params, &sampled, dst).expect("uncut");
+        // Straight edges between corners reach the full integer dst boundaries (x=4..44, y=4..36).
+        assert_eq!(uncut.iter().map(|r| r.loc.x).min(), Some(4));
+        assert_eq!(uncut.iter().map(|r| r.loc.x + r.size.w).max(), Some(44));
+        assert_eq!(uncut.iter().map(|r| r.loc.y).min(), Some(4));
+        assert_eq!(uncut.iter().map(|r| r.loc.y + r.size.h).max(), Some(36));
+
+        // Mismatched shape_size or sub-rect Input::Space must refuse the solid split.
+        let params = rounded_rect::Params {
+            color: [0.2, 0.3, 0.4, 0.6],
+            bottom: [0.2, 0.3, 0.4, 0.6],
+            shape_size: [20.0, 20.0],
+            radii: [4.0; 4],
+            ..rounded_rect::Params::default()
+        };
+        let mut block = vec![0; <rounded_rect::Params as meridian_vulkan::Params>::SIZE];
+        params.write(&mut block);
+        let unit = Size::from((1, 1));
+        let whole = Rectangle::from_size(Size::from((1.0, 1.0)));
+        assert!(rounded_rect_uncut(&rounded_rect::SHADER, &block, whole, unit, dst).is_none());
+        let matching = rect(0, 0, 20, 20);
+        let cropped = Rectangle::new((0.25, 0.0).into(), (0.75, 1.0).into());
+        assert!(
+            rounded_rect_uncut(&rounded_rect::SHADER, &block, cropped, unit, matching).is_none()
+        );
+        assert!(rounded_rect_uncut(&rounded_rect::SHADER, &block, whole, unit, matching).is_some());
     }
 }
