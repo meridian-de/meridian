@@ -103,7 +103,12 @@ impl SnapLayouts {
     }
 
     pub fn animating(&self, now: Instant) -> bool {
-        !self.fade.done(now)
+        self.shown(now) && !self.fade.done(now)
+    }
+
+    /// When this panel will start fading in, while still in its initial delay.
+    pub fn shows_at(&self, now: Instant) -> Option<Instant> {
+        (!self.shown(now)).then_some(self.since + SHOW_AFTER)
     }
 
     fn holds(&self, point: Point<f64, Logical>, now: Instant) -> bool {
@@ -196,6 +201,7 @@ impl State {
         let quick = self.shell.desktop.animations.spring(Spring::QUICK);
         self.shell.snap_layouts_leaving = None;
         self.shell.snap_layouts = Some(SnapLayouts::new(id, output, button, now, quick));
+        self.frame_at(now + SHOW_AFTER);
     }
 
     pub(crate) fn let_snap_layouts_go(&mut self) {
@@ -276,5 +282,43 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn delayed_snap_layouts_does_not_animate_during_show_after_delay() {
+        let output = Output::new(
+            "TEST-1".to_owned(),
+            crate::outputs::PhysicalProperties {
+                size: (0, 0).into(),
+                subpixel: crate::outputs::Subpixel::Unknown,
+                make: String::new(),
+                model: String::new(),
+                serial_number: String::new(),
+            },
+        );
+        output.change_current_state(
+            Some(crate::outputs::Mode {
+                size: (1000, 800).into(),
+                refresh: 60_000,
+            }),
+            None,
+            None,
+            Some((0, 0).into()),
+        );
+        let since = Instant::now();
+        let layouts = SnapLayouts::new(
+            WindowId(1),
+            output,
+            Rectangle::new((500.0, 6.0).into(), (28.0, 28.0).into()),
+            since,
+            Spring::QUICK,
+        );
+        // During the 400 ms delay, animating() is false and shows_at() schedules one wakeup.
+        assert!(!layouts.animating(since));
+        assert!(!layouts.animating(since + SHOW_AFTER.saturating_sub(Duration::from_millis(1))));
+        assert_eq!(layouts.shows_at(since), Some(since + SHOW_AFTER));
+        // Once SHOW_AFTER elapses, animating() is true and shows_at() is None.
+        assert!(layouts.animating(since + SHOW_AFTER));
+        assert_eq!(layouts.shows_at(since + SHOW_AFTER), None);
     }
 }

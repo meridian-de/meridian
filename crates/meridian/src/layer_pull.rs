@@ -52,10 +52,10 @@ impl Pull {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum Phase {
     Held,
-    Coming,
+    Coming(f64),
     Settling(bool),
     Leaving,
 }
@@ -235,17 +235,7 @@ impl State {
         } else {
             at + velocity * crate::gestures::COAST.as_secs_f64() > OPENS
         };
-        let to = if open { 1.0 } else { 0.0 };
-        pull.pull.held = None;
-        // Not shown yet, it would settle unseen and then show at once.
-        if open && !shows(&pull.output) {
-            pull.pull.shown = Animated::at(at);
-            pull.phase = Phase::Coming;
-        } else {
-            pull.pull.shown =
-                Animated::let_go(at, velocity, to, Spring::SMOOTH.at_speed(speed), now);
-            pull.phase = Phase::Settling(open);
-        }
+        pull.release(open, velocity, shows(&pull.output), speed, now);
         self.apps_pull_follows();
     }
 
@@ -275,11 +265,10 @@ impl State {
                     }
                 }
             }
-            Phase::Coming if shows(&pull.output) => {
-                let spring = Spring::SMOOTH.at_speed(self.shell.desktop.animations.pace());
+            Phase::Coming(_) if shows(&pull.output) => {
+                let speed = self.shell.desktop.animations.pace();
                 if let Some(pull) = self.shell.layer_pull.as_mut() {
-                    pull.pull.shown = pull.pull.shown.toward(1.0, spring, now);
-                    pull.phase = Phase::Settling(true);
+                    pull.advance_coming(speed, now);
                 }
             }
             Phase::Leaving if pull.seen && !shows(&pull.output) => {
@@ -310,6 +299,103 @@ impl State {
             .filter(|overview| overview.active)
         {
             overview.apps = pull;
+        }
+    }
+}
+
+impl LayerPull {
+    fn release(&mut self, open: bool, velocity: f64, shown: bool, speed: f64, now: Instant) {
+        let at = self.pull.value(now);
+        let to = if open { 1.0 } else { 0.0 };
+        self.pull.held = None;
+        // Not shown yet, it would settle unseen and then show at once.
+        if open && !shown {
+            self.pull.shown = Animated::at(at);
+            self.phase = Phase::Coming(velocity);
+        } else {
+            self.pull.shown =
+                Animated::landing(at, velocity, to, Spring::SMOOTH.at_speed(speed), now);
+            self.phase = Phase::Settling(open);
+        }
+    }
+
+    fn advance_coming(&mut self, speed: f64, now: Instant) {
+        let Phase::Coming(velocity) = self.phase else {
+            return;
+        };
+        let at = self.pull.shown.value(now);
+        self.pull.shown = Animated::landing(at, velocity, 1.0, Spring::SMOOTH.at_speed(speed), now);
+        self.phase = Phase::Settling(true);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::*;
+    use crate::outputs::{PhysicalProperties, Subpixel};
+
+    fn test_pull(held: f64) -> LayerPull {
+        let output = Output::new(
+            "TEST-1".to_owned(),
+            PhysicalProperties {
+                size: (0, 0).into(),
+                subpixel: Subpixel::Unknown,
+                make: String::new(),
+                model: String::new(),
+                serial_number: String::new(),
+            },
+        );
+        LayerPull {
+            output,
+            under: false,
+            pull: Pull {
+                shown: Animated::at(held),
+                held: Some(held),
+                reduced: false,
+            },
+            tracker: Tracker::default(),
+            phase: Phase::Held,
+            from: held,
+            seen: false,
+        }
+    }
+
+    #[test]
+    fn fast_flick_release_lands_without_overshooting_and_coming_preserves_velocity() {
+        let now = Instant::now();
+        let mut immediate = test_pull(0.6);
+        immediate.release(true, 30.0, true, 1.0, now);
+        assert_eq!(immediate.phase, Phase::Settling(true));
+        for step in 0..200 {
+            let t = now + Duration::from_millis(step * 5);
+            assert!(
+                immediate.pull.shown.value(t) <= 1.0 + 1e-9,
+                "release flick overshot 1.0: {}",
+                immediate.pull.shown.value(t)
+            );
+        }
+
+        // Unshown release stores velocity in Phase::Coming and carries it once shown.
+        let mut coming = test_pull(0.3);
+        coming.release(true, 4.0, false, 1.0, now);
+        assert_eq!(coming.phase, Phase::Coming(4.0));
+        let appeared = now + Duration::from_millis(30);
+        coming.advance_coming(1.0, appeared);
+        assert_eq!(coming.phase, Phase::Settling(true));
+        let vel = coming.pull.shown.velocity(appeared);
+        assert!(
+            vel > 3.5,
+            "Phase::Coming must carry release velocity into settling spring, got {vel}"
+        );
+        for step in 0..200 {
+            let t = appeared + Duration::from_millis(step * 5);
+            assert!(
+                coming.pull.shown.value(t) <= 1.0 + 1e-9,
+                "coming spring overshot 1.0: {}",
+                coming.pull.shown.value(t)
+            );
         }
     }
 }

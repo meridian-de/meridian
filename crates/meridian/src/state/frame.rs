@@ -297,6 +297,9 @@ impl State {
         if self.keeps_moving() {
             self.queue_frame();
         }
+        if let Some(show) = self.shell.next_show_at(now) {
+            self.frame_at(show);
+        }
         if let Some(idle) = self.next_idle() {
             self.frame_at(idle);
         }

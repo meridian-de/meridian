@@ -89,7 +89,12 @@ impl Switcher {
     }
 
     pub fn animating(&self, now: Instant) -> bool {
-        !self.fade.done(now) || !self.highlight.done(now)
+        self.shown(now) && (!self.fade.done(now) || !self.highlight.done(now))
+    }
+
+    /// When this switcher will start fading in, while still in its initial delay.
+    pub fn shows_at(&self, now: Instant) -> Option<Instant> {
+        (!self.shown(now)).then_some(self.opened + SHOW_AFTER)
     }
 
     /// Drops cached GPU thumbnails so they are redrawn on a recreated device.
@@ -184,6 +189,7 @@ impl State {
             highlight_rim_id: Id::new(),
         });
         self.title_switcher();
+        self.frame_at(opened + SHOW_AFTER);
     }
 
     fn switchable(&self, app_only: bool) -> Vec<WindowId> {
@@ -514,5 +520,41 @@ mod tests {
         for pair in places.windows(2) {
             assert!(!pair[0].0.overlaps(pair[1].0));
         }
+    }
+
+    #[test]
+    fn delayed_switcher_does_not_animate_during_show_after_delay() {
+        let output = Output::new(
+            "TEST-1".to_owned(),
+            crate::outputs::PhysicalProperties {
+                size: (0, 0).into(),
+                subpixel: crate::outputs::Subpixel::Unknown,
+                make: String::new(),
+                model: String::new(),
+                serial_number: String::new(),
+            },
+        );
+        let opened = Instant::now();
+        let switcher = Switcher {
+            windows: vec![WindowId(1)],
+            selected: 0,
+            held: Modifiers::default(),
+            output,
+            opened,
+            fade: Animated::at(0.0).toward(1.0, Spring::QUICK, opened + SHOW_AFTER),
+            highlight: AnimatedRect::at(Rectangle::default()),
+            pressed: false,
+            panel: Rectangle::default(),
+            thumbnails: Vec::new(),
+            title: None,
+            card: CardIds::new(),
+            highlight_id: Id::new(),
+            highlight_rim_id: Id::new(),
+        };
+        assert!(!switcher.animating(opened));
+        assert!(!switcher.animating(opened + SHOW_AFTER.saturating_sub(Duration::from_millis(1))));
+        assert_eq!(switcher.shows_at(opened), Some(opened + SHOW_AFTER));
+        assert!(switcher.animating(opened + SHOW_AFTER));
+        assert_eq!(switcher.shows_at(opened + SHOW_AFTER), None);
     }
 }

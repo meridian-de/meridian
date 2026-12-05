@@ -419,6 +419,22 @@ impl Shell {
         self.moving(Self::canvases_animating)
     }
 
+    /// Earliest wakeup for overlays waiting out a delayed-show threshold.
+    pub fn next_show_at(&self, now: Instant) -> Option<Instant> {
+        let switcher = self
+            .switcher
+            .as_ref()
+            .and_then(|switcher| switcher.shows_at(now));
+        let layouts = self
+            .snap_layouts
+            .as_ref()
+            .and_then(|layouts| layouts.shows_at(now));
+        match (switcher, layouts) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
     /// Whether anything is still on its way to rest; not what goes on
     /// until its client ends it, as a caret blinks or a spinner turns.
     pub fn settling(&self) -> bool {

@@ -851,20 +851,17 @@ impl State {
         self.hide_scratchpad(true);
         let now = Instant::now();
         let before = self.shell.overview.take();
-        let at = before
-            .as_ref()
-            .map_or(0.0, |overview| overview.progress(now));
+        let (at, velocity) = before.as_ref().map_or((0.0, 0.0), |overview| {
+            (overview.progress(now), overview.shown.velocity(now))
+        });
         let speed = self.overview_speed();
+        let shown = overview_reopen_shown(at, velocity, held, Spring::SMOOTH.at_speed(speed), now);
         self.shell.overview = Some(Overview {
             active: true,
             places: Vec::new(),
             selected: None,
             pressed: None,
-            shown: if held {
-                Animated::at(at)
-            } else {
-                Animated::at(at).toward(1.0, Spring::SMOOTH.at_speed(speed), now)
-            },
+            shown,
             title: None,
             dim: Id::new(),
             highlight: Id::new(),
@@ -901,6 +898,10 @@ impl State {
     /// Closes it, giving the keyboard to the window chosen, if any; the
     /// windows go back to where they are.
     pub fn close_overview(&mut self, chosen: Option<WindowId>) {
+        self.close_overview_with(chosen, None);
+    }
+
+    fn close_overview_with(&mut self, chosen: Option<WindowId>, release: Option<(f64, f64)>) {
         let now = Instant::now();
         let speed = self.overview_speed();
         let Some(overview) = self
@@ -927,9 +928,11 @@ impl State {
         overview.rim = Animated::at(0.0);
         let searching = overview.search.active;
         overview.search.withdraw(now, speed);
-        overview.shown = overview
-            .shown
-            .toward(0.0, Spring::SMOOTH.at_speed(speed), now);
+        let spring = Spring::SMOOTH.at_speed(speed);
+        overview.shown = match release {
+            Some((at, velocity)) => Animated::landing(at, velocity, 0.0, spring, now),
+            None => overview.shown.toward(0.0, spring, now),
+        };
         if let Some(chosen) = chosen {
             self.focus(Some(chosen));
         }
@@ -996,9 +999,10 @@ impl State {
             .take()
             .unwrap_or_else(|| overview.shown.value(now));
         let spring = Spring::SMOOTH.at_speed(speed);
-        overview.shown = Animated::let_go(at, velocity, 1.0, spring, now);
-        if !open {
-            self.close_overview(None);
+        if open {
+            overview.shown = Animated::landing(at, velocity, 1.0, spring, now);
+        } else {
+            self.close_overview_with(None, Some((at, velocity)));
         }
     }
 
@@ -2217,4 +2221,61 @@ fn over_placed_parent(
         placed.loc + offset.to_i32_round(),
         dialog.size.to_f64().upscale(scale).to_i32_round(),
     )
+}
+
+fn overview_reopen_shown(
+    at: f64,
+    velocity: f64,
+    held: bool,
+    spring: Spring,
+    now: Instant,
+) -> Animated {
+    if held {
+        Animated::at(at)
+    } else {
+        Animated::landing(at, velocity, 1.0, spring, now)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::*;
+
+    #[test]
+    fn reopening_mid_close_preserves_closing_velocity_and_fast_flicks_do_not_overshoot() {
+        let now = Instant::now();
+        let spring = Spring::SMOOTH;
+        // Reopening while closing preserves negative closing velocity cleanly.
+        let closing = Animated::at(1.0).toward(0.0, spring, now);
+        let mid = now + Duration::from_millis(60);
+        let mid_pos = closing.value(mid);
+        let mid_vel = closing.velocity(mid);
+        assert!(mid_vel < -1.0, "expected closing velocity, got {mid_vel}");
+        let reopened = overview_reopen_shown(mid_pos, mid_vel, false, spring, mid);
+        assert!(
+            (reopened.velocity(mid) - mid_vel).abs() < 1e-6,
+            "reopen must preserve closing velocity: got {} vs {mid_vel}",
+            reopened.velocity(mid)
+        );
+        assert!(reopened.value(mid + Duration::from_secs(2)) >= 1.0 - 1e-6);
+
+        // Fast opening and closing gesture flicks land within [0.0, 1.0].
+        let opening = Animated::landing(0.5, 30.0, 1.0, spring, now);
+        let closing_flick = Animated::landing(0.5, -30.0, 0.0, spring, now);
+        for step in 0..200 {
+            let t = now + Duration::from_millis(step * 5);
+            assert!(
+                opening.value(t) <= 1.0 + 1e-9,
+                "opening flick overshot 1.0: {}",
+                opening.value(t)
+            );
+            assert!(
+                closing_flick.value(t) >= -1e-9,
+                "closing flick undershot 0.0: {}",
+                closing_flick.value(t)
+            );
+        }
+    }
 }
