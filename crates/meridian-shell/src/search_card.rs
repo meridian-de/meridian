@@ -9,8 +9,7 @@
 //! holding the keyboard, and over the overview, which draws no text and so
 //! hands it every key typed there, in order; what the compositor needs to
 //! know of that, that there is text and that it has ended, it is told over
-//! the control socket. The apps come on their own shortcut, from the dock
-//! and by fingers up in the overview.
+//! the control socket. The apps come on their own shortcut and from the dock.
 
 pub(crate) mod browse;
 mod sections;
@@ -50,7 +49,6 @@ use crate::{
 /// its name among the overlays too.
 pub const ACTION: &str = "search";
 const BROWSE: &str = "show-apps";
-const APPS_PULL: &str = "apps-pull";
 const APPS: &str = "apps";
 const WIDTH: f32 = browse::COLUMNS as f32 * browse::TILE_WIDTH + 2.0 * browse::SIDES;
 const TALL: f32 = 0.75;
@@ -280,13 +278,6 @@ impl SearchCard {
             }
         });
         let sender = self.app.sender();
-        application.add(APPS_PULL, Some("s"), move |word| {
-            let word = word.and_then(|word| String::try_from(word).ok());
-            if let Some(pull) = word.as_deref().and_then(Pull::parse) {
-                sender.send(Message::PullApps(pull));
-            }
-        });
-        let sender = self.app.sender();
         application.add("overview-search-begin", Some("s"), move |output| {
             if let Some(output) = output.and_then(|output| String::try_from(output).ok()) {
                 sender.send(Message::Begin(output));
@@ -319,31 +310,6 @@ impl SearchCard {
     }
 }
 
-/// What fingers taking a layer of the shell do to it, which Meridian
-/// slides as they go.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Pull {
-    /// Taken, open on the display named or opening there: shown at once,
-    /// and hidden at once.
-    Open(String),
-    /// Let go open, it comes and goes as ever again.
-    Kept,
-    /// Let go shut.
-    Shut,
-}
-
-impl Pull {
-    /// What Meridian's word for it says.
-    pub fn parse(word: &str) -> Option<Self> {
-        match word.split_once(' ') {
-            Some(("open", output)) => Some(Self::Open(output.to_owned())),
-            None if word == "kept" => Some(Self::Kept),
-            None if word == "shut" => Some(Self::Shut),
-            _ => None,
-        }
-    }
-}
-
 #[derive(Debug, Clone)]
 enum Message {
     Open(Option<String>),
@@ -362,7 +328,6 @@ enum Message {
     Drawn(u64),
     Stale,
     Outputs(Vec<Output>),
-    PullApps(Pull),
     DockReaches(Edge, f32),
     Chip(Option<Section>),
     Step(Keysym),
@@ -460,18 +425,6 @@ impl Card {
         }
         if let Some(listener) = &*self.shown_listener.borrow() {
             listener(over);
-        }
-    }
-
-    fn pulled_apps(&mut self, pull: Pull) {
-        match pull {
-            Pull::Open(output) => {
-                if self.way != Way::Alone {
-                    self.browse(Some(output));
-                }
-            }
-            Pull::Kept => {}
-            Pull::Shut => self.closed(),
         }
     }
 
@@ -1108,7 +1061,6 @@ impl Component for Card {
                 }
             }
             Message::Outputs(outputs) => self.outputs = outputs,
-            Message::PullApps(pull) => self.pulled_apps(pull),
             Message::DockReaches(edge, depth) => self.dock = Some((edge, depth)),
             Message::Chip(chip) => self.choose_chip(chip),
             Message::Step(key) => self.step(key),

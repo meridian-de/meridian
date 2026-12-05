@@ -288,9 +288,6 @@ pub struct Shell {
     pub overview: Option<Overview>,
     /// The button turning the display held by the rotation lock once.
     pub rotate_button: crate::rotation::RotateButton,
-    /// A layer of the shell while fingers take it open or shut, and as it
-    /// settles.
-    pub layer_pull: Option<crate::layer_pull::LayerPull>,
     /// How far the dock's plate at rest reaches up from the bottom of its
     /// output, as the dock tells: none while it is not there.
     pub dock_reach: i32,
@@ -449,10 +446,6 @@ impl Shell {
                 .overview
                 .as_ref()
                 .is_some_and(|overview| overview.animating(Instant::now()))
-            || self
-                .layer_pull
-                .as_ref()
-                .is_some_and(|pull| pull.animating(Instant::now()))
             || self.windows.iter().any(|window| {
                 let now = Instant::now();
                 window.motion.is_some()

@@ -15,10 +15,7 @@ use support::{
     solid::{Layered, Running},
     wait_until,
 };
-use wayland_protocols_wlr::layer_shell::v1::client::{
-    zwlr_layer_shell_v1,
-    zwlr_layer_surface_v1::{self, Anchor},
-};
+use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::Anchor;
 
 const WIDTH: i32 = 400;
 const HEIGHT: i32 = 300;
@@ -658,23 +655,6 @@ impl WithShell {
             })
     }
 
-    fn apps_told(&self) -> Vec<String> {
-        self.pull_told("apps-pull")
-    }
-
-    fn pull_told(&self, pull: &str) -> Vec<String> {
-        self.shell
-            .calls_to("Activate")
-            .iter()
-            .filter_map(|call| {
-                let (action, parameters, _) =
-                    call.parameters
-                        .get::<(String, Vec<glib::Variant>, HashMap<String, glib::Variant>)>()?;
-                (action == pull).then(|| parameters.first()?.get::<String>())?
-            })
-            .collect()
-    }
-
     #[track_caller]
     fn wait_told(&self, action: &str) {
         wait_until(
@@ -752,30 +732,6 @@ fn a_finger_down_from_the_top_closes_a_menu_on_its_way() {
     client.heard().wait_for("the menu dismissed", |heard| {
         *heard == Heard::PopupDismissed
     });
-}
-
-#[test]
-fn the_motor_ticks_as_a_pull_passes_where_it_opens() {
-    for (rise, ticks) in [(60.0, 0), (220.0, 1)] {
-        let with = WithShell::start();
-        let session = &with.probe.session;
-        session.request(Request::Fake(Fake::Motor(true)));
-        session.request(Request::Overview(Some(Switch::On)));
-        wait_until(|| overview_active(session), "the overview open");
-        three_up(session, rise);
-        session.settle();
-        assert_eq!(felt(session).len(), ticks, "taken {rise} up");
-    }
-}
-
-fn layer_shown(session: &Session, namespace: &str, layer: zwlr_layer_shell_v1::Layer) -> Running {
-    session.open(Solid::new(namespace, 0x30a050).layered(Layered {
-        layer,
-        anchor: Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right,
-        keyboard: zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive,
-        zone: -1,
-        ..Layered::default()
-    }))
 }
 
 const BAR: u32 = 0x202020;
@@ -865,13 +821,6 @@ fn standing_in_for_three_fingers_a_finger_let_go_on_its_way_up_goes_home() {
     wait_until(|| !probe.shows_window(), "the window put aside");
     std::thread::sleep(Duration::from_millis(300));
     assert!(!overview_active(&probe.session), "the overview opened");
-}
-
-fn felt(session: &Session) -> Vec<String> {
-    match session.request(Request::Felt) {
-        Response::Felt(felt) => felt,
-        other => panic!("felt: {other:?}"),
-    }
 }
 
 #[test]
@@ -1192,33 +1141,20 @@ fn three_up(session: &Session, rise: f64) {
 }
 
 #[test]
-fn three_fingers_up_in_the_overview_take_the_apps_open() {
+fn three_fingers_up_in_the_overview_do_not_open_apps() {
     let with = WithShell::start();
     let session = &with.probe.session;
     session.request(Request::Overview(Some(Switch::On)));
     wait_until(|| overview_active(session), "the overview open");
     three_up(session, 220.0);
-    let _apps = layer_shown(session, "apps", zwlr_layer_shell_v1::Layer::Overlay);
-    wait_until(
-        || with.apps_told().last().is_some_and(|told| told == "kept"),
-        "the apps kept open",
-    );
-    let told = with.apps_told();
-    assert!(told[0].starts_with("open "), "{told:?}");
-    assert_eq!(told.len(), 2, "{told:?}");
-    wait_until(|| !overview_active(session), "the overview closed under it");
-}
-
-#[test]
-fn three_fingers_lifted_early_let_the_apps_go_back() {
-    let with = WithShell::start();
-    let session = &with.probe.session;
-    session.request(Request::Overview(Some(Switch::On)));
-    wait_until(|| overview_active(session), "the overview open");
-    three_up(session, 60.0);
-    wait_until(
-        || with.apps_told().last().is_some_and(|told| told == "shut"),
-        "the apps gone back",
-    );
+    session.settle();
     assert!(overview_active(session), "the overview closed");
+    assert!(
+        !with
+            .told()
+            .iter()
+            .any(|action| action == "apps-pull" || action == "show-apps"),
+        "swiping up in the overview asked to open apps: {:?}",
+        with.told()
+    );
 }

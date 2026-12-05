@@ -493,7 +493,6 @@ struct Posing {
     origin: Point<f64, Physical>,
     stretch: Scale<f64>,
     moved: Point<f64, Physical>,
-    within: Option<Rectangle<i32, Physical>>,
 }
 
 impl Default for Posing {
@@ -502,7 +501,6 @@ impl Default for Posing {
             origin: Point::default(),
             stretch: Scale::from(1.0),
             moved: Point::default(),
-            within: None,
         }
     }
 }
@@ -764,9 +762,6 @@ impl<'a> Painter<'a> {
         let conversions = conversions(surface, self.target);
         self.elements
             .extend(elements.into_iter().map(|mut element| {
-                if let Some(within) = posing.within {
-                    element.clip_to(within);
-                }
                 let conversion = conversions
                     .iter()
                     .find(|(id, _)| *id == element.id)
@@ -806,7 +801,6 @@ impl<'a> Painter<'a> {
             origin: from,
             stretch,
             moved,
-            ..
         } = posing;
         let at = Point::from((
             moved.x + from.x + (origin.x - from.x) * stretch.x,
@@ -1668,20 +1662,7 @@ impl<'a> Painter<'a> {
                 let Some(posing) = self.keys_posing(surface, output, shell) else {
                     continue;
                 };
-                match shell.layer_pose(output, namespace, self.now) {
-                    Some((shown, slid)) => {
-                        let posing = layer_geometry(surface).map_or(posing, |geometry| {
-                            let place = geometry.to_physical_precise_round(self.place.scale);
-                            Posing {
-                                moved: Point::from((0.0, slid * f64::from(place.size.h))),
-                                within: Some(place),
-                                ..posing
-                            }
-                        });
-                        self.layer_surface(surface, layer, alpha * shown, raised, posing);
-                    }
-                    None => self.layer_surface(surface, layer, alpha, raised, posing),
-                }
+                self.layer_surface(surface, layer, alpha, raised, posing);
             }
         }
     }
@@ -1762,7 +1743,6 @@ impl<'a> Painter<'a> {
             origin: Point::default(),
             stretch,
             moved: self.place.physical(card.frame.loc).to_i32_round().to_f64(),
-            within: None,
         };
         let shape = self.place.physical_rect(card.frame);
         let radii = Radii::all(card.radius).scaled(self.place.scale.x);
@@ -1883,7 +1863,6 @@ impl<'a> Painter<'a> {
                 framing.content.size.h / f64::from(size.h.max(1)),
             )),
             moved: (place.physical(framing.content.loc).to_i32_round() - real_origin).to_f64(),
-            within: None,
         };
         let surface_origin = |offset: Point<i32, Logical>| {
             (framing.real_content.loc - place.origin + offset)

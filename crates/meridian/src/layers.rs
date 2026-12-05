@@ -358,16 +358,8 @@ impl State {
         map_of(&output).arrange(&output);
         layer.configure(true);
         // The apps opened over the overview take its place: the overview
-        // closes under them, or once fingers have taken them open.
-        if layer.namespace() == "apps"
-            && has_buffer(surface)
-            && self.overview_active()
-            && self
-                .shell
-                .layer_pull
-                .as_ref()
-                .is_none_or(|pull| !pull.under_way())
-        {
+        // closes under them.
+        if layer.namespace() == "apps" && has_buffer(surface) && self.overview_active() {
             self.close_overview(None);
         }
         if layer.namespace() == on_screen_keyboard::NAMESPACE {

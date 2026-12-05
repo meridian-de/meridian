@@ -1,8 +1,8 @@
 //! Touchpad gestures: apps zoom with a pinch and go back and forth with a
 //! four finger swipe, handed to the window under the pointer. Three fingers
 //! belong to the desktop: across, they take the workspaces with them, up or
-//! down, the overview, up from the overview, the apps, and spread apart or
-//! pinched, the window in use into fullscreen and out.
+//! down, the overview, and spread apart or pinched, the window in use into
+//! fullscreen and out.
 
 use std::{
     collections::VecDeque,
@@ -12,7 +12,6 @@ use std::{
 use crate::{
     animation::Spring,
     geometry::{Logical, Point},
-    layer_pull,
     outputs::Output,
     seat::events::InputTime,
     shell::output_area,
@@ -172,8 +171,6 @@ pub(crate) struct Swipe {
     travel: f64,
     progress: Tracker,
     hold: Option<Hold>,
-    /// Made on the display itself rather than a touchpad, so that the apps
-    /// keep under the fingers.
     on_screen: bool,
 }
 
@@ -182,7 +179,6 @@ enum Along {
     Workspaces,
     Opening,
     Closing,
-    Apps,
     Nothing,
 }
 
@@ -202,8 +198,7 @@ impl State {
             Gesture::PinchUpdate { scale, .. } if self.pinch.is_some() => self.pinched(scale),
             Gesture::PinchEnd { .. } if self.pinch.is_some() => self.pinch = None,
             Gesture::SwipeBegin { fingers: 3 }
-                if !self.locked()
-                    && (!self.desktop_out_of_reach() || self.apps_open().is_some()) =>
+                if !self.locked() && !self.desktop_out_of_reach() =>
             {
                 self.swipe = Some(Swipe::default());
             }
@@ -243,8 +238,6 @@ impl State {
 
     fn swipe_moved(&mut self, delta: Point<f64, Logical>, seen: Instant) {
         let overview = self.overview_active();
-        let apps = self.apps_open();
-        let output = apps.clone().or_else(|| self.current_output());
         let Some(swipe) = self.swipe.as_mut() else {
             return;
         };
@@ -267,29 +260,16 @@ impl State {
                 let decided = Point::from((total.x * share, total.y * share));
                 swipe.decided = decided;
                 swipe.travel = OVERVIEW_TRAVEL;
-                let along = if apps.is_some() {
-                    if total.y > total.x.abs() {
-                        Along::Apps
-                    } else {
-                        Along::Nothing
-                    }
-                } else if total.x.abs() > total.y.abs() {
+                let along = if total.x.abs() > total.y.abs() {
                     Along::Workspaces
                 } else if overview && total.y > 0.0 {
                     Along::Closing
-                } else if overview {
-                    Along::Apps
-                } else if total.y < 0.0 {
+                } else if !overview && total.y < 0.0 {
                     Along::Opening
                 } else {
                     Along::Nothing
                 };
                 swipe.along = Some(along);
-                if along == Along::Apps
-                    && let Some(output) = output
-                {
-                    self.apps_pull_begin(output);
-                }
                 (along, total.x - decided.x)
             }
         };
@@ -301,8 +281,6 @@ impl State {
             Along::Workspaces if overview => self.overview_row_move(-by),
             Along::Workspaces => self.swipe_desktop_row(-by, seen),
             Along::Opening | Along::Closing => self.swipe_overview(along, total, seen),
-            Along::Apps if on_screen => self.layer_pull_follow(total.y, seen),
-            Along::Apps => self.layer_pull_hold(-total.y / layer_pull::TRAVEL, seen),
             Along::Nothing => {}
         }
     }
@@ -375,7 +353,6 @@ impl State {
                     self.swipe_desktop_let_go(&hold, cancelled, seen);
                 }
             }
-            Some(Along::Apps) => self.layer_pull_let_go(cancelled, seen),
             Some(Along::Opening | Along::Closing) => {
                 let speed = if cancelled {
                     0.0

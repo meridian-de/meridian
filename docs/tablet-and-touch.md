@@ -18,7 +18,6 @@ a video, the edge is the window's.
 | One finger in from the dock's edge | Brings out a hidden dock for a few moments |
 | One finger down from the top edge | Opens the Control Center |
 | Three or more fingers up or down | Opens or closes the overview, as on a touchpad |
-| Three or more fingers up in the overview, or down on the apps | Brings the apps in, or takes them away |
 | Three or more fingers sideways | Moves between workspaces |
 | Three fingers spread apart, or pinched together | Makes the window in use fullscreen, or puts it back |
 
@@ -39,12 +38,6 @@ the window menu do.
 In the overview, a finger dragged across beside the windows moves the row of
 workspaces, which settles on the nearest when let go. A finger on a window
 still carries the window.
-
-Three fingers up in the overview bring the apps in under the fingers: the
-cards rise a little and fade while Search's card, showing the apps, slides up
-from the bottom edge, fading in over the first of its way, both as far as the
-fingers have gone. Let go past halfway, or flicked, it opens; let go sooner,
-it goes back. Three fingers down on the apps take them away again.
 
 A finger hides the pointer and puts it out of the way: nothing it was over
 stays lit up or shows a tooltip for it, and after a finger has worked a

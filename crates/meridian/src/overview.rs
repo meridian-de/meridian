@@ -114,7 +114,6 @@ pub struct Overview {
     reduced: bool,
     laid: bool,
     search: Search,
-    pub(crate) apps: Option<crate::layer_pull::Pull>,
 }
 
 #[derive(Debug)]
@@ -374,7 +373,7 @@ impl Overview {
             .filter(|thrown| thrown.workspace == workspace)
             .map_or(0.0, |thrown| thrown.asked.value(now).clamp(0.0, 1.0));
         let mut moved = frame;
-        moved.loc.y += down - self.apps.map_or(0.0, |apps| apps.rise(now));
+        moved.loc.y += down;
         let left = (1.0 - down.abs() / frame.size.h.max(1.0)).clamp(0.0, 1.0) * (1.0 - asked);
         (moved, left as f32)
     }
@@ -885,7 +884,6 @@ impl State {
             reduced: self.shell.desktop.animations.reduced,
             laid: false,
             search: Search::default(),
-            apps: None,
         });
         self.lay_out_overview();
         self.select(self.focused());

@@ -173,7 +173,6 @@ impl State {
         self.answer_titlebar_buttons(now);
         self.draw_switcher();
         self.draw_overview();
-        self.settle_layer_pull(now);
         self.follow_held_rotation();
         self.lift_curtain(now);
         let dark = self.shell.desktop.look.dark;
