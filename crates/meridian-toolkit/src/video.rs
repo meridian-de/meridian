@@ -244,16 +244,23 @@ fn poll_decoder_until(decoder: &dyn Decoder, deadline: Instant) -> bool {
     let Some(fd) = decoder.ready_on() else {
         return false;
     };
-    let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-        return false;
-    };
-    let slice = remaining.min(Duration::from_millis(50));
-    let timeout = rustix::time::Timespec {
-        tv_sec: i64::try_from(slice.as_secs()).unwrap_or(0),
-        tv_nsec: i64::from(slice.subsec_nanos()),
-    };
-    let mut pfd = [PollFd::new(&fd, decoder.ready_for() | PollFlags::ERR)];
-    poll(&mut pfd, Some(&timeout)).is_ok_and(|ready| ready > 0)
+    let events = decoder.ready_for() | PollFlags::ERR;
+    while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
+        let timeout = rustix::time::Timespec {
+            tv_sec: i64::try_from(remaining.as_secs()).unwrap_or(0),
+            tv_nsec: i64::from(remaining.subsec_nanos()),
+        };
+        let mut pfd = [PollFd::new(&fd, events)];
+        match poll(&mut pfd, Some(&timeout)) {
+            Ok(ready) if ready > 0 => return true,
+            Ok(_) | Err(rustix::io::Errno::INTR) => {}
+            Err(err) => {
+                tracing::debug!(%err, "polling video decoder failed");
+                return false;
+            }
+        }
+    }
+    false
 }
 
 fn decode_first_poster(
@@ -331,54 +338,62 @@ fn read_poster_slot(
         }
         DecodeBuffers::Dmabuf(buffers) => {
             let planes = buffers.get(slot).ok_or(VideoError::NoFrames)?;
-            let mut cam_planes = Vec::with_capacity(planes.planes.len());
-            for (fd, offset, stride) in &planes.planes {
-                cam_planes.push(crate::camera::CameraPlane {
-                    fd: fd.try_clone()?,
-                    offset: *offset,
-                    stride: *stride,
-                });
-            }
-            let frame = crate::camera::CameraFrame {
-                width: planes.width,
-                height: planes.height,
-                pts_ns: 0,
-                data: crate::camera::CameraFrameData::Dmabuf {
-                    fourcc: planes.fourcc,
-                    modifier: planes.modifier,
-                    planes: cam_planes,
-                    color_matrix: if planes.height >= 720 {
-                        crate::camera::CameraColorMatrix::Bt709
-                    } else {
-                        crate::camera::CameraColorMatrix::Bt601
-                    },
-                    full_range: false,
-                },
-            };
-            let Some(pixels) = frame.read_linear_pixels()? else {
-                return Err(VideoError::NoFrames);
-            };
-            let Some((_, mut rgba)) = crate::camera::camera_pixels_to_argb8888_with_color(
-                pixels.format,
-                planes.width,
-                planes.height,
-                pixels.stride,
-                pixels.color_matrix,
-                pixels.full_range,
-                &pixels.bytes,
-            ) else {
-                return Err(VideoError::NoFrames);
-            };
-            bgrx_to_rgba_in_place(&mut rgba);
-            Ok(PosterFrame {
-                width: planes.width,
-                height: planes.height,
-                transform,
-                duration,
-                rgba,
-            })
+            read_dmabuf_poster(planes, transform, duration)
         }
     }
+}
+
+fn read_dmabuf_poster(
+    planes: &meridian_video::gpu::Planes,
+    transform: Transform,
+    duration: Duration,
+) -> Result<PosterFrame, VideoError> {
+    let mut cam_planes = Vec::with_capacity(planes.planes.len());
+    for (fd, offset, stride) in &planes.planes {
+        cam_planes.push(crate::camera::CameraPlane {
+            fd: fd.try_clone()?,
+            offset: *offset,
+            stride: *stride,
+        });
+    }
+    let frame = crate::camera::CameraFrame {
+        width: planes.width,
+        height: planes.height,
+        pts_ns: 0,
+        data: crate::camera::CameraFrameData::Dmabuf {
+            fourcc: planes.fourcc,
+            modifier: planes.modifier,
+            planes: cam_planes,
+            color_matrix: if planes.height >= 720 {
+                crate::camera::CameraColorMatrix::Bt709
+            } else {
+                crate::camera::CameraColorMatrix::Bt601
+            },
+            full_range: false,
+        },
+    };
+    let Some(pixels) = frame.read_linear_pixels()? else {
+        return Err(VideoError::NoFrames);
+    };
+    let Some((_, mut rgba)) = crate::camera::camera_pixels_to_argb8888_with_color(
+        pixels.format,
+        planes.width,
+        planes.height,
+        pixels.stride,
+        pixels.color_matrix,
+        pixels.full_range,
+        &pixels.bytes,
+    ) else {
+        return Err(VideoError::NoFrames);
+    };
+    bgrx_to_rgba_in_place(&mut rgba);
+    Ok(PosterFrame {
+        width: planes.width,
+        height: planes.height,
+        transform,
+        duration,
+        rgba,
+    })
 }
 
 /// Controller for hardware-accelerated MP4, MKV, and `WebM` video playback
@@ -853,5 +868,61 @@ mod tests {
         assert_eq!(poster.rgba.len(), 4 * 2 * 4);
         assert_eq!(poster.rgba[3], 0xff);
         assert!((120..=136).contains(&poster.rgba[0]));
+    }
+
+    #[test]
+    fn poll_decoder_until_waits_past_single_slice_for_async_readiness() {
+        use std::{
+            io::Write,
+            os::{
+                fd::{AsFd, BorrowedFd},
+                unix::net::UnixStream,
+            },
+        };
+
+        struct SocketDecoder(UnixStream);
+        impl Decoder for SocketDecoder {
+            fn ready_on(&self) -> Option<BorrowedFd<'_>> {
+                Some(self.0.as_fd())
+            }
+            fn ready_for(&self) -> PollFlags {
+                PollFlags::IN
+            }
+            fn feed(&mut self, _: u64, _: &[u8]) -> Result<Fed, DecodeError> {
+                Ok(Fed::Full)
+            }
+            fn buffers(&self) -> DecodeBuffers<'_> {
+                DecodeBuffers::Dmabuf(&[])
+            }
+            fn take(&mut self) -> Result<Option<(usize, u64)>, DecodeError> {
+                Ok(None)
+            }
+            fn give_back(&mut self, _: usize) -> Result<(), DecodeError> {
+                Ok(())
+            }
+            fn flush(&mut self) -> Result<(), DecodeError> {
+                Ok(())
+            }
+        }
+
+        let (reader, mut writer) = UnixStream::pair().expect("socket pair");
+        let decoder = SocketDecoder(reader);
+        let signaler = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(80));
+            writer.write_all(&[1]).expect("signal decoder fd");
+        });
+        let ready = poll_decoder_until(&decoder, Instant::now() + Duration::from_millis(400));
+        signaler.join().expect("signaler");
+        assert!(
+            ready,
+            "poll_decoder_until must keep waiting past 50 ms until the deadline"
+        );
+
+        let (idle_reader, _idle_writer) = UnixStream::pair().expect("idle socket pair");
+        let idle = SocketDecoder(idle_reader);
+        assert!(
+            !poll_decoder_until(&idle, Instant::now() + Duration::from_millis(30)),
+            "poll_decoder_until must return false once the deadline expires"
+        );
     }
 }
