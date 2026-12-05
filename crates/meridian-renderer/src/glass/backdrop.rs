@@ -92,8 +92,8 @@ impl Backdrop {
         self.drawn = false;
     }
 
-    /// Draws what changed of what is `below` the glass, and blurs it again
-    /// if anything did: whether it did.
+    /// Draws what changed of what is `below` the glass within `within`, and
+    /// blurs it again if anything did: whether it did.
     ///
     /// # Errors
     /// When the GPU has no memory for what it draws into, or fails.
@@ -101,14 +101,18 @@ impl Backdrop {
         &mut self,
         renderer: &mut Renderer,
         below: &[OutputElement],
+        within: Rectangle<i32, Physical>,
         clear: [f32; 4],
     ) -> Result<bool, VulkanError> {
         let area = self.area;
+        let Some(within) = within.intersection(area) else {
+            return Ok(false);
+        };
         let offset = Point::from((-area.loc.x, -area.loc.y));
         let below: Vec<OutputElement> = below
             .iter()
-            .filter(|element| element.area().is_some_and(|bounds| bounds.overlaps(area)))
-            .map(|element| element.clone().moved(offset))
+            .filter(|element| element.area().is_some_and(|bounds| bounds.overlaps(within)))
+            .map(|element| element.clone().clipped(within).moved(offset))
             .collect();
         let age = usize::from(self.drawn);
         self.drawn = false;
@@ -119,7 +123,7 @@ impl Backdrop {
         }
         let mut frame = renderer.frame(&self.behind, self.behind.size())?;
         scene::draw(&mut frame, &drawn, self.area.size, Transform::Normal, clear)?;
-        frame.finish()?;
+        frame.record()?;
         self.drawn = true;
         self.behind_history.changed(
             drawn
@@ -163,5 +167,59 @@ impl Backdrop {
     /// Its smallest halving, in light.
     pub fn smallest(&self) -> &Texture {
         self.chain.smallest()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        gpu::testing::Gpu,
+        scene::{Draw, Element, Id},
+    };
+
+    #[test]
+    fn changes_outside_within_do_not_redraw_or_reblur_backdrop() {
+        let mut gpu = Gpu::any().expect("a GPU");
+        let area = Rectangle::new((0, 0).into(), (128, 128).into());
+        let needed = Rectangle::new((0, 0).into(), (128, 64).into());
+        let mut backdrop = Backdrop::new(&mut gpu.renderer, area, (2, 1.0)).expect("backdrop");
+        let bg = Element::new(Id::new(), area, Draw::Solid([0.1, 0.2, 0.3, 1.0]));
+        let window_id = Id::new();
+        let win_a = Element::new(
+            window_id,
+            Rectangle::new((0, 80).into(), (128, 48).into()),
+            Draw::Solid([1.0, 0.0, 0.0, 1.0]),
+        );
+        assert!(
+            backdrop
+                .update(&mut gpu.renderer, &[win_a, bg.clone()], needed, [0.0; 4])
+                .expect("first update")
+        );
+
+        // Window changes inside unused SLACK margin (y=80..128, outside needed y=0..64).
+        let win_b = Element::new(
+            window_id,
+            Rectangle::new((0, 80).into(), (128, 48).into()),
+            Draw::Solid([0.0, 1.0, 0.0, 1.0]),
+        );
+        assert!(
+            !backdrop
+                .update(
+                    &mut gpu.renderer,
+                    &[win_b.clone(), bg.clone()],
+                    needed,
+                    [0.0; 4]
+                )
+                .expect("slack-only change skipped")
+        );
+
+        // Once needed expands to cover y=0..96, the backdrop updates for the newly exposed strip.
+        let grown = Rectangle::new((0, 0).into(), (128, 96).into());
+        assert!(
+            backdrop
+                .update(&mut gpu.renderer, &[win_b, bg], grown, [0.0; 4])
+                .expect("growth into slack updates")
+        );
     }
 }

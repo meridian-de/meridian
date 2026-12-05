@@ -90,13 +90,15 @@ pub fn pass<P: Params>(
     params: &P,
     from: Option<&Texture>,
     target: &Texture,
-) -> Result<Ended, VulkanError> {
+) -> Result<(), VulkanError> {
     let (width, height) = target.size();
     let whole = Rectangle::from_size(Size::from((width.cast_signed(), height.cast_signed())));
     pass_over(renderer, shader, params, from, target, &[whole])
 }
 
 /// The same pass drawing only `rects` of `target`, the rest of it kept.
+/// Recorded into the open run so offscreen blur and filter chains batch
+/// with the frame that submits next.
 ///
 /// # Errors
 /// When the GPU fails to take the draw.
@@ -140,7 +142,7 @@ pub fn pass_over<P: Params>(
         &quads,
         false,
     )?;
-    frame.finish()
+    frame.record()
 }
 
 fn within_drawn(

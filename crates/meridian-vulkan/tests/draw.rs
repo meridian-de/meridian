@@ -1412,3 +1412,60 @@ fn a_dmabuf_with_zero_dimensions_or_undersized_bo_is_refused() {
         "an undersized dmabuf BO must be rejected before GPU access"
     );
 }
+
+#[test]
+fn record_batches_shared_dmabuf_reads_with_the_next_finish() {
+    let gpu = gpu();
+    let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");
+    let size = (16, 8);
+    let source_bo = linear_bo(&gpu, size);
+    let source = import(&mut renderer, &source_bo, true);
+    let mut frame = renderer.frame(&source, size).expect("a frame");
+    frame.solid(
+        projection(size),
+        &[whole(size)],
+        [1.0, 0.5, 0.0, 1.0],
+        false,
+    );
+    let before = frame.finish().expect("source submitted").ticket();
+
+    let offscreen = renderer
+        .create_texture(ABGR, size, "offscreen")
+        .expect("an offscreen texture");
+    let target_bo = linear_bo(&gpu, size);
+    let target = import(&mut renderer, &target_bo, true);
+    let standard = Standard {
+        matrix: projection(size),
+        tex_matrix: coordinates(size),
+        alpha: 1.0,
+        ..Standard::default()
+    };
+
+    // Offscreen pass reading a shared dmabuf stays batched in the open run.
+    let mut pass = renderer.frame(&offscreen, size).expect("offscreen frame");
+    pass.texture(&source, standard, &[whole(size)], false)
+        .expect("offscreen draw");
+    pass.record().expect("offscreen recorded");
+
+    // Final pass reads both the offscreen result and the same shared dmabuf.
+    let mut final_pass = renderer.frame(&target, size).expect("target frame");
+    final_pass
+        .texture(&offscreen, standard, &[whole(size)], false)
+        .expect("target draw from offscreen");
+    final_pass
+        .texture(&source, standard, &[[0.0, 0.0, 8.0, 8.0]], false)
+        .expect("target draw from shared source");
+    let ended = final_pass.finish().expect("batched run submitted");
+
+    assert_eq!(
+        ended.ticket(),
+        before + 1,
+        "record() must keep shared dmabuf reads in the same GPU submission as the following finish()"
+    );
+    let pixels = read(&mut renderer, &target);
+    for point in [(2, 2), (12, 4)] {
+        let [r, g, b, a] = pixel(&pixels, 16, point);
+        assert_eq!((r, b, a), (255, 0, 255), "at {point:?}");
+        assert!(g.abs_diff(128) <= 1, "at {point:?}: {g}");
+    }
+}

@@ -390,6 +390,20 @@ impl Frame<'_> {
     /// # Errors
     /// When the GPU fails to record or run it.
     pub fn finish(self) -> Result<Ended, VulkanError> {
+        self.finish_inner(true)
+    }
+
+    /// Records what was drawn into the open run without submitting it even
+    /// when it reads a shared dmabuf, so a caller drawing an offscreen
+    /// pass can batch it with the frame that submits next.
+    ///
+    /// # Errors
+    /// When the GPU fails to record it.
+    pub fn record(self) -> Result<(), VulkanError> {
+        self.finish_inner(false).map(drop)
+    }
+
+    fn finish_inner(self, submit_shared: bool) -> Result<Ended, VulkanError> {
         let Self {
             renderer,
             target,
@@ -472,7 +486,7 @@ impl Frame<'_> {
         recording.keep(target);
         recording.keep(kept);
         recording.hand_back(fenced);
-        renderer.end_frame(recording)
+        renderer.end_frame(recording, submit_shared)
     }
 }
 

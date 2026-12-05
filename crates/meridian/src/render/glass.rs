@@ -695,7 +695,10 @@ fn glaze(
     let Some(glazed) = panes.surfaces.get_mut(&key) else {
         return 0;
     };
-    if let Err(error) = glazed.backdrop.update(renderer, &elements[behind..], clear) {
+    if let Err(error) = glazed
+        .backdrop
+        .update(renderer, &elements[behind..], needed, clear)
+    {
         if !error.is_device_lost() {
             tracing::warn!("cannot blur what is behind glass: {error}");
         }

@@ -84,9 +84,9 @@ impl OwnCanvas {
             let Some(kept) = frosted.get_mut(&pane.id) else {
                 continue;
             };
-            if let Err(error) = kept
-                .backdrop
-                .update(renderer, &elements[index + 1..], CLEAR)
+            if let Err(error) =
+                kept.backdrop
+                    .update(renderer, &elements[index + 1..], needed, CLEAR)
             {
                 tracing::warn!("cannot blur under glass: {error}");
                 continue;

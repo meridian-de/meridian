@@ -83,7 +83,8 @@ impl Gauge {
             self.reading = None;
             return None;
         }
-        match self.backdrop.update(renderer, below, clear) {
+        let area = self.backdrop.area;
+        match self.backdrop.update(renderer, below, area, clear) {
             Ok(changed) => self.stale |= changed,
             Err(error) => {
                 if !error.is_device_lost() {

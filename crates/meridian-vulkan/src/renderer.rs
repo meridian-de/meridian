@@ -1539,10 +1539,15 @@ impl Renderer {
         Ok((arena.buffer, offset))
     }
 
-    /// Ends a frame recorded into `recording`: submitted now when it
-    /// touches a dmabuf, kept open for the next frames otherwise.
-    pub(crate) fn end_frame(&mut self, recording: Recording) -> Result<Ended, VulkanError> {
-        if !recording.shared.is_empty() {
+    /// Ends a frame recorded into `recording`: submitted now when
+    /// `submit_shared` is set and it touches a dmabuf, kept open for the next
+    /// frames otherwise.
+    pub(crate) fn end_frame(
+        &mut self,
+        recording: Recording,
+        submit_shared: bool,
+    ) -> Result<Ended, VulkanError> {
+        if submit_shared && !recording.shared.is_empty() {
             return self.submit(recording, false);
         }
         self.open = Some(recording);
