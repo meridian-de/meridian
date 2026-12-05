@@ -1136,7 +1136,7 @@ impl References {
             if header.is_reference() && sps.pic_order_cnt_type == 0 {
                 let max_poc_lsb = 1i32 << (u32::from(sps.log2_max_pic_order_cnt_lsb_minus4) + 4);
                 self.prev_poc_lsb = header.pic_order_cnt_lsb.cast_signed() % max_poc_lsb;
-                self.prev_poc_msb = poc - self.prev_poc_lsb;
+                self.prev_poc_msb = poc.wrapping_sub(self.prev_poc_lsb);
             }
             self.prev_frame_num = u32::from(header.frame_num);
         }
@@ -1168,17 +1168,17 @@ impl References {
                 let lsb = header.pic_order_cnt_lsb.cast_signed();
                 let msb = if lsb < self.prev_poc_lsb && (self.prev_poc_lsb - lsb) >= max_poc_lsb / 2
                 {
-                    self.prev_poc_msb + max_poc_lsb
+                    self.prev_poc_msb.wrapping_add(max_poc_lsb)
                 } else if lsb > self.prev_poc_lsb && (lsb - self.prev_poc_lsb) > max_poc_lsb / 2 {
-                    self.prev_poc_msb - max_poc_lsb
+                    self.prev_poc_msb.wrapping_sub(max_poc_lsb)
                 } else {
                     self.prev_poc_msb
                 };
-                msb + lsb
+                msb.wrapping_add(lsb)
             }
             1 => {
                 let frame_num_offset = if u32::from(header.frame_num) < self.prev_frame_num {
-                    self.prev_frame_num_offset + max_frame_num
+                    self.prev_frame_num_offset.wrapping_add(max_frame_num)
                 } else {
                     self.prev_frame_num_offset
                 };
@@ -1186,7 +1186,7 @@ impl References {
                 let abs_frame_num = if sps.offset_for_ref_frame.is_empty() {
                     0
                 } else {
-                    let mut n = frame_num_offset + i32::from(header.frame_num);
+                    let mut n = frame_num_offset.wrapping_add(i32::from(header.frame_num));
                     if !header.is_reference() && n > 0 {
                         n -= 1;
                     }
@@ -1194,10 +1194,15 @@ impl References {
                 };
                 let expected = if abs_frame_num > 0 && !sps.offset_for_ref_frame.is_empty() {
                     let cycle_len = i32::try_from(sps.offset_for_ref_frame.len()).unwrap_or(1);
-                    let cycle_sum: i32 = sps.offset_for_ref_frame.iter().sum();
+                    let cycle_sum = sps
+                        .offset_for_ref_frame
+                        .iter()
+                        .fold(0i32, |acc, &v| acc.wrapping_add(v));
                     let cycles = (abs_frame_num - 1) / cycle_len;
                     let in_cycle = ((abs_frame_num - 1) % cycle_len) as usize;
-                    let partial: i32 = sps.offset_for_ref_frame[..=in_cycle].iter().sum();
+                    let partial = sps.offset_for_ref_frame[..=in_cycle]
+                        .iter()
+                        .fold(0i32, |acc, &v| acc.wrapping_add(v));
                     cycles.wrapping_mul(cycle_sum).wrapping_add(partial)
                 } else {
                     0
@@ -1211,16 +1216,16 @@ impl References {
             }
             _ => {
                 let frame_num_offset = if u32::from(header.frame_num) < self.prev_frame_num {
-                    self.prev_frame_num_offset + max_frame_num
+                    self.prev_frame_num_offset.wrapping_add(max_frame_num)
                 } else {
                     self.prev_frame_num_offset
                 };
                 self.prev_frame_num_offset = frame_num_offset;
-                let temp = frame_num_offset + i32::from(header.frame_num);
+                let temp = frame_num_offset.wrapping_add(i32::from(header.frame_num));
                 if header.is_reference() {
-                    2 * temp
+                    temp.wrapping_mul(2)
                 } else {
-                    2 * temp - 1
+                    temp.wrapping_mul(2).wrapping_sub(1)
                 }
             }
         }
@@ -1471,5 +1476,23 @@ mod tests {
             parse_slice(&[0x65], |_| None),
             Err(H264Error::Short(_))
         ));
+    }
+
+    #[test]
+    fn poc_type1_large_cycle_offsets_do_not_overflow() {
+        let mut sps = base_sps(1, 2);
+        sps.offset_for_ref_frame = vec![i32::MAX, i32::MAX];
+        let mut refs = References::default();
+        let _ = refs
+            .picture(&make_slice(true, 3, 0, 0, vec![]), &sps, 3)
+            .expect("idr");
+        let next = refs
+            .picture(&make_slice(false, 2, 1, 0, vec![]), &sps, 3)
+            .expect("ref frame with extreme cycle offsets");
+        assert_eq!(next.poc, i32::MAX);
+        let second = refs
+            .picture(&make_slice(false, 2, 2, 0, vec![]), &sps, 3)
+            .expect("second ref frame wraps cycle sum without panicking");
+        assert_eq!(second.poc, i32::MAX.wrapping_add(i32::MAX));
     }
 }
