@@ -305,7 +305,8 @@ impl<C: Component + 'static> Runtime<C> {
                         Shell::Window { surface, .. } => Some(surface.wl_surface()),
                         _ => None,
                     }) {
-                        self.display.activate(Some(token), surface);
+                        self.display
+                            .activate((!token.is_empty()).then_some(token), surface);
                     }
                 }
                 Command::ActivateWindow(key, token) => {
@@ -315,7 +316,8 @@ impl<C: Component + 'static> Runtime<C> {
                         }
                         _ => None,
                     }) {
-                        self.display.activate(Some(token), surface);
+                        self.display
+                            .activate((!token.is_empty()).then_some(token), surface);
                     }
                 }
                 Command::CopyText(text) => self.display.copy(text),

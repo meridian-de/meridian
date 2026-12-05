@@ -2399,6 +2399,86 @@ fn a_tray_icon_s_app_brings_its_window_from_another_workspace() {
     assert_eq!(compositor.shown_workspace(), 2);
 }
 
+/// Right-clicking a tray icon and picking an item hands the token before the
+/// menu event, and brings an app on another workspace forward even when the
+/// app ignores `ProvideXdgActivationToken` and asks for focus on its own.
+#[test]
+fn a_tray_menu_open_switches_to_app_workspace_without_token_forwarding() {
+    let panel = Panel::start();
+    let app = tray_app(&panel, &["Open"]);
+    let (windows, ids) = panel.open("tray-window", 1);
+    let (_others, others) = panel.open("other", 1);
+    let compositor = panel.session.compositor();
+    compositor.move_to_workspace(ids[0], 2);
+    compositor.focus(others[0]);
+    compositor.settle();
+    let bar = 0..panel.usable_top();
+    let mut icon = None;
+    wait_until("the icon in the bar", || {
+        icon = panel.red_icon(bar.clone());
+        icon.is_some()
+    });
+    let (x, y) = icon.expect("the icon");
+    compositor.right_click(x, y);
+    wait_until("the menu to open", || panel.card_top(x).is_some());
+    compositor.settle();
+    let lines = panel.card_lines(x);
+    compositor.click(panel.card_middle(lines[0]), lines[0]);
+    wait_until("the app to hear Open chosen", || {
+        !app.calls_to("Event").is_empty()
+    });
+    let calls = app.calls();
+    let handed = calls
+        .iter()
+        .position(|call| call.method == "ProvideXdgActivationToken")
+        .expect("a token handed");
+    let clicked = calls
+        .iter()
+        .position(|call| call.method == "Event")
+        .expect("the menu click");
+    assert!(handed < clicked, "the token came after the menu event");
+    // App ignores ProvideXdgActivationToken and asks for focus on its own.
+    windows[0].ask_focus();
+    wait_until("the window to come forward", || {
+        compositor.window(ids[0]).focused
+    });
+    assert_eq!(compositor.shown_workspace(), 2);
+}
+
+#[test]
+fn a_tray_menu_open_restores_a_minimized_app() {
+    let panel = Panel::start();
+    let app = tray_app(&panel, &["Open"]);
+    let (windows, ids) = panel.open("tray-window", 1);
+    let (_others, others) = panel.open("other", 1);
+    let compositor = panel.session.compositor();
+    compositor.minimize(ids[0], true);
+    compositor.focus(others[0]);
+    wait_until("the window minimized", || {
+        compositor.window(ids[0]).minimized
+    });
+    let bar = 0..panel.usable_top();
+    let mut icon = None;
+    wait_until("the icon in the bar", || {
+        icon = panel.red_icon(bar.clone());
+        icon.is_some()
+    });
+    let (x, y) = icon.expect("the icon");
+    compositor.right_click(x, y);
+    wait_until("the menu to open", || panel.card_top(x).is_some());
+    compositor.settle();
+    let lines = panel.card_lines(x);
+    compositor.click(panel.card_middle(lines[0]), lines[0]);
+    wait_until("the app to hear Open chosen", || {
+        !app.calls_to("Event").is_empty()
+    });
+    windows[0].ask_focus();
+    wait_until("the window restored and focused", || {
+        let info = compositor.window(ids[0]);
+        !info.minimized && info.focused
+    });
+}
+
 #[test]
 fn the_bar_is_as_tall_as_set_and_its_buttons_with_it() {
     let panel =

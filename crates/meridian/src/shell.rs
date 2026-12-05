@@ -406,10 +406,14 @@ impl State {
             .filter(|_| parent.is_none() && self.shell.desktop.behaviour.cascade_windows)
             .and_then(|area| self.cascaded(id, area));
         let active = self.ordinary_workspace();
+        let workspace_gone = self.workspace_removed_for(id);
         let Some(window) = self.shell.window_mut(id) else {
             return;
         };
         window.mapped = true;
+        if workspace_gone {
+            window.workspace = active;
+        }
         let opening = !window.placed;
         let mut too_large = None;
         if !window.placed {
@@ -473,21 +477,32 @@ impl State {
         }
         self.shell.focus_order.insert(0, id);
         self.notify(WindowChange::Open, id);
-        // A window opening is what the user turns to, unless a rule sent it
-        // to another workspace.
+        self.focus_mapped(id, opening, stream);
+        self.tidy_workspaces();
+    }
+
+    fn workspace_removed_for(&self, id: WindowId) -> bool {
+        self.shell.window(id).is_some_and(|window| {
+            window.placed
+                && window.workspace != SCRATCHPAD
+                && self.shell.workspaces.row_of(window.workspace).is_none()
+        })
+    }
+
+    fn focus_mapped(&mut self, id: WindowId, opening: bool, stream: bool) {
         let here = self
             .shell
             .window(id)
             .is_some_and(|window| self.shell.workspaces.shows(window));
         if stream && let Some(window) = self.shell.window(id) {
-            // Another machine's display opens where the user goes to see it.
             let workspace = window.workspace;
             self.switch_to_workspace(workspace);
         } else if here {
             self.close_overview(None);
             self.focus(Some(id));
+        } else if !opening && self.take_layer_grant() {
+            self.activate_window(id);
         }
-        self.tidy_workspaces();
     }
 
     fn float_as_opened(&mut self, id: WindowId) {
@@ -540,6 +555,7 @@ impl State {
         let terminal = self.give_terminal_back(id);
         if let Some(window) = self.shell.window_mut(id) {
             window.mapped = false;
+            window.minimized = false;
             // Taken up again from the start once it maps again.
             window.activated = false;
             window.in_use = Animated::at(0.0);

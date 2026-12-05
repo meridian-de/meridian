@@ -7,7 +7,8 @@ use std::{
 
 use meridian::{
     control::{
-        Fake, KeyAction, PointerAction, Request, Sandbox as Identity, TouchAction, WorkspaceTarget,
+        Fake, KeyAction, PointerAction, Request, Sandbox as Identity, Switch, TouchAction,
+        WorkspaceTarget,
     },
     settings::Animations,
 };
@@ -334,6 +335,67 @@ fn a_token_for_a_click_on_a_bar_brings_a_window_from_another_workspace() {
     wait_until(
         || session.window(alpha_id).focused,
         "the token moving the focus",
+    );
+}
+
+#[test]
+fn a_bar_click_token_lets_an_app_without_it_focus_from_another_workspace_or_minimized() {
+    let session = Session::start();
+    let [(alpha, alpha_id), (beta, beta_id)] = side_by_side(&session);
+    session.request(Request::MoveToWorkspace {
+        window: alpha_id,
+        workspace: WorkspaceTarget::Number(2),
+    });
+    session.focus(beta_id);
+    let bar = session.open(
+        Solid::new("bar", 0x202020)
+            .size(0, 30)
+            .layered(Layered {
+                anchor: Anchor::Top | Anchor::Left | Anchor::Right,
+                zone: 30,
+                ..Layered::default()
+            })
+            .with_input(),
+    );
+    let bar_surface = surface(&bar);
+    session.settle();
+
+    let click_bar = || {
+        let mark = bar.heard().mark();
+        session.click(400, 15);
+        let Heard::Pressed { serial } = bar.heard().wait_since(mark, "the click", |heard| {
+            matches!(heard, Heard::Pressed { .. })
+        }) else {
+            unreachable!()
+        };
+        let _unused = handoff::token(&bar_surface, Some(serial));
+    };
+
+    // App on another workspace activates with its own token (no serial).
+    click_bar();
+    let self_token = handoff::token(&surface(&alpha), None);
+    handoff::activate(&surface(&alpha), &self_token);
+    wait_until(
+        || session.window(alpha_id).focused,
+        "alpha focused from another workspace",
+    );
+
+    // Grant was consumed: a second self-activation only asks for attention.
+    let beta_token = handoff::token(&surface(&beta), None);
+    handoff::activate(&surface(&beta), &beta_token);
+    session.settle();
+    assert!(session.window(alpha_id).focused);
+    assert!(session.window(beta_id).attention);
+
+    // Minimized app brought back up after another bar click.
+    session.request(Request::Minimize(alpha_id, Switch::On));
+    wait_until(|| session.window(alpha_id).minimized, "alpha minimized");
+    click_bar();
+    let restore_token = handoff::token(&surface(&alpha), None);
+    handoff::activate(&surface(&alpha), &restore_token);
+    wait_until(
+        || !session.window(alpha_id).minimized && session.window(alpha_id).focused,
+        "alpha unminimized and focused",
     );
 }
 

@@ -446,18 +446,29 @@ impl Bars {
         };
         match button {
             1 if !item.described.is_menu => self.activate(spot, item),
-            2 => {
-                self.hand_token(item);
-                self.tray.call(item, "SecondaryActivate", (0i32, 0i32));
-            }
+            2 => self.secondary_activate(item),
             _ => self.read_icon_menu(spot, key),
         }
     }
 
-    fn hand_token(&self, item: &Item) {
-        if let Some(token) = self.shell.display.activation_token(None) {
-            self.tray.call(item, "ProvideXdgActivationToken", (token,));
-        }
+    fn secondary_activate(&self, item: &Item) {
+        let Some(connection) = self.tray.connection() else {
+            return;
+        };
+        let (service, path) = (item.service.clone(), item.path.clone());
+        let token = self.shell.display.activation_token(None);
+        meridian_loop::spawn(async move {
+            send_token(&connection, &service, &path, token).await;
+            let _ = connection
+                .call_method(
+                    Some(service.as_str()),
+                    path.as_str(),
+                    Some(ITEM),
+                    "SecondaryActivate",
+                    &(0i32, 0i32),
+                )
+                .await;
+        });
     }
 
     fn activate(&self, spot: Spot, item: &Item) {
@@ -470,8 +481,9 @@ impl Bars {
             item.described.menu.is_some(),
         );
         let (service, path) = (item.service.clone(), item.path.clone());
-        self.hand_token(item);
+        let token = self.shell.display.activation_token(None);
         meridian_loop::spawn(async move {
+            send_token(&connection, &service, &path, token).await;
             let reply = connection
                 .call_method(
                     Some(service.as_str()),
@@ -531,19 +543,20 @@ impl Bars {
         };
         if id == CHEVRON_ITEM {
             Tray::keep_behind(item, !Tray::behind(item));
-        } else if let (Ok(id), Some(path), Some(connection)) = (
+        } else if let (Ok(id), Some(menu_path), Some(connection)) = (
             id.parse::<i32>(),
             item.described.menu.clone(),
             self.tray.connection(),
         ) {
-            self.hand_token(item);
-            let service = item.service.clone();
+            let (service, item_path) = (item.service.clone(), item.path.clone());
+            let token = self.shell.display.activation_token(None);
             meridian_loop::spawn(async move {
+                send_token(&connection, &service, &item_path, token).await;
                 let clicked = (id, "clicked", zvariant::Value::from(0i32), 0u32);
                 let _ = connection
                     .call_method(
                         Some(service.as_str()),
-                        path.as_str(),
+                        menu_path.as_str(),
                         Some(DBUSMENU),
                         "Event",
                         &clicked,
@@ -649,6 +662,22 @@ impl Bars {
             .popover(Side::Bottom, card)
             .popover_offset(0.0, below)
             .on_popover_dismissed(Message::Tray(Event::MenuClosed))
+    }
+}
+
+/// Hands an icon's app the activation token before the click or menu event
+/// that triggered it, so the app sees the token before handling the event.
+async fn send_token(connection: &Connection, service: &str, path: &str, token: Option<String>) {
+    if let Some(token) = token {
+        let _ = connection
+            .call_method(
+                Some(service),
+                path,
+                Some(ITEM),
+                "ProvideXdgActivationToken",
+                &(token,),
+            )
+            .await;
     }
 }
 
