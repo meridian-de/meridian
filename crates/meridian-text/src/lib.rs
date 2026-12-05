@@ -69,15 +69,19 @@ pub enum Breaks {
     BetweenWords,
 }
 
-/// How a paragraph is wrapped: in `font`, to `width`, each line put along
-/// the widest as `justify` says, broken where `breaks` lets it, the
-/// last line cut in its middle when text is left over and `in_middle`.
 /// Minimum characters kept on the trailing line of a mid-word emergency wrap
 /// when pulling the break back still fits within the line width, preventing
 /// single-character orphans and split filename extensions.
 const MIN_BROKEN_TAIL: usize = 3;
 
 type RebalancedSplit = (Range<usize>, usize, usize);
+
+type Prelaid = (Layout<()>, Option<RebalancedSplit>);
+
+enum Rebalance {
+    Cached(Option<RebalancedSplit>),
+    Compute,
+}
 
 struct Wrapping<'a> {
     font: &'a Font,
@@ -707,40 +711,9 @@ impl Typesetter {
     ) -> Set {
         // Lines are centered along the widest of them, which re-breaking them
         // to that width aligns without re-shaping.
-        let mut prelaid: Vec<(Layout<()>, Option<RebalancedSplit>)> = Vec::new();
-        let align_width = match justify {
-            Justify::Start => width,
-            Justify::Centre => {
-                let mut widest_all = 0.0_f32;
-                for paragraph in text.split('\n') {
-                    let laid = self.lay_out_breaking(
-                        paragraph,
-                        font,
-                        Some(width),
-                        breaks,
-                        Alignment::Start,
-                    );
-                    let rebalanced = (breaks == Breaks::Anywhere
-                        && lines.is_none_or(|limit| laid.len() <= limit))
-                    .then(|| self.rebalanced_split(paragraph, &laid, font, width))
-                    .flatten();
-                    let para_width = if let Some((ref prev_slice, new_split, last_end)) = rebalanced
-                    {
-                        self.rebalanced_width(
-                            paragraph,
-                            &laid,
-                            (prev_slice.clone(), new_split, last_end),
-                            font,
-                        )
-                        .min(width)
-                    } else {
-                        laid.width().min(width)
-                    };
-                    widest_all = widest_all.max(para_width);
-                    prelaid.push((laid, rebalanced));
-                }
-                widest_all
-            }
+        let (align_width, prelaid) = match justify {
+            Justify::Start => (width, Vec::new()),
+            Justify::Centre => self.prelay_centered(text, font, width, lines, breaks),
         };
         let wrapping = Wrapping {
             font,
@@ -772,6 +745,40 @@ impl Typesetter {
         set
     }
 
+    fn prelay_centered(
+        &mut self,
+        text: &str,
+        font: &Font,
+        width: f32,
+        lines: Option<usize>,
+        breaks: Breaks,
+    ) -> (f32, Vec<Prelaid>) {
+        let mut prelaid = Vec::new();
+        let mut widest_all = 0.0_f32;
+        for paragraph in text.split('\n') {
+            let laid =
+                self.lay_out_breaking(paragraph, font, Some(width), breaks, Alignment::Start);
+            let rebalanced = (breaks == Breaks::Anywhere
+                && lines.is_none_or(|limit| laid.len() <= limit))
+            .then(|| self.rebalanced_split(paragraph, &laid, font, width))
+            .flatten();
+            let para_width = if let Some((ref prev_slice, new_split, last_end)) = rebalanced {
+                self.rebalanced_width(
+                    paragraph,
+                    &laid,
+                    (prev_slice.clone(), new_split, last_end),
+                    font,
+                )
+                .min(width)
+            } else {
+                laid.width().min(width)
+            };
+            widest_all = widest_all.max(para_width);
+            prelaid.push((laid, rebalanced));
+        }
+        (widest_all, prelaid)
+    }
+
     fn rebalanced_width(
         &mut self,
         paragraph: &str,
@@ -798,7 +805,7 @@ impl Typesetter {
         &mut self,
         set: &mut Set,
         (paragraph, at): (&str, usize),
-        mut prelaid: Option<(Layout<()>, Option<RebalancedSplit>)>,
+        mut prelaid: Option<Prelaid>,
         wrapping: &Wrapping,
         left: &mut usize,
         more: bool,
@@ -809,15 +816,15 @@ impl Typesetter {
             align_width,
             justify,
             breaks,
-            in_middle,
+            in_middle: _,
         } = *wrapping;
         let (mut rest, mut from) = (paragraph, at);
         loop {
-            let (mut laid, pre_rebalanced) = match prelaid.take() {
-                Some((laid, rebalanced)) => (laid, Some(rebalanced)),
+            let (mut laid, rebalance) = match prelaid.take() {
+                Some((laid, rebalanced)) => (laid, Rebalance::Cached(rebalanced)),
                 None => (
                     self.lay_out_breaking(rest, font, Some(width), breaks, Alignment::Start),
-                    None,
+                    Rebalance::Compute,
                 ),
             };
             // A word kept whole that is wider than its line overhangs it.
@@ -826,37 +833,14 @@ impl Typesetter {
                 metrics.advance - metrics.hanging_advance > width + 0.5
             });
             let Some(over) = over.filter(|&over| over < *left) else {
-                if over.is_none() && (laid.len() < *left || (laid.len() == *left && !more)) {
-                    let rebalanced = match pre_rebalanced {
-                        Some(cached) => cached,
-                        None if breaks == Breaks::Anywhere => {
-                            self.rebalanced_split(rest, &laid, font, width)
-                        }
-                        None => None,
-                    };
-                    if let Some(rebalanced) = rebalanced {
-                        *left -=
-                            self.add_rebalanced_lines(set, rest, from, laid, rebalanced, wrapping);
-                        return true;
-                    }
-                    align_in_place(&mut laid, align_width, justify);
-                    *left -= laid.len();
-                    set.add(&laid, Kept::Whole, from);
-                    return true;
-                }
-                align_in_place(&mut laid, align_width, justify);
-                let kept = left.saturating_sub(1);
-                set.add_lines(laid.lines().take(kept), from);
-                if let Some(last) = laid.get(kept) {
-                    let range = line_range(&last, rest);
-                    let (cut, cut_kept) = if in_middle && laid.len() > kept + 1 {
-                        self.fitted_in_middle(rest[range.start..].trim_end(), font, width)
-                    } else {
-                        self.fitted(rest[range.clone()].trim_end(), font, width, true)
-                    };
-                    set.add(&cut, cut_kept, from + range.start);
-                }
-                return false;
+                return self.finish_paragraph(
+                    set,
+                    (rest, from),
+                    (laid, rebalance, over.is_none()),
+                    wrapping,
+                    left,
+                    more,
+                );
             };
             align_in_place(&mut laid, align_width, justify);
             set.add_lines(laid.lines().take(over), from);
@@ -873,6 +857,55 @@ impl Typesetter {
                 return false;
             }
         }
+    }
+
+    fn finish_paragraph(
+        &mut self,
+        set: &mut Set,
+        (rest, from): (&str, usize),
+        (mut laid, rebalance, fits_width): (Layout<()>, Rebalance, bool),
+        wrapping: &Wrapping,
+        left: &mut usize,
+        more: bool,
+    ) -> bool {
+        let Wrapping {
+            font,
+            width,
+            align_width,
+            justify,
+            breaks,
+            in_middle,
+        } = *wrapping;
+        if fits_width && (laid.len() < *left || (laid.len() == *left && !more)) {
+            let rebalanced = match rebalance {
+                Rebalance::Cached(cached) => cached,
+                Rebalance::Compute if breaks == Breaks::Anywhere => {
+                    self.rebalanced_split(rest, &laid, font, width)
+                }
+                Rebalance::Compute => None,
+            };
+            if let Some(rebalanced) = rebalanced {
+                *left -= self.add_rebalanced_lines(set, rest, from, laid, rebalanced, wrapping);
+                return true;
+            }
+            align_in_place(&mut laid, align_width, justify);
+            *left -= laid.len();
+            set.add(&laid, Kept::Whole, from);
+            return true;
+        }
+        align_in_place(&mut laid, align_width, justify);
+        let kept = left.saturating_sub(1);
+        set.add_lines(laid.lines().take(kept), from);
+        if let Some(last) = laid.get(kept) {
+            let range = line_range(&last, rest);
+            let (cut, cut_kept) = if in_middle && laid.len() > kept + 1 {
+                self.fitted_in_middle(rest[range.start..].trim_end(), font, width)
+            } else {
+                self.fitted(rest[range.clone()].trim_end(), font, width, true)
+            };
+            set.add(&cut, cut_kept, from + range.start);
+        }
+        false
     }
 
     fn lay_out_single_line(
