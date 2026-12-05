@@ -244,6 +244,75 @@ fn local_quads(rects: &[Rectangle<i32, Physical>], dst: Rectangle<i32, Physical>
     instances(&local, dst.size, (0, 0))
 }
 
+fn draw_plain_texture(
+    frame: &mut vulkan::Frame<'_>,
+    target: DrawTarget,
+    sampled: &Sampled<Texture>,
+    rects: &[Rectangle<i32, Physical>],
+    blend: bool,
+) -> Result<(), VulkanError> {
+    let quads = local_quads(rects, target.dst);
+    if !quads.is_empty() {
+        let standard = standard(
+            target.matrix,
+            sampling_matrix(sampled, target.dst.size),
+            target.alpha,
+        );
+        frame.texture(&sampled.image, standard, &quads, blend)?;
+    }
+    Ok(())
+}
+
+fn draw_effect(
+    frame: &mut vulkan::Frame<'_>,
+    target: DrawTarget,
+    (shader, params, input): (&'static Shader, &[u8], &Input<Texture>),
+    rects: &[Rectangle<i32, Physical>],
+    blend: bool,
+) -> Result<(), VulkanError> {
+    if !blend
+        && let Input::Texture(sampled) = input
+        && plain_rounded_texture(shader, params)
+    {
+        return draw_plain_texture(frame, target, sampled, rects, false);
+    }
+    if blend
+        && let Input::Texture(sampled) = input
+        && let Some(uncut) = rounded_texture_uncut(shader, params, sampled, target.dst)
+    {
+        return draw_split_rounded_texture(frame, target, shader, params, sampled, rects, uncut);
+    }
+    if blend
+        && let Input::Space { src, size: space } = input
+        && let Some(split) = rounded_rect_uncut(shader, params, *src, *space, target.dst)
+    {
+        return draw_split_rounded_rect(
+            frame,
+            target,
+            split,
+            (shader, params),
+            (*src, *space),
+            rects,
+        );
+    }
+    let quads = local_quads(rects, target.dst);
+    if quads.is_empty() {
+        return Ok(());
+    }
+    let (texture, tex_matrix) = match input {
+        Input::Texture(sampled) => (
+            Some(&sampled.image),
+            sampling_matrix(sampled, target.dst.size),
+        ),
+        Input::Space { src, size } => (
+            None,
+            texture_matrix(*src, target.dst, *size, Transform::Normal),
+        ),
+    };
+    let standard = standard(target.matrix, tex_matrix, target.alpha);
+    frame.effect_block(shader, params, texture, standard, &quads, blend)
+}
+
 fn draw_textured_or_effect(
     frame: &mut vulkan::Frame<'_>,
     target: DrawTarget,
@@ -253,76 +322,12 @@ fn draw_textured_or_effect(
 ) -> Result<(), VulkanError> {
     match draw {
         Draw::Solid(_) => unreachable!("drawn above"),
-        Draw::Texture(sampled) => {
-            let quads = local_quads(rects, target.dst);
-            if !quads.is_empty() {
-                let standard = standard(
-                    target.matrix,
-                    sampling_matrix(sampled, target.dst.size),
-                    target.alpha,
-                );
-                frame.texture(&sampled.image, standard, &quads, blend)?;
-            }
-            Ok(())
-        }
+        Draw::Texture(sampled) => draw_plain_texture(frame, target, sampled, rects, blend),
         Draw::Effect {
             shader,
             params,
             input,
-        } => {
-            if !blend
-                && let Input::Texture(sampled) = input
-                && plain_rounded_texture(shader, params)
-            {
-                let quads = local_quads(rects, target.dst);
-                if !quads.is_empty() {
-                    let standard = standard(
-                        target.matrix,
-                        sampling_matrix(sampled, target.dst.size),
-                        target.alpha,
-                    );
-                    frame.texture(&sampled.image, standard, &quads, false)?;
-                }
-                return Ok(());
-            }
-            if blend
-                && let Input::Texture(sampled) = input
-                && let Some(uncut) = rounded_texture_uncut(shader, params, sampled, target.dst)
-            {
-                return draw_split_rounded_texture(
-                    frame, target, shader, params, sampled, rects, uncut,
-                );
-            }
-            if blend
-                && let Input::Space { src, size: space } = input
-                && let Some(split) = rounded_rect_uncut(shader, params, *src, *space, target.dst)
-            {
-                return draw_split_rounded_rect(
-                    frame,
-                    target,
-                    split,
-                    (shader, params),
-                    (*src, *space),
-                    rects,
-                );
-            }
-            let quads = local_quads(rects, target.dst);
-            if quads.is_empty() {
-                return Ok(());
-            }
-            let (texture, tex_matrix) = match input {
-                Input::Texture(sampled) => (
-                    Some(&sampled.image),
-                    sampling_matrix(sampled, target.dst.size),
-                ),
-                Input::Space { src, size } => (
-                    None,
-                    texture_matrix(*src, target.dst, *size, Transform::Normal),
-                ),
-            };
-            let standard = standard(target.matrix, tex_matrix, target.alpha);
-            frame.effect_block(shader, params, texture, standard, &quads, blend)
-        }
+        } => draw_effect(frame, target, (shader, params, input), rects, blend),
     }
 }
 
