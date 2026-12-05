@@ -87,7 +87,14 @@ impl<C: Component + 'static> Runtime<C> {
         let mut more = false;
         let mut felt = Vec::new();
         let mut used_by_touch = None;
+        let rendering = self.session.rendering();
+        let motion_pace = if !rendering.animations || rendering.reduced_motion {
+            f64::INFINITY
+        } else {
+            rendering.speed
+        };
         for shown in &mut state.shown {
+            shown.drawn.set_pace(motion_pace);
             let mut heard = Heard {
                 now,
                 typesetter: &mut state.typesetter,

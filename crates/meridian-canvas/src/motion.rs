@@ -8,6 +8,7 @@ use meridian_motion::{Animated, Leap, Shake, Sine, Spring, Sweep, Wave};
 use crate::{Animation, Curve};
 
 const NEAR: f64 = 0.001;
+const DECAY_PIXEL_REST: f64 = 0.5;
 
 /// How many of a finger's places are kept: more than come in a frame's
 /// lead and the time between two of them together.
@@ -204,25 +205,101 @@ enum Part {
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Decay {
     to: f64,
+    aim: f64,
     away: f64,
     rate: f64,
     start: Instant,
+    ends: Instant,
 }
 
 impl Decay {
+    fn new(
+        from: f64,
+        to: f64,
+        velocity: Option<f64>,
+        rate: f64,
+        pixel: bool,
+        start: Instant,
+        pace: f64,
+    ) -> Self {
+        let delta = to - from;
+        if !from.is_finite()
+            || !to.is_finite()
+            || delta == 0.0
+            || !pace.is_finite()
+            || !rate.is_finite()
+            || rate <= 0.0
+        {
+            return Self {
+                to,
+                aim: to,
+                away: 0.0,
+                rate,
+                start,
+                ends: start,
+            };
+        }
+        // When an explicit initial velocity exceeds the unclamped decay speed
+        // `rate * delta` in the same direction, the target was clamped at an
+        // edge: coast at full speed and stop on hitting `to`.
+        let clamped =
+            velocity.filter(|&v| v.is_finite() && v * delta > 0.0 && v.abs() > rate * delta.abs());
+        let (aim, away, hit) = match clamped {
+            Some(v0) => {
+                let aim = from + v0 / rate;
+                let ratio = (1.0 - delta * rate / v0).clamp(f64::MIN_POSITIVE, 1.0);
+                (aim, from - aim, Some(-ratio.ln() / rate))
+            }
+            None => (to, from - to, None),
+        };
+        let threshold = if pixel {
+            DECAY_PIXEL_REST
+        } else {
+            away.abs() * NEAR
+        };
+        let settle = if away.abs() <= threshold {
+            0.0
+        } else {
+            (away.abs() / threshold).ln() / rate
+        };
+        let duration = hit.map_or(settle, |hit| hit.min(settle));
+        let span = Duration::try_from_secs_f64(duration.max(0.0)).unwrap_or(Duration::ZERO);
+        Self {
+            to,
+            aim,
+            away,
+            rate,
+            start,
+            ends: start.checked_add(span).unwrap_or(start),
+        }
+    }
+
     fn left(&self, now: Instant) -> f64 {
         (-self.rate * now.saturating_duration_since(self.start).as_secs_f64()).exp()
     }
 
-    fn ends(&self) -> Instant {
-        if self.away == 0.0 {
-            return self.start;
+    fn value(&self, now: Instant) -> f64 {
+        if self.done(now) {
+            self.to
+        } else {
+            self.aim + self.away * self.left(now)
         }
-        self.start + Duration::from_secs_f64(-NEAR.ln() / self.rate)
+    }
+
+    fn velocity(&self, now: Instant) -> f64 {
+        if self.done(now) {
+            0.0
+        } else {
+            -self.rate * self.away * self.left(now)
+        }
+    }
+
+    fn ends(&self) -> Instant {
+        self.ends
     }
 
     fn done(&self, now: Instant) -> bool {
-        now >= self.ends()
+        now >= self.ends
     }
 }
 
@@ -249,12 +326,18 @@ impl Motion {
                     Spring::new(f64::from(response)).at_speed(pace),
                     now,
                 )),
-                Curve::Decay { rate } => Part::Decay(Decay {
+                Curve::Decay { rate } => Part::Decay(Decay::new(
+                    from,
                     to,
-                    away: from - to,
-                    rate: f64::from(rate) * pace,
-                    start: now,
-                }),
+                    animation.velocity.map(|v| f64::from(v[index])),
+                    f64::from(rate),
+                    matches!(
+                        animation.channel,
+                        crate::Channel::Translation | crate::Channel::Bounds
+                    ),
+                    now,
+                    pace,
+                )),
                 Curve::Shake { swing } => {
                     Part::Shake(Shake::new(from, to, f64::from(swing[index]), now, pace))
                 }
@@ -366,8 +449,7 @@ impl Motion {
         }
         self.each(|part| match part {
             Part::Spring(spring) => spring.value(now),
-            Part::Decay(decay) if decay.done(now) => decay.to,
-            Part::Decay(decay) => decay.to + decay.away * decay.left(now),
+            Part::Decay(decay) => decay.value(now),
             Part::Shake(shake) => shake.value(now),
             Part::Leap(leap) => leap.value(now),
             Part::Sweep(sweep) => sweep.value(now),
@@ -384,8 +466,7 @@ impl Motion {
         self.each(|part| match part {
             Part::Followed => 0.0,
             Part::Spring(spring) => spring.velocity(now),
-            Part::Decay(decay) if decay.done(now) => 0.0,
-            Part::Decay(decay) => -decay.rate * decay.away * decay.left(now),
+            Part::Decay(decay) => decay.velocity(now),
             Part::Shake(shake) => shake.velocity(now),
             Part::Leap(leap) => leap.velocity(now),
             Part::Sweep(sweep) => sweep.velocity(now),

@@ -66,8 +66,8 @@ const TURNING: f32 = 0.4;
 
 const NOTCH: f32 = 15.0;
 
-/// How far back a finger's way is read for how fast it went as it lifts.
 const RECENT: Duration = Duration::from_millis(100);
+const LATEST: Duration = Duration::from_micros(41_667);
 
 #[derive(Debug, Clone, PartialEq)]
 enum Held {
@@ -158,6 +158,7 @@ pub(crate) struct Fingers {
     modifiers: Modifiers,
     pub(crate) direct_consumed: bool,
     long_press_touch: Option<Finger>,
+    pace: f64,
 }
 
 type DirectClick = (NodeId, PointerButton, u8, Instant, (f32, f32));
@@ -747,8 +748,8 @@ fn ended<M: Clone>(
     root: &mut Node<M>,
     press: &Press,
     cancelled: bool,
-    at: Instant,
-    now: Instant,
+    (at, now): (Instant, Instant),
+    pace: f64,
     told: &mut Vec<M>,
     felt: &mut Vec<Haptic>,
 ) -> Pressed {
@@ -772,9 +773,9 @@ fn ended<M: Clone>(
     if let Held::Scroll { scroll, recent, .. } = &press.held {
         let speed = if cancelled { 0.0 } else { speed(recent, at) };
         if scrolled(root, *scroll).is_some_and(|scrolled| scrolled.paged.is_some()) {
-            rest(root, *scroll, speed, now);
+            rest(root, *scroll, speed, now, pace);
         } else {
-            fling(root, *scroll, speed, now);
+            fling(root, *scroll, speed, now, pace);
         }
         return pressed;
     }

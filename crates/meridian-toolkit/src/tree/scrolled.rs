@@ -174,11 +174,16 @@ impl Scrolled {
         spring: Spring,
         now: Instant,
     ) {
-        let from = self.glide.map_or(self.offset, |glide| glide.at(now));
+        let (from, carried, pace) = self.glide.map_or((self.offset, 0.0, 1.0), |glide| {
+            let (at, vel) = glide.state(now);
+            (at, vel, glide.pace)
+        });
         self.glide = Some(Glide {
             from,
             to,
             velocity,
+            carried,
+            pace,
             curve: Curve::Spring {
                 response: spring.response as f32,
             },
@@ -190,23 +195,32 @@ impl Scrolled {
 }
 
 impl Glide {
-    pub(crate) fn at(&self, now: Instant) -> f32 {
+    fn motion(&self) -> Motion {
         let animation = meridian_canvas::Animation {
             node: NodeId(std::num::NonZeroU32::MIN),
-            channel: meridian_canvas::Channel::Opacity,
+            channel: meridian_canvas::Channel::Translation,
             target: [self.to, 0.0, 0.0, 0.0],
             velocity: self.velocity.map(|velocity| [velocity, 0.0, 0.0, 0.0]),
             curve: self.curve,
             cookie: 0,
         };
+        let pace = if self.pace > 0.0 { self.pace } else { 1.0 };
         Motion::new(
             &animation,
             [self.from, 0.0, 0.0, 0.0],
-            [0.0; 4],
+            [self.carried, 0.0, 0.0, 0.0],
             self.since,
-            1.0,
+            pace,
         )
-        .value(now)[0]
+    }
+
+    pub(crate) fn at(&self, now: Instant) -> f32 {
+        self.motion().value(now)[0]
+    }
+
+    pub(crate) fn state(&self, now: Instant) -> (f32, f32) {
+        let motion = self.motion();
+        (motion.value(now)[0], motion.velocity(now)[0])
     }
 
     pub(crate) fn span(&self) -> (f32, f32) {

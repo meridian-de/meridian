@@ -313,6 +313,8 @@ pub(crate) struct Glide {
     pub(crate) from: f32,
     pub(crate) to: f32,
     pub(crate) velocity: Option<f32>,
+    pub(crate) carried: f32,
+    pub(crate) pace: f64,
     pub(crate) curve: Curve,
     pub(crate) since: Instant,
     pub(crate) cookie: Option<u32>,

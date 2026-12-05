@@ -37,6 +37,13 @@ use crate::{
 };
 
 impl Drawn {
+    pub(super) fn set_pace(&mut self, pace: f64) {
+        self.fingers.set_pace(pace);
+        for popup in &mut self.popups {
+            popup.drawn.set_pace(pace);
+        }
+    }
+
     pub(super) fn has_active_presses(&self) -> bool {
         self.fingers.has_active_presses()
             || self

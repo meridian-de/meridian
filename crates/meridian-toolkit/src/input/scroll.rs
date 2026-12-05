@@ -6,7 +6,7 @@ use meridian_canvas::{Curve, NodeId};
 use meridian_motion::Spring;
 
 use super::{
-    DECELERATION, Frame, Held, Press, RECENT, TURNING, along,
+    DECELERATION, Frame, Held, LATEST, Press, RECENT, TURNING, along,
     hit::{find, id_of, node_of, scrollable, scrollable_across, scrolled, scroller},
 };
 use crate::{
@@ -50,6 +50,7 @@ pub(super) fn wheel<M>(
     notches: bool,
     across: bool,
     now: Instant,
+    pace: f64,
 ) -> Option<(NodeId, f32)> {
     let id = if across {
         scrollable_across(root, at)?
@@ -81,6 +82,9 @@ pub(super) fn wheel<M>(
             let to = (paged.page as f32 + turned.signum()).clamp(0.0, last);
             paged.page = whole_page(to);
             scrolled.glide_to(to * shown, None, now);
+            if let Some(glide) = &mut scrolled.glide {
+                glide.pace = pace;
+            }
         }
         return None;
     }
@@ -89,15 +93,17 @@ pub(super) fn wheel<M>(
     } else {
         by
     };
-    let from = scrolled
+    let (from, carried) = scrolled
         .glide
-        .map_or(scrolled.offset, |glide| glide.at(now));
+        .map_or((scrolled.offset, 0.0), |glide| glide.state(now));
     let to = (scrolled.offset + by).clamp(0.0, scrolled.most);
     if notches {
         scrolled.glide = Some(Glide {
             from,
             to,
             velocity: None,
+            carried,
+            pace,
             curve: Curve::Spring {
                 response: Spring::QUICK.response as f32,
             },
@@ -160,6 +166,8 @@ pub(super) fn scrolls<M: Clone>(
                         from: scrolled.offset + scrolled.overscroll,
                         to: to + overscroll,
                         velocity: None,
+                        carried: 0.0,
+                        pace: 1.0,
                         curve: Curve::Follow { ago: 0.0 },
                         since: at,
                         cookie: None,
@@ -237,15 +245,25 @@ fn dragged_by(scrolled: &Scrolled, finger: Finger) -> bool {
 }
 
 pub(super) fn speed(recent: &[(Instant, f32)], now: Instant) -> f32 {
-    let (Some(first), Some(last)) = (recent.first(), recent.last()) else {
+    let Some(&(last_at, last_pos)) = recent.last() else {
         return 0.0;
     };
-    let lately = now.saturating_duration_since(last.0) <= RECENT;
-    let took = last.0.saturating_duration_since(first.0).as_secs_f32();
-    if !lately || took <= 0.0 {
+    if now.saturating_duration_since(last_at) > LATEST {
         return 0.0;
     }
-    -(last.1 - first.1) / took
+    let first = recent
+        .iter()
+        .find(|&&(when, _)| last_at.saturating_duration_since(when) <= LATEST)
+        .filter(|&&(when, _)| when < last_at)
+        .or_else(|| recent.iter().rev().nth(1));
+    let Some(&(first_at, first_pos)) = first else {
+        return 0.0;
+    };
+    let took = last_at.saturating_duration_since(first_at).as_secs_f32();
+    if took <= 0.0 {
+        return 0.0;
+    }
+    -(last_pos - first_pos) / took
 }
 
 /// Maximum damped displacement when dragging past a scroll view's end.
@@ -257,7 +275,7 @@ fn rubber_band(over: f32) -> f32 {
     damped.copysign(over)
 }
 
-pub(super) fn fling<M>(root: &mut Node<M>, scroll: NodeId, speed: f32, now: Instant) {
+pub(super) fn fling<M>(root: &mut Node<M>, scroll: NodeId, speed: f32, now: Instant, pace: f64) {
     let Some(scrolled) = scrolled(root, scroll) else {
         return;
     };
@@ -267,6 +285,8 @@ pub(super) fn fling<M>(root: &mut Node<M>, scroll: NodeId, speed: f32, now: Inst
             from: scrolled.offset + was_overscroll,
             to: scrolled.offset,
             velocity: None,
+            carried: 0.0,
+            pace,
             curve: Curve::Spring {
                 response: Spring::SWIFT.response as f32,
             },
@@ -282,7 +302,9 @@ pub(super) fn fling<M>(root: &mut Node<M>, scroll: NodeId, speed: f32, now: Inst
     scrolled.glide = Some(Glide {
         from: scrolled.offset,
         to,
-        velocity: None,
+        velocity: Some(speed),
+        carried: 0.0,
+        pace,
         curve: Curve::Decay { rate: DECELERATION },
         since: now,
         cookie: None,
@@ -290,7 +312,7 @@ pub(super) fn fling<M>(root: &mut Node<M>, scroll: NodeId, speed: f32, now: Inst
     scrolled.offset = to;
 }
 
-pub(super) fn rest<M>(root: &mut Node<M>, id: NodeId, speed: f32, now: Instant) {
+pub(super) fn rest<M>(root: &mut Node<M>, id: NodeId, speed: f32, now: Instant, pace: f64) {
     let shown = shown_of(root, id).max(1.0);
     let Some(scrolled) = scrolled(root, id) else {
         return;
@@ -312,6 +334,9 @@ pub(super) fn rest<M>(root: &mut Node<M>, id: NodeId, speed: f32, now: Instant) 
     let to = to.clamp(rested - 1.0, rested + 1.0).clamp(0.0, last);
     paged.page = whole_page(to);
     scrolled.glide_to(to * shown, Some(speed), now);
+    if let Some(glide) = &mut scrolled.glide {
+        glide.pace = pace;
+    }
 }
 
 /// Has the bars in `node` take `now`, `over` the one under the pointer:
@@ -365,4 +390,87 @@ fn bar_in<M>(node: &Node<M>) -> bool {
         || scrolled.bar.held
         || scrolled.bar.gliding)
         || node.children.iter().any(bar_in)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use meridian_canvas::Curve;
+    use meridian_motion::Spring;
+
+    use super::speed;
+    use crate::tree::Glide;
+
+    #[test]
+    fn fling_speed_uses_latest_window_and_drops_after_pause() {
+        let start = Instant::now();
+        // Slow drag for 60 ms followed by a fast 30 ms flick upward (-30 px in 30 ms = 1000 px/s).
+        let recent = [
+            (start, 200.0),
+            (start + Duration::from_millis(60), 194.0),
+            (start + Duration::from_millis(75), 179.0),
+            (start + Duration::from_millis(90), 164.0),
+        ];
+        let lift = start + Duration::from_millis(95);
+        let fast = speed(&recent, lift);
+        assert!(
+            (fast - 1000.0).abs() < 1.0,
+            "expected ~1000 px/s from last 30 ms, got {fast}"
+        );
+        // Pausing > 42 ms before lifting yields zero fling speed.
+        assert!(speed(&recent, start + Duration::from_millis(145)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn glide_state_tracks_pace_and_carries_running_velocity() {
+        let now = Instant::now();
+        let fast = Glide {
+            from: 0.0,
+            to: 200.0,
+            velocity: None,
+            carried: 0.0,
+            pace: 2.0,
+            curve: Curve::Spring {
+                response: Spring::QUICK.response as f32,
+            },
+            since: now,
+            cookie: None,
+        };
+        let normal = Glide { pace: 1.0, ..fast };
+        let t = now + Duration::from_millis(50);
+        let (fast_at, fast_vel) = fast.state(t);
+        let (normal_at, _) = normal.state(t);
+        assert!(
+            fast_at > normal_at + 10.0,
+            "higher pace should advance further: fast={fast_at}, normal={normal_at}"
+        );
+        assert!(
+            fast_vel > 100.0,
+            "mid-spring should have positive velocity: {fast_vel}"
+        );
+
+        // Interrupting with carried velocity keeps moving faster than starting from rest.
+        let chained = Glide {
+            from: fast_at,
+            to: 400.0,
+            velocity: None,
+            carried: fast_vel,
+            pace: 2.0,
+            curve: fast.curve,
+            since: t,
+            cookie: None,
+        };
+        let zero_vel = Glide {
+            carried: 0.0,
+            ..chained
+        };
+        let t2 = t + Duration::from_millis(20);
+        assert!(
+            chained.at(t2) > zero_vel.at(t2) + 5.0,
+            "carried velocity should avoid mid-wheel stall: chained={}, zero={}",
+            chained.at(t2),
+            zero_vel.at(t2)
+        );
+    }
 }

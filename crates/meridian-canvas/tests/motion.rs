@@ -74,6 +74,81 @@ fn a_decay_goes_fastest_first_and_lands_on_its_target() {
 }
 
 #[test]
+fn decay_keeps_physical_speed_across_pace_clamps_cleanly_at_edge_and_settles_by_pixels() {
+    let now = Instant::now();
+    // Raising animation pace must not boost initial finger fling velocity.
+    let unclamped = animation(
+        Channel::Translation,
+        [100.0, 0.0, 0.0, 0.0],
+        Curve::Decay { rate: 4.0 },
+    );
+    let normal = Motion::new(&unclamped, [0.0; 4], [0.0; 4], now, 1.0);
+    let mobile = Motion::new(&unclamped, [0.0; 4], [0.0; 4], now, 4.0 / 3.0);
+    assert!((mobile.velocity(now)[0] - normal.velocity(now)[0]).abs() < 1e-3);
+    assert_eq!(mobile.ends(), normal.ends());
+
+    // Short pixel nudges settle much earlier than 1.73 s (relative 0.001).
+    let nudge = animation(
+        Channel::Translation,
+        [20.0, 0.0, 0.0, 0.0],
+        Curve::Decay { rate: 4.0 },
+    );
+    let nudge_motion = Motion::new(&nudge, [0.0; 4], [0.0; 4], now, 1.0);
+    let nudge_dur = nudge_motion.ends().expect("ends") - now;
+    assert!(
+        nudge_dur < Duration::from_secs(1),
+        "20 px nudge should settle in ~0.92 s, got {nudge_dur:?}"
+    );
+
+    // Clamping target at an edge preserves full initial velocity and lands on the edge.
+    let clamped = Animation {
+        velocity: Some([2400.0, 0.0, 0.0, 0.0]),
+        ..animation(
+            Channel::Translation,
+            [1000.0, 0.0, 0.0, 0.0],
+            Curve::Decay { rate: 4.0 },
+        )
+    };
+    let edge = Motion::new(&clamped, [800.0, 0.0, 0.0, 0.0], [0.0; 4], now, 1.0);
+    assert!((edge.velocity(now)[0] - 2400.0).abs() < 1e-2);
+    let hit = edge.ends().expect("edge hit") - now;
+    assert!(
+        hit > Duration::from_millis(95) && hit < Duration::from_millis(110),
+        "expected ~101 ms hit time, got {hit:?}"
+    );
+    assert_eq!(edge.value(now + hit), [1000.0, 0.0, 0.0, 0.0]);
+    assert_eq!(edge.velocity(now + hit), [0.0; 4]);
+}
+
+#[test]
+fn decay_handles_non_finite_and_tiny_rate_inputs_without_panicking() {
+    let now = Instant::now();
+    for (rate, velocity) in [
+        (0.0, None),
+        (-2.0, None),
+        (f32::NAN, None),
+        (f32::MIN_POSITIVE, None),
+        (4.0, Some([f32::NAN, 0.0, 0.0, 0.0])),
+        (4.0, Some([f32::INFINITY, 0.0, 0.0, 0.0])),
+    ] {
+        let anim = Animation {
+            velocity,
+            ..animation(
+                Channel::Translation,
+                [100.0, 0.0, 0.0, 0.0],
+                Curve::Decay { rate },
+            )
+        };
+        let motion = Motion::new(&anim, [0.0; 4], [0.0; 4], now, 1.0);
+        let value = motion.value(now);
+        assert!(
+            value[0].is_finite(),
+            "rate={rate} vel={velocity:?}: {value:?}"
+        );
+    }
+}
+
+#[test]
 fn a_shake_swings_each_value_its_own_way_about_its_target_and_lands_there() {
     let now = Instant::now();
     let shake = animation(

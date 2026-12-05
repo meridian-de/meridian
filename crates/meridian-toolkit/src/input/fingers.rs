@@ -29,6 +29,14 @@ use crate::{
 };
 
 impl Fingers {
+    pub(crate) fn set_pace(&mut self, pace: f64) {
+        self.pace = pace;
+    }
+
+    fn motion_pace(&self) -> f64 {
+        if self.pace > 0.0 { self.pace } else { 1.0 }
+    }
+
     pub(crate) fn cursor<M>(&self, root: &Node<M>) -> Option<Cursor> {
         let active = self
             .presses
@@ -220,8 +228,9 @@ impl Fingers {
                     .into_iter()
                     .partition(|press| press.by == Finger::Pointer);
                 self.presses = kept;
+                let pace = self.motion_pace();
                 for press in lost {
-                    ended(root, &press, true, at, now, told, &mut self.felt);
+                    ended(root, &press, true, (at, now), pace, told, &mut self.felt);
                 }
                 self.pointer = None;
                 self.notched = (0.0, 0.0);
@@ -325,8 +334,9 @@ impl Fingers {
                     .into_iter()
                     .partition(|press| press.by != Finger::Pointer);
                 self.presses = kept;
+                let pace = self.motion_pace();
                 for press in cancelled {
-                    ended(root, &press, true, at, now, told, &mut self.felt);
+                    ended(root, &press, true, (at, now), pace, told, &mut self.felt);
                 }
             }
             Input::Pinched { scale } => {
@@ -391,8 +401,17 @@ impl Fingers {
             .into_iter()
             .partition(|press| press.by == other);
         self.presses = kept;
+        let pace = self.motion_pace();
         for press in cancelled {
-            ended(root, &press, true, happened, now, told, &mut self.felt);
+            ended(
+                root,
+                &press,
+                true,
+                (happened, now),
+                pace,
+                told,
+                &mut self.felt,
+            );
         }
         self.pinching = Some(Pinching { apart, ..pinching });
         self.pinch_steps = 0;
@@ -517,7 +536,8 @@ impl Fingers {
         self.ask_of_window(root, &press, now);
         self.double_tap(root, &press, at, told);
         self.double_click(root, &press, at, told);
-        let pressed = ended(root, &press, false, at, now, told, &mut self.felt);
+        let pace = self.motion_pace();
+        let pressed = ended(root, &press, false, (at, now), pace, told, &mut self.felt);
         self.pressed.add(pressed);
     }
 
@@ -825,7 +845,15 @@ impl Fingers {
         } else {
             (dx, dy, false)
         };
-        if let Some((id, offset)) = wheel(root, pointer, (dx, dy), notches, across, now) {
+        if let Some((id, offset)) = wheel(
+            root,
+            pointer,
+            (dx, dy),
+            notches,
+            across,
+            now,
+            self.motion_pace(),
+        ) {
             let (_, recent) = self.wheeled.get_or_insert_with(|| (id, Vec::new()));
             recent.retain(|(when, _)| at.saturating_duration_since(*when) <= RECENT);
             // As a finger moving the other way.
@@ -855,7 +883,7 @@ impl Fingers {
 
     fn let_go_of_pages<M>(&mut self, root: &mut Node<M>, at: Instant, now: Instant) {
         if let Some((id, recent)) = self.wheeled.take() {
-            rest(root, id, speed(&recent, at), now);
+            rest(root, id, speed(&recent, at), now, self.motion_pace());
         }
     }
 
