@@ -296,6 +296,24 @@ impl Drawn {
         }
     }
 
+    fn open_secondary<M: Clone>(&mut self, root: &Node<M>, (x, y): (f32, f32), told: &mut Vec<M>) {
+        match input::secondary(root, x, y) {
+            Some(input::Secondary::Tell(message)) => told.push(message),
+            Some(input::Secondary::Menu(id, local)) => {
+                self.fingers
+                    .pressed
+                    .context_menus
+                    .push(input::ContextMenuOpen {
+                        id,
+                        local,
+                        keyed: false,
+                        touch: None,
+                    });
+            }
+            None => {}
+        }
+    }
+
     fn route_pointer_buttons<M: Clone>(
         &mut self,
         input: &Input,
@@ -307,42 +325,14 @@ impl Drawn {
         }
         match *input {
             Input::Secondary { x, y } => {
-                match input::secondary(root, x, y) {
-                    Some(input::Secondary::Tell(message)) => heard.told.push(message),
-                    Some(input::Secondary::Menu(id, local)) => {
-                        self.fingers
-                            .pressed
-                            .context_menus
-                            .push(input::ContextMenuOpen {
-                                id,
-                                local,
-                                keyed: false,
-                                touch: None,
-                            });
-                    }
-                    None => {}
-                }
+                self.open_secondary(root, (x, y), heard.told);
                 self.fingers.secondary_on_window(root, (x, y));
             }
             // The secondary button closing a menu opens the one under
             // it, as it would have with none open.
             Input::SecondaryUp { x, y } => {
                 if std::mem::take(&mut self.closed_by_press) {
-                    match input::secondary(root, x, y) {
-                        Some(input::Secondary::Tell(message)) => heard.told.push(message),
-                        Some(input::Secondary::Menu(id, local)) => {
-                            self.fingers
-                                .pressed
-                                .context_menus
-                                .push(input::ContextMenuOpen {
-                                    id,
-                                    local,
-                                    keyed: false,
-                                    touch: None,
-                                });
-                        }
-                        None => {}
-                    }
+                    self.open_secondary(root, (x, y), heard.told);
                 }
             }
             Input::Middle { x, y } => {

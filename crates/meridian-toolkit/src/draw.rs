@@ -643,7 +643,82 @@ pub(crate) struct Drawing<'a> {
     pub(crate) surface: Option<wayland_client::backend::ObjectId>,
 }
 
+#[derive(Clone, Copy)]
+struct Inherited {
+    foreground: Color,
+    link: Color,
+    recolor: Option<Spring>,
+    held: bool,
+    hover_revealed: bool,
+}
+
+fn update_settled_cookies(
+    sent: &mut crate::tree::Sent,
+    wants_settled: bool,
+    cookies: Vec<(Channel, u32)>,
+) {
+    if !wants_settled {
+        sent.settled_cookies.clear();
+        sent.settled_armed = false;
+        sent.settled_now = false;
+        return;
+    }
+    for (channel, cookie) in cookies {
+        if let Some(existing) = sent
+            .settled_cookies
+            .iter_mut()
+            .find(|(ch, _)| *ch == channel)
+        {
+            existing.1 = cookie;
+        } else {
+            sent.settled_cookies.push((channel, cookie));
+        }
+    }
+    if !sent.settled_cookies.is_empty() {
+        sent.settled_armed = true;
+        sent.settled_now = false;
+    } else if !sent.settled_armed {
+        sent.settled_armed = true;
+        sent.settled_now = true;
+    }
+}
+
 impl Drawing<'_> {
+    fn push_inherited<M>(&mut self, node: &Node<M>, touch: Touched) -> Inherited {
+        let saved = Inherited {
+            foreground: self.foreground,
+            link: self.link,
+            recolor: self.recolor,
+            held: self.held,
+            hover_revealed: self.hover_revealed,
+        };
+        self.foreground = own_foreground(&node.look, touch)
+            .map_or(saved.foreground, |paint| paint.over(saved.foreground));
+        self.link = link_for(
+            &node.look,
+            touch,
+            self.foreground,
+            saved.link,
+            self.default_link,
+        );
+        self.recolor = node.look.recolor.or(saved.recolor);
+        self.held = saved.held || node.touched.held;
+        self.hover_revealed = if node.look.hover_scope {
+            node.touched.hovered
+        } else {
+            saved.hover_revealed
+        };
+        saved
+    }
+
+    fn pop_inherited(&mut self, saved: Inherited) {
+        self.foreground = saved.foreground;
+        self.link = saved.link;
+        self.recolor = saved.recolor;
+        self.held = saved.held;
+        self.hover_revealed = saved.hover_revealed;
+    }
+
     /// Draws `root` as [`Self::node`] does. Debug builds then draw it all
     /// again in full, which must send nothing: a node taken as drawn
     /// already when something it is drawn from changed fails there.
@@ -730,38 +805,13 @@ impl Drawing<'_> {
             return None;
         }
         let group = *group;
-        let inherited = self.foreground;
-        let inherited_link = self.link;
-        let inherited_recolor = self.recolor;
-        let inherited_held = self.held;
-        let inherited_hover_revealed = self.hover_revealed;
-        let touch = touched(node);
-        self.foreground =
-            own_foreground(&node.look, touch).map_or(inherited, |paint| paint.over(inherited));
-        self.link = link_for(
-            &node.look,
-            touch,
-            self.foreground,
-            inherited_link,
-            self.default_link,
-        );
-        self.recolor = node.look.recolor.or(inherited_recolor);
-        self.held = inherited_held || node.touched.held;
-        self.hover_revealed = if node.look.hover_scope {
-            node.touched.hovered
-        } else {
-            inherited_hover_revealed
-        };
+        let saved = self.push_inherited(node, touched(node));
         let mut children_clean = true;
         for child in node.children.iter_mut().filter(|child| child.sent.listed) {
             self.node(child, None);
             children_clean &= child.sent.subtree_clean;
         }
-        self.foreground = inherited;
-        self.link = inherited_link;
-        self.recolor = inherited_recolor;
-        self.held = inherited_held;
-        self.hover_revealed = inherited_hover_revealed;
+        self.pop_inherited(saved);
         node.sent.subtree_clean = steady(node) && children_clean;
         Some(group)
     }
@@ -941,29 +991,9 @@ impl Drawing<'_> {
         for dropped in std::mem::take(&mut node.dropped) {
             self.forget(dropped);
         }
-        let inherited = self.foreground;
-        let inherited_link = self.link;
-        let inherited_recolor = self.recolor;
         let inherited_parent_fade = self.parent_fade;
-        let inherited_held = self.held;
-        let inherited_hover_revealed = self.hover_revealed;
         let touch = touched(node);
-        let own = own_foreground(&node.look, touch);
-        self.foreground = own.map_or(inherited, |own| own.over(inherited));
-        self.link = link_for(
-            &node.look,
-            touch,
-            self.foreground,
-            inherited_link,
-            self.default_link,
-        );
-        self.recolor = node.look.recolor.or(inherited_recolor);
-        self.held = inherited_held || node.touched.held;
-        self.hover_revealed = if node.look.hover_scope {
-            node.touched.hovered
-        } else {
-            inherited_hover_revealed
-        };
+        let saved = self.push_inherited(node, touch);
         let drawn = node.sent.group.is_some();
         let inherited_transition = self.enter_transition(node, drawn);
         let (look, place) = (&node.look, node.place);
@@ -980,7 +1010,7 @@ impl Drawing<'_> {
         let turn = effective_turn(node);
         let keep_pivot = turn != 0.0 || node.sent.turned;
         let hover_shown = !look.reveal_on_hover
-            || inherited_hover_revealed
+            || saved.hover_revealed
             || touch.hovered
             || touch.pressed
             || touch.focused;
@@ -1087,31 +1117,7 @@ impl Drawing<'_> {
                 velocity,
                 wants_settled,
             );
-            if wants_settled {
-                for (channel, cookie) in cookies {
-                    if let Some(existing) = node
-                        .sent
-                        .settled_cookies
-                        .iter_mut()
-                        .find(|(ch, _)| *ch == channel)
-                    {
-                        existing.1 = cookie;
-                    } else {
-                        node.sent.settled_cookies.push((channel, cookie));
-                    }
-                }
-                if !node.sent.settled_cookies.is_empty() {
-                    node.sent.settled_armed = true;
-                    node.sent.settled_now = false;
-                } else if !node.sent.settled_armed {
-                    node.sent.settled_armed = true;
-                    node.sent.settled_now = true;
-                }
-            } else {
-                node.sent.settled_cookies.clear();
-                node.sent.settled_armed = false;
-                node.sent.settled_now = false;
-            }
+            update_settled_cookies(&mut node.sent, wants_settled, cookies);
             id
         };
         self.go_on(node, translation, moved);
@@ -1172,12 +1178,8 @@ impl Drawing<'_> {
             });
             node.sent.children = children;
         }
-        self.foreground = inherited;
-        self.link = inherited_link;
-        self.recolor = inherited_recolor;
+        self.pop_inherited(saved);
         self.parent_fade = inherited_parent_fade;
-        self.held = inherited_held;
-        self.hover_revealed = inherited_hover_revealed;
         self.transition = inherited_transition;
         (group, faded)
     }
