@@ -1817,13 +1817,9 @@ fn rectangle(
     if filled.color[3] > 0.0 || bottom[3] > 0.0 {
         let color = premultiplied(filled.color, painting);
         let bottom = premultiplied(bottom, painting);
-        let mut element = RoundedRect::new(fill_id, logical, color, radii, 1.0)
+        let element = RoundedRect::new(fill_id, logical, color, radii, 1.0)
             .shaded_to(bottom)
             .element(spot.scale);
-        let square = filled.radii.iter().all(|&radius| radius <= 0.0);
-        if square && color[3] >= 1.0 && bottom[3] >= 1.0 {
-            element.opaque = vec![element.geometry];
-        }
         drawn.push(element);
     }
     if let Some(border) = filled

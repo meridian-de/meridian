@@ -8,7 +8,10 @@ use meridian_vulkan::{
 };
 
 use super::{Draw, Drawn, Element, Image, Input, Sampled, Tracker};
-use crate::geometry::{Buffer, Physical, Point, Rectangle, Size, Transform};
+use crate::{
+    geometry::{Buffer, Physical, Point, Rectangle, Size, Transform},
+    gpu::programs::{rounded_rect, rounded_texture},
+};
 
 impl Image for Texture {
     fn same(&self, other: &Self) -> bool {
@@ -104,7 +107,7 @@ pub fn pass_over<P: Params>(
     from: Option<&Texture>,
     target: &Texture,
     rects: &[Rectangle<i32, Physical>],
-) -> Result<Ended, VulkanError> {
+) -> Result<(), VulkanError> {
     let (width, height) = target.size();
     let size = Size::from((width.cast_signed(), height.cast_signed()));
     let whole = Rectangle::from_size(size);
@@ -185,11 +188,9 @@ fn element_into(
         if rects.is_empty() {
             continue;
         }
-        if let Draw::Solid(color) = element.draw {
-            // Premultiplied, so the alpha scales every channel.
-            let color = color.map(|channel| channel * element.alpha);
+        if let Some((color, blend_solid)) = solid_color(&element.draw, element.alpha, blend) {
             let quads = instances(&rects, size, (0, 0));
-            frame.solid(affine(projection), &quads, color, blend && color[3] < 1.0);
+            frame.solid(affine(projection), &quads, color, blend_solid);
             continue;
         }
         let local: Vec<_> = rects
@@ -202,31 +203,104 @@ fn element_into(
         }
         let matrix =
             projection * Mat3::from_translation(Vec2::new(dst.loc.x as f32, dst.loc.y as f32));
-        match &element.draw {
-            Draw::Solid(_) => unreachable!("drawn above"),
-            Draw::Texture(sampled) => {
-                let standard = standard(matrix, sampling_matrix(sampled, dst.size), element.alpha);
-                frame.texture(&sampled.image, standard, &quads, blend)?;
-            }
-            Draw::Effect {
-                shader,
-                params,
-                input,
-            } => {
-                let (texture, tex_matrix) = match input {
-                    Input::Texture(sampled) => {
-                        (Some(&sampled.image), sampling_matrix(sampled, dst.size))
-                    }
-                    Input::Space { src, size } => {
-                        (None, texture_matrix(*src, dst, *size, Transform::Normal))
-                    }
-                };
-                let standard = standard(matrix, tex_matrix, element.alpha);
-                frame.effect_block(shader, params, texture, standard, &quads, blend)?;
-            }
-        }
+        draw_textured_or_effect(frame, matrix, dst, element, &quads, blend)?;
     }
     Ok(())
+}
+
+fn solid_color(draw: &Draw<Texture>, alpha: f32, blend: bool) -> Option<([f32; 4], bool)> {
+    match draw {
+        Draw::Solid(color) => {
+            let color = color.map(|channel| channel * alpha);
+            Some((color, blend && color[3] < 1.0))
+        }
+        Draw::Effect {
+            shader,
+            params,
+            input: Input::Space { .. },
+        } if !blend => {
+            let color = solid_rounded_rect(shader, params)?.map(|channel| channel * alpha);
+            Some((color, false))
+        }
+        _ => None,
+    }
+}
+
+fn draw_textured_or_effect(
+    frame: &mut vulkan::Frame<'_>,
+    matrix: Mat3,
+    dst: Rectangle<i32, Physical>,
+    element: &Element<Texture>,
+    quads: &[[f32; 4]],
+    blend: bool,
+) -> Result<(), VulkanError> {
+    match &element.draw {
+        Draw::Solid(_) => unreachable!("drawn above"),
+        Draw::Texture(sampled) => {
+            let standard = standard(matrix, sampling_matrix(sampled, dst.size), element.alpha);
+            frame.texture(&sampled.image, standard, quads, blend)
+        }
+        Draw::Effect {
+            shader,
+            params,
+            input,
+        } => {
+            if !blend
+                && let Input::Texture(sampled) = input
+                && plain_rounded_texture(shader, params)
+            {
+                let standard = standard(matrix, sampling_matrix(sampled, dst.size), element.alpha);
+                return frame.texture(&sampled.image, standard, quads, false);
+            }
+            let (texture, tex_matrix) = match input {
+                Input::Texture(sampled) => {
+                    (Some(&sampled.image), sampling_matrix(sampled, dst.size))
+                }
+                Input::Space { src, size } => {
+                    (None, texture_matrix(*src, dst, *size, Transform::Normal))
+                }
+            };
+            let standard = standard(matrix, tex_matrix, element.alpha);
+            frame.effect_block(shader, params, texture, standard, quads, blend)
+        }
+    }
+}
+
+fn read_f32(block: &[u8], offset: usize) -> f32 {
+    f32::from_ne_bytes([
+        block[offset],
+        block[offset + 1],
+        block[offset + 2],
+        block[offset + 3],
+    ])
+}
+
+fn read_vec4(block: &[u8], offset: usize) -> [f32; 4] {
+    [
+        read_f32(block, offset),
+        read_f32(block, offset + 4),
+        read_f32(block, offset + 8),
+        read_f32(block, offset + 12),
+    ]
+}
+
+fn plain_rounded_texture(shader: &Shader, params: &[u8]) -> bool {
+    if shader.name != rounded_texture::SHADER.name || params.len() < rounded_texture::Params::SIZE {
+        return false;
+    }
+    read_vec4(params, 80).iter().all(|&width| width <= 0.0)
+}
+
+fn solid_rounded_rect(shader: &Shader, params: &[u8]) -> Option<[f32; 4]> {
+    if shader.name != rounded_rect::SHADER.name || params.len() < rounded_rect::Params::SIZE {
+        return None;
+    }
+    if read_f32(params, 64) > 0.5 {
+        return None;
+    }
+    let color = read_vec4(params, 0);
+    let bottom = read_vec4(params, 16);
+    (color.map(f32::to_bits) == bottom.map(f32::to_bits)).then_some(color)
 }
 
 fn standard(matrix: Mat3, tex_matrix: Mat3, alpha: f32) -> Standard {
@@ -634,5 +708,152 @@ mod tests {
         let pixels = gpu.pixels();
         assert_eq!(at(&pixels, 32, 24), [255, 255, 255, 255], "the middle");
         assert_eq!(at(&pixels, 17, 9), [0, 0, 0, 255], "a rounded corner");
+    }
+
+    #[test]
+    fn opaque_rounded_rect_fast_path_matches_shader() {
+        let rect_params = |bottom, hollow| {
+            let params = rounded_rect::Params {
+                color: [0.2, 0.4, 0.6, 1.0],
+                bottom,
+                hollow,
+                ..rounded_rect::Params::default()
+            };
+            let mut block = vec![0; <rounded_rect::Params as meridian_vulkan::Params>::SIZE];
+            params.write(&mut block);
+            block
+        };
+        assert_eq!(
+            solid_rounded_rect(
+                &rounded_rect::SHADER,
+                &rect_params([0.2, 0.4, 0.6, 1.0], 0.0),
+            ),
+            Some([0.2, 0.4, 0.6, 1.0])
+        );
+        assert_eq!(
+            solid_rounded_rect(
+                &rounded_rect::SHADER,
+                &rect_params([0.8, 0.4, 0.6, 1.0], 0.0),
+            ),
+            None
+        );
+        assert_eq!(
+            solid_rounded_rect(
+                &rounded_rect::SHADER,
+                &rect_params([0.2, 0.4, 0.6, 1.0], 1.0),
+            ),
+            None
+        );
+
+        let mut gpu = gpu();
+        let mut tracker = Tracker::default();
+        let shape = Rectangle::new((4.0, 4.0).into(), (40.0, 32.0).into());
+        let with_opaque = crate::rounded::RoundedRect::new(
+            Id::new(),
+            shape,
+            [0.25, 0.5, 0.75, 1.0],
+            crate::rounded::Radii::all(8.0),
+            1.0,
+        )
+        .element(crate::geometry::Scale::from(1.0));
+        assert!(!with_opaque.opaque.is_empty());
+        let mut without_opaque = with_opaque.clone();
+        without_opaque.opaque.clear();
+
+        gpu.frame(&mut tracker, &[with_opaque], 0);
+        let fast = gpu.pixels();
+        let mut tracker_ref = Tracker::default();
+        gpu.frame(&mut tracker_ref, &[without_opaque], 0);
+        let full = gpu.pixels();
+        assert_eq!(fast.len(), full.len());
+        let width = SIZE.0.cast_unsigned() as usize;
+        for (index, (&a, &b)) in fast.iter().zip(&full).enumerate() {
+            let x = (index / 4) % width;
+            let y = (index / 4) / width;
+            // Straight boundary pixels sit at edge_distance = -0.5 where pow(x^3, 1/3)
+            // in coverage.glsl can lose 1 ULP on half-integer colors (127 vs 128).
+            assert!(
+                a.abs_diff(b) <= 1,
+                "pixel ({x}, {y}) channel {}: fast={a} full={b}",
+                index % 4
+            );
+            if (5..43).contains(&x) && (5..35).contains(&y) {
+                assert_eq!(a, b, "interior pixel ({x}, {y}) channel {}", index % 4);
+            }
+        }
+    }
+
+    #[test]
+    fn opaque_rounded_texture_fast_path_matches_shader() {
+        let rounded_params = |fade| {
+            let params = rounded_texture::Params {
+                fade,
+                ..rounded_texture::Params::default()
+            };
+            let mut block = vec![0; <rounded_texture::Params as meridian_vulkan::Params>::SIZE];
+            params.write(&mut block);
+            block
+        };
+        assert!(plain_rounded_texture(
+            &rounded_texture::SHADER,
+            &rounded_params([0.0; 4]),
+        ));
+        assert!(!plain_rounded_texture(
+            &rounded_texture::SHADER,
+            &rounded_params([4.0, 0.0, 0.0, 0.0]),
+        ));
+        assert!(!plain_rounded_texture(
+            &crate::gpu::programs::rounded_texture_converted::SHADER,
+            &rounded_params([0.0; 4]),
+        ));
+
+        let mut gpu = gpu();
+        gpu.renderer
+            .register(&rounded_texture::SHADER)
+            .expect("rounded_texture registered");
+        let mut tex_data = vec![0u8; 40 * 32 * 4];
+        for (i, px) in tex_data.chunks_exact_mut(4).enumerate() {
+            px.copy_from_slice(&[(i % 251) as u8, ((i * 7) % 251) as u8, 200, 255]);
+        }
+        let image = gpu
+            .renderer
+            .import_memory(&tex_data, ABGR, (40, 32), 40 * 4, false)
+            .expect("texture imported");
+        let dst = rect(4, 4, 40, 32);
+        let mut tex_fast = Element::new(
+            Id::new(),
+            dst,
+            Draw::Texture(Sampled {
+                image,
+                src: Rectangle::from_size(Size::from((40.0, 32.0))),
+                transform: Transform::Normal,
+                content: None,
+            }),
+        );
+        tex_fast.opaque = vec![dst];
+        let tex_fast = crate::rounded::rounded_surface(
+            tex_fast,
+            dst.to_f64(),
+            crate::rounded::Radii::all(8.0),
+            true,
+            false,
+            None,
+        );
+        assert!(!tex_fast.opaque.is_empty());
+        let mut tex_full = tex_fast.clone();
+        tex_full.opaque.clear();
+        let mut t1 = Tracker::default();
+        let mut t2 = Tracker::default();
+        gpu.frame(&mut t1, &[tex_fast], 0);
+        let fast_tex = gpu.pixels();
+        gpu.frame(&mut t2, &[tex_full], 0);
+        let full_tex = gpu.pixels();
+        assert_eq!(fast_tex.len(), full_tex.len());
+        for (index, (&a, &b)) in fast_tex.iter().zip(&full_tex).enumerate() {
+            assert!(
+                a.abs_diff(b) <= 1,
+                "rounded_texture mismatch at byte {index}: fast={a} full={b}"
+            );
+        }
     }
 }

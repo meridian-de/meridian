@@ -224,8 +224,12 @@ pub fn rounded_surface(
     simple_corners: bool,
     conversion: Option<Conversion>,
 ) -> OutputElement {
+    let whole = shape.loc.x.fract() == 0.0
+        && shape.loc.y.fract() == 0.0
+        && shape.size.w.fract() == 0.0
+        && shape.size.h.fract() == 0.0;
     if !radii.is_square() {
-        let corners = if in_place {
+        let corners = if in_place && whole {
             radii.corners(shape.to_i32_round(), simple_corners)
         } else {
             let (left, top) = (shape.loc.x.floor(), shape.loc.y.floor());
@@ -258,9 +262,9 @@ pub fn rounded_surface(
         element.opaque =
             Rectangle::subtract_rects_many(std::mem::take(&mut element.opaque), corners);
     }
-    // Placed whole, the surface may start on the pixel the shape's edge only
-    // partly covers: what is under that pixel still shows through it.
-    if !in_place {
+    // A pixel the shape's fractional edge only partly covers stays blended
+    // even when drawn in place (e.g. fractional output or thumbnail scales).
+    if !in_place || !whole {
         let inside = opaque_within(shape, (0.0, 0.0));
         element.opaque = std::mem::take(&mut element.opaque)
             .into_iter()
@@ -364,6 +368,21 @@ impl RoundedRect {
             bottom_right: scale_radius(self.radii.bottom_right),
             bottom_left: scale_radius(self.radii.bottom_left),
         };
+        let uniform = self
+            .bottom
+            .is_none_or(|bottom| bottom.map(f32::to_bits) == self.color.map(f32::to_bits));
+        let opaque = self.hollow.is_none()
+            && self.alpha >= 1.0
+            && self.color[3] >= 1.0
+            && self.bottom.is_none_or(|bottom| bottom[3] >= 1.0);
+        if self.hollow.is_none() && radii.is_square() && uniform {
+            let mut element = Element::new(self.id, dst, Draw::Solid(self.color));
+            element.alpha = self.alpha;
+            if opaque {
+                element.opaque = vec![dst];
+            }
+            return element;
+        }
         let inset = self.hollow.unwrap_or_default().map(|by| by * factor);
         // Moved in all round, it is as much less round; moved along, as
         // round.
@@ -392,6 +411,9 @@ impl RoundedRect {
             Draw::effect(&rounded_rect::SHADER, &params, unit_space()),
         );
         element.alpha = self.alpha;
+        if opaque {
+            element.opaque = Rectangle::subtract_rects_many([dst], radii.corners(dst, false));
+        }
         if self.hollow.is_some() {
             // Clear of the inner corners, and of the pixel either side of
             // the inner edge that is blended.
@@ -781,5 +803,28 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn fractional_in_place_rounded_surface_excludes_partial_edge_from_opaque() {
+        let mut element = Element::new(
+            Id::new(),
+            Rectangle::new((10, 20).into(), (40, 30).into()),
+            Draw::Solid([1.0; 4]),
+        );
+        element.opaque = vec![element.geometry];
+        // Fractional left/right edges (as at fractional output or thumbnail scales).
+        let shape = Rectangle::new((10.25, 20.0).into(), (39.5, 30.0).into());
+        let cut = rounded_surface(element, shape, Radii::all(4.0), true, false, None);
+        assert!(
+            cut.opaque.iter().all(|rect| rect.loc.x >= 11),
+            "left partial pixel x=10 must stay blended: {:?}",
+            cut.opaque
+        );
+        assert!(
+            cut.opaque.iter().all(|rect| rect.loc.x + rect.size.w <= 49),
+            "right partial pixel x=49 must stay blended: {:?}",
+            cut.opaque
+        );
     }
 }
