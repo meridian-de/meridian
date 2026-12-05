@@ -462,7 +462,7 @@ impl<C: Component + 'static> Driver<C> {
         let laid = &mut self.surfaces[at];
         let mut told = Vec::new();
         match access::act(&laid.root, &request) {
-            Some(Asked::Told(message)) => told.push(message),
+            Some(Asked::Told(messages)) => told.extend(messages),
             Some(Asked::Ran) => self.described = false,
             Some(Asked::PickedRan(anchor)) => {
                 if let Some(node) = crate::app::anchor_of(&mut laid.root, anchor) {

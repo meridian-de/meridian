@@ -885,7 +885,7 @@ fn activate_gesture_release<M: Clone>(
         felt.extend(handlers.feel);
         if !handlers.keeps_popover {
             pressed.picked = true;
-            picked_within(root, press.target, told);
+            picked_within(root, node, told);
         }
     }
 }
@@ -929,8 +929,8 @@ fn fire_gesture_action<M: Clone>(
     false
 }
 
-fn picked_within<M: Clone>(node: &Node<M>, target: NodeId, told: &mut Vec<M>) -> bool {
-    let holds = id_of(node) == Some(target)
+pub(crate) fn picked_within<M: Clone>(node: &Node<M>, target: &Node<M>, told: &mut Vec<M>) -> bool {
+    let holds = std::ptr::eq(node, target)
         || node
             .children
             .iter()

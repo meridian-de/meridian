@@ -710,7 +710,7 @@ fn text_in<M>(node: &Node<M>, words: &mut String) {
 }
 
 pub(crate) enum Asked<M> {
-    Told(M),
+    Told(Vec<M>),
     Ran,
     PickedRan(NodeId),
     Focus(NodeId),
@@ -719,6 +719,72 @@ pub(crate) enum Asked<M> {
     ToggleReveal(NodeId),
     ToggleExpand(NodeId),
     Picked(M, NodeId),
+}
+
+fn toggle_action<M>(node: &Node<M>, handlers: &crate::view::Handlers<M>) -> Option<Asked<M>> {
+    let id = id_of(node)?;
+    if let Some(page) = handlers.switch_page {
+        return Some(Asked::Switch(id, page));
+    }
+    if handlers.toggle_reveal {
+        return Some(Asked::ToggleReveal(id));
+    }
+    handlers.toggle_expand.then_some(Asked::ToggleExpand(id))
+}
+
+enum PressOutcome<M> {
+    Told(M),
+    Ran,
+}
+
+fn press_outcome<M>(
+    pressed: Option<M>,
+    run: Option<&std::rc::Rc<dyn Fn()>>,
+) -> Option<PressOutcome<M>> {
+    if let Some(pressed) = pressed {
+        return Some(PressOutcome::Told(pressed));
+    }
+    let run = run?;
+    run();
+    Some(PressOutcome::Ran)
+}
+
+fn act_click<M: Clone>(
+    scope: &Node<M>,
+    node: &Node<M>,
+    anchor: Option<NodeId>,
+) -> Option<Asked<M>> {
+    let handlers = node.handlers.get()?;
+    if let Some(asked) = toggle_action(node, handlers) {
+        return Some(asked);
+    }
+    let pressed = handlers.press.clone();
+    let run = handlers.run.as_deref().and_then(|r| r.press.as_ref());
+    if handlers.opens_popover {
+        if let Some(run) = run {
+            run();
+        }
+        return id_of(node).map(|id| Asked::Open(id, pressed));
+    }
+    let outcome = press_outcome(pressed, run)?;
+    if let Some(anchor) = anchor {
+        return Some(match outcome {
+            PressOutcome::Told(msg) => Asked::Picked(msg, anchor),
+            PressOutcome::Ran => Asked::PickedRan(anchor),
+        });
+    }
+    let mut messages = match outcome {
+        PressOutcome::Told(msg) => vec![msg],
+        PressOutcome::Ran => Vec::new(),
+    };
+    if !handlers.keeps_popover {
+        crate::input::picked_within(scope, node, &mut messages);
+    }
+    Some(if messages.is_empty() {
+        Asked::Ran
+    } else {
+        Asked::Told(messages)
+    })
 }
 
 pub(crate) fn act<M: Clone>(root: &Node<M>, request: &ActionRequest) -> Option<Asked<M>> {
@@ -736,50 +802,17 @@ pub(crate) fn act<M: Clone>(root: &Node<M>, request: &ActionRequest) -> Option<A
         .and_then(|h| h.access.as_ref())
         .and_then(|access| access.value.as_ref());
     match (request.action, &request.data) {
-        (Action::Click | Action::Expand | Action::Collapse, _) => {
-            if let Some(page) = handlers.and_then(|h| h.switch_page) {
-                return id_of(node).map(|id| Asked::Switch(id, page));
-            }
-            if handlers.is_some_and(|h| h.toggle_reveal) {
-                return id_of(node).map(Asked::ToggleReveal);
-            }
-            if handlers.is_some_and(|h| h.toggle_expand) {
-                return id_of(node).map(Asked::ToggleExpand);
-            }
-            let pressed = handlers.and_then(|h| h.press.clone());
-            let run = handlers
-                .and_then(|h| h.run.as_deref())
-                .and_then(|r| r.press.as_ref());
-            match (node.handlers.opens_popover(), pressed, run, anchor) {
-                (true, pressed, run, _) => {
-                    if let Some(run) = run {
-                        run();
-                    }
-                    id_of(node).map(|id| Asked::Open(id, pressed))
-                }
-                (false, Some(pressed), _, Some(anchor)) => Some(Asked::Picked(pressed, anchor)),
-                (false, Some(pressed), _, None) => Some(Asked::Told(pressed)),
-                (false, None, Some(run), Some(anchor)) => {
-                    run();
-                    Some(Asked::PickedRan(anchor))
-                }
-                (false, None, Some(run), None) => {
-                    run();
-                    Some(Asked::Ran)
-                }
-                (false, None, None, _) => None,
-            }
-        }
+        (Action::Click | Action::Expand | Action::Collapse, _) => act_click(scope, node, anchor),
         // The focus on a popup is its own.
         (Action::Focus, _) => id_of(node).filter(|_| space == 0).map(Asked::Focus),
         (Action::SetValue, Some(ActionData::Value(text))) => handlers
             .and_then(|h| h.input.as_ref())
-            .map(|edited| Asked::Told(edited(text))),
+            .map(|edited| Asked::Told(vec![edited(text)])),
         (Action::SetValue, Some(ActionData::NumericValue(number))) => {
-            value.map(|value| Asked::Told(value.set(*number)))
+            value.map(|value| Asked::Told(vec![value.set(*number)]))
         }
-        (Action::Increment, _) => value.map(|value| Asked::Told(value.stepped(1.0))),
-        (Action::Decrement, _) => value.map(|value| Asked::Told(value.stepped(-1.0))),
+        (Action::Increment, _) => value.map(|value| Asked::Told(vec![value.stepped(1.0)])),
+        (Action::Decrement, _) => value.map(|value| Asked::Told(vec![value.stepped(-1.0)])),
         _ => None,
     }
 }
@@ -949,7 +982,8 @@ mod tests {
             data,
         };
         match act(root, &request)? {
-            Asked::Told(told) | Asked::Picked(told, _) => Some(told),
+            Asked::Told(told) => told.into_iter().next(),
+            Asked::Picked(told, _) => Some(told),
             Asked::Open(_, told) => told,
             Asked::Focus(_)
             | Asked::Ran
@@ -1268,6 +1302,42 @@ mod tests {
             act(&modal_root, &stale_request).is_none(),
             "stale action targeting a background node behind an active modal must be ignored"
         );
+    }
+
+    #[test]
+    fn clicking_a_view_fires_ancestor_picked_handlers() {
+        use crate::button;
+
+        let mut keep: View<Told> = button("Keep").on_press(Told::Flipped).into();
+        keep.handlers_mut().keeps_popover = true;
+        let panel: View<Told> = crate::column![button("Pick").on_press(Told::Opened), keep,]
+            .on_pick_within(Told::Closed)
+            .modal()
+            .into();
+        let (root, _) = described(panel.styled_in(&style()));
+        let update = tree(&root, (Role::Window, ""), None, &[]);
+        let target_of = |name: &str| {
+            update
+                .nodes
+                .iter()
+                .find(|(_, node)| node.role() == Kind::Button && node.label() == Some(name))
+                .map(|(id, _)| *id)
+                .expect(name)
+        };
+        let click = |target| ActionRequest {
+            action: Action::Click,
+            target_tree: TreeId::ROOT,
+            target_node: target,
+            data: None,
+        };
+        let Some(Asked::Told(picked)) = act(&root, &click(target_of("Pick"))) else {
+            panic!("clicking Pick should deliver its message and ancestor picked");
+        };
+        assert_eq!(picked, vec![Told::Opened, Told::Closed]);
+        let Some(Asked::Told(kept)) = act(&root, &click(target_of("Keep"))) else {
+            panic!("clicking Keep should deliver only its own message");
+        };
+        assert_eq!(kept, vec![Told::Flipped]);
     }
 
     #[test]
