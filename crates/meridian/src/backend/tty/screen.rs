@@ -1639,6 +1639,11 @@ impl Screen {
         Ok(hold)
     }
 
+    /// Whether the cursor is currently placed on its hardware plane.
+    pub fn cursor_shown(&self) -> bool {
+        matches!(self.wanted_cursor, CursorShown::At(..))
+    }
+
     fn hold_for(&self, shown: Instant, at_once: bool) -> Option<Hold> {
         if at_once || !self.pointing.leads || self.wanted.vrr {
             return None;
@@ -1647,7 +1652,7 @@ impl Screen {
             return None;
         };
         let cursor = self.cursor.as_ref()?;
-        let period = refresh_period(&self.output)?;
+        let period = self.period();
         let until = shown.checked_sub(direct_lead(period).ahead)?;
         if until <= Instant::now() {
             return None;

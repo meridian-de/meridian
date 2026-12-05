@@ -315,10 +315,11 @@ impl Backend {
         now: Instant,
         draws: Draws,
         asked: bool,
+        cursor_only: bool,
     ) -> Vec<(Output, Option<Instant>)> {
         match self {
             Self::Headless(_) | Self::Nested(_) => Vec::new(),
-            Self::Tty(tty) => tty.left_for_later(now, draws, asked),
+            Self::Tty(tty) => tty.left_for_later(now, draws, asked, cursor_only),
         }
     }
 
@@ -410,11 +411,11 @@ impl Backend {
     /// When the next frame is best drawn, where displays refresh on a grid
     /// of their own: late enough to be fresh, early enough for frames
     /// taking as long as `draws` tells to make the refresh.
-    pub fn frame_due(&self, now: Instant, draws: Draws) -> Option<Instant> {
+    pub fn frame_due(&self, now: Instant, draws: Draws, cursor_only: bool) -> Option<Instant> {
         match self {
             Self::Headless(headless) => headless.frame_due(now, draws.longest),
             Self::Nested(_) => None,
-            Self::Tty(tty) => tty.frame_due(now, draws),
+            Self::Tty(tty) => tty.frame_due(now, draws, cursor_only),
         }
     }
 

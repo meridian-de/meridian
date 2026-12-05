@@ -263,6 +263,21 @@ pub(super) fn direct_lead(period: Duration) -> Lead {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum LastFlip {
+    Drawn,
+    DirectScanout,
+    CursorOnly { shown: bool },
+}
+
+pub(super) fn uses_direct_lead(last: LastFlip, cursor_only_expected: bool) -> bool {
+    match last {
+        LastFlip::DirectScanout => true,
+        LastFlip::CursorOnly { shown } => shown && cursor_only_expected,
+        LastFlip::Drawn => false,
+    }
+}
+
 /// How many refreshes back the flips a display's grid is fitted to reach.
 const GRID_SPAN: u32 = 64;
 
@@ -1348,5 +1363,31 @@ mod tests {
         grid.place(start, PERIOD);
         let at = start + 3 * MS;
         assert_eq!(grid.place(at, PERIOD / 2), at);
+    }
+
+    #[test]
+    fn cursor_only_direct_lead_requires_visible_unblocked_cursor() {
+        // Direct scanout always gets direct_lead regardless of cursor state.
+        assert!(uses_direct_lead(LastFlip::DirectScanout, false));
+        // Sustained pointer hover over a static scene gets direct_lead.
+        assert!(uses_direct_lead(LastFlip::CursorOnly { shown: true }, true));
+        // Touch-down cursor hide leaves cursor_shown == false: next frame
+        // (touch scroll) must not inherit direct_lead.
+        assert!(!uses_direct_lead(
+            LastFlip::CursorOnly { shown: false },
+            false
+        ));
+        assert!(!uses_direct_lead(
+            LastFlip::CursorOnly { shown: false },
+            true
+        ));
+        // Hover followed by drag start, button press, or shell/canvas animation
+        // has cursor_only_expected == false: must use normal GPU lead.
+        assert!(!uses_direct_lead(
+            LastFlip::CursorOnly { shown: true },
+            false
+        ));
+        // After a GPU-drawn frame, never direct_lead unless direct scanout.
+        assert!(!uses_direct_lead(LastFlip::Drawn, true));
     }
 }

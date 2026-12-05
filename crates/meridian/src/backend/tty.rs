@@ -50,8 +50,9 @@ use self::{
     lease::{Leases, Lendable},
     overlay::Overlay,
     pacing::{
-        Lead, Wake, after_a_rest, ahead_lead, callback_time, deadline, direct_lead, drawn_for,
-        hitch, lead, left_for_later, rested_lead, sequence_at, shown_at,
+        LastFlip, Lead, Wake, after_a_rest, ahead_lead, callback_time, deadline, direct_lead,
+        drawn_for, hitch, lead, left_for_later, rested_lead, sequence_at, shown_at,
+        uses_direct_lead,
     },
     picture::{Picture, drew},
     screen::{Drawing, Screen, ScreenHdr},
@@ -80,7 +81,7 @@ use crate::{
     render::target::Target,
     seat::keyboard::LedState,
     settings::Input,
-    state::{FRAME, Shell, State, refresh_period},
+    state::{Shell, State},
 };
 
 const SDR_WHITE: f64 = 203.0;
@@ -366,9 +367,10 @@ fn target_show_time(
     wake: &Wake,
     now: Instant,
     period: Duration,
+    cursor_only: bool,
 ) -> (Lead, Instant) {
     let following = screen.following();
-    let lead = ahead.unwrap_or_else(|| lead_of(screen, draws, wake, now, period));
+    let lead = ahead.unwrap_or_else(|| lead_of(screen, draws, wake, now, period, cursor_only));
     // Drawn as it will be when shown, so motion keeps an even pace
     // however late after a refresh drawing starts.
     let at = match ahead {
@@ -978,7 +980,7 @@ impl Tty {
         }
         let screen = self.screen(output)?;
         let refresh = screen.refresh();
-        let period = refresh_period(output).unwrap_or(FRAME);
+        let period = screen.period();
         let variable = matches!(refresh, Refresh::Variable(_));
         let at = shown_at(now, screen.refreshed, period, variable);
         let sequence = screen
@@ -993,7 +995,7 @@ impl Tty {
             return Some(display.callback_time(now));
         }
         let screen = self.screen_mut(output)?;
-        let period = refresh_period(output).unwrap_or(FRAME);
+        let period = screen.period();
         let variable = matches!(screen.refresh(), Refresh::Variable(_));
         let at = callback_time(now, screen.refreshed, period, variable, screen.told);
         screen.told = Some(at);
@@ -1041,13 +1043,13 @@ impl Tty {
     /// lit displays free to take one, else of those waiting to show one.
     /// `draws` tells how long frames took to draw lately; what the GPU is
     /// expected to wait after its rest is added to it.
-    pub fn frame_due(&self, now: Instant, draws: Draws) -> Option<Instant> {
+    pub fn frame_due(&self, now: Instant, draws: Draws, cursor_only: bool) -> Option<Instant> {
         if !self.session.is_active() {
             return None;
         }
         let lit = || self.screens.iter().filter(|screen| !screen.dark);
         let wait = self.wake.expected(now);
-        let due = |screen: &Screen| self.due_on(screen, now, draws, wait);
+        let due = |screen: &Screen| self.due_on(screen, now, draws, wait, cursor_only);
         let lit_virtuals = || self.virtuals.iter().filter(|display| !display.dark);
         let due_virtual =
             |display: &VirtualDisplay| display.due(now, |period| lead(draws.longest, wait, period));
@@ -1063,15 +1065,22 @@ impl Tty {
             .or_else(|| lit().map(due).chain(lit_virtuals().map(due_virtual)).min())
     }
 
-    fn due_on(&self, screen: &Screen, now: Instant, draws: Draws, wait: Duration) -> Instant {
-        let period = refresh_period(&screen.output).unwrap_or(FRAME);
+    fn due_on(
+        &self,
+        screen: &Screen,
+        now: Instant,
+        draws: Draws,
+        wait: Duration,
+        cursor_only: bool,
+    ) -> Instant {
+        let period = screen.period();
         deadline(
             now,
             screen.refreshed,
             screen.drawn_for.refresh(),
             period,
             ahead_of(screen, draws, &self.wake, wait)
-                .unwrap_or_else(|| lead_of(screen, draws, &self.wake, now, period)),
+                .unwrap_or_else(|| lead_of(screen, draws, &self.wake, now, period, cursor_only)),
             screen.following(),
             screen.queued,
         )
@@ -1089,6 +1098,7 @@ impl Tty {
         now: Instant,
         draws: Draws,
         asked: bool,
+        cursor_only: bool,
     ) -> Vec<(Output, Option<Instant>)> {
         if !self.session.is_active() {
             return Vec::new();
@@ -1103,7 +1113,7 @@ impl Tty {
             })
             .map(|screen| {
                 let may_wait = !screen.queued && !screen.following();
-                let due = self.due_on(screen, now, draws, wait);
+                let due = self.due_on(screen, now, draws, wait, cursor_only);
                 (&screen.output, due, may_wait, screen.asked.is_some())
             });
         let virtuals = self
@@ -1395,7 +1405,16 @@ impl Tty {
         let started = Instant::now();
         let clear = screen.target.color(shell.desktop.look.wallpaper.primary);
         let period = screen.period();
-        let (lead, at) = target_show_time(screen, ahead, ctx.draws, &self.wake, ctx.now, period);
+        let cursor_only = ctx.pointing.leads && !ctx.animating;
+        let (lead, at) = target_show_time(
+            screen,
+            ahead,
+            ctx.draws,
+            &self.wake,
+            ctx.now,
+            period,
+            cursor_only,
+        );
         let painted = self.gpu.output_elements(
             &screen.output,
             &screen.target,
@@ -2442,18 +2461,31 @@ impl Tty {
 }
 
 fn ahead_of(screen: &Screen, draws: Draws, wake: &Wake, wait: Duration) -> Option<Lead> {
-    let period = refresh_period(&screen.output).unwrap_or(FRAME);
+    let period = screen.period();
     screen
         .draws_ahead()
         .then(|| ahead_lead(draws, wake, wait, period))
         .flatten()
 }
 
-fn lead_of(screen: &Screen, draws: Draws, wake: &Wake, now: Instant, period: Duration) -> Lead {
-    // A display whose last flip drew nothing on the GPU (direct scanout or
-    // cursor-plane-only) will likely do so again; when it draws after all,
-    // that frame is late, as one is that took longer than lately.
-    if screen.flip.direct || (screen.flipped.is_some() && screen.flip.submitted.is_none()) {
+fn lead_of(
+    screen: &Screen,
+    draws: Draws,
+    wake: &Wake,
+    now: Instant,
+    period: Duration,
+    cursor_only: bool,
+) -> Lead {
+    let last = if screen.flip.direct {
+        LastFlip::DirectScanout
+    } else if screen.flipped.is_some() && screen.flip.submitted.is_none() {
+        LastFlip::CursorOnly {
+            shown: screen.cursor_shown(),
+        }
+    } else {
+        LastFlip::Drawn
+    };
+    if uses_direct_lead(last, cursor_only) {
         return direct_lead(period);
     }
     let wait = wake.expected(now);

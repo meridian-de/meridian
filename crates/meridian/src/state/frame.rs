@@ -40,7 +40,16 @@ impl State {
 
     pub(super) fn frame_due(&self, now: Instant) -> Option<Instant> {
         let draws = self.shell.performance.draws(now);
-        self.backend.frame_due(now, draws)
+        self.backend
+            .frame_due(now, draws, self.cursor_only_expected())
+    }
+
+    /// Whether a cursor-plane-only flip may stay on `direct_lead`: cursor free
+    /// to lead and nothing of the shell animating. Does not require
+    /// `pointer_moved`, because held cursor commits queue the next frame
+    /// before the next pointer event arrives.
+    fn cursor_only_expected(&self) -> bool {
+        self.cursor_leads() && !self.shell.animating()
     }
 
     pub(crate) fn frame_at(&mut self, at: Instant) {
@@ -180,6 +189,7 @@ impl State {
             });
         let timing = self.release_timed_updates(now);
         let pointer_moved = self.shell.pointer != self.pointer_drawn;
+        let cursor_only = self.cursor_only_expected();
         self.take_while_still();
         let (later, again): (Vec<Output>, Vec<Option<Instant>>) = self
             .backend
@@ -187,6 +197,7 @@ impl State {
                 now,
                 self.shell.performance.draws(now),
                 asked.first.is_some(),
+                cursor_only,
             )
             .into_iter()
             .unzip();
