@@ -1,28 +1,60 @@
-//! Root's part of prioritizing the focused app. VRAM: the dmem controller
-//! turned on down to each user's systemd as users log in, all of each GPU's
-//! memory kept for them next to the system's services, and some held
-//! outright for each login session, where the compositor runs, and for each
-//! user's systemd, where the session's other parts run. CPU: the clamp of
-//! each user's slices and systemd lifted, so that the session can lift the
-//! focused app's under them. Set again as users, sessions and the
-//! controllers their systemds turn on come and go.
+//! Root's part of prioritizing the focused app and Meridian's graphical
+//! sessions. VRAM: turns on the dmem controller down to each user's systemd,
+//! keeping GPU memory for users and holding a reserve for login sessions and
+//! user managers. CPU: lifts `cpu.uclamp.min` on user slices and managers so
+//! sessions can lift apps and UI services under them. Memory and OOM: applies
+//! runtime `MemoryLow` and `ManagedOOMPreference=avoid` to active Meridian
+//! graphical sessions (excluding SSH and plain TTY logins).
+
+mod sessions;
 
 use std::{
     mem::MaybeUninit,
+    os::fd::AsFd,
     path::{Path, PathBuf},
     process::ExitCode,
 };
 
 use meridian_dmem::{Places, children, lift_users_clamps, set_up_users};
 use rustix::fs::inotify;
+use sessions::SessionProtector;
+
+fn follow_dir(watcher: impl AsFd, cgroup: &Path) -> rustix::io::Result<i32> {
+    inotify::add_watch(
+        watcher,
+        cgroup,
+        inotify::WatchFlags::CREATE | inotify::WatchFlags::DELETE | inotify::WatchFlags::ONLYDIR,
+    )
+}
+
+fn follow_file(watcher: impl AsFd, file: PathBuf) {
+    let _ = inotify::add_watch(watcher, file, inotify::WatchFlags::MODIFY);
+}
+
+fn register_watches(watcher: impl AsFd, users: &Path) {
+    follow_file(&watcher, users.join("cgroup.subtree_control"));
+    follow_file(&watcher, users.join("cpu.uclamp.min"));
+    for slice in children(users, "user-", ".slice") {
+        let _ = follow_dir(&watcher, &slice);
+        follow_file(&watcher, slice.join("cgroup.subtree_control"));
+        follow_file(&watcher, slice.join("cpu.uclamp.min"));
+        for manager in children(&slice, "user@", ".service") {
+            let _ = follow_dir(&watcher, &manager);
+            let _ = follow_dir(&watcher, &manager.join("session.slice"));
+            follow_file(&watcher, manager.join("cgroup.subtree_control"));
+            follow_file(&watcher, manager.join("cpu.uclamp.min"));
+        }
+    }
+}
 
 fn main() -> ExitCode {
     meridian_log::init();
     let places = Places::system();
     let regions = places.regions();
-    if regions.is_empty() && !lift_users_clamps(&places) {
+    let mut protector = SessionProtector::connect();
+    if regions.is_empty() && !lift_users_clamps(&places) && protector.is_none() {
         tracing::warn!(
-            "dmem.capacity lists no VRAM and the CPU has no clamps; nothing to prioritize"
+            "dmem.capacity lists no VRAM, the CPU has no clamps, and no system bus is reachable; nothing to prioritize"
         );
         return ExitCode::SUCCESS;
     }
@@ -33,17 +65,8 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let follow = |cgroup: &Path| {
-        inotify::add_watch(
-            &watcher,
-            cgroup,
-            inotify::WatchFlags::CREATE
-                | inotify::WatchFlags::DELETE
-                | inotify::WatchFlags::ONLYDIR,
-        )
-    };
     let users = places.cgroups.join("user.slice");
-    if let Err(error) = follow(&users) {
+    if let Err(error) = follow_dir(&watcher, &users) {
         tracing::error!("cannot follow user.slice: {error}");
         return ExitCode::FAILURE;
     }
@@ -57,23 +80,10 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
         lift_users_clamps(&places);
-        let follow_file = |file: PathBuf| {
-            let _ = inotify::add_watch(&watcher, file, inotify::WatchFlags::MODIFY);
-        };
-        // Lowered by something else, as tuned does putting back what a
-        // profile it unloads found, a clamp is lifted again.
-        follow_file(users.join("cpu.uclamp.min"));
-        // Watching one already watched keeps the one watch.
-        for slice in children(&users, "user-", ".slice") {
-            let _ = follow(&slice);
-            follow_file(slice.join("cpu.uclamp.min"));
-            for manager in children(&slice, "user@", ".service") {
-                // The controllers a user's systemd turns on for its units,
-                // which root never writes.
-                follow_file(manager.join("cgroup.subtree_control"));
-                follow_file(manager.join("cpu.uclamp.min"));
-            }
+        if let Some(protector) = &mut protector {
+            protector.sync(&places);
         }
+        register_watches(&watcher, &users);
         if let Err(error) = events.next() {
             tracing::error!("lost track of the cgroups: {error}");
             return ExitCode::FAILURE;

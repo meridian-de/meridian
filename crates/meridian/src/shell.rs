@@ -670,6 +670,7 @@ impl State {
                 self.set_activated(previous, false);
             }
             self.update_keyboard_focus();
+            self.prioritize(None);
             return;
         };
         self.fetch_minimized(id);

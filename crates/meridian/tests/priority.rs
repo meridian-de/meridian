@@ -18,7 +18,7 @@ use meridian::{
     settings::{Action, Shortcut, parse_accelerator},
 };
 use meridian_dmem::Places;
-use support::{Session, Solid, bus::Bus, wait_until};
+use support::{Session, Solid, bus::Bus, locker::Locker, wait_until};
 
 struct Tree {
     directory: tempfile::TempDir,
@@ -275,15 +275,16 @@ fn the_focused_apps_unit_weighs_most_on_the_cpu() {
     let heard = fake_systemd(&bus);
     let session = tree.session(Some(&bus));
     let next = || heard.recv_timeout(WAIT).expect("a weight set");
+    assert_eq!(next(), "session.slice true CPUWeight=500");
 
     tree.put_in("a");
     let (_a, _) = session.open_window(Solid::new("a", 0xFF0000));
     assert_eq!(next(), "app-a.scope true CPUWeight=400");
     tree.put_in("b");
     let (_b, _) = session.open_window(Solid::new("b", 0x0000FF));
-    // Unset, which gives it systemd's default back.
-    assert_eq!(next(), format!("app-a.scope true CPUWeight={}", u64::MAX));
+    // Incoming unit is weighted before the outgoing unit gives its weight back.
     assert_eq!(next(), "app-b.scope true CPUWeight=400");
+    assert_eq!(next(), format!("app-a.scope true CPUWeight={}", u64::MAX));
     assert_eq!(priority(&session).0, prioritized("app-b.scope", "b"));
 
     session.change_settings(|desktop| desktop.behaviour.cpu_for_focused_app = false);
@@ -314,6 +315,7 @@ fn the_unit_in_use_is_marked_for_resource_daemons() {
     let heard = fake_systemd(&bus);
     let session = tree.session(Some(&bus));
     let next = || heard.recv_timeout(WAIT).expect("a weight set");
+    assert_eq!(next(), "session.slice true CPUWeight=500");
 
     tree.put_in("a");
     let (_a, _) = session.open_window(Solid::new("a", 0xFF0000));
@@ -341,6 +343,7 @@ fn a_unit_has_its_own_weight_back_once_its_app_loses_the_focus() {
     let heard = fake_systemd(&bus);
     let session = tree.session(Some(&bus));
     let next = || heard.recv_timeout(WAIT).expect("a weight set");
+    assert_eq!(next(), "session.slice true CPUWeight=500");
 
     tree.put_in("a");
     let (_a, _) = session.open_window(Solid::new("a", 0xFF0000));
@@ -348,8 +351,8 @@ fn a_unit_has_its_own_weight_back_once_its_app_loses_the_focus() {
     assert_eq!(kept_before(&tree.unit("a")).as_deref(), Some("50"));
     tree.put_in("b");
     let (_b, _) = session.open_window(Solid::new("b", 0x0000FF));
-    assert_eq!(next(), "app-a.scope true CPUWeight=50");
     assert_eq!(next(), "app-b.scope true CPUWeight=400");
+    assert_eq!(next(), "app-a.scope true CPUWeight=50");
     assert_eq!(kept_before(&tree.unit("a")), None);
 }
 
@@ -407,6 +410,10 @@ fn a_program_a_shortcut_starts_runs_in_a_scope_of_its_own() {
     let bus = Bus::start(&tree.directory.path().join("bus"));
     let heard = fake_systemd(&bus);
     let session = tree.session(Some(&bus));
+    assert_eq!(
+        heard.recv_timeout(WAIT).expect("session slice weight"),
+        "session.slice true CPUWeight=500"
+    );
     session.change_settings(|desktop| {
         let (modifiers, keysym) = parse_accelerator("<Super>b").unwrap();
         desktop.input.shortcuts.push(Shortcut {
@@ -440,6 +447,7 @@ fn the_focused_apps_unit_and_app_slice_are_clamped_up_and_given_theirs_back() {
     let heard = fake_systemd(&bus);
     let session = tree.session(Some(&bus));
     let next = || heard.recv_timeout(WAIT).expect("a weight set");
+    assert_eq!(next(), "session.slice true CPUWeight=500");
 
     tree.put_in("a");
     let (_a, _) = session.open_window(Solid::new("a", 0xFF0000));
@@ -466,6 +474,10 @@ fn without_the_cpu_controller_below_app_slice_no_clamp_is_lifted() {
     let bus = Bus::start(&tree.directory.path().join("bus"));
     let heard = fake_systemd(&bus);
     let session = tree.session(Some(&bus));
+    assert_eq!(
+        heard.recv_timeout(WAIT).expect("session slice weight"),
+        "session.slice true CPUWeight=500"
+    );
     tree.put_in("a");
     let (_a, _) = session.open_window(Solid::new("a", 0xFF0000));
     assert_eq!(
@@ -508,6 +520,10 @@ fn on_power_saver_no_clamp_is_lifted() {
             .environment
             .push(("DBUS_SYSTEM_BUS_ADDRESS".into(), system_address.into()));
     });
+    assert_eq!(
+        heard.recv_timeout(WAIT).expect("session slice weight"),
+        "session.slice true CPUWeight=500"
+    );
     tree.put_in("a");
     let (_a, _) = session.open_window(Solid::new("a", 0xFF0000));
     heard.recv_timeout(WAIT).expect("a weight set");
@@ -524,4 +540,312 @@ fn on_power_saver_no_clamp_is_lifted() {
         .set("ActiveProfile", "power-saver".to_variant());
     wait_clamp(&tree.unit("a"), "25.00");
     wait_clamp(&tree.apps, "25.00");
+}
+
+#[test]
+fn closing_or_minimizing_last_window_clears_priority_and_app_slice_clamp() {
+    let tree = Tree::new(true, true);
+    let bus = Bus::start(&tree.directory.path().join("bus"));
+    let heard = fake_systemd(&bus);
+    let session = tree.session(Some(&bus));
+    // Re-enable `+cpu` on the fake tmpfs file after Vram::start wrote `+dmem`.
+    tree.control_cpu_of_apps();
+    let next = || heard.recv_timeout(WAIT).expect("a weight set");
+    assert_eq!(next(), "session.slice true CPUWeight=500");
+
+    tree.put_in("a");
+    let (a, info) = session.open_window(Solid::new("a", 0xFF0000));
+    assert_eq!(next(), "app-a.scope true CPUWeight=400");
+    wait_clamp(&tree.unit("a"), "50");
+    wait_clamp(&tree.apps, "50");
+    wait_kept(&tree.unit("a"), 900);
+
+    // Minimizing the only window clears CPU weight, uclamp, and VRAM priority.
+    session.request(Request::Minimize(info.id, meridian::control::Switch::On));
+    assert_eq!(next(), format!("app-a.scope true CPUWeight={}", u64::MAX));
+    wait_clamp(&tree.unit("a"), "25.00");
+    wait_clamp(&tree.apps, "25.00");
+    wait_kept(&tree.unit("a"), 0);
+    let (cpu, vram) = priority(&session);
+    assert_eq!(cpu.unit, None);
+    assert_eq!(vram.unit, None);
+
+    // Focusing again restores priority; closing clears it cleanly.
+    session.request(Request::Focus(info.id));
+    assert_eq!(next(), "app-a.scope true CPUWeight=400");
+    wait_clamp(&tree.unit("a"), "50");
+    wait_kept(&tree.unit("a"), 900);
+
+    drop(a);
+    assert_eq!(next(), format!("app-a.scope true CPUWeight={}", u64::MAX));
+    wait_clamp(&tree.unit("a"), "25.00");
+    wait_clamp(&tree.apps, "25.00");
+    wait_kept(&tree.unit("a"), 0);
+    let (cpu, vram) = priority(&session);
+    assert_eq!(cpu.unit, None);
+    assert_eq!(vram.unit, None);
+}
+
+#[test]
+fn nested_flatpak_cgroup_gets_uclamp_lifted_and_restored() {
+    let tree = Tree::new(false, true);
+    tree.control_cpu_of_apps();
+    let scope = tree.apps.join("app-flatpak-org.demo-1.scope");
+    let leaf = scope.join("app");
+    fs::create_dir_all(&leaf).unwrap();
+    fs::write(scope.join("cgroup.subtree_control"), "cpu memory").unwrap();
+    fs::write(scope.join("cpu.uclamp.min"), "25.00").unwrap();
+    fs::write(leaf.join("cpu.uclamp.min"), "25.00").unwrap();
+
+    let bus = Bus::start(&tree.directory.path().join("bus"));
+    let heard = fake_systemd(&bus);
+    let session = tree.session(Some(&bus));
+    let next = || heard.recv_timeout(WAIT).expect("a weight set");
+    assert_eq!(next(), "session.slice true CPUWeight=500");
+
+    let uid = tree.uid;
+    fs::write(
+        tree.places
+            .processes
+            .join(std::process::id().to_string())
+            .join("cgroup"),
+        format!(
+            "0::/user.slice/user-{uid}.slice/user@{uid}.service/app.slice/app-flatpak-org.demo-1.scope/app\n"
+        ),
+    )
+    .unwrap();
+    let (win_handle, _win) = session.open_window(Solid::new("demo", 0x00FF00));
+    assert_eq!(next(), "app-flatpak-org.demo-1.scope true CPUWeight=400");
+    wait_clamp(&scope, "50");
+    wait_clamp(&leaf, "50");
+    wait_clamp(&tree.apps, "50");
+
+    drop(win_handle);
+    assert_eq!(
+        next(),
+        format!("app-flatpak-org.demo-1.scope true CPUWeight={}", u64::MAX)
+    );
+    wait_clamp(&leaf, "25.00");
+    wait_clamp(&scope, "25.00");
+    wait_clamp(&tree.apps, "25.00");
+}
+
+#[test]
+fn session_and_background_slices_get_runtime_weights_and_ui_uclamp() {
+    let tree = Tree::new(false, true);
+    let session_slice = tree.apps.with_file_name("session.slice");
+    let background_slice = tree.apps.with_file_name("background.slice");
+    let shell_service = session_slice.join("meridian-shell.service");
+    let applet_slice = session_slice.join("session-meridian\\x2dapplets.slice");
+    fs::create_dir_all(&background_slice).unwrap();
+    fs::create_dir_all(&shell_service).unwrap();
+    fs::create_dir_all(&applet_slice).unwrap();
+    fs::write(session_slice.join("cgroup.subtree_control"), "cpu memory").unwrap();
+    fs::write(shell_service.join("cpu.uclamp.min"), "0.00").unwrap();
+    fs::write(applet_slice.join("cpu.uclamp.min"), "0.00").unwrap();
+
+    let bus = Bus::start(&tree.directory.path().join("bus"));
+    let heard = fake_systemd(&bus);
+    let session = tree.session(Some(&bus));
+    let next = || heard.recv_timeout(WAIT).expect("a weight set");
+    assert_eq!(next(), "session.slice true CPUWeight=500");
+    assert_eq!(next(), "background.slice true CPUWeight=25");
+
+    wait_clamp(&session_slice, "50");
+    wait_clamp(&shell_service, "50");
+    assert_eq!(read(&applet_slice, "cpu.uclamp.min"), "0.00");
+
+    // A late-starting UI service under session.slice is lifted via inotify.
+    let lock_service = session_slice.join("meridian-lock.service");
+    fs::create_dir_all(&lock_service).unwrap();
+    fs::write(lock_service.join("cpu.uclamp.min"), "0.00").unwrap();
+    wait_clamp(&lock_service, "50");
+
+    // Dropping the session restores slice weights and uclamp cleanly.
+    drop(session);
+    wait_clamp(&session_slice, "25.00");
+    wait_clamp(&shell_service, "0.00");
+    wait_clamp(&lock_service, "0.00");
+    assert_eq!(next(), format!("session.slice true CPUWeight={}", u64::MAX));
+    assert_eq!(
+        next(),
+        format!("background.slice true CPUWeight={}", u64::MAX)
+    );
+}
+
+#[test]
+fn late_dmem_activation_enables_vram_prioritization_on_next_focus() {
+    let tree = Tree::new(false, false);
+    let session = tree.session(None);
+    tree.put_in("a");
+    let (_a, _) = session.open_window(Solid::new("a", 0xFF0000));
+    assert!(!priority(&session).1.supported);
+
+    // meridian-dmem turns on +dmem after compositor startup.
+    for cgroup in [
+        tree.apps.parent().unwrap().to_owned(),
+        tree.apps.clone(),
+        tree.apps.with_file_name("session.slice"),
+        tree.unit("a"),
+        tree.unit("b"),
+    ] {
+        fs::write(cgroup.join("dmem.low"), "").unwrap();
+    }
+    tree.put_in("b");
+    let (_b, _) = session.open_window(Solid::new("b", 0x0000FF));
+    wait_kept(&tree.unit("b"), 900);
+    assert!(priority(&session).1.supported);
+}
+
+#[test]
+fn locking_clears_priority_and_unlocking_restores_it() {
+    let tree = Tree::new(true, true);
+    let bus = Bus::start(&tree.directory.path().join("bus"));
+    let heard = fake_systemd(&bus);
+    let session = tree.session(Some(&bus));
+    tree.control_cpu_of_apps();
+    let next = || heard.recv_timeout(WAIT).expect("a weight set");
+    assert_eq!(next(), "session.slice true CPUWeight=500");
+
+    tree.put_in("a");
+    let (_a, _) = session.open_window(Solid::new("a", 0xFF0000));
+    assert_eq!(next(), "app-a.scope true CPUWeight=400");
+    wait_clamp(&tree.unit("a"), "50");
+    wait_clamp(&tree.apps, "50");
+    wait_kept(&tree.unit("a"), 900);
+
+    let locker = Locker::lock(session.connect(), 0x222222);
+    locker.wait_locked();
+    assert_eq!(next(), format!("app-a.scope true CPUWeight={}", u64::MAX));
+    wait_clamp(&tree.unit("a"), "25.00");
+    wait_clamp(&tree.apps, "25.00");
+    wait_kept(&tree.unit("a"), 0);
+    assert_eq!(priority(&session).0.unit, None);
+
+    locker.unlock();
+    assert_eq!(next(), "app-a.scope true CPUWeight=400");
+    wait_clamp(&tree.unit("a"), "50");
+    wait_clamp(&tree.apps, "50");
+    wait_kept(&tree.unit("a"), 900);
+    assert_eq!(priority(&session).0.unit.as_deref(), Some("app-a.scope"));
+}
+
+#[test]
+fn clearing_focus_keeps_priority_while_unscoped_focus_clears_stale_app() {
+    let tree = Tree::new(false, true);
+    let bus = Bus::start(&tree.directory.path().join("bus"));
+    let heard = fake_systemd(&bus);
+    let session = tree.session(Some(&bus));
+    let next = || heard.recv_timeout(WAIT).expect("a weight set");
+    assert_eq!(next(), "session.slice true CPUWeight=500");
+
+    tree.put_in("a");
+    let (_a, _) = session.open_window(Solid::new("a", 0xFF0000));
+    assert_eq!(next(), "app-a.scope true CPUWeight=400");
+
+    // Showing the desktop clears window focus (`focus(None)`) while keeping `a` boosted.
+    session.chord(&["Super_L", "d"]);
+    session.settle();
+    assert_eq!(priority(&session).0.unit.as_deref(), Some("app-a.scope"));
+
+    // Focusing an unscoped window clears priority and must not leave `a` cached.
+    let uid = tree.uid;
+    fs::write(
+        tree.places
+            .processes
+            .join(std::process::id().to_string())
+            .join("cgroup"),
+        format!("0::/user.slice/user-{uid}.slice/session-1.scope\n"),
+    )
+    .unwrap();
+    let (_b, _) = session.open_window(Solid::new("b", 0x00FF00));
+    assert_eq!(next(), format!("app-a.scope true CPUWeight={}", u64::MAX));
+    assert_eq!(priority(&session).0.unit, None);
+
+    // Even with window `a` still open in `app-a.scope`, clearing focus stays unboosted.
+    tree.put_in("a");
+    session.chord(&["Super_L", "d"]);
+    session.settle();
+    assert_eq!(priority(&session).0.unit, None);
+    assert!(heard.recv_timeout(Duration::from_millis(200)).is_err());
+}
+
+#[test]
+fn session_slice_memory_low_is_applied_and_restored_unless_higher() {
+    let expected = meridian_dmem::memory_low_for_holder(meridian_dmem::total_ram_bytes());
+    assert!(expected > 0);
+
+    let tree = Tree::new(false, true);
+    let session_slice = tree.apps.with_file_name("session.slice");
+    fs::write(session_slice.join("memory.low"), "0\n").unwrap();
+    let bus = Bus::start(&tree.directory.path().join("bus"));
+    let heard = fake_systemd(&bus);
+    let session = tree.session(Some(&bus));
+    let next = || heard.recv_timeout(WAIT).expect("a property set");
+    assert_eq!(next(), "session.slice true CPUWeight=500");
+    assert_eq!(next(), format!("session.slice true MemoryLow={expected}"));
+    drop(session);
+    assert_eq!(next(), format!("session.slice true CPUWeight={}", u64::MAX));
+    assert_eq!(next(), "session.slice true MemoryLow=0");
+
+    let higher_tree = Tree::new(false, true);
+    let higher_slice = higher_tree.apps.with_file_name("session.slice");
+    fs::write(higher_slice.join("memory.low"), "max\n").unwrap();
+    let higher_bus = Bus::start(&higher_tree.directory.path().join("bus"));
+    let higher_heard = fake_systemd(&higher_bus);
+    let higher_session = higher_tree.session(Some(&higher_bus));
+    assert_eq!(
+        higher_heard.recv_timeout(WAIT).unwrap(),
+        "session.slice true CPUWeight=500"
+    );
+    drop(higher_session);
+    assert_eq!(
+        higher_heard.recv_timeout(WAIT).unwrap(),
+        format!("session.slice true CPUWeight={}", u64::MAX)
+    );
+    assert!(
+        higher_heard
+            .recv_timeout(Duration::from_millis(200))
+            .is_err()
+    );
+}
+
+#[test]
+fn slices_created_after_startup_receive_weights_and_uclamp() {
+    let tree = Tree::new(false, true);
+    let session_slice = tree.apps.with_file_name("session.slice");
+    let background_slice = tree.apps.with_file_name("background.slice");
+    fs::remove_dir_all(&session_slice).unwrap();
+
+    let bus = Bus::start(&tree.directory.path().join("bus"));
+    let heard = fake_systemd(&bus);
+    let session = tree.session(Some(&bus));
+    let next = || heard.recv_timeout(WAIT).expect("a weight set");
+    session.settle();
+
+    // Create session.slice with its files after Priority::start has completed.
+    fs::create_dir_all(&session_slice).unwrap();
+    fs::write(session_slice.join("cpu.uclamp.min"), "25.00").unwrap();
+    fs::write(session_slice.join("cgroup.subtree_control"), "").unwrap();
+    assert_eq!(next(), "session.slice true CPUWeight=500");
+
+    let shell_service = session_slice.join("meridian-shell.service");
+    fs::create_dir_all(&shell_service).unwrap();
+    fs::write(shell_service.join("cpu.uclamp.min"), "0.00").unwrap();
+    fs::write(session_slice.join("cgroup.subtree_control"), "cpu memory").unwrap();
+    wait_clamp(&session_slice, "50");
+    wait_clamp(&shell_service, "50");
+
+    // Create background.slice later when a background unit starts.
+    fs::create_dir_all(&background_slice).unwrap();
+    assert_eq!(next(), "background.slice true CPUWeight=25");
+
+    drop(session);
+    wait_clamp(&session_slice, "25.00");
+    wait_clamp(&shell_service, "0.00");
+    assert_eq!(next(), format!("session.slice true CPUWeight={}", u64::MAX));
+    assert_eq!(
+        next(),
+        format!("background.slice true CPUWeight={}", u64::MAX)
+    );
 }

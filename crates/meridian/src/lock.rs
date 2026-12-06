@@ -194,6 +194,7 @@ impl State {
         }
         self.repoint(time);
         self.update_keyboard_focus();
+        self.prioritize(None);
     }
 
     fn unlock(&mut self) {
@@ -206,6 +207,7 @@ impl State {
         self.unlocked_with_stream(monitors_only);
         self.repoint(InputTime::now());
         self.update_keyboard_focus();
+        self.prioritize(self.focused());
     }
 
     pub(crate) fn lock_on_monitors(&self) -> Option<WlSurface> {

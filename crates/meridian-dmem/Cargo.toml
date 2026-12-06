@@ -16,6 +16,7 @@ path = "src/main.rs"
 meridian-log.workspace = true
 rustix = { workspace = true, features = ["fs", "process"] }
 tracing.workspace = true
+zbus.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

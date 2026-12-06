@@ -210,9 +210,8 @@ install:
     [ -n "{{destdir}}" ] || gtk-update-icon-cache -qtf {{datadir}}/icons/Meridian || true
     [ -n "{{destdir}}" ] || fc-cache -s {{datadir}}/meridian/fonts || true
     [ -n "{{destdir}}" ] || { systemd-sysusers meridian-dm.conf && systemd-tmpfiles --create meridian-dm.conf && systemctl daemon-reload; } || true
-    # Root's part of prioritizing VRAM for the focused app, restarted onto the
-    # build just installed; on a kernel without the dmem controller it is
-    # enabled but does not start.
+    # Root's part of VRAM, CPU clamps, and graphical session protection,
+    # restarted onto the build just installed.
     [ -n "{{destdir}}" ] || { systemctl enable meridian-dmem.service && systemctl restart meridian-dmem.service; } || true
     [ -n "{{destdir}}" ] || { systemctl enable --now meridian-ddc.socket meridian-uinput.socket && modprobe i2c-dev; } || true
     @echo "installed to {{prefix}}"

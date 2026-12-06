@@ -89,11 +89,109 @@ impl Places {
     /// The unit of a user's app a process runs in, when it has one under
     /// app.slice: a scope or service of its own, or a slice around those.
     pub fn app_unit(&self, uid: u32, pid: u32) -> Option<String> {
+        let relative = self.app_cgroup(uid, pid)?;
+        relative
+            .components()
+            .next()
+            .and_then(|first| first.as_os_str().to_str())
+            .map(str::to_owned)
+    }
+
+    /// Relative path under `app.slice` for `pid`'s actual cgroup, preserving
+    /// nested sub-cgroups such as Flatpak's `app` leaf or D-Bus sub-slices.
+    pub fn app_cgroup(&self, uid: u32, pid: u32) -> Option<PathBuf> {
         let cgroup = self.cgroup_of(pid)?;
         let apps = format!("/user.slice/user-{uid}.slice/user@{uid}.service/app.slice/");
-        let unit = cgroup.strip_prefix(&apps)?.split('/').next()?;
-        (!unit.is_empty()).then(|| unit.to_owned())
+        let tail = cgroup.strip_prefix(&apps)?.trim_end_matches('/');
+        if tail.is_empty() {
+            return None;
+        }
+        let mut relative = PathBuf::new();
+        for segment in tail.split('/') {
+            if segment.is_empty() || segment == "." || segment == ".." {
+                return None;
+            }
+            relative.push(segment);
+        }
+        Some(relative)
     }
+}
+
+/// Memory reclaim floor per protected session holder (`session-N.scope` or
+/// `session.slice`): one sixteenth of system RAM, capped at 256 MiB.
+pub fn memory_low_for_holder(total_ram_bytes: u64) -> u64 {
+    (total_ram_bytes / 16).min(256 << 20)
+}
+
+/// Installed physical RAM in bytes from `/proc/meminfo`, or `0` if unreadable.
+pub fn total_ram_bytes() -> u64 {
+    let Ok(meminfo) = fs::read_to_string("/proc/meminfo") else {
+        return 0;
+    };
+    parse_memtotal_bytes(&meminfo)
+}
+
+fn parse_memtotal_bytes(meminfo: &str) -> u64 {
+    meminfo
+        .lines()
+        .find_map(|line| {
+            let rest = line.strip_prefix("MemTotal:")?.trim();
+            let kib: u64 = rest.split_whitespace().next()?.parse().ok()?;
+            Some(kib.saturating_mul(1024))
+        })
+        .unwrap_or(0)
+}
+
+/// Whether `scope` under `user-{uid}.slice` is a Meridian graphical session,
+/// excluding SSH logins and plain TTY shells.
+pub fn is_meridian_session(
+    places: &Places,
+    uid: u32,
+    scope: &str,
+    session_type: &str,
+    desktop: &str,
+) -> bool {
+    if session_type == "wayland" && desktop.eq_ignore_ascii_case("meridian") {
+        return true;
+    }
+    if session_type != "tty" {
+        return false;
+    }
+    let procs_path = places
+        .cgroups
+        .join("user.slice")
+        .join(format!("user-{uid}.slice"))
+        .join(scope)
+        .join("cgroup.procs");
+    let Ok(procs) = fs::read_to_string(procs_path) else {
+        return false;
+    };
+    procs.lines().any(|line| {
+        let Ok(pid) = line.trim().parse::<u32>() else {
+            return false;
+        };
+        is_meridian_compositor_pid(places, pid)
+    })
+}
+
+fn is_meridian_compositor_pid(places: &Places, pid: u32) -> bool {
+    let dir = places.processes.join(pid.to_string());
+    let Ok(comm) = fs::read_to_string(dir.join("comm")) else {
+        return false;
+    };
+    let comm = comm.trim();
+    if comm == "meridian-compos" {
+        return true;
+    }
+    if comm != "meridian" {
+        return false;
+    }
+    let Ok(cmdline) = fs::read(dir.join("cmdline")) else {
+        return false;
+    };
+    cmdline
+        .split(|&byte| byte == 0)
+        .any(|arg| arg == b"--session")
 }
 
 /// The least CPU utilization, in percent, the focused app's cgroup is
@@ -107,6 +205,10 @@ pub const FOCUSED_UCLAMP_MIN: u32 = 50;
 /// the clamp to give it back: a service that sets clamps for the whole
 /// session sets this one in its place, and the clamp itself only higher.
 pub const CLAMP_BEFORE: &str = "user.meridian.uclamp-min";
+
+/// The extended attribute saving a cgroup's prior `MemoryLow` value across
+/// service restarts and session exits.
+pub const MEMORY_LOW_BEFORE: &str = "user.meridian.memory-low";
 
 /// Lifts the clamp of each user's slices, and of their systemd, to at least
 /// [`FOCUSED_UCLAMP_MIN`]: a cgroup's clamp is capped by its parents', which
@@ -175,7 +277,15 @@ pub struct Region {
 /// When the controller is not on in `cgroup` itself, or the file is not
 /// ours to write.
 pub fn turn_on_below(cgroup: &Path) -> io::Result<()> {
-    write(&cgroup.join("cgroup.subtree_control"), "+dmem")
+    let file = cgroup.join("cgroup.subtree_control");
+    if fs::read_to_string(&file).is_ok_and(|enabled| {
+        enabled
+            .split_whitespace()
+            .any(|name| name == "dmem" || name == "+dmem")
+    }) {
+        return Ok(());
+    }
+    write(&file, "+dmem")
 }
 
 /// Keeps `share` of each region for `cgroup`, 0 keeping nothing.
@@ -472,7 +582,113 @@ mod tests {
         );
         assert_eq!(places.cgroup_of(43), None);
         assert_eq!(places.app_unit(1000, 42).as_deref(), Some("app-x.scope"));
+        assert_eq!(
+            places.app_cgroup(1000, 42),
+            Some(PathBuf::from("app-x.scope"))
+        );
         assert_eq!(places.app_unit(1001, 42), None);
+    }
+
+    #[test]
+    fn nested_flatpak_and_dbus_cgroups_preserve_leaf_path() {
+        let (_directory, places) = tree();
+        fs::create_dir_all(places.processes.join("77")).unwrap();
+        fs::write(
+            places.processes.join("77/cgroup"),
+            "0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-flatpak-org.foo-77.scope/app\n",
+        )
+        .unwrap();
+        assert_eq!(
+            places.app_unit(1000, 77).as_deref(),
+            Some("app-flatpak-org.foo-77.scope")
+        );
+        assert_eq!(
+            places.app_cgroup(1000, 77),
+            Some(PathBuf::from("app-flatpak-org.foo-77.scope/app"))
+        );
+    }
+
+    #[test]
+    fn memory_low_scales_with_ram_and_caps_at_256_mib() {
+        assert_eq!(memory_low_for_holder(2 << 30), 128 << 20);
+        assert_eq!(memory_low_for_holder(8 << 30), 256 << 20);
+        assert_eq!(memory_low_for_holder(32 << 30), 256 << 20);
+        assert_eq!(
+            parse_memtotal_bytes("MemTotal:       16384000 kB\n"),
+            16_384_000 * 1024
+        );
+    }
+
+    #[test]
+    fn meridian_session_detection_excludes_ssh_and_plain_tty() {
+        let (_directory, places) = tree();
+        assert!(is_meridian_session(
+            &places,
+            1000,
+            "session-2.scope",
+            "wayland",
+            "meridian"
+        ));
+        assert!(!is_meridian_session(
+            &places,
+            1000,
+            "session-3.scope",
+            "wayland",
+            "other"
+        ));
+        assert!(!is_meridian_session(
+            &places,
+            1000,
+            "session-4.scope",
+            "unspecified",
+            ""
+        ));
+
+        let tty_scope = places
+            .cgroups
+            .join("user.slice/user-1000.slice/session-5.scope");
+        fs::create_dir_all(&tty_scope).unwrap();
+        fs::write(tty_scope.join("cgroup.procs"), "500\n").unwrap();
+        fs::create_dir_all(places.processes.join("500")).unwrap();
+        fs::write(places.processes.join("500/comm"), "bash\n").unwrap();
+        assert!(!is_meridian_session(
+            &places,
+            1000,
+            "session-5.scope",
+            "tty",
+            ""
+        ));
+
+        fs::write(places.processes.join("500/comm"), "meridian-compos\n").unwrap();
+        assert!(is_meridian_session(
+            &places,
+            1000,
+            "session-5.scope",
+            "tty",
+            ""
+        ));
+
+        fs::write(places.processes.join("500/comm"), "meridian\n").unwrap();
+        fs::write(places.processes.join("500/cmdline"), b"meridian\0window\0").unwrap();
+        assert!(!is_meridian_session(
+            &places,
+            1000,
+            "session-5.scope",
+            "tty",
+            ""
+        ));
+        fs::write(
+            places.processes.join("500/cmdline"),
+            b"meridian\0--session\0",
+        )
+        .unwrap();
+        assert!(is_meridian_session(
+            &places,
+            1000,
+            "session-5.scope",
+            "tty",
+            ""
+        ));
     }
 
     #[test]
@@ -489,5 +705,18 @@ mod tests {
         assert!(!places.weighs_cpu(1000));
         fs::write(manager.join("cgroup.controllers"), "cpu io memory pids\n").unwrap();
         assert!(places.weighs_cpu(1000));
+    }
+
+    #[test]
+    fn turn_on_below_skips_write_when_dmem_is_already_enabled() {
+        let (_directory, places) = tree();
+        let control = places.cgroups.join("cgroup.subtree_control");
+        fs::write(&control, "cpu memory dmem\n").unwrap();
+        turn_on_below(&places.cgroups).unwrap();
+        assert_eq!(fs::read_to_string(&control).unwrap(), "cpu memory dmem\n");
+
+        fs::write(&control, "cpu memory\n").unwrap();
+        turn_on_below(&places.cgroups).unwrap();
+        assert_eq!(fs::read_to_string(&control).unwrap(), "+dmem");
     }
 }

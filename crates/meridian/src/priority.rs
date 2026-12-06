@@ -13,7 +13,7 @@ use meridian_dmem::Places;
 
 use crate::{
     control::{Prioritized, Response},
-    cpu::Cpu,
+    cpu::{Cpu, Target},
     state::State,
     vram::Vram,
     window::WindowId,
@@ -32,7 +32,7 @@ pub struct Priority {
     uid: u32,
     cpu: Option<Cpu>,
     vram: Option<Vram>,
-    app: Option<(String, String)>,
+    app: Option<(Target, String)>,
     looking_for: Option<WindowId>,
 }
 
@@ -56,7 +56,7 @@ impl Priority {
         let app = self
             .app
             .as_ref()
-            .filter(|(of, _)| Some(of.as_str()) == unit)
+            .filter(|(of, _)| Some(of.unit.as_str()) == unit)
             .map(|(_, app)| app.clone());
         Prioritized {
             supported,
@@ -65,6 +65,16 @@ impl Priority {
             app,
         }
     }
+}
+
+fn target_for_pid(places: &Places, uid: u32, pid: u32) -> Option<Target> {
+    let cgroup = places.app_cgroup(uid, pid)?;
+    let unit = cgroup
+        .components()
+        .next()
+        .and_then(|first| first.as_os_str().to_str())?
+        .to_owned();
+    Some(Target { unit, cgroup })
 }
 
 impl State {
@@ -123,34 +133,86 @@ impl State {
         }
     }
 
+    fn has_open_window_in_unit(&self, unit: &str) -> bool {
+        let Some(priority) = &self.priority else {
+            return false;
+        };
+        let places = &priority.places;
+        let uid = priority.uid;
+        self.shell
+            .windows
+            .iter()
+            .filter(|window| window.mapped && !window.minimized)
+            .any(|window| {
+                self.app_pid(window)
+                    .and_then(|pid| u32::try_from(pid).ok())
+                    .and_then(|pid| places.app_unit(uid, pid))
+                    .is_some_and(|found| found == unit)
+            })
+    }
+
+    fn focus_snapshot(
+        &self,
+        focused: Option<WindowId>,
+    ) -> (bool, Option<u32>, Option<String>, bool) {
+        let locked = self.locked();
+        let window = (!locked)
+            .then_some(focused)
+            .flatten()
+            .and_then(|id| self.shell.window(id));
+        let app = window.map(crate::window::Window::app_id);
+        let pid = window
+            .and_then(|window| self.app_pid(window))
+            .and_then(|pid| u32::try_from(pid).ok());
+        let prev_unit = self
+            .priority
+            .as_ref()
+            .and_then(|priority| priority.app.as_ref())
+            .map(|(target, _)| target.unit.as_str());
+        let keep_previous = !locked
+            && focused.is_none()
+            && prev_unit.is_some_and(|unit| self.has_open_window_in_unit(unit));
+        (locked, pid, app, keep_previous)
+    }
+
     fn put_first(&mut self, focused: Option<WindowId>) -> bool {
         let behaviour = &self.shell.desktop.behaviour;
         let (cpu_wanted, vram_wanted) = (
             behaviour.cpu_for_focused_app,
             behaviour.vram_for_focused_app,
         );
-        let window = focused.and_then(|id| self.shell.window(id));
-        let app = window.map(crate::window::Window::app_id);
-        let pid = window
-            .and_then(|window| self.app_pid(window))
-            .and_then(|pid| u32::try_from(pid).ok());
+        let (locked, pid, app, keep_previous) = self.focus_snapshot(focused);
         let Some(priority) = &mut self.priority else {
             return false;
         };
-        // Nothing focused, as over the desktop: the app last used keeps it.
-        let unit = match pid {
-            Some(pid) => priority.places.app_unit(priority.uid, pid),
-            None => priority.app.as_ref().map(|(unit, _)| unit.clone()),
+        if priority.vram.is_none() && priority.places.available(priority.uid) {
+            priority.vram = Vram::start(&priority.places, priority.uid);
+        }
+        let target = if locked {
+            None
+        } else if let Some(pid) = pid {
+            target_for_pid(&priority.places, priority.uid, pid)
+        } else if keep_previous {
+            priority.app.as_ref().map(|(target, _)| target.clone())
+        } else {
+            None
         };
-        if let (Some(unit), Some(app)) = (&unit, app) {
-            priority.app = Some((unit.clone(), app));
+        match (&target, app) {
+            (Some(target), Some(app)) => priority.app = Some((target.clone(), app)),
+            (None, _) => priority.app = None,
+            (Some(_), None) => {}
         }
         if let Some(cpu) = &mut priority.cpu {
-            cpu.weigh_for(unit.clone().filter(|_| cpu_wanted));
+            cpu.weigh_for(target.clone().filter(|_| cpu_wanted));
         }
         if let Some(vram) = &mut priority.vram {
-            vram.keep_for(unit.clone().filter(|_| vram_wanted));
+            vram.keep_for(
+                target
+                    .as_ref()
+                    .map(|target| target.unit.clone())
+                    .filter(|_| vram_wanted),
+            );
         }
-        pid.is_some() && unit.is_none()
+        !locked && pid.is_some() && target.is_none()
     }
 }
