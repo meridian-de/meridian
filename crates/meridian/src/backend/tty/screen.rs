@@ -150,6 +150,37 @@ enum Queued {
     Client(Scanned),
 }
 
+struct CachedFb {
+    weak: WeakDmabuf,
+    framebuffer: Rc<Framebuffer>,
+    checked: [bool; 2],
+}
+
+#[derive(Debug, Clone, Copy)]
+struct LayoutCheck {
+    proven: bool,
+    failing: bool,
+    modeset: bool,
+    cursor_changed: bool,
+    overlays_changed: bool,
+    signal_same: bool,
+    immediate_same: bool,
+    primary_proven: bool,
+}
+
+impl LayoutCheck {
+    fn can_skip(self) -> bool {
+        self.proven
+            && !self.failing
+            && !self.modeset
+            && !self.cursor_changed
+            && !self.overlays_changed
+            && self.signal_same
+            && self.immediate_same
+            && self.primary_proven
+    }
+}
+
 #[derive(Clone)]
 struct Scanned {
     framebuffer: Rc<Framebuffer>,
@@ -245,8 +276,10 @@ pub(super) struct Screen {
     failing: bool,
     /// The cursor's own plane, where it has one.
     pub cursor: Option<CursorPlane>,
-    scanned: Vec<(WeakDmabuf, Rc<Framebuffer>)>,
+    scanned: Vec<CachedFb>,
     unscannable: Vec<WeakDmabuf>,
+    layout_proven: bool,
+    checked_immediate: bool,
     primary_queued: Queued,
     direct_shown: Option<Scanned>,
     async_refused: bool,
@@ -365,6 +398,8 @@ impl Screen {
             promotions: Promotions::default(),
             scanned: Vec::new(),
             unscannable: Vec::new(),
+            layout_proven: false,
+            checked_immediate: false,
             primary_queued: Queued::Kept,
             direct_shown: None,
             async_refused: false,
@@ -528,6 +563,7 @@ impl Screen {
     pub fn forget_queued(&mut self) {
         self.queued = false;
         self.pending = None;
+        self.layout_proven = false;
         self.primary_queued = Queued::Kept;
         for overlay in &mut self.overlays {
             overlay.forget_queued();
@@ -672,7 +708,7 @@ impl Screen {
         }
         // Buffers their clients let go of free their memory once off the
         // display.
-        self.scanned.retain(|(known, _)| !known.is_gone());
+        self.scanned.retain(|entry| !entry.weak.is_gone());
         let Some(swapchain) = &mut self.swapchain else {
             return;
         };
@@ -764,6 +800,7 @@ impl Screen {
                 self.frames.forget();
                 self.damage.reset();
                 self.proven = false;
+                self.layout_proven = false;
                 return Ok(());
             }
         }
@@ -796,6 +833,7 @@ impl Screen {
         self.frames.forget();
         self.damage.reset();
         self.proven = false;
+        self.layout_proven = false;
         Ok(())
     }
 
@@ -1447,8 +1485,8 @@ impl Screen {
     /// client cycles through its buffers; none where the card refuses it.
     fn framebuffer_of(&mut self, device: &Device, dmabuf: &Dmabuf) -> Option<Rc<Framebuffer>> {
         let weak = dmabuf.weak();
-        if let Some((_, framebuffer)) = self.scanned.iter().find(|(known, _)| *known == weak) {
-            return Some(Rc::clone(framebuffer));
+        if let Some(entry) = self.scanned.iter().find(|entry| entry.weak == weak) {
+            return Some(Rc::clone(&entry.framebuffer));
         }
         let planes: Vec<DmabufPlane<'_>> = dmabuf
             .planes()
@@ -1470,7 +1508,11 @@ impl Screen {
         match made {
             Ok(framebuffer) => {
                 let framebuffer = Rc::new(framebuffer);
-                self.scanned.push((weak, Rc::clone(&framebuffer)));
+                self.scanned.push(CachedFb {
+                    weak,
+                    framebuffer: Rc::clone(&framebuffer),
+                    checked: [false; 2],
+                });
                 Some(framebuffer)
             }
             Err(error) => {
@@ -1482,6 +1524,79 @@ impl Screen {
                 None
             }
         }
+    }
+
+    fn cursor_changed(&self) -> bool {
+        self.cursor.is_some() && self.committed_cursor != self.wanted_cursor
+    }
+
+    fn can_skip_check(&self, primary: &Primary, how: Commit) -> bool {
+        let primary_proven = match primary {
+            Primary::Kept => true,
+            Primary::Slot(_) => self.proven && self.direct_shown.is_none(),
+            Primary::Client(next) => {
+                let same_layout = self.direct_shown.as_ref().is_some_and(|shown| {
+                    next.laid_out_as(shown) && next.held.encoding == shown.held.encoding
+                });
+                let fb_checked = self.scanned.iter().any(|entry| {
+                    Rc::ptr_eq(&entry.framebuffer, &next.framebuffer)
+                        && entry.checked[usize::from(how.immediate)]
+                });
+                same_layout && fb_checked
+            }
+        };
+        LayoutCheck {
+            proven: self.layout_proven,
+            failing: self.failing,
+            modeset: how.modeset,
+            cursor_changed: self.cursor_changed(),
+            overlays_changed: self.overlays.iter().any(Overlay::changed),
+            signal_same: self.committed.as_ref() == Some(&self.wanted),
+            immediate_same: self.checked_immediate == how.immediate,
+            primary_proven,
+        }
+        .can_skip()
+    }
+
+    fn record_checked(&mut self, primary: &Primary, how: Commit) {
+        if how.modeset || self.committed.as_ref() != Some(&self.wanted) {
+            for entry in &mut self.scanned {
+                entry.checked = [false; 2];
+            }
+        }
+        if let Primary::Client(scanned) = primary
+            && let Some(entry) = self
+                .scanned
+                .iter_mut()
+                .find(|entry| Rc::ptr_eq(&entry.framebuffer, &scanned.framebuffer))
+        {
+            entry.checked[usize::from(how.immediate)] = true;
+        }
+        self.layout_proven = true;
+        self.checked_immediate = how.immediate;
+    }
+
+    fn check_commit(
+        &mut self,
+        device: &Device,
+        request: &Request,
+        primary: &Primary,
+        fence: Option<BorrowedFd<'_>>,
+        how: Commit,
+        shown: Option<Instant>,
+    ) -> Result<bool, KmsError> {
+        if self.can_skip_check(primary, how) {
+            return Ok(false);
+        }
+        if let Err(error) = device.check(request, how) {
+            if !how.modeset
+                && self.retry_without_seamless_mode(device, primary, fence, how.immediate, shown)
+            {
+                return Ok(true);
+            }
+            return Err(error);
+        }
+        Ok(false)
     }
 
     fn resets_async_refusal(&self) -> bool {
@@ -1578,19 +1693,15 @@ impl Screen {
         };
         let hold = self.held_back(&mut request, shown, modeset || immediate)?;
         // Refused here, the caller can still show the frame otherwise.
-        if let Err(error) = device.check(&request, how) {
-            if !modeset
-                && self.retry_without_seamless_mode(
-                    device,
-                    primary,
-                    fence.as_ref().map(AsFd::as_fd),
-                    immediate,
-                    shown,
-                )
-            {
-                return Ok(());
-            }
-            return Err(error);
+        if self.check_commit(
+            device,
+            &request,
+            primary,
+            fence.as_ref().map(AsFd::as_fd),
+            how,
+            shown,
+        )? {
+            return Ok(());
         }
         if hold.is_some()
             && let Some(fence) = &fence
@@ -1605,6 +1716,7 @@ impl Screen {
         for overlay in &mut self.overlays {
             overlay.queued_now();
         }
+        self.record_checked(primary, how);
         self.async_refused &= !(modeset || self.resets_async_refusal());
         self.committed = Some(self.wanted.clone());
         self.queued = true;
@@ -2725,6 +2837,77 @@ mod tests {
                 Transform::Normal,
             ),
             None,
+        );
+    }
+
+    #[test]
+    fn atomic_test_only_is_skipped_only_when_proven_layout_is_unchanged() {
+        let steady = LayoutCheck {
+            proven: true,
+            failing: false,
+            modeset: false,
+            cursor_changed: false,
+            overlays_changed: false,
+            signal_same: true,
+            immediate_same: true,
+            primary_proven: true,
+        };
+        assert!(steady.can_skip());
+        assert!(
+            !(LayoutCheck {
+                proven: false,
+                ..steady
+            })
+            .can_skip()
+        );
+        assert!(
+            !(LayoutCheck {
+                failing: true,
+                ..steady
+            })
+            .can_skip()
+        );
+        assert!(
+            !(LayoutCheck {
+                modeset: true,
+                ..steady
+            })
+            .can_skip()
+        );
+        assert!(
+            !(LayoutCheck {
+                cursor_changed: true,
+                ..steady
+            })
+            .can_skip()
+        );
+        assert!(
+            !(LayoutCheck {
+                overlays_changed: true,
+                ..steady
+            })
+            .can_skip()
+        );
+        assert!(
+            !(LayoutCheck {
+                signal_same: false,
+                ..steady
+            })
+            .can_skip()
+        );
+        assert!(
+            !(LayoutCheck {
+                immediate_same: false,
+                ..steady
+            })
+            .can_skip()
+        );
+        assert!(
+            !(LayoutCheck {
+                primary_proven: false,
+                ..steady
+            })
+            .can_skip()
         );
     }
 }
