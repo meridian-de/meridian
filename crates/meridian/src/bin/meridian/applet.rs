@@ -130,11 +130,11 @@ fn check_folder(folder: &Path) -> Result<ExitCode, Failure> {
     let faults = check::check(folder);
     if faults.is_empty() {
         let manifest = Manifest::read(folder)?;
-        println!("{}: nothing wrong", manifest.id);
+        crate::msg::print_line(&format!("{}: nothing wrong", manifest.id));
         return Ok(ExitCode::SUCCESS);
     }
     for fault in faults {
-        println!("{fault}");
+        crate::msg::print_line(&fault.to_string());
     }
     Ok(ExitCode::FAILURE)
 }

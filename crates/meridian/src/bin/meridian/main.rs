@@ -497,22 +497,21 @@ fn version(client: &Client) -> ExitCode {
     let running = msg::query(client, &["version"])
         .and_then(|answer| answer["version"].as_str().map(str::to_owned));
     if client.json {
-        println!(
-            "{}",
-            serde_json::json!({ "ok": true, "version": own, "compositor": running })
+        msg::print_line(
+            &serde_json::json!({ "ok": true, "version": own, "compositor": running }).to_string(),
         );
         return ExitCode::SUCCESS;
     }
-    println!("meridian {own}");
+    msg::print_line(&format!("meridian {own}"));
     match running {
-        Some(running) if running == own => println!("compositor {running}"),
+        Some(running) if running == own => msg::print_line(&format!("compositor {running}")),
         Some(running) => {
-            println!("compositor {running}");
+            msg::print_line(&format!("compositor {running}"));
             eprintln!(
                 "meridian: the compositor running is another version; log in again to run this one"
             );
         }
-        None => println!("no compositor running"),
+        None => msg::print_line("no compositor running"),
     }
     ExitCode::SUCCESS
 }

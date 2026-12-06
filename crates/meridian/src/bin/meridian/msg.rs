@@ -4,7 +4,7 @@
 
 use std::{
     env,
-    io::{BufRead, BufReader, IsTerminal, Write},
+    io::{self, BufRead, BufReader, ErrorKind, IsTerminal, Write},
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
     process::ExitCode,
@@ -53,15 +53,30 @@ pub fn words(arguments: &[String]) -> Vec<String> {
     words
 }
 
+fn write_line_to(out: &mut impl Write, line: &str) -> io::Result<()> {
+    match writeln!(out, "{line}") {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == ErrorKind::BrokenPipe => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+/// Writes `line` to stdout, stopping quietly when a downstream pipe closes.
+pub fn print_line(line: &str) {
+    if let Err(error) = write_line_to(&mut io::stdout().lock(), line) {
+        eprintln!("meridian: cannot write output: {error}");
+    }
+}
+
 fn tell(client: &Client, noun: &str, line: &str) -> u8 {
     let answer: Value = serde_json::from_str(line).unwrap_or(Value::Null);
     let went = answer["ok"] == true;
     if client.json {
-        println!("{line}");
+        print_line(line);
     } else if !went {
         eprintln!("meridian: {}", answer["error"].as_str().unwrap_or(line));
     } else if let Some(said) = text::answer(noun, &answer).filter(|said| !said.is_empty()) {
-        println!("{said}");
+        print_line(&said);
     }
     u8::from(!went)
 }
@@ -274,5 +289,22 @@ mod tests {
             words(&line("input type -- -j stays")),
             line("input type -j stays")
         );
+    }
+
+    #[test]
+    fn write_line_to_ignores_broken_pipe_and_propagates_other_errors() {
+        struct Failing(ErrorKind);
+        impl Write for Failing {
+            fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
+                Err(io::Error::from(self.0))
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        assert!(write_line_to(&mut Failing(ErrorKind::BrokenPipe), "ok").is_ok());
+        let err = write_line_to(&mut Failing(ErrorKind::PermissionDenied), "ok")
+            .expect_err("non-BrokenPipe error propagates");
+        assert_eq!(err.kind(), ErrorKind::PermissionDenied);
     }
 }

@@ -129,9 +129,9 @@ pub fn run(command: &CompletionsCommand) -> ExitCode {
         eprintln!("meridian: cannot write {}: {error}", path.display());
         return ExitCode::FAILURE;
     }
-    println!("Wrote {}", path.display());
+    crate::msg::print_line(&format!("Wrote {}", path.display()));
     if let Some(also) = also {
-        println!("To load it, {also}");
+        crate::msg::print_line(&format!("To load it, {also}"));
     }
     ExitCode::SUCCESS
 }
