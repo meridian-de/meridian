@@ -56,7 +56,7 @@ impl Page for MousePage {
                     tr!("the-button-that-clicks-on-the"),
                     vec![(false, tr!("left")), (true, tr!("right"))],
                 ),
-                pointer_speed(ui, |mouse| &mut mouse.speed),
+                pointer_speed(ui, |mouse| &mut mouse.speed, "speed"),
                 acceleration(
                     |mouse| &mut mouse.accel_profile,
                     "accel-profile",
@@ -83,7 +83,7 @@ impl Page for MousePage {
                     tr!("disable-while-typing"),
                     "",
                 ),
-                pointer_speed(ui, |mouse| &mut mouse.touchpad_speed),
+                pointer_speed(ui, |mouse| &mut mouse.touchpad_speed, "touchpad-speed"),
                 config::switch::<Mouse>(
                     |mouse| &mut mouse.touchpad_tap_to_click,
                     "tap-to-click",
@@ -92,7 +92,7 @@ impl Page for MousePage {
                 ),
                 config::switch::<Mouse>(
                     |mouse| &mut mouse.touchpad_natural_scroll,
-                    "natural-scroll",
+                    "touchpad-natural-scroll",
                     tr!("natural-scrolling"),
                     tr!("the-content-moves-the-way-the-2"),
                 ),
@@ -122,8 +122,8 @@ fn still_for(seconds: u32) -> String {
     tr!("after-seconds-second", seconds = seconds)
 }
 
-fn pointer_speed(ui: &Ui, field: fn(&mut Mouse) -> &mut f64) -> View<Message> {
-    config::scale::<Mouse, _>(ui, field, "speed", tr!("pointer-speed"), "", SPEEDS)
+fn pointer_speed(ui: &Ui, field: fn(&mut Mouse) -> &mut f64, key: &'static str) -> View<Message> {
+    config::scale::<Mouse, _>(ui, field, key, tr!("pointer-speed"), "", SPEEDS)
 }
 
 fn acceleration(
