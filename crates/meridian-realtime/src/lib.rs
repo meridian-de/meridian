@@ -328,6 +328,10 @@ fn limit_time(hard: u64) -> rustix::io::Result<()> {
     Ok(())
 }
 
+fn should_try_direct(answer: Answer, has_sys_nice: bool) -> bool {
+    answer != Answer::Granted && has_sys_nice
+}
+
 fn ask(threads: &[i32], priority: u32, bus: Option<Arc<str>>, generation: u64) {
     let raw_tids: Vec<i32> = threads.to_vec();
     let asked = thread::Builder::new()
@@ -338,7 +342,7 @@ fn ask(threads: &[i32], priority: u32, bus: Option<Arc<str>>, generation: u64) {
             }
             let mut answer = system_bus(bus.as_deref())
                 .map_or(Answer::Absent, |bus| ask_rtkit(&bus, &raw_tids, priority));
-            if answer == Answer::Absent && capabilities::has_sys_nice() {
+            if should_try_direct(answer, capabilities::has_sys_nice()) {
                 answer = ask_direct(&raw_tids, priority);
             }
             if answer == Answer::Granted && POWER_SAVER.load(Ordering::Relaxed) {
@@ -640,5 +644,14 @@ mod tests {
             assert_eq!(current.refused, 1);
         }
         stop();
+    }
+
+    #[test]
+    fn direct_fallback_runs_on_absent_or_refused_when_cap_sys_nice_held() {
+        assert!(should_try_direct(Answer::Absent, true));
+        assert!(should_try_direct(Answer::Refused, true));
+        assert!(!should_try_direct(Answer::Granted, true));
+        assert!(!should_try_direct(Answer::Absent, false));
+        assert!(!should_try_direct(Answer::Refused, false));
     }
 }
