@@ -7599,6 +7599,15 @@ fn touch_long_press_menu_tears_down_on_drag_and_promotes_on_lift() {
         run_until("passive menu dismissed when drag begins", || {
             menu_spot().is_none()
         });
+        run_until("touch drag entered target", || {
+            compositor.touch(TouchAction::Move {
+                finger: 0,
+                x: sx + 220.0,
+                y: sy,
+            });
+            crate::looping::turn();
+            app.with(|a| !a.dropped.is_empty())
+        });
         compositor.touch(TouchAction::Up { finger: 0 });
         run_until("touch drag dropped on target", || {
             app.with(|a| a.dropped.iter().any(|s| s.contains("carried")))

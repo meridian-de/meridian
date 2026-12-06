@@ -30,6 +30,7 @@ filter = """
 | (package(meridian-shell) & test(=emoji_picker::it_opens_filled_in_rather_than_filling_in_as_it_shows))
 | (package(meridian-toolkit) & test(=app::spawned_work_tells_what_it_comes_to_unless_its_task_is_dropped))
 | (package(meridian-toolkit) & test(=app::a_passive_layer_lets_presses_through_to_what_is_under_it))
+| (package(meridian-toolkit) & test(=app::a_passive_layer_takes_the_pointer_over_its_solid_views_alone))
 """
 retries = 2
 

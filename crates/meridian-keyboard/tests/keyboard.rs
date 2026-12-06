@@ -257,12 +257,24 @@ impl Keyboard {
     fn hold(&self, key: (usize, f64)) {
         let (x, y) = self.at(key);
         let compositor = self.session.compositor();
+        compositor.settle();
+        let before = compositor.screenshot();
+        let left = (x - 60).max(0);
+        let right = (x + 60).min(before.width.cast_signed());
+        let row = (y - 50).max(0);
         compositor.touch(TouchAction::Down {
             finger: 0,
             x: f64::from(x),
             y: f64::from(y),
         });
-        std::thread::sleep(Duration::from_millis(700));
+        compositor.settle();
+        std::thread::sleep(Duration::from_millis(450));
+        wait_until("long-press popup offered", || {
+            let shot = compositor.screenshot();
+            (left..right)
+                .step_by(4)
+                .any(|across| shot.pixel(across, row) != before.pixel(across, row))
+        });
         compositor.settle();
     }
 
