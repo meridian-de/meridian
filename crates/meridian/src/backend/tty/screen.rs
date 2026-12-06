@@ -76,6 +76,10 @@ impl Signal {
             || self.metadata != before.metadata
             || self.max_bpc != before.max_bpc
     }
+
+    fn resets_async_refusal(&self, before: &Self) -> bool {
+        self.modeset_from(before) || self.vrr != before.vrr
+    }
 }
 
 #[derive(Debug)]
@@ -1211,26 +1215,29 @@ impl Screen {
         };
         // A flip at once may change the buffer alone, for one laid out as
         // the one shown.
+        let primary_only = !same && !signal_changed && !cursor_changed && !overlays_changed;
         let immediate = tearing
             && device.caps().async_flips
             && !self.async_refused
-            && !signal_changed
-            && !cursor_changed
-            && !overlays_changed
+            && primary_only
             && self.plane.flips_at_once(dmabuf.format())
             && match (&primary, &self.direct_shown) {
                 (Primary::Client(next), Some(shown)) => next.laid_out_as(shown),
                 _ => false,
             };
         let mut committed = self.commit(device, &primary, None, false, immediate, None);
+        let mut async_flip = immediate;
         if immediate && let Err(error) = &committed {
-            tracing::info!("{} waits for the refresh: {error}", self.output.name());
-            self.async_refused = true;
+            async_flip = false;
+            if !is_transient_kms_error(error) {
+                tracing::info!("{} waits for the refresh: {error}", self.output.name());
+                self.async_refused = true;
+            }
             committed = self.commit(device, &primary, None, false, false, None);
         }
         match committed {
             Ok(()) => {
-                self.torn = immediate && !self.async_refused;
+                self.torn = async_flip;
                 Some(!same || cursor_changed || overlays_changed)
             }
             Err(error) => {
@@ -1238,8 +1245,10 @@ impl Screen {
                     "{} could not show a client's buffer as it is: {error}",
                     self.output.name()
                 );
-                self.unscannable.retain(|weak| !weak.is_gone());
-                self.unscannable.push(dmabuf.weak());
+                if primary_only && !is_transient_kms_error(&error) {
+                    self.unscannable.retain(|weak| !weak.is_gone());
+                    self.unscannable.push(dmabuf.weak());
+                }
                 None
             }
         }
@@ -1445,11 +1454,19 @@ impl Screen {
             }
             Err(error) => {
                 tracing::debug!("a client's buffer cannot be shown as it is: {error}");
-                self.unscannable.retain(|known| !known.is_gone());
-                self.unscannable.push(weak);
+                if !is_transient_kms_error(&error) {
+                    self.unscannable.retain(|known| !known.is_gone());
+                    self.unscannable.push(weak);
+                }
                 None
             }
         }
+    }
+
+    fn resets_async_refusal(&self) -> bool {
+        self.committed
+            .as_ref()
+            .is_some_and(|before| self.wanted.resets_async_refusal(before))
     }
 
     fn modeset(&self) -> bool {
@@ -1567,7 +1584,7 @@ impl Screen {
         for overlay in &mut self.overlays {
             overlay.queued_now();
         }
-        self.async_refused &= !modeset;
+        self.async_refused &= !(modeset || self.resets_async_refusal());
         self.committed = Some(self.wanted.clone());
         self.queued = true;
         self.pending = Some(Pending {
@@ -2356,6 +2373,13 @@ fn on_panel(
     on_panel_area(Rectangle::new(at, side), turn, display).loc
 }
 
+fn is_transient_kms_error(error: &KmsError) -> bool {
+    matches!(
+        error.os_error(),
+        Some(libc::EBUSY | libc::EAGAIN | libc::EINTR | libc::ENOMEM)
+    )
+}
+
 /// KMS 16.16 fixed-point `[src_x, src_y, src_w, src_h]` for direct scanout of
 /// a fullscreen client buffer covering `whole`. Allows the 1 px right/bottom
 /// overshoot produced by rounding a fractional-scale logical output size back
@@ -2604,5 +2628,26 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn vrr_transition_resets_async_flip_refusal() {
+        let fixed = Signal::default();
+        let mut variable = fixed.clone();
+        variable.vrr = true;
+        assert!(!fixed.resets_async_refusal(&fixed));
+        assert!(variable.resets_async_refusal(&fixed));
+        assert!(fixed.resets_async_refusal(&variable));
+    }
+    #[test]
+    fn transient_kms_errors_are_not_treated_as_permanent_refusals() {
+        let call = |errno| KmsError::Call("checking", std::io::Error::from_raw_os_error(errno));
+        assert!(is_transient_kms_error(&call(libc::EBUSY)));
+        assert!(is_transient_kms_error(&call(libc::EAGAIN)));
+        assert!(is_transient_kms_error(&call(libc::EINTR)));
+        assert!(is_transient_kms_error(&call(libc::ENOMEM)));
+        assert!(!is_transient_kms_error(&call(libc::EINVAL)));
+        assert!(!is_transient_kms_error(&call(libc::ENOSPC)));
+        assert!(!is_transient_kms_error(&KmsError::Missing("modifier")));
     }
 }
