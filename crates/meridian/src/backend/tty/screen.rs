@@ -207,6 +207,8 @@ pub(super) struct Ahead {
     transform: Transform,
     /// How it came to be, for the pacing log once it is shown.
     pub flip: Flip,
+    /// Covering fullscreen window and frame count recorded with this frame.
+    pub game: Option<(WindowId, u64)>,
     /// What clients asked to hear of it.
     pub feedback: Option<Presented>,
 }
@@ -311,8 +313,8 @@ pub(super) struct Screen {
     pub largest: Option<String>,
     /// Why what changed waits for a later frame, while it does.
     pub hold: Option<&'static str>,
-    /// The queued frame carries a new frame of the covering window.
-    pub queued_game: bool,
+    /// New client frames of the covering window carried by the queued flip.
+    pub queued_game_commits: u64,
     /// The last frame queued.
     pub picture: Picture,
     /// The refresh the last frame was drawn or held for.
@@ -400,7 +402,7 @@ impl Screen {
             areas: None,
             largest: None,
             hold: None,
-            queued_game: false,
+            queued_game_commits: 0,
             picture: Picture::default(),
             drawn_for: DrawnFor::default(),
             refreshed: now,
@@ -530,7 +532,7 @@ impl Screen {
         for overlay in &mut self.overlays {
             overlay.forget_queued();
         }
-        self.queued_game = false;
+        self.queued_game_commits = 0;
         self.feedback = None;
         self.ahead = None;
         self.ahead_tried = false;
@@ -968,19 +970,36 @@ impl Screen {
         }
     }
 
+    /// Updates the covering fullscreen window and resets its rhythm when a
+    /// different window takes over.
+    pub fn note_game(&mut self, game: Option<(WindowId, u64)>, now: Instant) {
+        self.queued_game_commits = match (self.game, game) {
+            (Some((prev_id, prev_frames)), Some((id, frames))) if prev_id == id => {
+                frames.saturating_sub(prev_frames)
+            }
+            _ => {
+                self.rhythm.forget();
+                u64::from(game.is_some())
+            }
+        };
+        self.game = game;
+        self.queued_at = now;
+    }
+
     /// Whether a frame may be drawn now for the refresh after the one a
     /// frame is queued for: at a fixed rate, with the signal as committed,
-    /// no window covering the display, a composited queued frame instead of a
-    /// client's buffer, no overlays in use, and nothing taking pictures of
-    /// the display, all of which only a frame drawn after it is shown may
-    /// change.
+    /// a composited queued frame, no direct-scanout buffer shown, no overlays
+    /// in use, and nothing taking pictures of the display, all of which only
+    /// a frame drawn after it is shown may change. Covering fullscreen windows
+    /// draw ahead only when their commit pace exceeds half the display rate.
     pub fn draws_ahead(&self) -> bool {
+        let pace_allows = self.game.is_none() || self.rhythm.exceeds_half_rate(self.period());
         self.queued
             && self.ahead.is_none()
             && !self.ahead_tried
             && !self.dark
             && !self.following()
-            && self.game.is_none()
+            && pace_allows
             && self.committed.as_ref() == Some(&self.wanted)
             && !matches!(self.primary_queued, Queued::Client(_))
             && self.direct_shown.is_none()
@@ -1053,6 +1072,7 @@ impl Screen {
             drawing,
             transform,
             flip: Flip::new(Instant::now()),
+            game: None,
             feedback: None,
         });
         true
@@ -1090,6 +1110,7 @@ impl Screen {
                 self.keep_frame(&ahead.target, ahead.drawing, false, ahead.transform);
                 self.flip = ahead.flip;
                 self.feedback = ahead.feedback;
+                self.note_game(ahead.game, Instant::now());
                 self.torn = false;
                 true
             }

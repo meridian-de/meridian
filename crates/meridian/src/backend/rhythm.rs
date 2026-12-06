@@ -20,14 +20,18 @@ const STOPPED: Duration = Duration::from_millis(100);
 pub struct Rhythm {
     last: Option<Instant>,
     intervals: [Duration; KEPT],
+    commits: [u64; KEPT],
     counted: usize,
 }
 
 impl Rhythm {
-    /// Records a frame of the window shown at `at`.
-    pub fn shown(&mut self, at: Instant) {
+    /// Records a frame of the window shown at `at`, carrying `commits` new
+    /// client frames since the previous shown frame.
+    pub fn shown(&mut self, at: Instant, commits: u64) {
         if let Some(last) = self.last.filter(|&last| at > last) {
-            self.intervals[self.counted % KEPT] = at - last;
+            let slot = self.counted % KEPT;
+            self.intervals[slot] = at - last;
+            self.commits[slot] = commits.max(1);
             self.counted += 1;
         }
         self.last = Some(at);
@@ -50,6 +54,26 @@ impl Rhythm {
         self.intervals.iter().sum::<Duration>() / KEPT as u32
     }
 
+    /// Whether recent client commits outpace half the display refresh rate,
+    /// so pipelining a second composited frame avoids collapsing to half rate.
+    pub fn exceeds_half_rate(&self, period: Duration) -> bool {
+        if self.counted == 0 || period.is_zero() {
+            return false;
+        }
+        let samples = self.counted.min(KEPT);
+        let elapsed_ns: u128 = self.intervals[..samples]
+            .iter()
+            .map(Duration::as_nanos)
+            .sum();
+        let commits: u128 = self.commits[..samples]
+            .iter()
+            .map(|&count| u128::from(count.max(1)))
+            .sum();
+        if self.counted < KEPT && commits <= samples as u128 {
+            return false;
+        }
+        elapsed_ns.saturating_mul(2) < commits.saturating_mul(3).saturating_mul(period.as_nanos())
+    }
     /// Integer multiple of `period` when every kept interval sits on that same
     /// multiple, or `1` otherwise.
     pub fn steady_multiple(&self, period: Duration) -> u32 {
@@ -172,7 +196,7 @@ mod tests {
     fn paced(start: Instant, interval: Duration) -> Rhythm {
         let mut rhythm = Rhythm::default();
         for frame in 0..=KEPT as u32 {
-            rhythm.shown(start + interval * frame);
+            rhythm.shown(start + interval * frame, 1);
         }
         rhythm
     }
@@ -243,10 +267,10 @@ mod tests {
         let start = Instant::now();
         let mut rhythm = Rhythm::default();
         let mut at = start;
-        rhythm.shown(at);
+        rhythm.shown(at, 1);
         for interval in [14_000, 19_000, 17_000, 16_700] {
             at += Duration::from_micros(interval);
-            rhythm.shown(at);
+            rhythm.shown(at, 1);
         }
         // The shortest, 14 ms, would let the pointer in at 20.9 ms.
         let median = Duration::from_micros(16_700);
@@ -270,7 +294,7 @@ mod tests {
         let start = Instant::now();
         let mut rhythm = Rhythm::default();
         for at in [0, 40, 80, 100, 140] {
-            rhythm.shown(start + at * MS);
+            rhythm.shown(start + at * MS, 1);
         }
         // The 20 ms interval sets two gaps of 10 ms.
         let last = start + 140 * MS;
@@ -294,8 +318,8 @@ mod tests {
     fn without_a_pace_yet_the_pointer_waits_for_a_frame_on_its_way() {
         let start = Instant::now();
         let mut rhythm = Rhythm::default();
-        rhythm.shown(start);
-        rhythm.shown(start + 10 * MS);
+        rhythm.shown(start, 1);
+        rhythm.shown(start + 10 * MS, 1);
         let last = start + 10 * MS;
         let held = |now, refreshed| rhythm.pointer_held(now, refreshed, PERIOD, LONGEST);
         assert_eq!(held(last + MS, last), Some(last + LONGEST));
@@ -336,10 +360,10 @@ mod tests {
 
         let mut mixed = Rhythm::default();
         let mut at = start;
-        mixed.shown(at);
+        mixed.shown(at, 1);
         for gap in [hz120 * 2, hz120 * 3, hz120 * 2, hz120 * 3] {
             at += gap;
-            mixed.shown(at);
+            mixed.shown(at, 1);
         }
         assert_eq!(mixed.steady_multiple(hz120), 1);
     }
@@ -356,11 +380,39 @@ mod tests {
 
         let mut jittery = Rhythm::default();
         let mut at = start;
-        jittery.shown(at);
+        jittery.shown(at, 1);
         for us in [10_000, 15_000, 9_500, 15_500] {
             at += Duration::from_micros(us);
-            jittery.shown(at);
+            jittery.shown(at, 1);
         }
         assert_eq!(jittery.steady_interval(hz144), None);
+    }
+
+    #[test]
+    fn exceeds_half_rate_distinguishes_high_rate_streams_from_half_rate_games() {
+        let start = Instant::now();
+        let hz120 = Duration::from_nanos(8_333_333);
+        assert!(!Rhythm::default().exceeds_half_rate(hz120));
+
+        // 60 fps FIFO on 120 Hz stays single-in-flight, even after a 4-vblank stall with 2 commits.
+        let mut sixty = paced(start, hz120 * 2);
+        assert!(!sixty.exceeds_half_rate(hz120));
+        sixty.shown(start + hz120 * (2 * KEPT as u32 + 4), 2);
+        assert!(!sixty.exceeds_half_rate(hz120));
+
+        // Superseding MAILBOX stuck at 60 Hz qualifies on the first multi-commit interval.
+        let mut mailbox = Rhythm::default();
+        mailbox.shown(start, 1);
+        mailbox.shown(start + hz120 * 2, 4);
+        assert!(mailbox.exceeds_half_rate(hz120));
+
+        // 120 fps FIFO qualifies once full and drops back after two half-rate frames.
+        let mut full = paced(start, hz120);
+        assert!(full.exceeds_half_rate(hz120));
+        let last = start + hz120 * KEPT as u32;
+        full.shown(last + hz120 * 2, 1);
+        assert!(full.exceeds_half_rate(hz120));
+        full.shown(last + hz120 * 4, 1);
+        assert!(!full.exceeds_half_rate(hz120));
     }
 }

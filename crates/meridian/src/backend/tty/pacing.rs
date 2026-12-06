@@ -1354,6 +1354,40 @@ mod tests {
     }
 
     #[test]
+    fn ring_contention_triggers_ahead_lead_and_recovers_after_kept_fast_frames() {
+        let period = Duration::from_micros(8_333);
+        let draws = Draws {
+            longest: Some(Duration::from_micros(1_200)),
+            mostly: Some(MS),
+            run: Some(MS),
+            before: None,
+            drawing: Some(Duration::from_micros(500)),
+        };
+        let mut wake = Wake::default();
+        let mut at = Instant::now();
+        shown_after(&mut wake, &mut at, 6 * MS, 2 * MS);
+        shown_after(&mut wake, &mut at, 6 * MS, 2 * MS);
+        assert_eq!(
+            ahead_lead(draws, &wake, wake.expected(at + 6 * MS), period),
+            None
+        );
+
+        shown_after(&mut wake, &mut at, 6 * MS, 10 * MS);
+        let contended = ahead_lead(draws, &wake, wake.expected(at + 6 * MS), period)
+            .expect("contended ring wait exceeds one refresh");
+        assert!(contended.ahead > period, "{contended:?}");
+        assert!(contended.least < contended.ahead, "{contended:?}");
+
+        for _ in 0..KEPT {
+            shown_after(&mut wake, &mut at, 6 * MS, 2 * MS);
+        }
+        assert_eq!(
+            ahead_lead(draws, &wake, wake.expected(at + 6 * MS), period),
+            None
+        );
+    }
+
+    #[test]
     fn frames_in_a_row_drawn_two_refreshes_on_are_not_first_after_a_rest() {
         let period = Duration::from_micros(8_333);
         let mut wake = Wake::default();

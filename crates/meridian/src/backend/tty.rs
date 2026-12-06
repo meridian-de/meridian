@@ -229,7 +229,6 @@ struct QueuePlan {
     has_ahead: bool,
     free: bool,
     unchanged: bool,
-    uncovered: bool,
 }
 
 struct QueuedFrame {
@@ -249,7 +248,7 @@ fn queue_screen_frame(
         return None;
     }
     let mut placed = None;
-    if plan.has_ahead && plan.uncovered {
+    if plan.has_ahead {
         let on_plane = screen.place_cursor(device, gpu, painted);
         let cursor = (!painted.cursor.is_empty()).then_some(!on_plane);
         let elements = if on_plane {
@@ -257,16 +256,18 @@ fn queue_screen_frame(
         } else {
             std::mem::take(&mut painted.elements)
         };
-        placed = Some(Instant::now());
-        let drawing = Drawing {
-            at: plan.at,
-            cursor,
-        };
-        if screen.queue_ahead(gpu, elements, plan.clear, plan.logging, drawing) {
-            return Some(QueuedFrame {
-                direct: false,
-                placed,
-            });
+        if screen.covering(device, &elements).is_none() {
+            placed = Some(Instant::now());
+            let drawing = Drawing {
+                at: plan.at,
+                cursor,
+            };
+            if screen.queue_ahead(gpu, elements, plan.clear, plan.logging, drawing) {
+                return Some(QueuedFrame {
+                    direct: false,
+                    placed,
+                });
+            }
         }
     }
     if !plan.free {
@@ -392,15 +393,13 @@ fn record_screen_flip(
     picture: Picture,
 ) {
     match &mut screen.ahead {
-        Some(follows) if has_ahead => follows.flip = flip,
+        Some(follows) if has_ahead => {
+            follows.flip = flip;
+            follows.game = game;
+        }
         _ => {
             screen.flip = flip;
-            if game.map(|(id, _)| id) != screen.game.map(|(id, _)| id) {
-                screen.rhythm.forget();
-            }
-            screen.queued_game = game.is_some() && game != screen.game;
-            screen.game = game;
-            screen.queued_at = now;
+            screen.note_game(game, now);
         }
     }
     screen.picture = picture;
@@ -1549,7 +1548,6 @@ impl Tty {
                 has_ahead: frame.ahead,
                 free,
                 unchanged,
-                uncovered: covering.is_none(),
             },
         ) {
             queued_or_held = true;
@@ -2406,7 +2404,8 @@ impl State {
                 .flip
                 .aimed
                 .is_some_and(|aimed| screen.refreshed > aimed + period / 2);
-            let game = std::mem::take(&mut screen.queued_game);
+            let game_commits = std::mem::take(&mut screen.queued_game_commits);
+            let game = game_commits > 0;
             let cadence = flip_cadence(screen, game, period);
             screen.flip.hitch = hitch(
                 screen.refreshed,
@@ -2418,7 +2417,7 @@ impl State {
             );
             screen.flipped = Some(screen.refreshed);
             if game {
-                screen.rhythm.shown(screen.refreshed);
+                screen.rhythm.shown(screen.refreshed, game_commits);
             }
             screen.flip.moved = screen.take_cursor_moved();
             if let Some(log) = &mut tty.log
@@ -2824,7 +2823,7 @@ mod tests {
         let start = Instant::now();
         let mut rhythm = super::super::rhythm::Rhythm::default();
         for step in 0..=4 {
-            rhythm.shown(start + hz90 * step);
+            rhythm.shown(start + hz90 * step, 1);
         }
         let flipped = start + hz90 * 4;
         let cadence = cadence_for(&rhythm, true, true, lead, hz144);
