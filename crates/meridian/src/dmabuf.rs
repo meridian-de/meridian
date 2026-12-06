@@ -9,7 +9,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use meridian_vulkan::DmabufFormat;
+use meridian_vulkan::{DmabufFormat, Texture};
 use rustix::fs::{MemfdFlags, SealFlags, SeekFrom, fcntl_add_seals, memfd_create, seek};
 use wayland_protocols::wp::linux_dmabuf::zv1::server::{
     zwp_linux_buffer_params_v1::{self, Flags, ZwpLinuxBufferParamsV1},
@@ -247,12 +247,30 @@ struct Asking {
     objects: Vec<Weak<ZwpLinuxDmabufFeedbackV1>>,
 }
 
-#[derive(Debug)]
-struct GpuBuffer(Dmabuf);
+struct GpuBuffer {
+    dmabuf: Dmabuf,
+    imported: Mutex<Option<Texture>>,
+}
+
+impl GpuBuffer {
+    fn new(dmabuf: Dmabuf, texture: Texture) -> Self {
+        Self {
+            dmabuf,
+            imported: Mutex::new(Some(texture)),
+        }
+    }
+}
 
 /// The dmabuf a buffer on the GPU is, if `buffer` is one.
 pub fn dmabuf_of(buffer: &WlBuffer) -> Option<&Dmabuf> {
-    buffer.data::<GpuBuffer>().map(|buffer| &buffer.0)
+    buffer.data::<GpuBuffer>().map(|buffer| &buffer.dmabuf)
+}
+
+/// Takes the default-encoding texture validated at buffer creation, if unused.
+pub fn take_imported(buffer: &WlBuffer) -> Option<Texture> {
+    buffer
+        .data::<GpuBuffer>()
+        .and_then(|buffer| buffer.imported.lock().expect("imported dmabuf").take())
 }
 
 impl Requests<WlBuffer> for GpuBuffer {
@@ -595,14 +613,16 @@ impl Requests<ZwpLinuxBufferParamsV1> for Params {
                 Err((error, message)) => resource.post_error(error, message),
                 Ok(dmabuf) => {
                     let buffer = dmabuf
-                        .filter(|dmabuf| state.backend.gpu_mut().import_dmabuf(dmabuf))
                         .and_then(|dmabuf| {
+                            state
+                                .backend
+                                .gpu_mut()
+                                .import_dmabuf(&dmabuf)
+                                .map(|texture| GpuBuffer::new(dmabuf, texture))
+                        })
+                        .and_then(|gpu_buffer| {
                             client
-                                .create_resource::<WlBuffer, _, State>(
-                                    display,
-                                    1,
-                                    GpuBuffer(dmabuf),
-                                )
+                                .create_resource::<WlBuffer, _, State>(display, 1, gpu_buffer)
                                 .ok()
                         });
                     match buffer {
@@ -623,10 +643,15 @@ impl Requests<ZwpLinuxBufferParamsV1> for Params {
                     resource.post_error(error, message);
                 }
                 Ok(dmabuf) => {
-                    let imported =
-                        dmabuf.filter(|dmabuf| state.backend.gpu_mut().import_dmabuf(dmabuf));
-                    if let Some(dmabuf) = imported {
-                        data_init.init(buffer_id, GpuBuffer(dmabuf));
+                    let imported = dmabuf.and_then(|dmabuf| {
+                        state
+                            .backend
+                            .gpu_mut()
+                            .import_dmabuf(&dmabuf)
+                            .map(|texture| GpuBuffer::new(dmabuf, texture))
+                    });
+                    if let Some(gpu_buffer) = imported {
+                        data_init.init(buffer_id, gpu_buffer);
                     } else {
                         data_init.init(buffer_id, Refused);
                         resource

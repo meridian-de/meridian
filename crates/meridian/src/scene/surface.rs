@@ -312,8 +312,20 @@ impl State {
                 {
                     return Ok(Some(texture.clone()));
                 }
-                let texture =
-                    crate::renderer::import_encoded(renderer, dmabuf, false, self.encoding)?;
+                let preimported = self
+                    .attached
+                    .as_ref()
+                    .and_then(|attached| crate::dmabuf::take_imported(&attached.buffer))
+                    .filter(|texture| {
+                        self.encoding == vulkan::Encoding::default()
+                            && texture.on(renderer.device())
+                    });
+                let texture = match preimported {
+                    Some(texture) => texture,
+                    None => {
+                        crate::renderer::import_encoded(renderer, dmabuf, false, self.encoding)?
+                    }
+                };
                 self.imported.retain(|(kept, _, _)| !kept.is_gone());
                 if self.imported.len() >= KEPT_IMPORTS {
                     self.imported.remove(0);

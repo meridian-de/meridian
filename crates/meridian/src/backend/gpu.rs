@@ -292,9 +292,10 @@ impl Gpu {
         renderer::dmabuf_formats(&self.renderer, true)
     }
 
-    /// Whether a client's buffer can be drawn.
-    pub fn import_dmabuf(&mut self, dmabuf: &Dmabuf) -> bool {
-        renderer::import_dmabuf(&mut self.renderer, dmabuf, false).is_ok()
+    /// Imports a client's buffer once for validation and reuse, or returns
+    /// `None` when the GPU refuses it.
+    pub fn import_dmabuf(&mut self, dmabuf: &Dmabuf) -> Option<Texture> {
+        renderer::import_dmabuf(&mut self.renderer, dmabuf, false).ok()
     }
 
     /// A client's buffer taken in to draw into, kept while it lives.
