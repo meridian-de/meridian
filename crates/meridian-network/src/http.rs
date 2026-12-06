@@ -24,9 +24,14 @@ fn agent(url: &str, stalled: Duration) -> ureq::Agent {
         .trim_start()
         .get(..8)
         .is_some_and(|prefix| prefix.eq_ignore_ascii_case("https://"));
+    #[expect(
+        deprecated,
+        reason = "ring avoids pulling aws-lc-rs and is already linked by snow"
+    )]
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
     let tls = ureq::tls::TlsConfig::builder()
         .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-        .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        .unversioned_rustls_crypto_provider(provider)
         .build();
     ureq::Agent::config_builder()
         .https_only(https_only)
