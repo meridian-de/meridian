@@ -233,6 +233,9 @@ impl Ahead {
         let thread = std::thread::Builder::new()
             .name("pipelines".to_owned())
             .spawn(move || {
+                if let Err(error) = rustix::process::setpriority_process(None, 10) {
+                    warn!("the pipeline thread keeps its priority: {error}");
+                }
                 for (key, fragment) in taken.iter().flatten() {
                     if maker.device.is_lost() {
                         break;

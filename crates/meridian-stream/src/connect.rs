@@ -1325,7 +1325,8 @@ fn connect(cli: &ConnectArgs) -> Result<(), ConnectError> {
     // Pictures go from the network to the decoder and the screen on this
     // thread and the one listening, input on the hands' thread: behind
     // whatever else runs here, each picture would wait for it.
-    meridian_realtime::start(None);
+    // Priority 1 stays below the compositor (2) and audio (20).
+    meridian_realtime::start(None, 1);
     loop {
         player.begin(cli, &reached, &panel);
         let from_network = start_listening(

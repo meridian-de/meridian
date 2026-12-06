@@ -954,7 +954,8 @@ impl State {
                 crate::power_key::PowerKey::start(&state.loop_handle, system_bus.clone());
         }
         if config.realtime {
-            meridian_realtime::start(system_bus.as_deref());
+            // Priority 2 preempts streaming (1) while remaining below audio (20).
+            meridian_realtime::start(system_bus.as_deref(), 2);
         }
         // Otherwise only on a system bus of its own, as in tests.
         if (config.accelerometer || system_bus.is_some())

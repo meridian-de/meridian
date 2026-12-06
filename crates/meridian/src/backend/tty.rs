@@ -431,6 +431,9 @@ impl Tty {
         self.sampled = gpu.dmabuf_feedback();
         self.gpu = gpu;
         let active = self.session.is_active();
+        if active && let Some(node) = self.gpu.node() {
+            console::draw_first(&self.device, node.dev_id());
+        }
         for screen in &mut self.screens {
             let fourccs = fourccs_for(screen.ten_bit == Some(true));
             screen.rebind_gpu(&self.device, &mut self.gpu, fourccs, active)?;
@@ -2196,6 +2199,7 @@ impl State {
             return;
         }
         tty.power_saver = saving;
+        meridian_realtime::set_power_saver(saving);
         self.tty_refresh_policy();
     }
 

@@ -1435,7 +1435,8 @@ pub fn run(cli: &ServeArgs) -> Result<(), ServeError> {
         server.knock()?;
         if server.active.is_some() {
             if !realtime {
-                meridian_realtime::start(None);
+                // Priority 1 stays below the compositor (2) and audio (20).
+                meridian_realtime::start(None, 1);
                 realtime = true;
             }
             meridian_realtime::keep();

@@ -160,7 +160,7 @@ impl Encoder {
         let turned = place::upright_size(from_panel, size);
         // Even, as NV12 is.
         let picture = (turned.0 & !1, turned.1 & !1);
-        let gpu = Gpu::open(device)?;
+        let gpu = meridian_realtime::capabilities::with_sys_nice(|| Gpu::open_high(device))?;
         let imported = images
             .iter()
             .map(|image| Imported::new(&gpu, image))

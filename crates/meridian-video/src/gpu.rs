@@ -98,14 +98,26 @@ impl Gpu {
     /// # Errors
     /// When there is no Vulkan, or it does not take dmabufs on that GPU.
     pub fn open(device: u64) -> Result<Rc<Self>, GpuError> {
-        let shared =
-            Device::open(Some(device), Priority::Normal, false).map_err(|error| match error {
-                VulkanError::NoVulkan(message) => GpuError::NoVulkan(message),
-                VulkanError::NoDevice(node) => GpuError::NoDevice(node),
-                VulkanError::Call(what, result) => GpuError::Call(what, result),
-                VulkanError::NoMemory(what) => GpuError::NoMemory(what),
-                _ => GpuError::NoDevice(device),
-            })?;
+        Self::open_at(device, Priority::Normal)
+    }
+
+    /// As [`Self::open`], requesting high global GPU queue priority where the
+    /// kernel grants it so capture conversion does not stall behind games.
+    ///
+    /// # Errors
+    /// When there is no Vulkan, or it does not take dmabufs on that GPU.
+    pub fn open_high(device: u64) -> Result<Rc<Self>, GpuError> {
+        Self::open_at(device, Priority::High)
+    }
+
+    fn open_at(device: u64, priority: Priority) -> Result<Rc<Self>, GpuError> {
+        let shared = Device::open(Some(device), priority, false).map_err(|error| match error {
+            VulkanError::NoVulkan(message) => GpuError::NoVulkan(message),
+            VulkanError::NoDevice(node) => GpuError::NoDevice(node),
+            VulkanError::Call(what, result) => GpuError::Call(what, result),
+            VulkanError::NoMemory(what) => GpuError::NoMemory(what),
+            _ => GpuError::NoDevice(device),
+        })?;
         if !shared.dmabufs {
             return Err(GpuError::NoDevice(device));
         }

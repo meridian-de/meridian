@@ -238,6 +238,9 @@ pub fn load(
     let spawned = thread::Builder::new()
         .name("wallpaper".to_owned())
         .spawn(move || {
+            if let Err(error) = rustix::process::setpriority_process(None, 10) {
+                warn!("the wallpaper thread keeps its priority: {error}");
+            }
             let Asked {
                 shown,
                 ready,

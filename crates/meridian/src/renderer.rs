@@ -31,7 +31,9 @@ pub mod programs {
 /// When neither has Vulkan 1.3 Meridian can draw with, or one refuses a
 /// shader.
 pub fn open(node: Option<u64>, validate: bool) -> Result<Renderer, VulkanError> {
-    let device = vulkan::Device::open(node, vulkan::Priority::High, validate)?;
+    let device = meridian_realtime::capabilities::with_sys_nice(|| {
+        vulkan::Device::open(node, vulkan::Priority::High, validate)
+    })?;
     let renderer = meridian_renderer::gpu::renderer_on(&device)?;
     for shader in programs::ALL {
         renderer.register(shader)?;

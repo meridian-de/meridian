@@ -131,20 +131,7 @@ fn start_refusing(
 }
 
 fn asked(heard: &mpsc::Receiver<Ask>) -> u64 {
-    let thread = asked_for_loop(heard);
-    let mut driver: Vec<u64> = driver_threads()
-        .iter()
-        .map(|_| {
-            let Ask::Realtime(thread, 1) = heard.recv_timeout(WAIT).expect("a driver's thread")
-            else {
-                panic!("not realtime priority for a driver's thread");
-            };
-            thread
-        })
-        .collect();
-    driver.sort_unstable();
-    assert_eq!(driver, driver_threads());
-    thread
+    asked_for_loop(heard)
 }
 
 /// The loop's thread, asked for its nice level and then for realtime
@@ -155,25 +142,9 @@ fn asked_for_loop(heard: &mpsc::Receiver<Ask>) -> u64 {
     };
     assert_eq!(
         heard.recv_timeout(WAIT).expect("a second ask of rtkit"),
-        Ask::Realtime(thread, 1)
+        Ask::Realtime(thread, 2)
     );
     thread
-}
-
-fn driver_threads() -> Vec<u64> {
-    let mut threads: Vec<u64> = fs::read_dir("/proc/self/task")
-        .unwrap()
-        .flatten()
-        .filter(|task| {
-            let name = fs::read_to_string(task.path().join("comm")).unwrap_or_default();
-            name.trim_end().rsplit_once(':').is_some_and(|(_, own)| {
-                ["gl", "gdrv", "cs"].contains(&own.trim_end_matches(|c: char| c.is_ascii_digit()))
-            })
-        })
-        .map(|task| task.file_name().to_str().unwrap().parse().unwrap())
-        .collect();
-    threads.sort_unstable();
-    threads
 }
 
 #[test]
@@ -228,11 +199,6 @@ fn the_loop_running_too_long_goes_back_to_normal_rather_than_ending() {
     let policy = unsafe { libc::sched_getscheduler(i32::try_from(thread).unwrap()) };
     // Threads it starts from then on start at normal priority.
     assert_eq!(policy, libc::SCHED_OTHER | libc::SCHED_RESET_ON_FORK);
-    for driver in driver_threads() {
-        // SAFETY: a plain system call.
-        let policy = unsafe { libc::sched_getscheduler(i32::try_from(driver).unwrap()) };
-        assert_eq!(policy, libc::SCHED_OTHER | libc::SCHED_RESET_ON_FORK);
-    }
     // So that the next time it runs too long, it goes back again.
     let limit = getrlimit(Resource::Rttime);
     assert_eq!(
@@ -289,4 +255,51 @@ fn refused_at_first_the_loop_asks_again_a_while_after() {
     std::thread::sleep(Duration::from_millis(2500));
     session.settle();
     assert_eq!(asked(&heard), thread);
+}
+
+#[test]
+fn joined_thread_gets_nice_and_realtime_promptly_and_dead_tid_is_pruned() {
+    let (_turn, _directory, _bus, heard, session) = start();
+    let loop_tid = asked(&heard);
+
+    let (tid_tx, tid_rx) = mpsc::channel();
+    let (done_tx, done_rx) = mpsc::channel::<()>();
+    let worker = std::thread::spawn(move || {
+        let tid = rustix::thread::gettid().as_raw_nonzero().get();
+        let _ = tid_tx.send(tid);
+        let _ = done_rx.recv();
+    });
+    let worker_tid = tid_rx.recv_timeout(WAIT).unwrap();
+    meridian_realtime::join(worker_tid);
+    session.settle();
+
+    // Must promote immediately on the next loop turn without waiting the 1s LOOK interval.
+    let fast = Duration::from_millis(500);
+    assert_eq!(heard.recv_timeout(fast).unwrap(), Ask::Nice(loop_tid, -11));
+    assert_eq!(
+        heard.recv_timeout(fast).unwrap(),
+        Ask::Realtime(loop_tid, 2)
+    );
+    let raw_worker = u64::from(worker_tid.unsigned_abs());
+    assert_eq!(
+        heard.recv_timeout(fast).unwrap(),
+        Ask::Nice(raw_worker, -11)
+    );
+    assert_eq!(
+        heard.recv_timeout(fast).unwrap(),
+        Ask::Realtime(raw_worker, 2)
+    );
+
+    // Let the joined thread exit without calling `leave`; subsequent renewals must skip it.
+    drop(done_tx);
+    worker.join().unwrap();
+    run_too_long(loop_tid);
+    session.settle();
+    std::thread::sleep(Duration::from_millis(2200));
+    session.settle();
+    assert_eq!(asked(&heard), loop_tid);
+    assert!(
+        heard.recv_timeout(Duration::from_millis(200)).is_err(),
+        "dead thread should have been pruned"
+    );
 }
