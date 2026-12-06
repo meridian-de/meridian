@@ -798,10 +798,67 @@ fn elements_of(
         }
         return;
     }
-    match element_of(state, renderer, location, scale, alpha) {
+    match element_of(state, renderer, location, scale, alpha, painting.area) {
         Ok(Some(element)) => elements.push(element),
         Err(error) if !error.is_device_lost() => warn!("a surface cannot be drawn: {error}"),
         Ok(None) | Err(_) => {}
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Snapped {
+    geometry: Rectangle<i32, Physical>,
+    shown: Size<f64, Physical>,
+    src: Option<Rectangle<f64, Buffer>>,
+}
+
+fn snap_output_overshoot(
+    location: Point<f64, Physical>,
+    geometry: Rectangle<i32, Physical>,
+    shown: Size<f64, Physical>,
+    area: Option<Rectangle<i32, Physical>>,
+    src: Option<(Rectangle<f64, Buffer>, Transform)>,
+) -> Snapped {
+    let unchanged = Snapped {
+        geometry,
+        shown,
+        src: src.map(|(rect, _)| rect),
+    };
+    let Some(area) = area else {
+        return unchanged;
+    };
+    let at_origin = (location.x - f64::from(area.loc.x)).abs() <= f64::EPSILON
+        && (location.y - f64::from(area.loc.y)).abs() <= f64::EPSILON;
+    let within_one = at_origin
+        && geometry.loc == area.loc
+        && shown.w >= f64::from(area.size.w)
+        && shown.h >= f64::from(area.size.h)
+        && (area.size.w..=area.size.w + 1).contains(&geometry.size.w)
+        && (area.size.h..=area.size.h + 1).contains(&geometry.size.h);
+    if !within_one {
+        return unchanged;
+    }
+    let cropped = src.map(|(rect, transform)| {
+        let turned = transform.transform_size(rect.size);
+        let matches_overshoot = geometry.size != area.size
+            && (turned.w - f64::from(geometry.size.w)).abs() <= f64::EPSILON
+            && (turned.h - f64::from(geometry.size.h)).abs() <= f64::EPSILON;
+        if !matches_overshoot {
+            return rect;
+        }
+        let visible = transform
+            .invert()
+            .transform_rect_in(Rectangle::from_size(area.size), &geometry.size);
+        Rectangle::new(
+            rect.loc
+                + Point::<f64, Buffer>::from((f64::from(visible.loc.x), f64::from(visible.loc.y))),
+            Size::<f64, Buffer>::from((f64::from(visible.size.w), f64::from(visible.size.h))),
+        )
+    });
+    Snapped {
+        geometry: area,
+        shown: area.size.to_f64(),
+        src: cropped,
     }
 }
 
@@ -811,27 +868,41 @@ fn element_of(
     location: Point<f64, Physical>,
     scale: Scale<f64>,
     alpha: f32,
+    area: Option<Rectangle<i32, Physical>>,
 ) -> Result<Option<Element<Texture>>, VulkanError> {
     let Some(view) = state.view else {
         return Ok(None);
     };
     let location = location + view.offset.to_f64().to_physical(scale);
+    let shown = view.dst.to_f64().to_physical(scale);
     let origin = location.to_i32_round();
-    let size = ((view.dst.to_f64().to_physical(scale).to_point() + location).to_i32_round()
-        - origin)
-        .to_size();
-    let geometry = Rectangle::new(origin, size);
+    let size = ((shown.to_point() + location).to_i32_round() - origin).to_size();
+    let raw_geometry = Rectangle::new(origin, size);
+    let raw_src = (!matches!(state.kind, Some(Kind::Pixel(_)))).then(|| {
+        view.src.to_buffer(
+            f64::from(state.scale),
+            state.transform,
+            &state.surface_size().to_f64(),
+        )
+    });
+    let Snapped {
+        geometry,
+        shown,
+        src: snapped_src,
+    } = snap_output_overshoot(
+        location,
+        raw_geometry,
+        shown,
+        area,
+        raw_src.map(|rect| (rect, state.transform)),
+    );
     let draw = if let Some(Kind::Pixel(color)) = state.kind {
         Draw::Solid(color)
     } else {
         let Some(image) = state.texture(renderer)? else {
             return Ok(None);
         };
-        let src = view.src.to_buffer(
-            f64::from(state.scale),
-            state.transform,
-            &state.surface_size().to_f64(),
-        );
+        let src = snapped_src.expect("texture surface carries a source rectangle");
         Draw::Texture(Sampled {
             image,
             src,
@@ -845,7 +916,6 @@ fn element_of(
         let margin = match &element.draw {
             Draw::Texture(sampled) => {
                 let texels = state.transform.transform_size(sampled.src.size);
-                let shown = view.dst.to_f64().to_physical(scale);
                 super::texel_margin((shown.w / texels.w, shown.h / texels.h))
             }
             _ => (0.0, 0.0),
@@ -947,5 +1017,58 @@ mod tests {
             view.shown(logical(40, 20, 40, 20)),
             Rectangle::new((120.0, 60.0).into(), (20.0, 10.0).into())
         );
+    }
+
+    #[test]
+    fn fractional_scale_overshoot_snaps_to_exact_output_for_1_to_1_and_opacity() {
+        let zero = Point::<f64, Physical>::default();
+        let area_2880 = Rectangle::<i32, Physical>::from_size((2880, 1800).into());
+        let shown_2880 = Size::<f64, Physical>::from((1646.0 * 1.75, 1029.0 * 1.75));
+        let raw_2880 = Rectangle::from_size((2881, 1801).into());
+
+        // Native 2880x1800 buffer keeps its full source and zero texel margin.
+        let native_src = Rectangle::<f64, Buffer>::from_size((2880.0, 1800.0).into());
+        let snapped = snap_output_overshoot(
+            zero,
+            raw_2880,
+            shown_2880,
+            Some(area_2880),
+            Some((native_src, Transform::Normal)),
+        );
+        assert_eq!(snapped.geometry, area_2880);
+        assert_eq!(snapped.shown, (2880.0, 1800.0).into());
+        assert_eq!(snapped.src, Some(native_src));
+        assert_eq!(
+            super::super::texel_margin((snapped.shown.w / 2880.0, snapped.shown.h / 1800.0)),
+            (0.0, 0.0)
+        );
+
+        // 2881x1801 overshot buffer crops 1 texel along the inverse transform.
+        let turned_src = Rectangle::<f64, Buffer>::from_size((1801.0, 2881.0).into());
+        let snapped = snap_output_overshoot(
+            zero,
+            raw_2880,
+            shown_2880,
+            Some(area_2880),
+            Some((turned_src, Transform::_270)),
+        );
+        assert_eq!(snapped.geometry, area_2880);
+        let cropped = snapped.src.expect("cropped source");
+        assert_eq!(
+            Transform::_270.transform_size(cropped.size),
+            Size::from((2880.0, 1800.0))
+        );
+
+        // 2560x1440 at 1.75 rounds to 2560x1440 yet carries subpixel overshoot.
+        let area_1440 = Rectangle::<i32, Physical>::from_size((2560, 1440).into());
+        let shown_1440 = Size::<f64, Physical>::from((1463.0 * 1.75, 823.0 * 1.75));
+        let snapped = snap_output_overshoot(zero, area_1440, shown_1440, Some(area_1440), None);
+        assert_eq!(snapped.geometry, area_1440);
+        assert_eq!(snapped.shown, (2560.0, 1440.0).into());
+
+        // Sliding surfaces away from the origin keep their unclipped geometry.
+        let shifted = Point::<f64, Physical>::from((0.25, 0.0));
+        let snapped = snap_output_overshoot(shifted, raw_2880, shown_2880, Some(area_2880), None);
+        assert_eq!(snapped.geometry, raw_2880);
     }
 }

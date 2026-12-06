@@ -2412,7 +2412,17 @@ fn direct_source_rect(
     buffer: Size<i32, Buffer>,
     turn: Transform,
 ) -> Option<[u64; 4]> {
-    if src != Rectangle::from_size(buffer.to_f64())
+    let full = Rectangle::from_size(buffer.to_f64());
+    let cropped_by_one = geometry == whole
+        && src.loc.x >= 0.0
+        && src.loc.y >= 0.0
+        && src.size.w > 0.0
+        && src.size.h > 0.0
+        && src.loc.x + src.size.w <= f64::from(buffer.w)
+        && src.loc.y + src.size.h <= f64::from(buffer.h)
+        && f64::from(buffer.w) - src.size.w <= 1.0
+        && f64::from(buffer.h) - src.size.h <= 1.0;
+    if (src != full && !cropped_by_one)
         || buffer.w <= 0
         || buffer.h <= 0
         || geometry.loc != Point::from((0, 0))
@@ -2422,19 +2432,19 @@ fn direct_source_rect(
     {
         return None;
     }
+    let fixed = |value: f64| (value * 65536.0).round().max(0.0) as u64;
     if geometry == whole {
         return Some([
-            0,
-            0,
-            u64::from(buffer.w.cast_unsigned()) << 16,
-            u64::from(buffer.h.cast_unsigned()) << 16,
+            fixed(src.loc.x),
+            fixed(src.loc.y),
+            fixed(src.size.w),
+            fixed(src.size.h),
         ]);
     }
     let geom_in_buf = turn.invert().transform_size(geometry.size);
     let visible = turn.invert().transform_rect_in(whole, &geometry.size);
     let scale_x = f64::from(buffer.w) / f64::from(geom_in_buf.w);
     let scale_y = f64::from(buffer.h) / f64::from(geom_in_buf.h);
-    let fixed = |value: f64| (value * 65536.0).round().max(0.0) as u64;
     Some([
         fixed(f64::from(visible.loc.x) * scale_x),
         fixed(f64::from(visible.loc.y) * scale_y),
@@ -2660,6 +2670,7 @@ mod tests {
         assert!(variable.resets_async_refusal(&fixed));
         assert!(fixed.resets_async_refusal(&variable));
     }
+
     #[test]
     fn transient_kms_errors_are_not_treated_as_permanent_refusals() {
         let call = |errno| KmsError::Call("checking", std::io::Error::from_raw_os_error(errno));
@@ -2670,5 +2681,31 @@ mod tests {
         assert!(!is_transient_kms_error(&call(libc::EINVAL)));
         assert!(!is_transient_kms_error(&call(libc::ENOSPC)));
         assert!(!is_transient_kms_error(&KmsError::Missing("modifier")));
+    }
+
+    #[test]
+    fn direct_scanout_accepts_pre_cropped_one_pixel_overshoot_source() {
+        let whole_2880 = Rectangle::<i32, Physical>::from_size((2880, 1800).into());
+        let buf = Size::<i32, Buffer>::from((2881, 1801));
+        assert_eq!(
+            direct_source_rect(
+                whole_2880,
+                whole_2880,
+                Rectangle::from_size((2880.0, 1800.0).into()),
+                buf,
+                Transform::Normal,
+            ),
+            Some([0, 0, 2880 << 16, 1800 << 16]),
+        );
+        assert_eq!(
+            direct_source_rect(
+                whole_2880,
+                whole_2880,
+                Rectangle::from_size((2878.0, 1800.0).into()),
+                buf,
+                Transform::Normal,
+            ),
+            None,
+        );
     }
 }
