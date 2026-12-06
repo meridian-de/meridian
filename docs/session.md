@@ -40,17 +40,21 @@ crash in one never takes the others down, and systemd brings it back.
 | `meridian-portal` | `xdg-desktop-portal-meridian`, the portal backend; started when first asked |
 
 `meridian-dmem` is a system service outside the user session: it is
-root's half of keeping graphics memory and CPU speed for the app in use (see
+root's half of keeping graphics memory, CPU clamps, and runtime memory and OOM
+protection for the graphical session and the app in use (see
 [performance](performance.md)).
 
 Every part follows one policy, set in a drop-in shared by all of them:
 systemd is told when the part is ready, watches it while it runs (a part that
 stops answering for 30 seconds is restarted), and starts it again a second
-after it ends, however it ended. A part ending with status 1 is the exception:
+after it ends, however it ended. `meridian-keyring` is the one exception to the
+watchdog (`WatchdogSec=0`): restarting it on a transient memory or disk stall
+would lock every unlocked secret mid-session, while crashes still restart it.
+A part ending with status 1 is the exception to restarts:
 that is how a part ends when the compositor has gone, and it comes back with
 the next session. When memory pressure makes systemd-oomd kill among the
-user's services, apps go before any part. A kill for running out of swap is
-decided for the whole system and does not take this into account.
+user's services, apps go before any part, and Meridian's graphical login scope
+is marked to avoid OOM kills as well.
 
 The compositor does not watch the parts itself. systemd already has the
 watchdog, the restart limits, a journal for each part and
@@ -83,13 +87,20 @@ again. The lock screen can be restarted while unlocked.
 
 ## How apps are started
 
-Apps started from the dock, Search and the apps, shortcuts and
-`meridian spawn` each go into a systemd scope of their own,
-`app-meridian-<app id>-<pid>.scope`, as the freedesktop conventions name
-them. That is what lets Meridian give the app in use more CPU time and graphics
+Apps started from the dock, Search and the apps, shortcuts, autostart, and
+`meridian spawn` each start inside a systemd scope of their own under
+`app.slice` (`app-meridian-<app id>-<pid>-<n>.scope`, via
+`systemd-run --user --scope` pre-exec when user systemd is running), as the
+freedesktop conventions name them. That keeps wrapper children inside the app's
+scope and lets Meridian give the app in use more CPU time and graphics
 memory than the apps next to it, and lets `systemctl --user` show and stop
-apps one by one. They are started by a small process Meridian forks before it
-takes realtime scheduling, so apps never inherit the compositor's limits.
+apps one by one. Screen recordings (`meridian-recorder`) run in their own scope
+under `background.slice`, stream clients (`meridian-stream connect`) run in
+`app.slice`, and `Xwayland` runs through the spawner in a `session.slice` scope
+with clean resource limits. Before `meridian` executes the privileged
+`libexec/meridian-compositor` binary on a TTY, it starts the unprivileged
+spawner process with the full user environment so apps never inherit the
+compositor's realtime limits or restricted execution environment.
 
 ## X11 apps
 

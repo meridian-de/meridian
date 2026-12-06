@@ -124,8 +124,9 @@ shown.
 
 ## From the command line
 
-`meridian-stream serve` is what the Settings switch starts as a user unit,
-`meridian-stream.service`. `meridian-stream pair-show` and `pair-enter` pair,
-and `meridian-stream connect ADDRESS` connects, reading the password from standard
+`meridian-stream serve` (which runs `libexec/meridian-stream-serve`) is what
+the Settings switch starts as a user unit, `meridian-stream.service`.
+`meridian-stream pair-show` and `pair-enter` pair, and
+`meridian-stream connect ADDRESS` connects, reading the password from standard
 input. The shell runs it with `--status`, which takes the password and what to do
 next as lines on standard input and tells how the stream goes on standard output.

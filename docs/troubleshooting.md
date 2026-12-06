@@ -61,9 +61,9 @@ from `~/.ssh/*.pub`; a key without its `.pub` beside it is not offered.
 
 That needs the kernel's dmem cgroup controller and a driver that counts VRAM
 there: amdgpu from Linux 6.15, Intel's xe, or NVIDIA's open kernel modules from
-driver 615. `/sys/fs/cgroup/dmem.capacity` lists what is counted. Without it, and
-without CPU clamps for cgroups, `meridian-dmem` does not start, which
-`systemctl status meridian-dmem` shows; the CPU weights still work.
+driver 615. `/sys/fs/cgroup/dmem.capacity` lists what is counted. Without it,
+VRAM prioritization stays off while `meridian-dmem` continues managing CPU
+clamps and graphical session memory protection, and CPU weights still work.
 
 ## Games judder under VRR
 

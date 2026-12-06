@@ -71,23 +71,37 @@ to it:
   system memory first. On by default. This needs the kernel's dmem cgroup
   controller and the `meridian-dmem` system service, which keeps memory for
   the login session and the user's services and hands the rest out as the
-  focused app changes. On a kernel without the controller the service does
-  not start and nothing changes. amdgpu counts VRAM there from Linux 6.15,
+  focused app changes. On a kernel without the controller, `meridian-dmem`
+  leaves VRAM alone and still protects the graphical session's system memory
+  and OOM preference. amdgpu counts VRAM there from Linux 6.15,
   and so do Intel's xe and NVIDIA's open kernel modules (driver 615 and
   later). NVIDIA's driver, going by its source, heeds only what is held
   outright, the login session's share, and not what is kept for the focused
   app.
 
 Both are switches on the Behaviour page. `meridian priority` shows which app is
-put first and its unit.
+put first and its unit. Priority clears when the session locks or when the
+tracked app has no remaining open, unminimized window.
 
-The compositor itself runs at realtime priority, asked of rtkit, below audio's,
-and so do the graphics driver's threads it hands its drawing to, so input and
-frames never wait for apps. If its loop runs too long without
-sleeping it drops back to normal scheduling for a moment, longer each time it
-does so again soon, so it can never hold a CPU from everything else. Should
-realtime priority be taken from it, as rtkit does when the system starves, it
-asks again, less often each time it is refused.
+While a Meridian session runs, runtime systemd properties weigh `session.slice`
+above `app.slice` (500 to 100) and `background.slice` below it (25), keeping
+any stronger administrator or resource-daemon values and restoring them on
+exit. On kernels with CPU clamps, `session.slice` and the interactive UI
+services (`meridian-shell`, `meridian-lock`, `meridian-keyboard`,
+`meridian-polkit-agent`) stay at the same 50% floor when not on power saver,
+while applets and background services stay at 0%.
+
+The compositor (`libexec/meridian-compositor`) runs at realtime priority
+(`SCHED_RR 2`, above streaming at `1` and below audio at `20`), asked of rtkit
+first so its starvation watchdog remains active, with `CAP_SYS_NICE` as a
+fallback when rtkit is absent and for Vulkan global GPU queue priority across
+drivers. Its per-display KMS commit threads join the same realtime and nice
+`-11` level, while background shader compilation, icon rendering, and wallpaper
+decoding run at nice `+10`. On power saver, the compositor lowers its realtime
+threads' per-thread utilization clamp to 0 so small wakes do not pull prime
+cores to maximum clocks. If its loop runs too long without sleeping, it drops
+back to normal scheduling for a moment, longer each time it does so again soon,
+and asks again after rtkit demotions with backoff.
 
 ## Measuring
 

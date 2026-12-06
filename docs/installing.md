@@ -59,14 +59,16 @@ modules when it is not `/usr/lib64/security`.
 
 What gets installed:
 
-- the programs in the prefix's `bin`: `meridian` (the compositor and its
-  command), `mdm` (the display manager), `meridian-greeter`, `meridian-lock`,
-  `meridian-shell`, `meridian-settings`, `meridian-recorder` and
-  `meridian-stream`
-- the helpers in `libexec`: `meridian-daemon`, `meridian-ddc-helper`,
-  `meridian-dmem`, `meridian-keyboard`, `meridian-keyring`,
-  `meridian-picture-loader`, `meridian-polkit-agent`, `meridian-uinput-helper`
-  and `xdg-desktop-portal-meridian`
+- the programs in the prefix's `bin`: `meridian` (the unprivileged command,
+  session launcher, and spawner), `mdm` (the display manager),
+  `meridian-greeter`, `meridian-lock`, `meridian-shell`, `meridian-settings`,
+  `meridian-recorder` and `meridian-stream`
+- the helpers in `libexec`: `meridian-compositor`, `meridian-daemon`,
+  `meridian-ddc-helper`, `meridian-dmem`, `meridian-keyboard`,
+  `meridian-keyring`, `meridian-picture-loader`, `meridian-polkit-agent`,
+  `meridian-stream-serve`, `meridian-uinput-helper` and
+  `xdg-desktop-portal-meridian` (`meridian-compositor` and
+  `meridian-stream-serve` receive `cap_sys_nice=p` on live installs)
 - the portal configuration, the session's desktop entry
   in `wayland-sessions`, the Settings app's desktop entry and the translations
 - the systemd units: `meridian-dm.service`, `meridian-dmem.service`,
