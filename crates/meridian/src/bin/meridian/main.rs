@@ -51,7 +51,7 @@ pub struct Client {
         long,
         global = true,
         value_name = "PATH",
-        help = "The control socket, rather than the one MERIDIAN_SOCKET or the Wayland display names"
+        help = "Control socket path (overrides MERIDIAN_SOCKET and the Wayland display)"
     )]
     pub socket: Option<PathBuf>,
 }
@@ -65,6 +65,8 @@ enum Command {
     /// The displays: listed, set up, and their brightness.
     #[command(alias = "display")]
     Output(output::OutputCommand),
+    /// Dims every display to a quarter brightness until any input.
+    Dim(DimCommand),
     /// Every layer surface: panels, docks, wallpapers.
     Layer(Plain),
     /// The keyboard layouts and the active one, or switching.
@@ -289,6 +291,14 @@ struct StyleCommand {
 }
 
 #[derive(Debug, Args)]
+struct DimCommand {
+    #[command(flatten)]
+    client: Client,
+    #[arg(value_name = "on|off", value_parser = ["on", "off"])]
+    state: String,
+}
+
+#[derive(Debug, Args)]
 struct OverviewCommand {
     #[command(flatten)]
     client: Client,
@@ -319,13 +329,15 @@ struct ScreenshotCommand {
 
 const EVENTS: &str = "\
 EVENT is a kind, or a kind and one of its changes:
-  window          window:open, close, focus, title, state, workspace, frame
-  workspace       how many there are on a display, or which is shown
-  output          output:added, removed, changed
+  window              window:open, close, focus, title, state, workspace, frame
+  workspace           how many there are on a display, or which is shown
+  output              output:added, removed, changed
   keyboard-layout
-  overview        opened or closed
-  lock            locked or unlocked
-  layer           layer:mapped, unmapped";
+  overview            opened or closed
+  lock                locked or unlocked
+  layer               layer:mapped, unmapped
+  on-screen-keyboard  shown, hidden, availability, or height changed
+  home                home action triggered";
 
 #[derive(Debug, Args)]
 #[command(after_help = EVENTS)]
@@ -645,6 +657,7 @@ fn main() -> ExitCode {
         }) => access::activate(&client, &name, app.as_deref()),
         Command::Window(WindowCommand { client, .. })
         | Command::Workspace(WorkspaceCommand { client, .. })
+        | Command::Dim(DimCommand { client, .. })
         | Command::Layer(Plain { client })
         | Command::KeyboardLayout(KeyboardLayoutCommand { client, .. })
         | Command::Overview(OverviewCommand { client, .. })

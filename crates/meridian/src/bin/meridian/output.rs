@@ -27,7 +27,7 @@ const HELP: &str = "\
       hdr on|off                    high dynamic range
       hdr-peak NITS|edid            how bright HDR is drawn at most, in cd/m²,
                                     in place of what the display's EDID says
-      ten-bit on|off                10 bits a colour channel; off holds the
+      ten-bit on|off                10 bits a color channel; off holds the
                                     link to the display to 8 as well
   output mirror | join              showing the same, or side by side
   output primary NAME|none

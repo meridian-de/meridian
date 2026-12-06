@@ -983,3 +983,51 @@ fn a_newline_in_any_word_arrives_as_one() {
     }
     assert_eq!(std::fs::read_to_string(&written).unwrap(), "one\ntwo\n");
 }
+
+#[test]
+fn dim_command_and_event_help_match_compositor() {
+    let help = Command::new(env!("CARGO_BIN_EXE_meridian"))
+        .args(["event", "--help"])
+        .output()
+        .expect("meridian event --help runs");
+    assert!(help.status.success());
+    let text = String::from_utf8_lossy(&help.stdout);
+    for kind in meridian::control::EVENT_KINDS {
+        assert!(text.contains(kind), "event --help omits {kind}:\n{text}");
+    }
+    assert!(
+        !text.contains("rather than"),
+        "event --help contains 'rather than':\n{text}"
+    );
+
+    let completions = Command::new(env!("CARGO_BIN_EXE_meridian"))
+        .args(["completions", "nushell"])
+        .output()
+        .expect("meridian completions nushell runs");
+    assert!(completions.status.success());
+    assert!(
+        String::from_utf8_lossy(&completions.stdout).contains("meridian dim"),
+        "completions omit `meridian dim`"
+    );
+
+    let output_help = Command::new(env!("CARGO_BIN_EXE_meridian"))
+        .args(["output", "--help"])
+        .output()
+        .expect("meridian output --help runs");
+    assert!(output_help.status.success());
+    assert!(
+        !String::from_utf8_lossy(&output_help.stdout).contains("colour"),
+        "output --help uses British spelling"
+    );
+
+    let invalid = Command::new(env!("CARGO_BIN_EXE_meridian"))
+        .args(["dim", "maybe"])
+        .output()
+        .expect("meridian dim runs");
+    assert!(!invalid.status.success());
+
+    let directory = tempfile::tempdir().unwrap();
+    let (_meridian, control) = headless(directory.path());
+    said(&control, &["dim", "on"]);
+    said(&control, &["dim", "off"]);
+}
