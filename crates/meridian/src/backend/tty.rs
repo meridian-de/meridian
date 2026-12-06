@@ -48,7 +48,7 @@ use self::{
     committer::{Committer, Failed},
     console::Console,
     lease::{Leases, Lendable},
-    overlay::Overlay,
+    overlay::{AssignedZpos, Overlay, Zpos, choose_zpos},
     pacing::{
         LastFlip, Lead, Wake, after_a_rest, ahead_lead, callback_time, deadline, direct_lead,
         drawn_for, hitch, lead, left_for_later, rested_lead, sequence_at, shown_at,
@@ -1757,8 +1757,8 @@ impl Tty {
             screen.take_cursor_plane(&self.device, &mut self.gpu, plane);
         }
         // One each, for every display to have one where the card has few.
-        if let Some(plane) = overlay_plane(objects, crtc, &screen.plane, &self.screens) {
-            screen.overlays.push(Overlay::new(plane));
+        if let Some((plane, zpos)) = overlay_plane(objects, crtc, &screen, &self.screens) {
+            screen.overlays.push(Overlay::new(plane, zpos));
         }
         adopt(&mut screen, self.sdr_white, self.warmth);
         self.screens.push(screen);
@@ -2605,25 +2605,27 @@ fn cursor_plane(objects: &Objects, crtc: &Crtc, screens: &[Screen]) -> Option<Pl
 fn overlay_plane(
     objects: &Objects,
     crtc: &Crtc,
-    primary: &Plane,
+    screen: &Screen,
     screens: &[Screen],
-) -> Option<Plane> {
-    let zpos = |plane: &Plane| plane.props.value("zpos");
-    objects
-        .planes
-        .iter()
-        .find(|plane| {
-            plane.kind == PlaneType::Overlay
-                && plane.shows_on(crtc)
-                && zpos(plane) > zpos(primary)
-                && !screens.iter().any(|screen| {
-                    screen
-                        .overlays
-                        .iter()
-                        .any(|overlay| overlay.plane.handle == plane.handle)
-                })
-        })
-        .cloned()
+) -> Option<(Plane, AssignedZpos)> {
+    let primary_zpos = Zpos::of(&screen.plane)?;
+    let cursor_zpos = screen.cursor.as_ref().and_then(|c| Zpos::of(&c.plane));
+    let index = screen.overlays.len() as u64;
+    objects.planes.iter().find_map(|plane| {
+        if plane.kind != PlaneType::Overlay || !plane.shows_on(crtc) {
+            return None;
+        }
+        let taken = screens.iter().any(|seen| {
+            seen.overlays
+                .iter()
+                .any(|overlay| overlay.plane.handle == plane.handle)
+        });
+        if taken {
+            return None;
+        }
+        let zpos = choose_zpos(Zpos::of(plane)?, primary_zpos, cursor_zpos, index)?;
+        Some((plane.clone(), zpos))
+    })
 }
 
 fn gpu_path(seat: &str) -> anyhow::Result<PathBuf> {

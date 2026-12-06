@@ -170,6 +170,7 @@ impl Device {
                 handle,
                 value,
                 kind: info.value_type(),
+                mutable: info.mutable(),
             });
         }
         Ok(Props(props))
@@ -259,6 +260,7 @@ pub struct Prop {
     pub handle: property::Handle,
     pub value: property::RawValue,
     pub kind: property::ValueType,
+    pub mutable: bool,
 }
 
 impl Prop {

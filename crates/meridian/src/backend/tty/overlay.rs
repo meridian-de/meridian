@@ -43,10 +43,84 @@ impl OnPlane {
 
 pub(super) struct Overlay {
     pub plane: Plane,
+    pub zpos: Option<u64>,
     pub wanted: Option<OnPlane>,
     committed: Committed,
     queued: bool,
     shown: Option<OnPlane>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Zpos {
+    pub value: u64,
+    pub mutable: bool,
+    pub range: Option<(u64, u64)>,
+}
+
+impl Zpos {
+    pub fn of(plane: &Plane) -> Option<Self> {
+        let prop = plane.props.get("zpos")?;
+        Some(Self {
+            value: prop.value,
+            mutable: prop.mutable,
+            range: prop.range(),
+        })
+    }
+
+    pub fn base(self) -> u64 {
+        if self.mutable {
+            self.range.map_or(self.value, |(low, _)| low)
+        } else {
+            self.value
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum AssignedZpos {
+    /// Immutable plane already ordered above primary and below cursor.
+    Inherited,
+    /// Mutable plane explicitly assigned this `zpos` in atomic commits.
+    Set(u64),
+}
+
+impl AssignedZpos {
+    pub fn explicit(self) -> Option<u64> {
+        match self {
+            Self::Inherited => None,
+            Self::Set(value) => Some(value),
+        }
+    }
+}
+
+/// Picks how `overlay` orders between `primary` and any `cursor`, or `None`
+/// when it cannot sit above `primary` and below `cursor`.
+pub(super) fn choose_zpos(
+    overlay: Zpos,
+    primary: Zpos,
+    cursor: Option<Zpos>,
+    index: u64,
+) -> Option<AssignedZpos> {
+    let base = primary.base();
+    if !overlay.mutable {
+        let above_primary = overlay.value > base;
+        let below_cursor =
+            cursor.is_none_or(|cursor| cursor.mutable || overlay.value < cursor.value);
+        return (above_primary && below_cursor).then_some(AssignedZpos::Inherited);
+    }
+    let (low, high) = overlay.range?;
+    let target = base.checked_add(1)?.checked_add(index)?.max(low);
+    if target > high {
+        return None;
+    }
+    let below_cursor = cursor.is_none_or(|cursor| {
+        if cursor.mutable {
+            cursor.range.is_some_and(|(_, c_high)| target < c_high)
+        } else {
+            target < cursor.value
+        }
+    });
+    below_cursor.then_some(AssignedZpos::Set(target))
 }
 
 enum Committed {
@@ -56,14 +130,19 @@ enum Committed {
 }
 
 impl Overlay {
-    pub fn new(plane: Plane) -> Self {
+    pub fn new(plane: Plane, zpos: AssignedZpos) -> Self {
         Self {
             plane,
+            zpos: zpos.explicit(),
             wanted: None,
             committed: Committed::Unknown,
             queued: false,
             shown: None,
         }
+    }
+
+    pub fn effective_zpos(&self) -> Option<u64> {
+        self.zpos.or_else(|| self.plane.props.value("zpos"))
     }
 
     /// The window it shows as last committed.
@@ -115,6 +194,9 @@ impl Overlay {
         };
         request.set(plane, props, "FB_ID", raw(on.framebuffer.handle()))?;
         request.set(plane, props, "CRTC_ID", raw(crtc))?;
+        if let Some(zpos) = self.zpos {
+            request.set(plane, props, "zpos", zpos)?;
+        }
         super::yuv::set_encoding(request, &self.plane, &on.held)?;
         let [x, y, width, height] = on.src;
         request.set(plane, props, "SRC_X", x)?;
@@ -321,6 +403,48 @@ mod tests {
             frames(&mut promotions, &fit, &[], STABLE_FRAMES),
             [video],
             "back to the first wait"
+        );
+    }
+
+    #[test]
+    fn choose_zpos_accepts_mutable_zero_overlays_and_rejects_immutable_zero() {
+        let mutable_zero = Zpos {
+            value: 0,
+            mutable: true,
+            range: Some((0, 255)),
+        };
+        assert_eq!(
+            choose_zpos(mutable_zero, mutable_zero, Some(mutable_zero), 0),
+            Some(AssignedZpos::Set(1))
+        );
+        assert_eq!(
+            choose_zpos(mutable_zero, mutable_zero, Some(mutable_zero), 2),
+            Some(AssignedZpos::Set(3))
+        );
+
+        let immutable_zero = Zpos {
+            value: 0,
+            mutable: false,
+            range: Some((0, 0)),
+        };
+        let immutable_one = Zpos {
+            value: 1,
+            mutable: false,
+            range: Some((1, 1)),
+        };
+        let immutable_two = Zpos {
+            value: 2,
+            mutable: false,
+            range: Some((2, 2)),
+        };
+        assert_eq!(choose_zpos(immutable_zero, immutable_zero, None, 0), None);
+        assert_eq!(
+            choose_zpos(immutable_one, immutable_zero, Some(immutable_two), 0),
+            Some(AssignedZpos::Inherited)
+        );
+        assert_eq!(
+            choose_zpos(mutable_zero, immutable_zero, Some(immutable_one), 0),
+            None
         );
     }
 }

@@ -26,7 +26,7 @@ use super::{
         signal::{HdrInfo, OutputMetadata},
     },
     committer::{Committer, CursorFeed, Hold},
-    overlay::{OnPlane, Overlay, Promotions},
+    overlay::{OnPlane, Overlay, Promotions, Zpos},
     pacing::{DrawnFor, Grid, direct_lead, fence_deadline},
     picture::{Picture, unchanged},
     refresh, yuv,
@@ -2016,6 +2016,20 @@ impl Screen {
         request.set(plane, props, "CRTC_Y", i64::from(at.y).cast_unsigned())?;
         request.set(plane, props, "CRTC_W", u64::from(width))?;
         request.set(plane, props, "CRTC_H", u64::from(height))?;
+        if (all || !matches!(self.committed_cursor, CursorShown::At(..)))
+            && let Some(cursor_zpos) = Zpos::of(&cursor.plane).filter(|zpos| zpos.mutable)
+            && let Some((low, high)) = cursor_zpos.range
+        {
+            let top = self
+                .overlays
+                .iter()
+                .filter_map(Overlay::effective_zpos)
+                .chain(Zpos::of(&self.plane).map(Zpos::base))
+                .max()
+                .unwrap_or(0);
+            let target = top.saturating_add(1).clamp(low, high);
+            request.set(plane, props, "zpos", target)?;
+        }
         let fence = cursor
             .fence
             .as_ref()
@@ -2064,6 +2078,11 @@ impl Screen {
             return Ok(blobs);
         };
         let (plane, props) = (self.plane.handle, &self.plane.props);
+        if before.is_none()
+            && let Some(primary_zpos) = Zpos::of(&self.plane).filter(|zpos| zpos.mutable)
+        {
+            request.set(plane, props, "zpos", primary_zpos.base())?;
+        }
         request.set(plane, props, "FB_ID", raw(framebuffer))?;
         request.set(plane, props, "CRTC_ID", raw(crtc))?;
         request.set(plane, props, "SRC_X", src_x)?;
