@@ -89,6 +89,10 @@ impl Blocker for Unwritten {
         }
     }
 
+    fn can_hand_to_gpu(&self, within: Duration) -> bool {
+        self.1.within(within)
+    }
+
     fn hand_to_gpu(&self, within: Duration) -> bool {
         self.1.within(within)
     }

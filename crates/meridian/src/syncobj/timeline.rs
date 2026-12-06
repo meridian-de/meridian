@@ -328,6 +328,10 @@ impl Blocker for Drawn {
         }
     }
 
+    fn can_hand_to_gpu(&self, within: Duration) -> bool {
+        self.handed.load(Ordering::Acquire) || self.drawn_after.within(within)
+    }
+
     fn hand_to_gpu(&self, within: Duration) -> bool {
         if self.handed.load(Ordering::Acquire) {
             return true;

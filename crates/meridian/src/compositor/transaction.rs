@@ -17,6 +17,12 @@ use wayland_server::{Resource, Weak, backend::ObjectId, protocol::wl_surface::Wl
 pub trait Blocker {
     fn state(&self) -> BlockerState;
 
+    /// Whether `hand_to_gpu(within)` can let this blocker through without
+    /// performing any side effects.
+    fn can_hand_to_gpu(&self, _within: Duration) -> bool {
+        false
+    }
+
     /// Lets the update through before this is, where what it waits for
     /// lately came within `within`: the GPU work reading its buffer waits
     /// for it in its place. Whether it does.
@@ -114,22 +120,37 @@ impl Transaction {
 }
 
 fn state_of(blockers: &[Box<dyn Blocker + Send>], unfinished: Option<Duration>) -> BlockerState {
-    blockers
-        .iter()
-        .fold(BlockerState::Released, |state, blocker| {
-            match (state, blocker.state()) {
-                (BlockerState::Cancelled, _) | (_, BlockerState::Cancelled) => {
-                    BlockerState::Cancelled
-                }
-                (BlockerState::Released, BlockerState::Pending)
-                    if unfinished.is_some_and(|within| blocker.hand_to_gpu(within)) =>
-                {
-                    BlockerState::Released
-                }
-                (BlockerState::Pending, _) | (_, BlockerState::Pending) => BlockerState::Pending,
-                (BlockerState::Released, BlockerState::Released) => BlockerState::Released,
+    let mut pending = false;
+    let mut can_hand = unfinished.is_some();
+    for blocker in blockers {
+        match blocker.state() {
+            BlockerState::Cancelled => return BlockerState::Cancelled,
+            BlockerState::Released => {}
+            BlockerState::Pending => {
+                pending = true;
+                can_hand &= unfinished.is_some_and(|within| blocker.can_hand_to_gpu(within));
             }
-        })
+        }
+    }
+    if !pending {
+        return BlockerState::Released;
+    }
+    let Some(within) = unfinished.filter(|_| can_hand) else {
+        return BlockerState::Pending;
+    };
+    let mut all_handed = true;
+    for blocker in blockers {
+        match blocker.state() {
+            BlockerState::Cancelled => return BlockerState::Cancelled,
+            BlockerState::Pending if all_handed => all_handed = blocker.hand_to_gpu(within),
+            BlockerState::Released | BlockerState::Pending => {}
+        }
+    }
+    if all_handed {
+        BlockerState::Released
+    } else {
+        BlockerState::Pending
+    }
 }
 
 /// The most updates of one surface that wait at once. A client needs a
@@ -233,6 +254,10 @@ mod tests {
             BlockerState::Pending
         }
 
+        fn can_hand_to_gpu(&self, within: Duration) -> bool {
+            self.after <= within
+        }
+
         fn hand_to_gpu(&self, within: Duration) -> bool {
             self.asked.fetch_add(1, Ordering::Relaxed);
             self.after <= within
@@ -274,11 +299,27 @@ mod tests {
 
     #[test]
     fn gpu_work_handed_over_still_waits_for_a_barrier_after_it() {
-        let asked = Arc::default();
+        let asked = Arc::new(AtomicUsize::new(0));
         let blockers: [Box<dyn Blocker + Send>; 2] = [
             unfinished(REFRESH / 2, &asked),
             Box::new(Barrier::new(false)),
         ];
         assert_eq!(state_of(&blockers, Some(REFRESH)), BlockerState::Pending);
+        assert_eq!(asked.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn a_cancelled_blocker_after_gpu_work_cancels_without_handing_over() {
+        struct Cancelled;
+        impl Blocker for Cancelled {
+            fn state(&self) -> BlockerState {
+                BlockerState::Cancelled
+            }
+        }
+        let asked = Arc::new(AtomicUsize::new(0));
+        let blockers: [Box<dyn Blocker + Send>; 2] =
+            [unfinished(REFRESH / 2, &asked), Box::new(Cancelled)];
+        assert_eq!(state_of(&blockers, Some(REFRESH)), BlockerState::Cancelled);
+        assert_eq!(asked.load(Ordering::Relaxed), 0);
     }
 }
