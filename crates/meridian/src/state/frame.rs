@@ -105,9 +105,25 @@ impl State {
             && !self.seat.touch.holds_window()
     }
 
+    pub(super) fn pointer_drawn_in_scene(&self) -> bool {
+        if self.shell.pointer == self.pointer_drawn
+            || matches!(
+                self.shell.cursor.shown(),
+                crate::cursor::CursorImage::Hidden
+            )
+        {
+            return false;
+        }
+        let on_plane = |point| {
+            self.output_of(point)
+                .is_some_and(|output| self.backend.cursor_on_plane(output))
+        };
+        !(self.cursor_leads() && on_plane(self.shell.pointer) && on_plane(self.pointer_drawn))
+    }
+
     fn still(&self) -> bool {
         !self.shell.animating()
-            && self.shell.pointer == self.pointer_drawn
+            && !self.pointer_drawn_in_scene()
             && !matches!(
                 self.seat.pointer.grab(),
                 Some(PointerGrab::Move(_) | PointerGrab::Resize(_))

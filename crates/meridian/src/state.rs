@@ -1454,4 +1454,23 @@ mod tests {
         state.frame();
         assert!(state.stopped.get());
     }
+
+    #[test]
+    fn pointer_drawn_in_scene_blocks_software_cursor_motion_but_not_hidden_cursor() {
+        let (_loop, mut state, _output) = headless_state();
+        state.pointer_drawn = state.shell.pointer;
+        assert!(!state.pointer_drawn_in_scene());
+
+        state.shell.pointer.x += 12.0;
+        assert!(
+            state.pointer_drawn_in_scene(),
+            "moved software cursor blocks hand_to_gpu"
+        );
+
+        state.shell.cursor.status = crate::cursor::CursorImage::Hidden;
+        assert!(
+            !state.pointer_drawn_in_scene(),
+            "hidden cursor motion stays still"
+        );
+    }
 }

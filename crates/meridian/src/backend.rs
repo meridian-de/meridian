@@ -342,6 +342,14 @@ impl Backend {
         }
     }
 
+    /// Whether the cursor on `output` currently rides a hardware plane.
+    pub fn cursor_on_plane(&self, output: &Output) -> bool {
+        match self {
+            Self::Headless(_) | Self::Nested(_) => false,
+            Self::Tty(tty) => tty.cursor_on_plane(output),
+        }
+    }
+
     /// Whether outputs are displays that show what is queued at their next
     /// refresh.
     pub fn refreshes(&self) -> bool {

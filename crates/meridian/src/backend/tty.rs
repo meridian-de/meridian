@@ -1220,6 +1220,11 @@ impl Tty {
         self.device.card().as_fd().try_clone_to_owned().ok()
     }
 
+    /// Whether the cursor on `output` currently rides a hardware plane.
+    pub fn cursor_on_plane(&self, output: &Output) -> bool {
+        self.screen(output).is_some_and(Screen::cursor_shown)
+    }
+
     /// Whether a frame waits for an output's display to show it.
     pub fn awaits_frame_on(&self, output: &Output) -> bool {
         self.screen(output).is_some_and(|screen| screen.queued)
