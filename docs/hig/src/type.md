@@ -14,7 +14,7 @@ set as a path's steps are, so a page named and a place reached by its path
 look alike.
 A section of rows has a heading over it, and a row has a title and, under it,
 a subtitle in the small font at {{#include values.txt:dim}} of the text's
-colour.
+color.
 
 A row's title breaks only between words. A title that has to stay on one
 line, such as a page's on the toolbar, is cut short with an ellipsis.

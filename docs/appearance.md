@@ -13,9 +13,9 @@ two, and `meridian style` sets it and the rest of this page from a script, as
 **Always Dark**, under Shell, keeps the panel, the dock and their menus dark in
 the light style too.
 
-## Accent colour
+## Accent color
 
-Pick one of eight colours, teal by default, or **From Wallpaper**. From
+Pick one of eight colors, teal by default, or **From Wallpaper**. From
 Wallpaper takes one accent from the light style's picture and one from the dark
 one's, and the accent follows the style. It keeps the picture's main hue but
 takes a lightness that stands apart from the picture, with text on it readable.
@@ -93,10 +93,10 @@ size. "Different in Dark Style" gives each style a cursor theme of its own.
 Meridian has an icon theme of its own, called Meridian, which a Meridian
 session uses until another is picked. For an icon it has none of, apps take
 the one the other installed themes have. Its folders and places are in the
-accent colour and change with it, the wallpaper's when the accent comes from
+accent color and change with it, the wallpaper's when the accent comes from
 the wallpaper, in other apps too: the session keeps copies of them in the
 accent under its runtime directory, which comes first in the data
-directories apps are started with. An app already open shows the new colour
+directories apps are started with. An app already open shows the new color
 the next time it looks its icons up, some only once started again.
 
 ## Fonts

@@ -4,8 +4,8 @@ Glass belongs to the shell: the panel, the dock, the Control Center, Search,
 notifications and the shell's menus. It blurs what is behind it, lays a thin
 tint over that and has a faint rim inside its edge. Apps are not glass: a
 window, its menus and its dialogs are opaque and told apart by shade
-([Colour](colour.md)). On a page the blur showed little but the page's own
-colour, and each piece of glass was one more blur to draw again every frame
+([Color](color.md)). On a page the blur showed little but the page's own
+color, and each piece of glass was one more blur to draw again every frame
 it changed.
 
 A question asked on an app's behalf, such as whether it may use the camera
@@ -40,7 +40,7 @@ clear, blurs what is behind less and lets more of its brightness through;
 white text over clear dark glass still reads at 4.5:1, and dark text over
 light glass at 6:1.
 
-Refraction bends what is behind along the edges of glass, each colour bent
+Refraction bends what is behind along the edges of glass, each color bent
 a little apart from the others. By default the edge shows what lies further
 in, drawn out across a band a quarter of the glass's shorter side deep,
 from 4 to 20 pixels; at full refraction its outermost pixel shows what lies

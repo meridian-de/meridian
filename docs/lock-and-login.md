@@ -47,7 +47,7 @@ The screen locks:
   can be turned off with "Lock When Switching Away" on the Privacy & Security
   page.
 
-The lock shows the blurred wallpaper, or a flat colour without one, and
+The lock shows the blurred wallpaper, or a flat color without one, and
 notifications if Settings > Notifications allows it.
 
 While locked:

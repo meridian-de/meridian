@@ -36,7 +36,7 @@ glass, such as the Control Center, takes its fill from that glass.
 
 A button showing only a symbol has a name. The name is read out by assistive
 technologies and shown as the button's tooltip, so a symbol nobody
-recognises can still be learned.
+recognizes can still be learned.
 
 Return and Space press the button, or the row, with the keyboard's focus.
 Held with Alt or Super, and with Ctrl outside a field, they are left to the
@@ -90,7 +90,7 @@ Three sliders are made for their purpose:
   the middle it rests there. The names of its ends go under the track's
   ends, so that it lines up with the sliders above and below it.
 - A volume slider can go past the normal top. What is past it is filled in
-  the destructive colour, as a warning that sound is louder than it was made
+  the destructive color, as a warning that sound is louder than it was made
   to be, and a light along the track shows how loud the sound playing is.
   Its mute button stands before it.
 - A level slider is the shell's, as in the Control Center. The whole bar is
@@ -99,7 +99,7 @@ Three sliders are made for their purpose:
   it from its start, none of it at 0; where the fill ends is the value. Its symbol and name are inside it at its
   start and its value in percent at its end; a button among them, as a mute
   button, takes its own presses. Louder than normal, the fill takes the
-  destructive colour. What a
+  destructive color. What a
   volume or brightness key sets shows over the dock as the same level in a
   pill, its symbol and value inside, which clicks go through.
 
@@ -107,12 +107,12 @@ Three sliders are made for their purpose:
 
 A progress bar shows how far a task has got, as a fraction of the whole. It
 is a faint pill {{#include values.txt:progress}} tall filled from its start,
-in the accent, or in a signal's colour when the task has run into trouble.
+in the accent, or in a signal's color when the task has run into trouble.
 
 A level shows how full something is, as a battery or a disk. It is a pill
-{{#include values.txt:level}} tall filled in the colour of the text round
+{{#include values.txt:level}} tall filled in the color of the text round
 it; where the level can go past full, as a sound louder than normal, what is past it
-is filled in the destructive colour. A level that changes glides to where it
+is filled in the destructive color. A level that changes glides to where it
 changes to. Inside a card list, a progress row pairs a title, optional
 subtitle and tabular value label over a full-width progress or level bar.
 
@@ -144,7 +144,7 @@ pill as up to two concentric 28 px flat icon buttons inset 3 px from the
 pill's rim, so the field's outer edges still line up with plain entries
 and sliders above and below it. Row-level actions that act on the row
 itself, such as deleting a row, sit outside the pill at the row's end.
-Inline validation errors show beneath the row in the error colour. Where
+Inline validation errors show beneath the row in the error color. Where
 the form is too narrow for the pill beside the title, the field goes under
 its title and takes the row's width.
 
@@ -165,7 +165,7 @@ and line limits.
 ## Badges
 
 A badge is a compact pill showing a status or a count in neutral, accent,
-success, warning or error tones. A level bar can colour its fill using
+success, warning or error tones. A level bar can color its fill using
 warning and danger thresholds as a resource nears capacity.
 
 A number with steps, such as a count of minutes, is a spin row: a field
@@ -203,8 +203,8 @@ symbol has a tooltip naming it.
 ## Avatars
 
 An avatar stands for a person. It shows their picture when there is one,
-otherwise their initials, or a figure when there are none, on a colour
-their name picks, so the same person always has the same colour:
+otherwise their initials, or a figure when there are none, on a color
+their name picks, so the same person always has the same color:
 
 {{#include values.txt:avatar-colours}}
 

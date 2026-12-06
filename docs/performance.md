@@ -79,7 +79,7 @@ to it:
   outright, the login session's share, and not what is kept for the focused
   app.
 
-Both are switches on the Behaviour page. `meridian priority` shows which app is
+Both are switches on the Behavior page. `meridian priority` shows which app is
 put first and its unit. Priority clears when the session locks or when the
 tracked app has no remaining open, unminimized window.
 
@@ -105,7 +105,7 @@ and asks again after rtkit demotions with backoff.
 
 ## Measuring
 
-Super+Shift+F12, or Frame Rate and Delays on the Behaviour page, shows a card at
+Super+Shift+F12, or Performance Overlay on the Behavior page, shows a card at
 the top right of every display: how many frames a second change the picture,
 how far apart frames are drawn and shown, how many a display showed a refresh
 late, how long drawing one takes, and how long input waits to reach the screen.

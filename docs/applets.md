@@ -68,7 +68,7 @@ up once Settings or the shell looks again, at the latest after a restart.
 | `Icon` | An icon name from the theme, or a picture the applet ships, by its path in the folder (`icon.svg`); shown in Settings, and on the panel until the program says otherwise. |
 | `Exec` | The program, a path inside the folder; required. One that leads out of the folder, by an absolute path, `..` or a link, leaves the applet out. |
 | `Places` | `panel;` (the default) or `panel;dock;`. |
-| `Instances` | `shared` runs one program for all the places the applet has, rather than one each; see below. |
+| `Instances` | `shared` runs one shared program for every placement of the applet; see below. |
 | `Protocol` | The protocol it is written for, `1` unless it says; see below. One for a later protocol than the shell speaks is left out. |
 
 Each setting is a group `[Setting KEY]`, drawn as a row of the applet's settings
@@ -201,8 +201,8 @@ for a level such as a disk's or a battery's:
 
     {"icon": {"name": "drive-harddisk-symbolic", "gauge": 0.82, "level": "warning"}}
 
-`level`, `success`, `warning` or `error`, draws the meter in that colour, and
-the colour of the text without one. A shell that speaks the second protocol
+`level`, `success`, `warning` or `error`, draws the meter in that color, and
+the color of the text without one. A shell that speaks the second protocol
 names `gauge` among its features; an older one shows the manifest's icon in
 place of an object.
 
@@ -242,7 +242,7 @@ A row's `value`, such as `52%`, is drawn bold at its end, its figures as wide
 as each other so that the values of rows one under another line up. A
 `heading` row has a larger icon and a bold title. `level`, `success`,
 `warning` or `error`, draws a label's text, a row's value, a progress bar or
-a graph in that colour. A graph draws its values as a line up to `max`, or
+a graph in that color. A graph draws its values as a line up to `max`, or
 up to the highest of them, with a faint line across at `guide` when it has
 one. Any widget can have a `tooltip`, shown while the pointer rests on it,
 and `alt`, what a screen reader calls it, for an image or a graph.

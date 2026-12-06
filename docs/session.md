@@ -38,11 +38,15 @@ crash in one never takes the others down, and systemd brings it back.
 | `meridian-keyring` | The secret store and ssh agent; started by its sockets |
 | `meridian-daemon` | Sound, the desktop's sounds and display brightness, over D-Bus; started when first asked |
 | `meridian-portal` | `xdg-desktop-portal-meridian`, the portal backend; started when first asked |
+| `meridian-stream` | Remote desktop streaming server; started when enabled in Settings > Streaming |
 
 `meridian-dmem` is a system service outside the user session: it is
 root's half of keeping graphics memory, CPU clamps, and runtime memory and OOM
 protection for the graphical session and the app in use (see
-[performance](performance.md)).
+[performance](performance.md)). Two socket-activated system helpers handle
+privileged hardware access: `meridian-ddc` changes external monitor brightness
+over DDC/CI, and `meridian-uinput` creates virtual gamepads for streaming
+sessions.
 
 Every part follows one policy, set in a drop-in shared by all of them:
 systemd is told when the part is ready, watches it while it runs (a part that

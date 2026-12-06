@@ -8,7 +8,7 @@ build them, and Meridian's own interface is measured against them.
 
 Every number on these pages is a value Meridian's widgets are drawn with. The
 pages take them from the code when they are built, and the [Values](values.md)
-page lists them all by name, so a size or a colour given here is the one an
+page lists them all by name, so a size or a color given here is the one an
 app gets from the toolkit. Where a widget already does what a guideline
 describes, an app built from that widget follows the guideline without doing
 anything more.
@@ -19,7 +19,7 @@ app; these pages say what the app should be like.
 ## How the pages are ordered
 
 **Foundations** set out what holds everywhere: the principles, the floating
-look, how layouts fit every screen, colour, glass, type, icons, motion and the
+look, how layouts fit every screen, color, glass, type, icons, motion and the
 words on screen.
 
 **Patterns** describe how an app's window, its lists, dialogs and menus

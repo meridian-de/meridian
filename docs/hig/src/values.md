@@ -7,14 +7,14 @@ Meridian's widgets are drawn with, so the two never differ.
 | --- | --- | --- |
 | `accent-default` | `#0f8b8d` | The accent a session starts with |
 | `surface-tint` | 8% | How much of the accent tinted surfaces take at most |
-| `dim` | 62% | How much of its colour secondary text is |
-| `line` | 10% | How much of the text's colour a hairline is |
-| `disabled` | 50% | How much of its colour what cannot be used is |
+| `dim` | 62% | How much of its color secondary text is |
+| `line` | 10% | How much of the text's color a hairline is |
+| `disabled` | 50% | How much of its color what cannot be used is |
 | `focus-ring-width` | 2 px | The focus ring's width |
 | `item-hover` | 50% | How much of the accent's soft tint an item of many is under the pointer |
 | `item-chosen-hover` | 140% | How much of the accent's soft tint a chosen item of many is under the pointer |
 | `selection-accent` | 30% | How much of the accent selected text is drawn over |
-| `avatar-colours` | 14 | How many colours avatars without a picture are painted in |
+| `avatar-colours` | 14 | How many colors avatars without a picture are painted in |
 | `glass-chosen` | 75% | How much of the accent a chosen control set into glass is |
 | `window-radius` | 15 px | How round a window's corners are |
 | `tile-on-light` | 32% | How much of the accent a tile that is on is, light |

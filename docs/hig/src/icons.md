@@ -1,14 +1,14 @@
 # Icons
 
-Meridian has two kinds of icon. A symbolic icon is a drawing in one colour,
-the colour of the text beside it: it sits on a button, in a row, in a menu or
-in the panel, and changes colour with the text when the style or the state
-changes. A full-colour icon stands for a thing of its own, such as an app, a
+Meridian has two kinds of icon. A symbolic icon is a drawing in one color,
+the color of the text beside it: it sits on a button, in a row, in a menu or
+in the panel, and changes color with the text when the style or the state
+changes. A full-color icon stands for a thing of its own, such as an app, a
 folder, a file or a device, in the dock, among the apps and in the file
 manager.
 
 An icon on a control is symbolic. An icon for something the person opens,
-keeps or plugs in is in colour wherever that thing is shown as itself, in a
+keeps or plugs in is in color wherever that thing is shown as itself, in a
 list of files as much as among the apps.
 
 ## Symbolic icons
@@ -41,9 +41,9 @@ the volume, is one drawing whatever the level: the parts the level does not
 reach are drawn at 30% of the ink, so the icon keeps its outline and nothing
 jumps as the level changes.
 
-## Full-colour icons
+## Full-color icons
 
-Full-colour icons are drawn on a grid of
+Full-color icons are drawn on a grid of
 {{#include icon-values.txt:colour-grid}}. They are flat, in two tones of
 one hue, the back a step darker than the front, with no gradient, rim or
 shadow. No tone is near white or near black, so one drawing keeps its edge
@@ -66,14 +66,14 @@ A drawing fills the guide for its shape, about the middle of the grid:
 A square is drawn smaller than a circle because it covers more of its box,
 and the two then look the same size side by side.
 
-Full-colour icons are drawn again for two small sizes, as the large drawing
-turns into a block of colour when it is shrunk that far. At
+Full-color icons are drawn again for two small sizes, as the large drawing
+turns into a block of color when it is shrunk that far. At
 {{#include icon-values.txt:middle-size}} the drawing is simpler and a
 folder's emblem or a file type's mark is set pixel by pixel, as a shrunk
 one blurs into a blot.
 At {{#include icon-values.txt:small-size}} a folder or a place shows its
-symbolic drawing in the accent, a device its own in a mid grey, and a file a
-small page in its type's colour with the mark on whole pixels. The large
+symbolic drawing in the accent, a device its own in a mid gray, and a file a
+small page in its type's color with the mark on whole pixels. The large
 drawing is shown from {{#include icon-values.txt:colour-from}} up. The sizes
 are those of the layout, whatever the display's scale: on a display at twice
 the scale an icon at the small size keeps its own drawing, drawn twice as
@@ -122,4 +122,4 @@ guides and stands on light and dark alike. Each app installs its icon under
 its app ID into the hicolor theme from its own source; Meridian's icon theme holds no app icons, so an
 app's icon is the same whichever theme is picked. An app also installs a
 symbolic icon, its app ID followed by `-symbolic`, for the places that show
-apps in one colour.
+apps in one color.

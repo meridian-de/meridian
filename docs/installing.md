@@ -81,7 +81,7 @@ What gets installed:
 - the kernel module list that loads `i2c-dev` for `meridian-ddc-helper` (DDC/CI
   brightness of displays plugged in by cable)
 - shell completions for `meridian` in bash, zsh and fish
-- the interface's faces, Manrope and Roboto with their licences, in
+- the interface's faces, Manrope and Roboto with their licenses, in
   `share/meridian/fonts`, and `/etc/fonts/conf.d/60-meridian-fonts.conf`,
   which adds that folder to the fonts every program finds
 

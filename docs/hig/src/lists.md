@@ -73,7 +73,7 @@ at rest and a grabbing cursor while dragging.
 
 Grabbing the handle lifts the real row into an elevated card scaled
 slightly above the list (1.015) with a card shadow when shadows are
-enabled. While the row is dragged, neighbours slide smoothly on the swift
+enabled. While the row is dragged, neighbors slide smoothly on the swift
 spring to open a clean recessed slot at the landing position without
 duplicate dividers, and dragging near the top or bottom of a scrolling page
 scrolls the list along with the pointer. Where rows can be dropped into a
@@ -115,7 +115,7 @@ a file, keeps a set height and scrolls inside its card, its rows cut at the
 card's round corners as they go by.
 
 The heading of the section at the top stays there as the list scrolls,
-under the toolbar, on the window's colour so the rows going by are hidden
+under the toolbar, on the window's color so the rows going by are hidden
 under it. The next section's heading pushes it up and out as it comes.
 
 A list that has nothing in it yet shows an empty state in its place: an
@@ -147,15 +147,15 @@ chosen is tinted in the accent.
 
 A view of many items of one kind, as the files of a folder in a grid or a
 table, shows what is chosen washed in the accent's soft tint, its text and
-icons keeping their colours, so a band of chosen files still reads as
-files and not as one block of colour. Under the pointer an item is washed
+icons keeping their colors, so a band of chosen files still reads as
+files and not as one block of color. Under the pointer an item is washed
 in {{#include values.txt:item-hover}} of that tint, and a chosen one in
 {{#include values.txt:item-chosen-hover}}. Ctrl and the wheel zoom such a view through its sizes, and the view
 does not scroll while Ctrl is held. Two fingers pinching on a touchpad or
 on the screen zoom it too, a size for each quarter farther apart or
 nearer.
 
-In a grid, each item's name is under its icon on up to two centred lines.
+In a grid, each item's name is under its icon on up to two centered lines.
 A longer name is cut in its middle on the last line, so its start stays on
 the first and its end, such as a file's extension, on the last.
 

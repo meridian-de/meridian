@@ -16,9 +16,9 @@ Before a change goes in:
   session.
 - Every string the user sees is a Fluent message, written by its id with `tr!`
   (`tr!("applet-stopped-working", applet = name)`) and given its English in
-  `locale/en-US/meridian.ftl`, or the toolkit's own catalogue for the toolkit.
-  The catalogue tests in `crates/meridian-i18n` fail on a message asked for that
-  the catalogue lacks, or one it has that nothing asks for.
+  `locale/en-US/meridian.ftl`, or the toolkit's own catalog for the toolkit.
+  The catalog tests in `crates/meridian-i18n` fail on a message asked for that
+  the catalog lacks, or one it has that nothing asks for.
 
 ## Where things are
 
@@ -37,16 +37,16 @@ Before a change goes in:
     crates/meridian-daemon/       sound, the desktop's sounds and brightness over D-Bus
     crates/meridian-dmem/         keeps the focused app's video memory in place
     crates/meridian-displays/     the display layout, shared by the compositor and settings
-    crates/meridian-accent/       the accent colour, resolved alike by every part
+    crates/meridian-accent/       the accent color, resolved alike by every part
     crates/meridian-media/        what MPRIS players play
     crates/meridian-motion/       the springs animations run on
-    crates/meridian-i18n/         the Fluent catalogues and the tr! macro
+    crates/meridian-i18n/         the Fluent catalogs and the tr! macro
     crates/meridian-testing/      a private session for tests: compositor, buses, settings
     crates/meridian-renderer/     draws scenes, canvases, text, icons and glass on the GPU
     crates/meridian-icon-theme/   draws the Meridian icon theme in data/icons
     crates/meridian-protocols/    Meridian's own Wayland protocols, as client and server code
     data/                         desktop entries, services, PAM files, icons, cursors, sounds, fonts
-    locale/                       the English catalogue and its translations
+    locale/                       the English catalog and its translations
 
 ## Running
 
@@ -54,7 +54,7 @@ Before a change goes in:
     just check               # fmt, clippy -D warnings, the settings app's desktop entry
     just test                # every crate's tests
     just unit-test           # the tests inside the crates, as CI runs them
-    just deny                # advisories, licences and sources of the dependencies
+    just deny                # advisories, licenses and sources of the dependencies
     just icons               # the icon theme drawn again into data/icons
 
 ## Before changing the tricky parts

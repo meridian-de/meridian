@@ -25,7 +25,7 @@ One or two fingers anywhere else reach the app, so pinching to zoom a picture or
 map works as the app has it.
 
 A tablet held in one hand cannot make the three-finger swipes, so with One
-Finger from the Bottom on, in Settings > Behaviour, one finger from the bottom
+Finger from the Bottom on, in Settings > Behavior, one finger from the bottom
 edge makes them instead. Up past the dock and held, it opens the overview,
 which follows the finger and opens or falls back as three fingers would leave
 it. Let go while still moving up, it goes home instead: the windows on the
@@ -170,7 +170,7 @@ typing fast with two thumbs keeps the letters in order.
 A finger drawn across the letters without lifting types the word it traced,
 the likeliest of the words of the layout's language that start and end where
 the finger did. Meridian ships word lists for English and Ukrainian; a layout
-whose language has none glides nothing. A fading line in the accent colour
+whose language has none glides nothing. A fading line in the accent color
 follows the finger as it glides.
 
 Spaces and capitals come by themselves: a glided word gets a space after it,
@@ -229,7 +229,7 @@ The keyboard button at the left of the row opens a menu of the ways to set
 the keys out:
 
 - Docked: along the bottom of the screen, as wide as it.
-- Centred: along the bottom, narrower than the screen, in its middle.
+- Centered: along the bottom, narrower than the screen, in its middle.
 - Floating: a small keyboard over the windows that takes no room from
   them. The handle under its keys drags it anywhere on the screen.
 - Split: along the bottom in two halves at the sides, for the thumbs.

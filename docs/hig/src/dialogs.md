@@ -4,7 +4,7 @@
 
 A dialog asks for something the page cannot hold: a few fields to fill in,
 a choice that needs room, a set of preferences. It is a sheet in the
-window's own colour, {{#include values.txt:sheet-radius}} round, over the
+window's own color, {{#include values.txt:sheet-radius}} round, over the
 window shaded under it. The shade takes presses meant for what is under it,
 so nothing behind a dialog is changed by accident.
 
@@ -75,7 +75,7 @@ focus.
 
 A menu holds actions on what it opened from, as a window menu, an icon's menu
 on the dock, or the menu of a file opened at the pointer. It floats as the
-toolbar's pills do ([Colour](colour.md)),
+toolbar's pills do ([Color](color.md)),
 {{#include values.txt:menu-radius}} round with
 {{#include values.txt:menu-room}} round its items, each
 {{#include values.txt:menu-item}} tall, their labels
@@ -85,8 +85,8 @@ toolbar's pills do ([Colour](colour.md)),
   nothing in it is left out.
 - An item can carry a check, for something that is on or off; when one is
   checked, every item leaves room for it so the labels line up. Items can
-  also carry a leading colour dot before their label, use the destructive
-  colour for actions that remove or discard data, or sit in a compact
+  also carry a leading color dot before their label, use the destructive
+  color for actions that remove or discard data, or sit in a compact
   horizontal strip for quick icon or emoji picks.
 - An item can open a submenu. On a desktop, a submenu opens as a cascading
   popup beside its item (to the right, flipping to the left near the screen

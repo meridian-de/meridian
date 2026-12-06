@@ -20,9 +20,9 @@ tells how to run one by hand or from a script.
 
 ## Checks
 
-    just check               # formatting, clippy -D warnings, desktop entry, catalogues
+    just check               # formatting, clippy -D warnings, desktop entry
     just test                # every crate's tests
-    just deny                # advisories, licences and sources of the dependencies
+    just deny                # advisories, licenses and sources of the dependencies
 
 CI runs `just check`, `MERIDIAN_TESTS_WITHOUT_GPU=1 just unit-test` on lavapipe,
 a workspace `cargo check` against the minimum Rust version in `Cargo.toml`, and
@@ -51,7 +51,7 @@ crates have tests of their own needs: the keyring's PAM module runs under
 (nightly `cargo fuzz`).
 
 Text in the tests is set in Inter, kept in `crates/meridian-testing/fonts` with
-its licence, so that it measures and draws the same on every machine whatever
+its license, so that it measures and draws the same on every machine whatever
 fonts are installed. A session takes it as its interface font and adds it to
 the fonts of its programs through their own font configuration; the compositor
 and the toolkit running in the test's process have it registered with
@@ -207,7 +207,7 @@ Every program uses `tracing` and reads `RUST_LOG`:
 
 ## Translations
 
-Every string the user sees is a message of a Fluent catalogue, written by its
+Every string the user sees is a message of a Fluent catalog, written by its
 id: `meridian` for every program of the session, and the toolkit's own,
 `meridian-toolkit`. Variables are named, and plurals and other choices are made
 in the translation itself:
@@ -221,8 +221,8 @@ built into each program. A translation is `locale/<language>/meridian.ftl`,
 installed to `share/locale/<language>/`; a message it lacks is shown in
 English. A message kept in a constant to be translated where it is shown is
 marked with `tr_noop!`. The tests of meridian-i18n check that every id the
-sources ask for is in its catalogue with the variables they give, and that
-the catalogue holds nothing else.
+sources ask for is in its catalog with the variables they give, and that
+the catalog holds nothing else.
 
 Desktop entries are installed in English.
 
@@ -252,7 +252,7 @@ holds for them.
 ## Meridian's protocols
 
 `crates/meridian-protocols/protocols/` holds Meridian's own Wayland protocols,
-under the MIT licence so any client or compositor can implement them; the
+under the MIT license so any client or compositor can implement them; the
 crate around them makes their client and server code:
 
 | Protocol | For |
@@ -262,6 +262,6 @@ crate around them makes their client and server code:
 | `meridian_shortcuts_v1` | Keys taken from the session for the global shortcuts portal |
 | `meridian_input_capture_v1` | The keyboard and pointer taken for the input capture portal |
 | `meridian_eis_v1` | EIS connections for the remote desktop portal's input |
-| `meridian_hdr_v1` | High dynamic range, its peak, dimming its picture and 10-bit colour on the displays, for display settings, the Control Center and the brightness service |
+| `meridian_hdr_v1` | High dynamic range, its peak, dimming its picture and 10-bit color on the displays, for display settings, the Control Center and the brightness service |
 
 The privileged ones are offered only to unsandboxed clients.

@@ -6,16 +6,17 @@ these for the Meridian session:
 
 | Portal | What it does here |
 | --- | --- |
-| Screenshot | A screenshot, through Meridian's screenshot tool, and picking a colour |
+| Screenshot | A screenshot, through Meridian's screenshot tool, and picking a color |
 | ScreenCast | Sharing a display, a window or an area, with a picker to choose |
 | RemoteDesktop | Letting an app control the keyboard and pointer, alongside screen sharing |
 | InputCapture | Handing the keyboard and pointer to an app once the pointer crosses the edge of the layout, as apps sharing them with another computer do |
 | GlobalShortcuts | Shortcuts an app gets whatever window is in front, after you choose the keys |
-| Inhibit | Holding off screen blanking, locking and suspend while an app plays media or runs a task |
+| Inhibit | Holding off screen blanking, locking and sleep while an app plays media or runs a task |
 | Clipboard | The clipboard, for remote desktop sessions |
 | Secret | A secret of the app's own, kept in the [keyring](keyring.md) |
-| Settings | The colour scheme, the accent colour and other appearance settings |
+| Settings | The color scheme, the accent color and other appearance settings |
 | Access | Asking whether an app may do something |
+| Wallpaper | Setting the desktop wallpaper after asking for confirmation |
 
 File choosers are Spiral's where it is installed, else GTK's. The portals
 Meridian does not answer itself (notifications, opening links and files with
@@ -32,8 +33,8 @@ app's second desktop entry, is kept.
 When an app asks to share the screen, a picker lists the displays and windows.
 "Remember this selection" is off each time: turned on, the app may share the
 same again later without asking. Remembered choices are listed in Settings >
-Privacy & Security, each with Forget; an app's own selector (OBS's Open
-Selector, say) changes what it shares.
+Privacy & Security, each with Forget; an app's own screen selector
+changes what it shares.
 
 While the screen is shared, the panel shows a display among the privacy
 indicators. Its menu has Stop, which ends every screen cast and remote
@@ -54,7 +55,7 @@ Meridian's password prompts (the keyring and polkit) and the lock screen are
 black in every capture: screenshots, recordings, screen sharing, and remote
 desktop, which then types into them blind. The display itself still shows them.
 
-A window rule's "Hidden From Screen Captures" does the same for any app, as for
+A window rule's "Hidden from Screen Captures" does the same for any app, as for
 a password manager. See [window rules](windows.md#window-rules).
 
 ## Microphone and camera

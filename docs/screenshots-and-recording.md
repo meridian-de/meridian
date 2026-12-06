@@ -20,7 +20,7 @@ last selection on each display, across logins.
 Once something is chosen, a paint bar appears beside it. Its tools are a pen, a
 highlighter, an arrow, a box, text, **hide** (a box that pixelates what is under
 it in blocks of 5 by 5) and **numbered steps** (each click drops a circle with
-the next number). Three stroke sizes and five colours are shared by the tools.
+the next number). Three stroke sizes and five colors are shared by the tools.
 Ctrl+Z undoes, Ctrl+Shift+Z or Ctrl+Y redoes. Escape first drops the tool, then
 closes.
 
@@ -35,7 +35,7 @@ separate editor afterwards.
 
 The clipboard has the picture before the file is written. Pictures are saved
 in `Screenshots` in your Pictures folder unless another folder is set in
-Settings > Behaviour, which also decides how PNGs are compressed: fast by
+Settings > Behavior, which also decides how PNGs are compressed: fast by
 default (bigger files), or small.
 
 A notification follows with a thumbnail: click it to open the picture in the
@@ -65,19 +65,19 @@ How recordings are made:
   [installing](installing.md).
 - Frames are written only when the recorded area changes, at most 60 a
   second whatever the display's refresh rate. The pointer is drawn in.
-- Quality is constant, Standard or High, set in Settings > Behaviour.
+- Quality is constant, Standard or High, set in Settings > Behavior.
 - Files are MP4 with Opus sound, saved in `Screencasts` in your Videos
   folder unless another folder is set. A notification with a thumbnail opens
   the file, and the clipboard gets its address.
 
-## The colour picker
+## The color picker
 
-Super+Shift+C picks a colour: a loupe shows the pixels around the pointer,
+Super+Shift+C picks a color: a loupe shows the pixels around the pointer,
 zoomed, the one in the middle outlined. Click to pick; Escape gives up. A small
-card then shows the colour in each colour system, and the row you choose is
+card then shows the color in each color system, and the row you choose is
 copied.
 
-From a terminal, `meridian color` prints the colour clicked next, as `#rrggbb`
+From a terminal, `meridian color` prints the color clicked next, as `#rrggbb`
 unless `--format` asks for `rgb`, `hsl`, `hsv`, `oklch` or `cmyk`.
 
 ## What captures leave out

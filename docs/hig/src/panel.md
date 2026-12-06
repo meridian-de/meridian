@@ -11,9 +11,9 @@ keyboard as well.
 
 The panel takes one of these looks, Floating Bar unless another is chosen:
 
-- Bar: a bar across the display in the window colour of the light
+- Bar: a bar across the display in the window color of the light
   or dark style.
-- Solid: a bar in one colour of its own, black to begin with, its text
+- Solid: a bar in one color of its own, black to begin with, its text
   white or black by contrast. Solid is never glass.
 - Floating Bar: a bar that floats clear of the display's edges.
 - Floating Islands: an island for each lane.
@@ -21,7 +21,7 @@ The panel takes one of these looks, Floating Bar unless another is chosen:
   into it.
 - Transparent: no plate at all; its text and icons are white over what
   is dark under them and near black over what is light.
-- App Color: over an app the colour of the app's top rows under it, and
+- App Color: over an app the color of the app's top rows under it, and
   Transparent over the wallpaper. It is offered only while it is set. The
   dock has every style but this one.
 
@@ -29,7 +29,7 @@ Whatever its look, a press on the panel where no applet is opens the
 Control Center.
 
 Bar, Floating Bar, Floating Islands and Attached are glass while glass
-is on, and the window colour of the style in use while it is off.
+is on, and the window color of the style in use while it is off.
 
 ## Size
 
@@ -39,7 +39,7 @@ its buttons take the whole height, so a press anywhere in that height hits
 them.
 
 A floating or attached panel is {{#include shell-values.txt:panel-width}}
-wide, centred. At the full width its sides line up with the edges of tiled
+wide, centered. At the full width its sides line up with the edges of tiled
 windows. It never cuts its applets off: narrower than they need, it widens
 just enough.
 

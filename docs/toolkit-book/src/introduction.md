@@ -19,7 +19,7 @@ An app is a value holding its state, with two main methods:
 - `body` describes what the app's window shows for the state it is in: its
   pages, and on them the rows, buttons and text. Apps that open secondary
   windows can also implement `windows` on `App` while keeping the same
-  window chrome, shortcuts, and file-opening behaviour.
+  window chrome, shortcuts, and file-opening behavior.
 
 `body` is called again after every message, and the toolkit works out what
 changed and draws only that. Nothing in the app keeps a button or a label to

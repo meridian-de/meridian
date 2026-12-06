@@ -31,7 +31,7 @@ does not close up and open again as a drag starts.
 
 ## The apps
 
-Show Apps opens the apps on Search's card, centred between the panel and the
+Show Apps opens the apps on Search's card, centered between the panel and the
 dock: every installed app, its icon {{#include shell-values.txt:apps-icons}}
 across, in sections by what it is for, with a chip for each section under
 the field. The dock shows beside the card however it hides otherwise, and an

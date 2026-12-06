@@ -27,7 +27,7 @@ that is still going on ends with an ellipsis: "Calling…", "Ringing…".
 
 A message about something that failed says what failed and, where it helps,
 what the person can do about it: "Cannot choose a folder: the file chooser
-went away", "There is no modem to call with". It does not apologise, blame
+went away", "There is no modem to call with". It does not apologize, blame
 the person or show a code they cannot use.
 
 ## What is not written

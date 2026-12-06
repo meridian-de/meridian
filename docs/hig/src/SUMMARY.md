@@ -7,7 +7,7 @@
 - [Principles](principles.md)
 - [The floating look](floating-look.md)
 - [Sizes and layout](layout.md)
-- [Colour](colour.md)
+- [Color](color.md)
 - [Glass and depth](glass.md)
 - [Type](type.md)
 - [Icons](icons.md)

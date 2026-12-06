@@ -22,8 +22,8 @@ joined by others; see [the panel and the dock](panel-and-dock.md).
 - **The tray** holds the status icons apps put there. Icons can be kept
   behind a chevron in Settings > Panel.
 
-With a menu of the panel open, a click on another item opens that item's menu
-straight away, rather than only closing the first.
+With a menu of the panel open, clicking another item opens that item's menu
+immediately on the same click.
 
 ## Search
 
@@ -31,7 +31,7 @@ Super+X, or the magnifier at the left of the panel, opens Search: a field,
 one row tall until something is typed, growing downward as results come.
 
 It finds apps, open windows by their titles, pages of Settings, the answer to
-a sum typed in, and the session's actions: Lock, Log Out, Restart, Power Off
+an arithmetic expression typed in, and the session's actions: Lock, Log Out, Restart, Power Off
 and Sleep. The first result is highlighted; Enter opens it, Up and Down move.
 Right-click an app for its menu: Open, New Window, the app's own actions, and
 Pin to Dock or Unpin. Which kinds of results show is set on the Search page of
@@ -76,7 +76,7 @@ its border turns red: let go there, or flick it down from anywhere, and it is
 closed as its close button would. An app that asks first, to save something,
 keeps it, and the window goes back to its place.
 
-Settings > Behaviour decides whether the overview hides the panel or the dock,
+Settings > Behavior decides whether the overview hides the panel or the dock,
 and whether the hot corner opens it.
 
 ## Workspaces
@@ -113,11 +113,11 @@ Under the grid are the notifications.
 
 - A click on a small tile toggles it; a long press or a right-click on a
   built-in control opens its page in Settings.
-- The pencil in the top row edits the card in place: drag controls to move
+- Edit Controls in the top row edits the card in place: drag controls to move
   them, resize them, remove them, add more with Add Controls (Glass, Mute
   Microphone, Animations, Performance Overlay and Rotation Lock
   among them), or Reset to the default layout. Reset asks for a second click within three seconds.
-- Tiles of your own, buttons and toggles that run commands, are made on the
+- Custom Tiles, buttons and toggles that run commands, are made on the
   Control Center page of Settings and then placed like the others.
 - While an app records sound, the Sound slider gains a microphone row: mute,
   input volume, and the choice of input.
@@ -173,7 +173,7 @@ offset.
 - Super+V opens the clipboard history at the pointer: the text copied since
   the shell started, newest first, kept in memory only and without what
   password managers copy. Enter or a click puts an entry back on the
-  clipboard, Delete forgets it. Entries that are a colour show it. Settings >
+  clipboard, Delete forgets it. Entries that are a color show it. Settings >
   Privacy & Security turns the history off.
 - Super+. opens the emoji picker at the pointer. A click or Enter types the
   emoji into the window in use.

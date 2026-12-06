@@ -784,19 +784,15 @@ fn signals_and_surfaces(cited: &mut Cited, light: &Style, dark: &Style) {
 }
 
 fn shades(cited: &mut Cited, light: &Style, dark: &Style) {
-    cited.value(
-        "dim",
-        "How much of its colour secondary text is",
-        share(DIM),
-    );
+    cited.value("dim", "How much of its color secondary text is", share(DIM));
     cited.value(
         "line",
-        "How much of the text's colour a hairline is",
+        "How much of the text's color a hairline is",
         share(LINE),
     );
     cited.value(
         "disabled",
-        "How much of its colour what cannot be used is",
+        "How much of its color what cannot be used is",
         share(DISABLED),
     );
     let (page, dark_page, glass, row) = (
@@ -864,7 +860,7 @@ fn shades(cited: &mut Cited, light: &Style, dark: &Style) {
     );
     cited.value(
         "avatar-colours",
-        "How many colours avatars without a picture are painted in",
+        "How many colors avatars without a picture are painted in",
         AVATARS.len().to_string(),
     );
 }

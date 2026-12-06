@@ -143,7 +143,7 @@ fn cited() -> Cited {
     );
     cited.value(
         "colour-grid",
-        "The grid a full-colour icon is drawn on",
+        "The grid a full-color icon is drawn on",
         format!(
             "{size} × {size} units",
             size = key(scalable, "Size").expect("scalable places have a size")
@@ -151,7 +151,7 @@ fn cited() -> Cited {
     );
     cited.value(
         "colour-from",
-        "The least size the large full-colour drawing is shown at",
+        "The least size the large full-color drawing is shown at",
         format!(
             "{} px",
             key(scalable, "MinSize").expect("scalable places have a least size")
@@ -159,12 +159,12 @@ fn cited() -> Cited {
     );
     cited.value(
         "small-size",
-        "The smaller size full-colour icons are drawn again for",
+        "The smaller size full-color icons are drawn again for",
         format!("{small} px"),
     );
     cited.value(
         "middle-size",
-        "The larger size full-colour icons are drawn again for",
+        "The larger size full-color icons are drawn again for",
         format!("{middle} px"),
     );
     cited.value(

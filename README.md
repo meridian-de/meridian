@@ -36,20 +36,20 @@ for work, with frame pacing and variable refresh rate handled in the compositor.
 
 ### The desktop
 
-- A [panel](docs/panel-and-dock.md) in five styles, from full width to floating
+- A [panel](docs/panel-and-dock.md) in six styles, from full width to floating
   islands, and a dock that stays, dodges windows or hides. Everything on both
   is an applet you can move, remove or place twice, with a layout per display.
 - [Search](docs/getting-around.md#search) for apps, open windows, Settings
-  pages, sums and session actions, and every app in sections on the same card.
+  pages, calculations and session actions, and every app in sections on the same card.
 - A [Control Center](docs/getting-around.md#the-control-center) you rearrange in
-  place, with tiles of your own that run commands, and notifications with
+  place, with custom tiles that run commands, and notifications with
   inline replies, clickable links and one-tap copying of codes.
 - A calendar with week numbers and world clocks.
 - A [screenshot tool](docs/screenshots-and-recording.md) that lets you paint on
-  the shot before taking it, screen recording encoded on the GPU, a colour
+  the shot before taking it, screen recording encoded on the GPU, a color
   picker with a loupe, clipboard history and an emoji picker.
 - [Streaming](docs/streaming.md) the whole session to another machine running
-  Meridian, for games on a tablet from the PC: H.265 on the GPU at both ends, its
+  Meridian, for games on a tablet from a computer: H.265 on the GPU at both ends, its
   sound, and every key, finger and gamepad back the other way.
 - A [settings app](docs/settings.md) covering displays, Wi-Fi, mobile
   networks, Bluetooth, Tailscale, sound per app, power, input, appearance and
@@ -173,8 +173,6 @@ as [SECURITY.md](SECURITY.md) explains instead of in the
 
 - [Smithay](https://github.com/Smithay/smithay)
 - [niri](https://github.com/YaLTeR/niri)
-- [Umbriel](https://github.com/noctalia-dev/umbriel)
-- [Noctalia](https://github.com/noctalia-dev/noctalia)
 
 ## License
 
@@ -182,11 +180,11 @@ Meridian is free software under the GNU General Public License, version 3 or
 later; see [LICENSE](LICENSE). The toolkit and the crates an app built on it
 needs (meridian-toolkit, -canvas, -motion, -style, -accent, -text, -i18n,
 -icons, -vulkan, -renderer, -config, -config-derive, -desktop, -dirs, -files,
--loop, -device, -network, -picture, -picture-loader, and -time) are under the
-MIT licence or the Apache License 2.0, at your option, in each crate's
-LICENSE-MIT and LICENSE-APACHE, so apps under any licence can use them, as is
+-loop, -device, -network, -picture, -picture-loader, -pipewire, and -time) are under the
+MIT license or the Apache License 2.0, at your option, in each crate's
+LICENSE-MIT and LICENSE-APACHE, so apps under any license can use them, as is
 meridian-video, which encodes and decodes video. The protocol definitions in
-`crates/meridian-protocols/protocols/` are under the MIT licence written in each,
+`crates/meridian-protocols/protocols/` are under the MIT license written in each,
 as is that crate, so any client or compositor can implement them.
 The word lists in `data/words/` are drawn from
 [wordfreq](https://github.com/rspeer/wordfreq) by Robyn Speer and are under

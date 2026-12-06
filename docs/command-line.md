@@ -97,14 +97,17 @@ answers with each part by name and a list answers with `choices`, each with its
 | `meridian keyboard-layout [next\|prev\|N]` | Lists the layouts, or switches |
 | `meridian layer` | Lists layer surfaces: panels, docks, wallpapers |
 | `meridian screenshot FILE` | Writes the screen, `--output NAME`, `--window ID` (add `--alone` for the window whole, on its own) or `--window-at X Y` to a PNG |
-| `meridian color [--format F]` | Prints the colour of the pixel clicked next |
+| `meridian color [--format F]` | Prints the color of the pixel clicked next |
 | `meridian action [NAME ...]` | Runs what a shortcut can, or lists the actions |
 | `meridian shortcut` | Every shortcut, and what it does |
 | `meridian rule` | The window rules, and the windows each matches |
 | `meridian spawn CMD ...` | Starts a program as apps are started, in a scope of its own |
 | `meridian lock` | Locks the screen |
 | `meridian input` | The input devices |
+| `meridian input pointer ACTION ...` | Pointer events: `move`, `move-by`, `scroll`, `button`, `swipe`, `pinch` (run `meridian input pointer -h` for arguments) |
 | `meridian input touch down\|move F X Y`, `up\|cancel F` | A finger on the touchscreen, as if there |
+| `meridian input key KEYSYM\|MOD+KEY [press\|release\|tap]` | A key or modifier chord by keysym name (tapped by default) |
+| `meridian input type TEXT ...` | Types text into the focused window |
 | `meridian pointer` | Where the pointer is |
 | `meridian on-screen-keyboard [on\|off\|toggle]` | Brings the on-screen keyboard up or sends it down, or says whether it is up |
 | `meridian priority` | Which app CPU time and VRAM are put first for |
@@ -166,7 +169,7 @@ tells:
 
 | Option | Does |
 | --- | --- |
-| `--headless` | Draws into memory rather than on displays or in windows |
+| `--headless` | Draws into memory without physical displays or nested windows |
 | `-o`, `--output-size WxH` | The size of the outputs in memory or windows |
 | `-c`, `--control PATH` | Where the control socket is |
 | `-s`, `--startup COMMAND` | Runs a command once the compositor is up |

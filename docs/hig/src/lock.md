@@ -7,7 +7,7 @@ menu and, on the login screen, the desktop chooser in the bottom corner.
 
 The face is plain. Nothing on it is a gradient, which bands on many
 displays: the login screen, and the lock without a wallpaper, are one flat
-colour, and the lock keeps the wallpaper blurred when there is one. The
+color, and the lock keeps the wallpaper blurred when there is one. The
 login screen looks the same for everyone at every hour, in the dark style,
 since it belongs to no one.
 

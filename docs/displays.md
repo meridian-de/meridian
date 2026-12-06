@@ -70,7 +70,7 @@ From a terminal:
 ## HDR
 
 A display whose EDID says it takes HDR10 gets an HDR switch in Settings. HDR
-holds it at 10 bits a colour channel, and the display goes blank for a moment
+holds it at 10 bits a color channel, and the display goes blank for a moment
 as it switches. The desktop and apps made for SDR look as they did, their white
 at SDR Brightness (203 cd/m² by default), while what apps draw in HDR reaches
 up to the display's peak; anything brighter is eased into the peak instead of
@@ -96,9 +96,9 @@ brightness slider work in HDR as they do otherwise; a display in HDR whose
 brightness cannot be set over DDC/CI is dimmed in the picture instead. Screenshots, recordings and
 screen sharing of a display in HDR are in SDR.
 
-## 10-bit colour
+## 10-bit color
 
-Displays are shown in 10 bits a colour channel wherever the GPU can, and 8
+Displays are shown in 10 bits a color channel wherever the GPU can, and 8
 where not, which smooths gradients, shadows and glass. A display that says it
 takes 10 bits gets a 10-Bit Color switch in Settings. Turning it off goes back
 to 8 bits and also holds the link to the display to 8 bits, which frees

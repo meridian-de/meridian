@@ -2,7 +2,7 @@
 
 ## Where a window opens
 
-A new window opens in the middle of its display. On the Behaviour page it can
+A new window opens in the middle of its display. On the Behavior page it can
 cascade instead, down and across from the window in use; a cascaded window that
 would cross the display's edge opens in the middle after all.
 
@@ -24,7 +24,7 @@ on its content brings it back from there.
 Resize from any edge or corner, just outside the window, where Meridian keeps
 an invisible border. Super and the right button resize from anywhere in the
 window, by the corner of the quarter the pointer is in, and Super and the middle
-button open the window menu. A switch on the Behaviour page swaps the two
+button open the window menu. A switch on the Behavior page swaps the two
 buttons.
 
 A right-click on the titlebar also opens the window menu.
@@ -35,7 +35,7 @@ A right-click on the titlebar also opens the window menu.
   Super+Up or Alt+F10. Super+Down or Alt+F5 puts it back.
 - Tile a window by dropping it at a side of the display to cover half of
   it, at a corner for a quarter, or at the top to maximize it; or with
-  Super+Left and Super+Right. Edge tiling can be turned off on the Behaviour
+  Super+Left and Super+Right. Edge tiling can be turned off on the Behavior
   page.
 - Snap layouts: rest the pointer on a window's maximize button and the
   ways it can lie on its display show under it, halves, thirds and quarters.
@@ -48,7 +48,7 @@ A right-click on the titlebar also opens the window menu.
   into it.
 
 Tiled windows keep room between them and around them, 8 pixels each by default,
-set on the Behaviour page. A maximized window keeps that room too, with its
+set on the Behavior page. A maximized window keeps that room too, with its
 corners and shadow, while tiles keep room around them; with no room, it touches
 the edges, square. A window maximized from a tile goes back to that tile when
 put back; dragged away, it floats at its own size again.
@@ -85,7 +85,7 @@ locking still work. An empty scratchpad does not come up.
 
 ## Terminal swallowing
 
-Off by default; a switch on the Behaviour page turns it on. A window opened by
+Off by default; a switch on the Behavior page turns it on. A window opened by
 a program started from a terminal then takes the terminal's place, its tile or
 its floating frame, and gives it back when it closes.
 
@@ -102,13 +102,13 @@ asks.
 
 Meridian draws every window's shadow and rounds every window's corners at one
 radius. Apps are told their windows are tiled on all sides, so those that
-honour it (GTK, libadwaita, web browsers and other apps) draw
+honor it (GTK, libadwaita, web browsers and other apps) draw
 square, with no shadow of their own. What an app still draws outside its window
 is cut away. Maximized, fullscreen and tiled windows without room around them
 are square.
 
 Apps that ask for a server-side titlebar get Meridian's own header bar, drawn
-as the toolbar of Meridian's own apps: in the window colour of the style, with
+as the toolbar of Meridian's own apps: in the window color of the style, with
 the same small round buttons, dimmer while the window is not in use, and the
 title at its start. Its buttons are minimize, maximize and close at the right
 by default; their set and side are chosen in Settings > Appearance.

@@ -28,7 +28,7 @@ types in your layout.
 | Super+Shift+` | Send the window into the scratchpad, or back out |
 | Super+V | Clipboard history |
 | Super+. | Emoji picker |
-| Super+Shift+C | Pick a colour on the screen |
+| Super+Shift+C | Pick a color on the screen |
 | Super+L | Lock the screen |
 | Super+Return | Open a terminal |
 | Super+E | Open the home folder |
@@ -83,7 +83,7 @@ With Super held:
 - Right button drag: resize the window by the nearest corner
 - Middle button: open the window menu
 
-The Behaviour page can swap the right and middle buttons. On a touchpad, three
+The Behavior page can swap the right and middle buttons. On a touchpad, three
 fingers swiped sideways go between workspaces, and swiped up or down open and
 close the overview.
 

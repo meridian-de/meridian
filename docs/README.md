@@ -26,12 +26,12 @@ and install it, how to use it, how its parts fit together, and how to extend it.
   placed on them.
 - [Keyboard shortcuts](shortcuts.md): every shortcut the session starts with.
 - [Streaming](streaming.md): showing the session on another machine, pairing
-  it, and what happens on the PC meanwhile.
+  it, and what happens on the computer meanwhile.
 - [Screenshots and recording](screenshots-and-recording.md): the screenshot
-  tool, painting on a shot, recording the screen, and the colour picker.
+  tool, painting on a shot, recording the screen, and the color picker.
 - [Displays](displays.md): arrangement, scale, refresh rates, night light and
   brightness.
-- [Appearance](appearance.md): the light and dark styles, the accent colour,
+- [Appearance](appearance.md): the light and dark styles, the accent color,
   glass, wallpapers, cursors, fonts and animations.
 - [Lock screen and login screen](lock-and-login.md): logging in, locking, and
   what each screen allows.
