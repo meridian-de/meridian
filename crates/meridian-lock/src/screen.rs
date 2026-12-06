@@ -463,11 +463,7 @@ impl Screen {
                 if let Some((_, known)) = &mut self.pin {
                     *known = left;
                 }
-                face.line = Line::Status(tr!(
-                    "wrong-pin-left-try-left",
-                    left = &left.to_string(),
-                    count = u32::from(left)
-                ));
+                face.line = Line::Status(tr!("wrong-pin-left-try-left", left = u32::from(left)));
             }
             Some(pin::Reply::Spent) => {
                 if let Some((_, known)) = &mut self.pin {

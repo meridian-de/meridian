@@ -62,8 +62,8 @@ pub mod nm {
             match (state, connection) {
                 (ACTIVATED, Some(connection)) => connection.to_owned(),
                 (ACTIVATED, None) => tr!("connected"),
-                (PREPARING..ACTIVATED, _) => tr!("connecting-2"),
-                (DEACTIVATING, _) => tr!("disconnecting-2"),
+                (PREPARING..ACTIVATED, _) => tr!("connecting"),
+                (DEACTIVATING, _) => tr!("disconnecting"),
                 (..=UNAVAILABLE, _) if *self == Self::Ethernet => tr!("cable-unplugged"),
                 (..=UNAVAILABLE, _) => tr!("unavailable"),
                 _ => tr!("disconnected"),
@@ -113,5 +113,13 @@ mod tests {
             "network-cellular-connected-symbolic"
         );
         assert_eq!(LinkKind::Bluetooth("Phone".to_owned()).title(), "Phone");
+        assert_eq!(
+            LinkKind::Ethernet.status(super::nm::PREPARING, None),
+            "Connecting…"
+        );
+        assert_eq!(
+            LinkKind::Ethernet.status(super::nm::DEACTIVATING, None),
+            "Disconnecting…"
+        );
     }
 }

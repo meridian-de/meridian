@@ -33,7 +33,7 @@ pub enum Error {
     Bus(#[from] zbus::Error),
     #[error("no default keyring was made")]
     NoKeyring,
-    #[error("the user gave up")]
+    #[error("prompt canceled")]
     Dismissed,
     #[error("the prompt never completed")]
     Unanswered,

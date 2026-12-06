@@ -111,8 +111,8 @@ impl Dialog {
 
     /// Asks `kind` as `properties` say, putting the card up the first time.
     pub fn ask(self: &Rc<Self>, kind: Kind, properties: &Properties) {
-        let button = |text: String, fallback: &str| {
-            if text.is_empty() { tr!(fallback) } else { text }
+        let button = |text: String, fallback: String| {
+            if text.is_empty() { fallback } else { text }
         };
         let shown = {
             let mut form = self.form.borrow_mut();
@@ -132,8 +132,8 @@ impl Dialog {
                 (kind == Kind::Password && properties.flag("password-new")).then(Secret::default);
             let choice = properties.text("choice-label");
             form.choice = (!choice.is_empty()).then(|| (choice, properties.flag("choice-chosen")));
-            form.proceed = button(properties.text("continue-label"), "Continue");
-            form.cancel = button(properties.text("cancel-label"), "Cancel");
+            form.proceed = button(properties.text("continue-label"), tr!("continue"));
+            form.cancel = button(properties.text("cancel-label"), tr!("cancel"));
             let other = properties.text(OTHER_LABEL);
             form.other = (!other.is_empty()).then_some(other);
             form.answered = false;

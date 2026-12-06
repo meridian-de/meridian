@@ -91,7 +91,8 @@ pub fn authenticate(service: &str, user: &str, password: &Zeroizing<String>) -> 
         // keeps.
         let description = unsafe { pam_strerror(handle, result) };
         if description.is_null() {
-            format!("PAM failed with {result}")
+            tracing::warn!("PAM failed with {result}");
+            tr!("authentication-failed")
         } else {
             // SAFETY: not null, and a string PAM keeps.
             unsafe { CStr::from_ptr(description) }

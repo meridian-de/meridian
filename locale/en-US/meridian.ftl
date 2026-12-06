@@ -162,8 +162,9 @@ count-notification =
     }
 the-user-name-is-not-one = the user name is not one PAM can take
 the-password-is-not-one-pam = the password is not one PAM can take
+authentication-failed = Authentication failed
 wrong-pin-left-try-left =
-    { $count ->
+    { $left ->
         [one] Wrong PIN, { $left } try left
        *[other] Wrong PIN, { $left } tries left
     }
@@ -892,8 +893,6 @@ one-empty-workspace-is-always-kept = One empty workspace is always kept at the e
 wired = Wired
 usb-ethernet = USB Ethernet
 mobile-broadband = Mobile Broadband
-connecting-2 = Connecting
-disconnecting-2 = Disconnecting
 cable-unplugged = Cable Unplugged
 unavailable = Unavailable
 disconnected = Disconnected

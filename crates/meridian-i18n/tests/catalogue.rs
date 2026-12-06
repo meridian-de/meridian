@@ -42,6 +42,49 @@ fn the_toolkit_catalogue_has_every_message_asked_for_and_no_other() {
     );
 }
 
+#[test]
+fn sibling_locale_catalogues_match_english_keys_and_variables() {
+    check_siblings(Path::new(MERIDIAN));
+    check_siblings(Path::new(TOOLKIT));
+}
+
+fn check_siblings(english_path: &Path) {
+    let english = messages(english_path.to_str().expect("UTF-8 path"));
+    let file_name = english_path.file_name().expect("catalog file name");
+    let locale_root = english_path
+        .parent()
+        .and_then(Path::parent)
+        .expect("locale folder");
+    let mut problems = Vec::new();
+    for entry in fs::read_dir(locale_root).expect("locale root").flatten() {
+        let lang_dir = entry.path();
+        if !lang_dir.is_dir() || entry.file_name() == "en-US" {
+            continue;
+        }
+        let sibling_path = lang_dir.join(file_name);
+        if !sibling_path.is_file() {
+            continue;
+        }
+        let sibling = messages(sibling_path.to_str().expect("UTF-8 path"));
+        let label = sibling_path.display();
+        for (id, expected) in &english {
+            match sibling.get(id) {
+                None => problems.push(format!("{label}: missing message {id}")),
+                Some(found) if found != expected => problems.push(format!(
+                    "{label}: {id} takes {expected:?} in en-US, found {found:?}"
+                )),
+                Some(_) => {}
+            }
+        }
+        for id in sibling.keys() {
+            if !english.contains_key(id) {
+                problems.push(format!("{label}: unknown message {id}"));
+            }
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
 fn check(catalogue: &str, sources: Vec<PathBuf>) {
     let messages = messages(catalogue);
     let mut asked = Vec::new();
