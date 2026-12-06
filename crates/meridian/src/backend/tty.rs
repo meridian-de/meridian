@@ -2389,14 +2389,20 @@ impl State {
                 tty.wake
                     .shown(ticket, submitted, drawn, screen.flip.unfinished);
             }
+            let commit_at = screen
+                .pending
+                .as_ref()
+                .map_or(screen.flip.frame, |pending| pending.at);
             screen.shown();
             let now = Instant::now();
-            let stamped = if monotonic {
-                now.checked_sub(clock::now().saturating_sub(flip.time))
-                    .unwrap_or(now)
-            } else {
-                now
-            };
+            let (stamped, hw_clock) = flip_shown_timestamp(
+                flip.time,
+                clock::now(),
+                now,
+                commit_at,
+                monotonic,
+                screen.flip.torn,
+            );
             let period = screen.period();
             screen.refreshed = if screen.following() {
                 screen.grid.forget();
@@ -2439,16 +2445,7 @@ impl State {
                 tty.log = None;
             }
             if let Some(feedback) = screen.feedback.take() {
-                let mut flags = Kind::Vsync | Kind::HwCompletion;
-                flags.set(Kind::HwClock, monotonic);
-                flags.set(Kind::ZeroCopy, screen.flip.direct);
-                flags.set(Kind::Vsync, !screen.flip.torn);
-                feedback.presented(
-                    clock::of(screen.refreshed),
-                    screen.refresh(),
-                    u64::from(flip.sequence),
-                    flags,
-                );
+                send_flip_feedback(feedback, screen, flip.sequence, hw_clock);
             }
             let drawn = screen.flip.ended;
             let hitch = screen.flip.hitch;
@@ -2507,6 +2504,40 @@ impl Tty {
             }
         }
     }
+}
+
+fn send_flip_feedback(feedback: Presented, screen: &Screen, sequence: u32, hw_clock: bool) {
+    let mut flags = Kind::Vsync | Kind::HwCompletion;
+    flags.set(Kind::HwClock, hw_clock);
+    flags.set(Kind::ZeroCopy, screen.flip.direct);
+    flags.set(Kind::Vsync, !screen.flip.torn);
+    feedback.presented(
+        clock::of(screen.refreshed),
+        screen.refresh(),
+        u64::from(sequence),
+        flags,
+    );
+}
+
+fn flip_shown_timestamp(
+    event_time: Duration,
+    clock_now: Duration,
+    received: Instant,
+    committed_at: Instant,
+    monotonic: bool,
+    torn: bool,
+) -> (Instant, bool) {
+    if !monotonic {
+        return (received, false);
+    }
+    let stamped = received
+        .checked_sub(clock_now.saturating_sub(event_time))
+        .unwrap_or(received);
+    // Some drivers stamp async page-flip events with the preceding vblank.
+    if torn && stamped < committed_at {
+        return (received, false);
+    }
+    (stamped, true)
 }
 
 fn flip_cadence(screen: &Screen, game: bool, period: Duration) -> Duration {
@@ -2821,6 +2852,59 @@ fn udev_property(syspath: &Path, key: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn async_flip_with_stale_vblank_timestamp_falls_back_to_receipt_time() {
+        let clock_now = Duration::from_secs(100);
+        let received = Instant::now();
+        let frame_started = received
+            .checked_sub(Duration::from_millis(1))
+            .expect("frame started before receipt");
+        let stale_vblank = clock_now.saturating_sub(Duration::from_millis(5));
+        assert_eq!(
+            flip_shown_timestamp(stale_vblank, clock_now, received, frame_started, true, true),
+            (received, false)
+        );
+        // Synchronous flips preserve their hardware vblank timestamp.
+        let expected_vblank = received
+            .checked_sub(Duration::from_millis(5))
+            .expect("vblank before receipt");
+        assert_eq!(
+            flip_shown_timestamp(
+                stale_vblank,
+                clock_now,
+                received,
+                frame_started,
+                true,
+                false
+            ),
+            (expected_vblank, true)
+        );
+        let mid_frame_vblank = clock_now.saturating_sub(Duration::from_micros(600));
+        let committed_at = received
+            .checked_sub(Duration::from_micros(400))
+            .expect("commit before receipt");
+        assert_eq!(
+            flip_shown_timestamp(
+                mid_frame_vblank,
+                clock_now,
+                received,
+                committed_at,
+                true,
+                true
+            ),
+            (received, false)
+        );
+        // Async flips carrying a current timestamp retain HwClock.
+        let fresh = clock_now.saturating_sub(Duration::from_micros(200));
+        let expected_fresh = received
+            .checked_sub(Duration::from_micros(200))
+            .expect("fresh before receipt");
+        assert_eq!(
+            flip_shown_timestamp(fresh, clock_now, received, frame_started, true, true),
+            (expected_fresh, true)
+        );
+    }
 
     #[test]
     fn vrr_steady_90hz_reports_no_hitch_on_pace_and_counts_real_drops() {

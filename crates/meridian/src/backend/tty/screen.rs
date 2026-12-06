@@ -1709,6 +1709,7 @@ impl Screen {
         {
             want_signalled_by(fence.as_fd(), by);
         }
+        let committed_at = Instant::now();
         let serial = self
             .commits
             .commit(request, how, (blobs, fence, cursor_fence), hold)?;
@@ -1721,7 +1722,7 @@ impl Screen {
         self.committed = Some(self.wanted.clone());
         self.queued = true;
         self.pending = Some(Pending {
-            at: Instant::now(),
+            at: committed_at,
             what,
             fences,
             serial,
