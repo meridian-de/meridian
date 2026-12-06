@@ -1,14 +1,15 @@
 //! Current account names, host name, local network addresses and `os-release` fields.
 
 use std::{
-    ffi::CStr,
+    ffi::{CStr, OsString},
     fs, io,
     net::Ipv4Addr,
     os::{
         fd::{FromRawFd, OwnedFd},
         unix::{fs::PermissionsExt, net::UnixListener},
     },
-    path::Path,
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 /// A user account entry from the system password database.
@@ -300,6 +301,54 @@ pub fn unit_escape(name: &str) -> String {
         .collect()
 }
 
+/// Returns the resolved path to `systemd-run` when the current user's systemd
+/// manager is listening at `$XDG_RUNTIME_DIR/systemd/private`.
+#[must_use]
+pub fn systemd_run() -> Option<PathBuf> {
+    let manager = meridian_dirs::runtime_dir()?.join("systemd/private");
+    if !manager.exists() {
+        return None;
+    }
+    crate::entry::find_program("systemd-run")
+}
+
+/// Builds a `systemd-run --user --scope` prefix placing the launched program
+/// into `slice` under a unique scope before `exec`, returning
+/// `(systemd_run_path, prefix_args)`.
+#[must_use]
+pub fn scope_prefix(
+    unit_prefix: &str,
+    slice: &str,
+    description: Option<&str>,
+) -> Option<(PathBuf, Vec<OsString>)> {
+    let run = systemd_run()?;
+    let unit = next_scope_unit(unit_prefix);
+    let args = scope_args(&unit, slice, description);
+    Some((run, args))
+}
+
+fn next_scope_unit(unit_prefix: &str) -> String {
+    static MADE: AtomicU64 = AtomicU64::new(0);
+    let seq = MADE.fetch_add(1, Ordering::Relaxed) + 1;
+    format!("{unit_prefix}-{}-{seq}.scope", std::process::id())
+}
+
+fn scope_args(unit: &str, slice: &str, description: Option<&str>) -> Vec<OsString> {
+    let mut args: Vec<OsString> = vec![
+        "--user".into(),
+        "--scope".into(),
+        "--quiet".into(),
+        "--collect".into(),
+        format!("--unit={unit}").into(),
+        format!("--slice={slice}").into(),
+    ];
+    if let Some(description) = description {
+        args.push(format!("--description={description}").into());
+    }
+    args.push("--".into());
+    args
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -364,5 +413,28 @@ NAME=\"Overridden\"
     fn unit_escape_encodes_disallowed_bytes() {
         assert_eq!(unit_escape("org.example.App-1"), "org.example.App\\x2d1");
         assert_eq!(unit_escape("plain_name:2"), "plain_name:2");
+    }
+
+    #[test]
+    fn scope_args_and_unit_names_are_unique_and_well_formed() {
+        let first = next_scope_unit("app-meridian-demo");
+        let second = next_scope_unit("app-meridian-demo");
+        assert_ne!(first, second);
+        assert!(first.starts_with("app-meridian-demo-"));
+        assert!(first.strip_suffix(".scope").is_some());
+        let args = scope_args(&first, "app.slice", Some("Demo"));
+        assert_eq!(
+            args,
+            vec![
+                OsString::from("--user"),
+                OsString::from("--scope"),
+                OsString::from("--quiet"),
+                OsString::from("--collect"),
+                OsString::from(format!("--unit={first}")),
+                OsString::from("--slice=app.slice"),
+                OsString::from("--description=Demo"),
+                OsString::from("--"),
+            ]
+        );
     }
 }

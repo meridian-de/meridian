@@ -14,17 +14,35 @@ impl State {
         self.run_command(command);
     }
 
-    /// Runs a shell command that starts an app, moved out of the session
-    /// into a scope of its own under app.slice, as apps the shell starts are:
-    /// what it uses is its own, and it is prioritized while focused.
+    /// Runs a shell command that starts an app in a scope of its own under
+    /// `app.slice`, pre-exec via `systemd-run --user --scope` when user
+    /// systemd is running and no custom test bus overrides the session bus.
     pub fn spawn_app(&self, command: &str, id: &str) {
+        let custom_bus = session::bus_address(&self.environment, session::BusType::Session);
+        if custom_bus.is_none() {
+            let prefix = format!("app-meridian-{}", meridian_desktop::system::unit_escape(id));
+            if let Some((systemd_run, mut args)) =
+                meridian_desktop::system::scope_prefix(&prefix, "app.slice", None)
+            {
+                args.extend(["/bin/sh".into(), "-c".into(), command.into()]);
+                let program = Program {
+                    program: systemd_run.into_os_string(),
+                    args,
+                    environment: self.environment.clone(),
+                    ..Program::default()
+                };
+                if let Err(error) = spawner::run(self.spawner.as_ref(), program) {
+                    tracing::warn!("could not run {command}: {error}");
+                }
+                return;
+            }
+        }
         let Some(started) = self.run_command(command) else {
             return;
         };
-        let address = session::bus_address(&self.environment, session::BusType::Session);
         let id = id.to_owned();
         std::thread::spawn(move || {
-            if let Some(bus) = session::bus(address.as_deref()) {
+            if let Some(bus) = session::bus(custom_bus.as_deref()) {
                 session::put_in_scope(&bus, &id, started.pid);
             }
         });
@@ -65,7 +83,7 @@ impl State {
             program: "/bin/sh".into(),
             args: vec!["-c".into(), command.into()],
             environment: self.environment.clone(),
-            fds: Vec::new(),
+            ..Program::default()
         };
         spawner::run(self.spawner.as_ref(), program)
             .inspect_err(|error| tracing::warn!("could not run {command}: {error}"))

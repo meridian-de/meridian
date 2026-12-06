@@ -381,6 +381,7 @@ fn start(app: DesktopEntry, how: Start) {
                 .collect(),
             terminal: terminal.as_ref(),
             bus: bus.as_ref(),
+            scope: true,
         };
         let started = match how {
             Start::Open(targets) => launch::launch(&app, &targets, &launching).await,
@@ -392,12 +393,33 @@ fn start(app: DesktopEntry, how: Start) {
         match started {
             Ok(started) => {
                 for launched in started {
-                    meridian_loop::spawn(put_in_scope(app.app_id().to_owned(), launched.pid));
+                    if !launched.scoped {
+                        meridian_loop::spawn(put_in_scope(app.app_id().to_owned(), launched.pid));
+                    }
                 }
             }
             Err(error) => tracing::warn!("{error}"),
         }
     });
+}
+
+/// Builds an `async_process::Command` wrapped in `systemd-run --user --scope`
+/// under `slice` when user systemd is available, returning `(command, scoped)`.
+pub fn scoped_command(
+    program: &str,
+    unit_prefix: &str,
+    slice: &str,
+    description: Option<&str>,
+) -> (async_process::Command, bool) {
+    if let Some((systemd_run, prefix)) =
+        meridian_desktop::system::scope_prefix(unit_prefix, slice, description)
+    {
+        let mut command = async_process::Command::new(systemd_run);
+        command.args(prefix).arg(program);
+        (command, true)
+    } else {
+        (async_process::Command::new(program), false)
+    }
 }
 
 /// Moves the process an app started as into a scope named as systemd's

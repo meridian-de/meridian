@@ -6,6 +6,3 @@ Requisite=graphical-session.target
 
 [Service]
 ExecStart=@bindir@/meridian-shell
-# Apps start in the shell's cgroup and go to scopes of their own just after;
-# what one forked meanwhile outlives a shell that is started again.
-KillMode=process

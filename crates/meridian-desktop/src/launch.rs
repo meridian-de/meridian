@@ -27,6 +27,9 @@ pub struct Launch<'a> {
     /// The session bus, to start an app D-Bus activates; without it such
     /// an app is run by its command line, when it has one.
     pub bus: Option<&'a zbus::Connection>,
+    /// Start the process inside a systemd scope under `app.slice` pre-exec via
+    /// `systemd-run --user --scope` when a user systemd manager is available.
+    pub scope: bool,
 }
 
 /// A process started for an app.
@@ -36,6 +39,8 @@ pub struct Launched {
     /// Readable once the process has ended; none when it ended before it
     /// could be opened.
     pub pidfd: Option<OwnedFd>,
+    /// Whether the process was already placed in a systemd scope pre-exec.
+    pub scoped: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -149,6 +154,56 @@ pub fn object_path(app_id: &str) -> String {
     format!("/{}", app_id.replace('.', "/").replace('-', "_"))
 }
 
+fn env_overrides_systemd(environment: &[(String, Option<String>)]) -> bool {
+    environment
+        .iter()
+        .any(|(name, _)| name == "DBUS_SESSION_BUS_ADDRESS" || name == "XDG_RUNTIME_DIR")
+}
+
+fn build_command(
+    app: &DesktopEntry,
+    program: &str,
+    arguments: &[String],
+    launch: &Launch<'_>,
+) -> (Command, bool) {
+    let scoped_prefix = if launch.scope && !env_overrides_systemd(&launch.environment) {
+        let prefix = format!("app-meridian-{}", crate::system::unit_escape(app.app_id()));
+        crate::system::scope_prefix(&prefix, "app.slice", Some(&app.name()))
+    } else {
+        None
+    };
+    let scoped = scoped_prefix.is_some();
+    let mut process = if let Some((systemd_run, prefix)) = scoped_prefix {
+        let mut command = Command::new(systemd_run);
+        command.args(prefix).arg(program).args(arguments);
+        command
+    } else {
+        let mut command = Command::new(program);
+        command.args(arguments);
+        command
+    };
+    process
+        .stdin(Stdio::null())
+        // A group of its own, so a signal to the launcher's group does not
+        // reach every app it started.
+        .process_group(0);
+    if let Some(folder) = app.working_folder().filter(|folder| folder.is_dir()) {
+        process.current_dir(folder);
+    }
+    for (name, value) in &launch.environment {
+        match value {
+            Some(value) => process.env(name, value),
+            None => process.env_remove(name),
+        };
+    }
+    if let Some(token) = &launch.token {
+        process
+            .env("XDG_ACTIVATION_TOKEN", token)
+            .env("DESKTOP_STARTUP_ID", token);
+    }
+    (process, scoped)
+}
+
 /// Runs `command` as `app`, as [`launch`] runs its command lines: for
 /// one put together of its command line and more.
 ///
@@ -171,27 +226,7 @@ pub fn run(
     let Some((program, arguments)) = command.split_first() else {
         return Err(Error::NoCommand(app.id().to_owned()));
     };
-    let mut process = Command::new(program);
-    process
-        .args(arguments)
-        .stdin(Stdio::null())
-        // A group of its own, so a signal to the launcher's group does not
-        // reach every app it started.
-        .process_group(0);
-    if let Some(folder) = app.working_folder().filter(|folder| folder.is_dir()) {
-        process.current_dir(folder);
-    }
-    for (name, value) in &launch.environment {
-        match value {
-            Some(value) => process.env(name, value),
-            None => process.env_remove(name),
-        };
-    }
-    if let Some(token) = &launch.token {
-        process
-            .env("XDG_ACTIVATION_TOKEN", token)
-            .env("DESKTOP_STARTUP_ID", token);
-    }
+    let (mut process, scoped) = build_command(app, program, arguments, launch);
     let mut child = process
         .spawn()
         .map_err(|error| Error::Spawn(app.id().to_owned(), error))?;
@@ -207,7 +242,7 @@ pub fn run(
     if let Err(error) = waited {
         tracing::warn!("{} is not waited for: {error}", app.id());
     }
-    Ok(Launched { pid, pidfd })
+    Ok(Launched { pid, pidfd, scoped })
 }
 
 /// The app that opens `target` by default, as the session's lists and the
@@ -272,5 +307,25 @@ mod tests {
         );
         assert_eq!(kind(Target::Uri("file:///".to_owned())), "inode/directory");
         assert_eq!(object_path("org.example.Bus-App"), "/org/example/Bus_App");
+    }
+
+    #[test]
+    fn env_overrides_systemd_blocks_runtime_dir_and_bus_changes() {
+        assert!(env_overrides_systemd(&[(
+            "XDG_RUNTIME_DIR".to_owned(),
+            Some("/tmp/isolated".to_owned()),
+        )]));
+        assert!(env_overrides_systemd(&[(
+            "XDG_RUNTIME_DIR".to_owned(),
+            None,
+        )]));
+        assert!(env_overrides_systemd(&[(
+            "DBUS_SESSION_BUS_ADDRESS".to_owned(),
+            Some("unix:path=/tmp/bus".to_owned()),
+        )]));
+        assert!(!env_overrides_systemd(&[
+            ("WAYLAND_DISPLAY".to_owned(), Some("wayland-1".to_owned())),
+            ("WATCHDOG_USEC".to_owned(), None),
+        ]));
     }
 }

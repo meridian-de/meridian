@@ -346,7 +346,13 @@ fn start(machine: &Machine) -> std::io::Result<async_process::Child> {
         arguments.extend(["--millihertz".into(), millihertz.to_string().into()]);
     }
     arguments.extend(["--".into(), machine.address.clone().into()]);
-    async_process::Command::new("meridian-stream")
+    let (mut command, _) = crate::apps::scoped_command(
+        "meridian-stream",
+        "app-meridian-stream",
+        "app.slice",
+        Some(&machine.name),
+    );
+    command
         .args(arguments)
         .stdin(async_process::Stdio::piped())
         .stdout(async_process::Stdio::piped())

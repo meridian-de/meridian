@@ -172,15 +172,19 @@ impl State {
         for token in held.waiting.drain(..) {
             self.loop_handle.remove(token);
         }
-        let started = Server::start(&held.display, &held.sockets, &held.authority).and_then(
-            |(server, wayland)| {
-                let watched = server
-                    .ready_fd()
-                    .map(|fd| fd.try_clone_to_owned())
-                    .transpose()?;
-                Ok((server, wayland, watched))
-            },
-        );
+        let started = Server::start(
+            self.spawner.as_ref(),
+            &held.display,
+            &held.sockets,
+            &held.authority,
+        )
+        .and_then(|(server, wayland)| {
+            let watched = server
+                .ready_fd()
+                .map(|fd| fd.try_clone_to_owned())
+                .transpose()?;
+            Ok((server, wayland, watched))
+        });
         let (server, wayland, watched) = match started {
             Ok(started) => started,
             Err(error) => {
@@ -189,6 +193,22 @@ impl State {
                 return;
             }
         };
+        if let Some(pid) = server.pid()
+            && self.priority.is_some()
+        {
+            let address =
+                crate::session::bus_address(&self.environment, crate::session::BusType::Session);
+            std::thread::spawn(move || {
+                if let Some(bus) = crate::session::bus(address.as_deref()) {
+                    crate::session::put_in_slice_scope(
+                        &bus,
+                        "session.slice",
+                        &format!("meridian-xwayland-{pid}.scope"),
+                        pid,
+                    );
+                }
+            });
+        }
         let data = ClientState {
             xwayland: true,
             ..ClientState::default()

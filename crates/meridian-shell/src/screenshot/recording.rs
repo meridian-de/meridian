@@ -240,7 +240,13 @@ async fn start(
 ) -> Result<(async_process::Child, PathBuf), ShotError> {
     let part = super::part_in(folder, "screencast").await?;
     arguments.push(part.to_string_lossy().into_owned());
-    let recorder = async_process::Command::new("meridian-recorder")
+    let (mut command, _) = crate::apps::scoped_command(
+        "meridian-recorder",
+        "meridian-recorder",
+        "background.slice",
+        Some("Meridian screen recording"),
+    );
+    let recorder = command
         .args(&arguments)
         .stdin(async_process::Stdio::piped())
         .spawn()

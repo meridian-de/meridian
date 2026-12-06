@@ -38,7 +38,7 @@ use rustix::{
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tracing::warn;
 
-const FDS: usize = 4;
+const FDS: usize = 8;
 /// The longest a message may be.
 const LONGEST: usize = 1 << 20;
 /// How long starting a program may take before Meridian starts it itself.
@@ -72,6 +72,10 @@ pub struct Program {
     pub program: OsString,
     pub args: Vec<OsString>,
     pub environment: Vec<(OsString, OsString)>,
+    #[serde(default)]
+    pub clear_env: bool,
+    #[serde(default)]
+    pub null_stdio: bool,
     #[serde(skip)]
     pub fds: Vec<OwnedFd>,
 }
@@ -225,6 +229,8 @@ fn clone_of(program: &Program) -> Program {
         program: program.program.clone(),
         args: program.args.clone(),
         environment: program.environment.clone(),
+        clear_env: program.clear_env,
+        null_stdio: program.null_stdio,
         fds: Vec::new(),
     }
 }
@@ -232,6 +238,15 @@ fn clone_of(program: &Program) -> Program {
 impl Program {
     fn start(self) -> io::Result<Started> {
         let mut command = Command::new(&self.program);
+        if self.clear_env {
+            command.env_clear();
+        }
+        if self.null_stdio {
+            command
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+        }
         command
             .args(&self.args)
             .envs(self.environment.iter().map(|(name, value)| (name, value)));

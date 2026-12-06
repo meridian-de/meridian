@@ -6,3 +6,5 @@ ExecStart=@libexecdir@/meridian-keyring
 Sockets=meridian-keyring.socket meridian-keyring-ssh.socket
 LimitCORE=0
 NoNewPrivileges=yes
+# Restarting the keyring locks every unlocked secret mid-session.
+WatchdogSec=0

@@ -212,7 +212,9 @@ async fn check(command: &str) -> Option<(bool, String)> {
 }
 
 fn run(command: &str, ended: impl FnOnce() + 'static) {
-    let started = async_process::Command::new("sh")
+    let (mut builder, scoped) =
+        apps::scoped_command("sh", "app-meridian-control-center-tile", "app.slice", None);
+    let started = builder
         .args([OsStr::new("-c"), OsStr::new(command)])
         .spawn();
     let mut process = match started {
@@ -222,10 +224,12 @@ fn run(command: &str, ended: impl FnOnce() + 'static) {
             return;
         }
     };
-    meridian_loop::spawn(apps::put_in_scope(
-        "control-center-tile".to_owned(),
-        process.id(),
-    ));
+    if !scoped {
+        meridian_loop::spawn(apps::put_in_scope(
+            "control-center-tile".to_owned(),
+            process.id(),
+        ));
+    }
     meridian_loop::spawn(async move {
         let _ = process.status().await;
         ended();

@@ -465,9 +465,13 @@ pub(crate) fn put_in_scope(bus: &Connection, id: &str, pid: u32) {
         "app-meridian-{}-{pid}.scope",
         meridian_desktop::system::unit_escape(id)
     );
+    put_in_slice_scope(bus, "app.slice", &name, pid);
+}
+
+pub(crate) fn put_in_slice_scope(bus: &Connection, slice: &str, name: &str, pid: u32) {
     let properties = vec![
         ("PIDs", Value::from(vec![pid])),
-        ("Slice", Value::from("app.slice")),
+        ("Slice", Value::from(slice)),
         ("CollectMode", Value::from("inactive-or-failed")),
     ];
     let aux: Vec<(String, Vec<(String, Value<'_>)>)> = Vec::new();
@@ -476,13 +480,13 @@ pub(crate) fn put_in_scope(bus: &Connection, id: &str, pid: u32) {
         SYSTEMD.path,
         Some(SYSTEMD.interface),
         "StartTransientUnit",
-        &(name.as_str(), "fail", properties, aux),
+        &(name, "fail", properties, aux),
     );
     match started {
         Ok(_) => {}
         // A program that ran and ended at once is gone before its pid can be moved.
         Err(zbus::Error::MethodError(error, _, _)) if error.as_str() == PROCESS_GONE => {
-            debug!("{id} ended before it could be put in a scope");
+            debug!("{name} ended before it could be put in a scope");
         }
         Err(error) => warn!("{}.StartTransientUnit failed: {error}", SYSTEMD.interface),
     }
@@ -515,12 +519,15 @@ fn launch(
         token: None,
         environment: launching.environment.clone(),
         bus: launching.bus,
+        scope: true,
     };
     match zbus::block_on(meridian_desktop::launch::launch(&entry, &[], &launching)) {
         Ok(started) => {
             if let Some(bus) = bus {
                 for launched in started {
-                    put_in_scope(bus, entry.app_id(), launched.pid);
+                    if !launched.scoped {
+                        put_in_scope(bus, entry.app_id(), launched.pid);
+                    }
                 }
             }
         }

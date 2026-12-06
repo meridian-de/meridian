@@ -3,25 +3,29 @@
 //! with a connection for its window manager.
 
 use std::{
+    ffi::OsString,
     fs,
     io::{self, Read, Write},
     os::{
-        fd::{AsFd, AsRawFd, OwnedFd},
-        unix::{fs::OpenOptionsExt, net::UnixStream, process::CommandExt},
+        fd::{AsFd, OwnedFd},
+        unix::{fs::OpenOptionsExt, net::UnixStream},
     },
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
     time::Duration,
 };
 
 use rustix::{
+    event::{PollFd, PollFlags, poll},
     fs::{Mode, OFlags},
-    io::{Errno, FdFlags},
+    io::Errno,
     net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType},
     pipe::PipeFlags,
+    process::{Pid, Signal, kill_process},
     rand::GetRandomFlags,
 };
 use tracing::warn;
+
+use crate::spawner::{self, Program, Spawner, Started};
 
 /// Where X11 clients look for a display's socket.
 pub const SOCKETS: &str = "/tmp/.X11-unix";
@@ -248,7 +252,7 @@ fn listen(number: u32) -> rustix::io::Result<Vec<OwnedFd>> {
 
 /// A running Xwayland. It ends by itself [`IDLE`] after its last client.
 pub struct Server {
-    child: Option<Child>,
+    started: Option<Started>,
     ready: Option<OwnedFd>,
     wm: Option<UnixStream>,
 }
@@ -262,14 +266,11 @@ pub enum Readiness {
 }
 
 impl Server {
-    /// Starts Xwayland on `display`, listening on its `sockets`, and hands
-    /// back its Wayland connection for Meridian to take as a client. A
-    /// client waiting on the sockets is taken once the window manager runs.
-    #[expect(
-        unsafe_code,
-        reason = "the descriptors Xwayland inherits are made so between fork and exec"
-    )]
+    /// Starts Xwayland through `spawner` (when present, keeping clean rlimits
+    /// and unstripped environment) on `display`, listening on `sockets`, and
+    /// hands back its Wayland connection for Meridian to take as a client.
     pub fn start(
+        spawner: Option<&Spawner>,
         display: &Display,
         sockets: &[OwnedFd],
         authority: &Authority,
@@ -278,58 +279,50 @@ impl Server {
         let (wayland_theirs, wayland_ours) = UnixStream::pair()?;
         let (ready, ready_theirs) =
             rustix::pipe::pipe_with(PipeFlags::CLOEXEC | PipeFlags::NONBLOCK)?;
-        let mut command = Command::new("Xwayland");
-        command
-            .arg(display.name())
-            .arg("-rootless")
-            .arg("-terminate")
-            .arg(IDLE.as_secs().to_string())
-            .arg("-wm")
-            .arg(wm_theirs.as_raw_fd().to_string())
-            .arg("-displayfd")
-            .arg(ready_theirs.as_raw_fd().to_string())
-            .arg("-auth")
-            .arg(authority.path());
-        for socket in sockets {
-            command.arg("-listenfd").arg(socket.as_raw_fd().to_string());
+        // Descriptors handed via spawner land at 3, 4, 5, and 6.. in order.
+        let mut fds: Vec<OwnedFd> = vec![wm_theirs.into(), wayland_theirs.into(), ready_theirs];
+        let mut args: Vec<OsString> = vec![
+            display.name().into(),
+            "-rootless".into(),
+            "-terminate".into(),
+            IDLE.as_secs().to_string().into(),
+            "-wm".into(),
+            "3".into(),
+            "-displayfd".into(),
+            "5".into(),
+            "-auth".into(),
+            authority.path().as_os_str().to_owned(),
+        ];
+        for (index, socket) in sockets.iter().enumerate() {
+            fds.push(socket.try_clone()?);
+            args.push("-listenfd".into());
+            args.push((6 + index).to_string().into());
         }
-        command
-            .env_clear()
-            .envs(
-                std::env::vars_os().filter(|(name, _)| name == "PATH" || name == "XDG_RUNTIME_DIR"),
-            )
-            .env("WAYLAND_SOCKET", wayland_theirs.as_raw_fd().to_string())
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        let inherited: Vec<i32> = [
-            wm_theirs.as_raw_fd(),
-            wayland_theirs.as_raw_fd(),
-            ready_theirs.as_raw_fd(),
-        ]
-        .into_iter()
-        .chain(sockets.iter().map(AsRawFd::as_raw_fd))
-        .collect();
-        // SAFETY: between fork and exec only the flags of descriptors that
-        // stay open in the child are changed, with no allocation.
-        unsafe {
-            command.pre_exec(move || {
-                for &fd in &inherited {
-                    let fd = std::os::fd::BorrowedFd::borrow_raw(fd);
-                    rustix::io::fcntl_setfd(fd, FdFlags::empty())?;
-                }
-                Ok(())
-            });
-        }
-        let child = command.spawn()?;
+        let mut environment: Vec<(OsString, OsString)> = std::env::vars_os()
+            .filter(|(name, _)| name == "PATH" || name == "XDG_RUNTIME_DIR")
+            .collect();
+        environment.push(("WAYLAND_SOCKET".into(), "4".into()));
+        let program = Program {
+            program: "Xwayland".into(),
+            args,
+            environment,
+            clear_env: true,
+            null_stdio: true,
+            fds,
+        };
+        let started = spawner::run(spawner, program)?;
         Ok((
             Self {
-                child: Some(child),
+                started: Some(started),
                 ready: Some(ready),
                 wm: Some(wm_ours),
             },
             wayland_ours,
         ))
+    }
+
+    pub fn pid(&self) -> Option<u32> {
+        self.started.as_ref().map(|started| started.pid)
     }
 
     /// The pipe to watch for readiness.
@@ -368,17 +361,16 @@ impl Server {
 
 impl Drop for Server {
     fn drop(&mut self) {
-        if let Some(mut child) = self.child.take() {
-            let pid = rustix::process::Pid::from_child(&child);
-            let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
-            let waited = std::thread::Builder::new()
-                .name("xwayland-reaper".to_owned())
-                .spawn(move || {
-                    let _ = child.wait();
-                });
-            if let Err(error) = waited {
-                warn!("Xwayland is not waited for: {error}");
-            }
+        let Some(started) = self.started.take() else {
+            return;
+        };
+        // Holding the pidfd open guarantees the PID has not been reused while
+        // the pidfd is not yet readable.
+        let mut fds = [PollFd::new(&started.ended, PollFlags::IN)];
+        let alive =
+            poll(&mut fds, Some(&rustix::time::Timespec::default())).is_ok_and(|ready| ready == 0);
+        if alive && let Some(pid) = i32::try_from(started.pid).ok().and_then(Pid::from_raw) {
+            let _ = kill_process(pid, Signal::TERM);
         }
     }
 }
