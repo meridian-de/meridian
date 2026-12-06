@@ -452,6 +452,7 @@ impl Greeter {
 
     fn turned_down(&mut self, text: String) {
         self.curtained = false;
+        let text = refusal_text(text);
         self.show_status(text);
         self.log_in();
     }
@@ -559,4 +560,23 @@ fn picture(user: &User) -> Option<PathBuf> {
         .as_deref()
         .map(PathBuf::from)
         .filter(|path| path.is_file())
+}
+
+fn refusal_text(text: String) -> String {
+    if text.is_empty() {
+        tr!("authentication-failed")
+    } else {
+        text
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::refusal_text;
+
+    #[test]
+    fn empty_refusal_uses_localized_fallback() {
+        assert_eq!(refusal_text(String::new()), "Authentication failed");
+        assert_eq!(refusal_text("Wrong password".to_owned()), "Wrong password");
+    }
 }

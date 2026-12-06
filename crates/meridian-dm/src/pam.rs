@@ -35,6 +35,9 @@ pub enum PamError {
     /// PAM's own description of what failed.
     #[error("{0}")]
     Failed(String),
+    /// PAM returned an error code without a description string.
+    #[error("PAM failed with {0}")]
+    Unknown(c_int),
 }
 
 pub struct Pam {
@@ -200,14 +203,15 @@ impl Pam {
         }
         // SAFETY: PAM describes any code it returned, in a string it keeps.
         let description = unsafe { pam_strerror(self.handle, result) };
-        Err(PamError::Failed(if description.is_null() {
-            format!("PAM failed with {result}")
-        } else {
-            // SAFETY: not null, and a string PAM keeps.
+        if description.is_null() {
+            return Err(PamError::Unknown(result));
+        }
+        // SAFETY: not null, and a string PAM keeps.
+        Err(PamError::Failed(
             unsafe { CStr::from_ptr(description) }
                 .to_string_lossy()
-                .into_owned()
-        }))
+                .into_owned(),
+        ))
     }
 }
 

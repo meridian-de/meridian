@@ -136,9 +136,8 @@ fn work(seat: &Seat, user: &str) -> Result<ExitStatus, WorkError> {
     pam.set_env("XDG_SESSION_TYPE", "wayland")?;
     pam.set_env("XDG_SESSION_CLASS", &seat.class)?;
     if let Err(source) = pam.authenticate() {
-        report(&Reply::Refused {
-            text: source.to_string(),
-        });
+        let text = greeter_text(&source);
+        report(&Reply::Refused { text });
         return Err(WorkError::Refused {
             user: user.to_owned(),
             source,
@@ -552,5 +551,28 @@ impl Session {
     /// When the worker cannot be waited for.
     pub fn wait(mut self) -> io::Result<ExitStatus> {
         self.worker.child.wait()
+    }
+}
+
+fn greeter_text(source: &PamError) -> String {
+    match source {
+        PamError::Unknown(_) => String::new(),
+        other => other.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unknown_pam_error_keeps_code_in_log_but_omits_it_for_greeter() {
+        let unknown = PamError::Unknown(99);
+        assert_eq!(unknown.to_string(), "PAM failed with 99");
+        assert_eq!(greeter_text(&unknown), "");
+        assert_eq!(
+            greeter_text(&PamError::Failed("Authentication failure".to_owned())),
+            "Authentication failure"
+        );
     }
 }

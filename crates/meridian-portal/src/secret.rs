@@ -51,7 +51,7 @@ type Encoded = (OwnedObjectPath, Vec<u8>, Vec<u8>, String);
 enum SecretError {
     #[error(transparent)]
     Bus(#[from] zbus::Error),
-    #[error("the user gave up")]
+    #[error("prompt canceled")]
     Cancelled,
     #[error("{0}")]
     Failed(String),
