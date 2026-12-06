@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=Change Background…
+Name=Change Wallpaper…
 Icon=preferences-desktop-wallpaper
 Exec=@bindir@/meridian-settings appearance
 TryExec=@bindir@/meridian-settings

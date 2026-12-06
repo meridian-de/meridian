@@ -185,7 +185,7 @@ fn the_battery_percentage_in_the_top_bar_inside_the_battery() {
     wait_until("the percentage shown", || {
         panel(&settings).battery_percentage
     });
-    settings.choose("Percentage", &["End"]);
+    settings.choose("Battery Percentage", &["End"]);
     wait_until("the percentage inside", || {
         panel(&settings).battery_percentage_place == groups::BatteryPercentagePlace::Inside
     });

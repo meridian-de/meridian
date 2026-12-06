@@ -149,7 +149,7 @@ pub const PAGES: &[Page] = &[
         name: "power",
         title: tr_noop!("power"),
         icon: "power-profile-balanced-symbolic",
-        keywords: "energy mode performance balanced saver battery percentage screen blank idle",
+        keywords: "energy mode performance balanced saver battery percentage screen blank idle suspend",
         rows: &[
             row(tr_noop!("power-mode"), "mode"),
             row(tr_noop!("battery"), "battery"),
@@ -442,6 +442,7 @@ mod tests {
         let found: Vec<&str> = displays.rows_found("night").map(|row| row.key).collect();
         assert_eq!(found, ["night-light"]);
         assert!(pages("volume step").contains(&"sound"));
+        assert!(pages("suspend").contains(&"power"));
     }
 
     #[test]

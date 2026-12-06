@@ -852,7 +852,7 @@ impl Shots {
         });
         let found = found.expect("a recording");
         let name = found.file_name().expect("a name").to_string_lossy();
-        assert!(name.starts_with("Screencast From "), "{name}");
+        assert!(name.starts_with("Recording from "), "{name}");
         assert_eq!(fs::read(&found).expect("the recording"), b"recorded");
         found
     }

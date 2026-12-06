@@ -154,7 +154,7 @@ fn default_apps_reads_off_the_ui_thread() {
             .access()
             .views(APPLICATION)
             .iter()
-            .any(|view| view.name == "The apps links, files and media open in")
+            .any(|view| view.name == "Default apps for links, files, and media")
     });
 
     let mut writer = std::fs::OpenOptions::new()

@@ -20,7 +20,7 @@ const STORE_XML: &str = r#"<node><interface name="org.freedesktop.impl.portal.Pe
 
 fn forget(settings: &Settings) -> (i32, i32) {
     settings.views(
-        &[(Role::Panel, "Remembered Sharing")],
+        &[(Role::Panel, "Remembered Permissions")],
         Role::Button,
         "Forget",
     )[0]

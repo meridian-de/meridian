@@ -10,7 +10,7 @@ fn search_finding_only_apps() {
             .config()
             .get::<meridian_config::groups::Search>()
     };
-    settings.click_on(Role::ToggleButton, "Sums");
+    settings.click_on(Role::ToggleButton, "Calculator");
     wait_until("sums not found", || !finds().sums);
     settings.click_on(Role::ToggleButton, "Open Windows");
     wait_until("windows not found", || !finds().open_windows);

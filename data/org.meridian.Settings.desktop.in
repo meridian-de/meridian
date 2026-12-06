@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
 Name=Settings
-Comment=Change the look of the desktop and when the screen locks
+Comment=Configure displays, networks, sound, power, input, appearance, privacy, and system settings
 Exec=@bindir@/meridian-settings
 Icon=org.meridian.Settings
 Categories=Settings;DesktopSettings;
-Keywords=Preferences;Display;Network;Bluetooth;Sound;Wallpaper;Keyboard;Shortcuts;Mouse;Touchpad;Power;
+Keywords=Preferences;Display;Network;Bluetooth;Sound;Wallpaper;Keyboard;Shortcuts;Mouse;Touchpad;Power;Appearance;Privacy;Security;Users;Notifications;Panel;Dock;Fonts;Streaming;Time;
 StartupNotify=true

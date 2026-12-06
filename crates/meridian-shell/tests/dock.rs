@@ -2581,7 +2581,7 @@ fn a_drive_in_use_names_its_apps_and_is_taken_out_by_force_once_asked() {
         compositor.screenshot().pixel(beside.0, beside.1) != undimmed
     });
     compositor.settle();
-    compositor.chord(&["Alt_L", "t"]);
+    compositor.chord(&["Alt_L", "e"]);
     wait_until("the drive unmounted by force", || {
         stick.udisks.calls_to("Unmount").iter().any(by_force)
     });

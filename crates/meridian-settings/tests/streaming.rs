@@ -200,7 +200,7 @@ fn desk(settings: &Settings) -> std::path::PathBuf {
 #[test]
 fn a_pc_is_paired_with_by_the_code_it_shows() {
     let (settings, _systemd) = open();
-    let (x, y) = settings.place(Role::Button, "Add a PC…");
+    let (x, y) = settings.place(Role::Button, "Add a Computer…");
     settings.click_to_open(x, y);
     let compositor = settings.session.compositor();
     compositor.type_text("laptop.lan");
@@ -268,7 +268,7 @@ fn a_pc_is_connected_to_from_its_row() {
 fn a_pc_forgotten_has_no_file_left() {
     let (settings, _systemd) = open();
     open_desk(&settings);
-    settings.click_on(Role::Button, "Forget This PC");
+    settings.click_on(Role::Button, "Forget This Computer");
     let desk = desk(&settings);
     wait_until("Desk forgotten", || !desk.exists());
 }

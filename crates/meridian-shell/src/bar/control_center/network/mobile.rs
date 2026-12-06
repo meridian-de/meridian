@@ -339,7 +339,7 @@ mod tests {
             "Home Mobile · HSPA+"
         );
         assert_eq!(status(&modem(State::Registered), false), "Off");
-        assert_eq!(status(&modem(State::Searching), true), "Searching");
+        assert_eq!(status(&modem(State::Searching), true), "Searching…");
         assert_eq!(status(&modem(State::NoSim), true), "No SIM");
         assert_eq!(status(&modem(State::Locked), false), "SIM Locked");
         let abroad = Modem {

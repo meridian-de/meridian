@@ -267,7 +267,7 @@ fn operators(session: &Session) {
 }
 
 const LOCK: &str = "Lock SIM with a PIN";
-const MODEM: &str = "Mobile Broadband";
+const MODEM: &str = "Mobile Network";
 const ACCESS_POINTS: (Role, &str) = (Role::Dialog, "Access Points");
 const OPERATORS: (Role, &str) = (Role::Dialog, "Operator");
 const SIM_PATH: &str = "/org/freedesktop/ModemManager1/SIM/0";
@@ -490,7 +490,7 @@ fn the_sim_is_locked_with_its_pin_and_the_pin_changed() {
     page.settings.session.compositor().type_text(PIN);
     page.type_at(page.settings.place(Role::PasswordText, "New PIN"), "4321");
     page.type_at(
-        page.settings.place(Role::PasswordText, "New PIN Again"),
+        page.settings.place(Role::PasswordText, "Confirm New PIN"),
         "4321",
     );
     page.settings.click_on(Role::Button, "Change");
@@ -539,7 +539,7 @@ fn a_modem_has_its_page_in_the_sidebar_and_leaves_the_network_page() {
             .access()
             .views(APPLICATION)
             .iter()
-            .any(|view| view.name == MODEM),
+            .any(|view| view.role == Role::ToggleButton as u32 && view.name == MODEM),
         "the modem listed on the Network page"
     );
     page.settings.click_on(Role::PageTab, "Mobile Network");

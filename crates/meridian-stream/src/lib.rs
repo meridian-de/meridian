@@ -76,12 +76,12 @@ enum Command {
     Play(PlayArgs),
     /// Waits for a paired device with the right password and sends it a display.
     Serve(ServeArgs),
-    /// Connects to a paired PC and shows its display on a workspace of its
-    /// own. The password comes from standard input.
+    /// Connects to a paired computer and shows its display on a workspace of
+    /// its own. The password comes from standard input.
     Connect(ConnectArgs),
-    /// Shows a code for a device to pair with this PC by.
+    /// Shows a code for a device to pair with this computer by.
     PairShow(PairShowArgs),
-    /// Pairs with a PC showing a code, read from standard input.
+    /// Pairs with a computer showing a code, read from standard input.
     PairEnter(PairEnterArgs),
 }
 
@@ -171,8 +171,8 @@ pub struct ServeArgs {
     /// the rate.
     #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
     pub pace: Option<u64>,
-    /// An address to knock on until it connects, for a PC behind something
-    /// that keeps it from being reached.
+    /// An address to knock on until it connects, for a computer behind
+    /// something that keeps it from being reached.
     #[arg(long)]
     pub knock: Option<SocketAddr>,
     /// Hundredths of a percent of datagrams to throw away, to see what loss
@@ -190,9 +190,9 @@ pub struct ServeArgs {
 
 #[derive(Debug, Args)]
 pub(crate) struct ConnectArgs {
-    /// The PC's address. Without it, waits for the PC to knock.
+    /// The computer's address. Without it, waits for the computer to knock.
     pub address: Option<String>,
-    /// The port to listen on, where the PC knocks.
+    /// The port to listen on, where the computer knocks.
     #[arg(long, default_value_t = 0)]
     pub port: u16,
     /// How this panel is turned, for pictures to be coded in its rows, instead of
@@ -208,7 +208,7 @@ pub(crate) struct ConnectArgs {
     /// Refreshes a second, in thousandths, instead of the panel's.
     #[arg(long)]
     pub millihertz: Option<u32>,
-    /// How pictures are coded: auto, sharper or faster, of what the PC's
+    /// How pictures are coded: auto, sharper or faster, of what the computer's
     /// encoder offers.
     #[arg(long, default_value = "auto", value_parser = meridian_paired::Quality::parse)]
     pub quality: meridian_paired::Quality,
@@ -238,9 +238,9 @@ struct PairShowArgs {
 
 #[derive(Debug, Args)]
 struct PairEnterArgs {
-    /// The PC's address. Without it, waits for the PC to knock.
+    /// The computer's address. Without it, waits for the computer to knock.
     address: Option<String>,
-    /// The port to listen on, where the PC knocks.
+    /// The port to listen on, where the computer knocks.
     #[arg(long, default_value_t = 0)]
     port: u16,
 }

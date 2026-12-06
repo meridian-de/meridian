@@ -583,8 +583,9 @@ impl Card {
     }
 
     /// What the field's text finds, the first chosen; emptied, what it
-    /// found stays to fold away. What the session can be asked to do comes
-    /// last, so that Enter on a word half typed does not restart.
+    /// found stays to fold away. Exact session action matches rank ahead of
+    /// Settings pages while partial action matches stay last, so Enter on a
+    /// half-typed word does not restart.
     fn find(&mut self) {
         let text = self.text.trim().to_lowercase();
         if text.is_empty() {
@@ -625,6 +626,17 @@ impl Card {
         if finds.open_windows {
             hits.extend(self.windows_found(&text));
         }
+        let (exact_actions, other_actions): (Vec<Hit>, Vec<Hit>) = SESSION_ACTIONS
+            .iter()
+            .filter(|action| action.matches(&text))
+            .map(|action| Hit {
+                title: tr!(action.title),
+                kind: tr_noop!("action"),
+                icon: themed(action.icon),
+                opens: Opens::Action(action.name),
+            })
+            .partition(|hit| hit.title.to_lowercase() == text);
+        hits.extend(exact_actions);
         if finds.settings_pages {
             hits.extend(
                 meridian_pages::PAGES
@@ -639,17 +651,7 @@ impl Card {
                     }),
             );
         }
-        hits.extend(
-            SESSION_ACTIONS
-                .iter()
-                .filter(|action| action.matches(&text))
-                .map(|action| Hit {
-                    title: tr!(action.title),
-                    kind: tr_noop!("action"),
-                    icon: themed(action.icon),
-                    opens: Opens::Action(action.name),
-                }),
-        );
+        hits.extend(other_actions);
         self.hits = Rc::new(hits);
         self.menu = None;
         self.select(0);

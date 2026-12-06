@@ -18,14 +18,14 @@ fn am_pm() {
 #[test]
 fn no_date() {
     let settings = settings();
-    settings.click_on(Role::ToggleButton, "Show the Date");
+    settings.click_on(Role::ToggleButton, "Show Date");
     wait_until("no date", || !panel(&settings).clock_date);
 }
 
 #[test]
 fn the_weekday_and_seconds() {
     let settings = settings();
-    settings.click_on(Role::ToggleButton, "Show the Weekday");
+    settings.click_on(Role::ToggleButton, "Show Weekday");
     wait_until("the weekday", || panel(&settings).clock_weekday);
     settings.click_on(Role::ToggleButton, "Show Seconds");
     wait_until("the seconds", || panel(&settings).clock_seconds);

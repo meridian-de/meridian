@@ -462,7 +462,7 @@ fn a_row_searched_for_opens_its_page_scrolled_to_it() {
 
 fn searching(settings: &Settings) -> bool {
     (settings.access().views(APPLICATION).iter())
-        .any(|view| view.role == Role::Entry as u32 && view.name == "Search Settings")
+        .any(|view| view.role == Role::Entry as u32 && view.name == "Search settings")
 }
 
 #[test]

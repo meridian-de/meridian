@@ -341,7 +341,7 @@ fn an_administrator_adds_an_account_with_its_password_hashed() {
     settings.click_within(&[ADD_ACCOUNT], Role::Entry, "Full Name");
     compositor.type_text("Katherine Johnson");
     settings.click_within(&[ADD_ACCOUNT], Role::ToggleButton, "Administrator");
-    for field in ["Password", "Password Again"] {
+    for field in ["Password", "Confirm Password"] {
         settings.click_within(&[ADD_ACCOUNT], Role::PasswordText, field);
         compositor.type_text("a new secret");
     }

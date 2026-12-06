@@ -729,7 +729,7 @@ mod tests {
         assert_eq!(status(&modem(State::Locked, false)), "The SIM is locked");
         assert_eq!(
             status(&modem(State::Searching, false)),
-            "Searching for a network"
+            "Searching for a network…"
         );
     }
 

@@ -251,7 +251,7 @@ mod tests {
             labels(&sections(&asked(1, false))),
             [
                 "Minimize",
-                "Unmaximize",
+                "Restore",
                 "Always on Top",
                 "On Every Workspace",
                 "Move to Workspace Right",

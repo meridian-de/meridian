@@ -32,7 +32,7 @@ pub(crate) const SESSION_ACTIONS: &[SessionAction] = &[
         name: "suspend",
         title: tr_noop!("suspend"),
         icon: "weather-clear-night-symbolic",
-        keywords: &["sleep", "standby"],
+        keywords: &["suspend", "standby"],
     },
     SessionAction {
         name: "restart",
@@ -259,6 +259,7 @@ mod tests {
     fn what_the_session_can_do_is_found_by_its_names() {
         assert_eq!(actions("lo"), ["lock", "log-out"]);
         assert_eq!(actions("sleep"), ["suspend"]);
+        assert_eq!(actions("suspend"), ["suspend"]);
         assert_eq!(actions("shut d"), ["power-off"]);
         assert_eq!(actions("off"), ["power-off"]);
         assert!(actions("ower").is_empty());

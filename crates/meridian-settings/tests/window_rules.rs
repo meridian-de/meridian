@@ -52,7 +52,7 @@ fn rule(app_id: &str) -> groups::WindowRule {
 fn a_rule_takes_the_app_of_a_window_picked() {
     let settings = with_a_rule();
     add(&settings);
-    let (x, y) = settings.place(Role::Button, "Take the App ID of an Open Window");
+    let (x, y) = settings.place(Role::Button, "Pick App ID from Open Window");
     settings.click_to_open(x, y);
     settings.click_on(Role::Button, "beside");
     answer(&settings, "Add");
@@ -66,7 +66,7 @@ fn adding_a_rule() {
     let settings = with_a_rule().tall(900);
     add(&settings);
     settings.session.compositor().type_text("org.example.Notes");
-    let (x, y) = settings.place_within(&[(Role::Panel, "Opens")], Role::Button, "Increase");
+    let (x, y) = settings.place_within(&[(Role::Panel, "Initial State")], Role::Button, "Increase");
     for _ in 0..3 {
         settings.click(x, y);
     }
@@ -124,7 +124,7 @@ fn a_rule_hides_an_app_from_screen_captures() {
     settings.open(Page::WindowRules);
     let settings = settings.tall(1300);
     edit_chat(&settings);
-    settings.click_on(Role::ToggleButton, "Hidden From Screen Captures");
+    settings.click_on(Role::ToggleButton, "Hidden from Screen Captures");
     answer(&settings, "Save");
     wait_rules(&settings, "the rule hiding the app", |rules| {
         rules
