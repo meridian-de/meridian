@@ -291,6 +291,7 @@ pub(super) struct Screen {
     promotions: Promotions,
     wanted_cursor: CursorShown,
     committed_cursor: CursorShown,
+    cursor_commit_at: Option<Instant>,
     feed: Arc<CursorFeed>,
     /// The pointer as the frame at hand is drawn. Where the cursor may lead
     /// the frame, a commit waits until just before its refresh for the
@@ -406,6 +407,7 @@ impl Screen {
             torn: false,
             wanted_cursor: CursorShown::Off,
             committed_cursor: CursorShown::Unknown,
+            cursor_commit_at: None,
             feed: Arc::default(),
             pointing: Pointing::default(),
             wanted: Signal {
@@ -573,6 +575,7 @@ impl Screen {
         self.ahead = None;
         self.ahead_tried = false;
         self.feed.take_made();
+        self.cursor_commit_at = None;
         if let Some(swapchain) = &mut self.swapchain {
             swapchain.forget_queued();
         }
@@ -1710,10 +1713,12 @@ impl Screen {
             want_signalled_by(fence.as_fd(), by);
         }
         self.hint_client_fence(primary, immediate);
+        let unheld = hold.is_none();
         let committed_at = Instant::now();
         let serial = self
             .commits
             .commit(request, how, (blobs, fence, cursor_fence), hold)?;
+        self.record_cursor_commit(unheld, cursor_changed, committed_at);
         self.cursor_queued();
         for overlay in &mut self.overlays {
             overlay.queued_now();
@@ -1925,10 +1930,18 @@ impl Screen {
         self.feed.moved(on_panel(area.loc, side, turn, display));
     }
 
-    /// When the commit shown was made, if it was held back for the cursor,
-    /// which shows where it moved it.
+    fn record_cursor_commit(&mut self, unheld: bool, cursor_changed: bool, at: Instant) {
+        self.cursor_commit_at =
+            unheld_cursor_moved(unheld, cursor_changed, self.cursor_shown(), at);
+    }
+
+    /// When the commit shown was made for a hardware cursor move: from the
+    /// cursor hold when held back, or from submission when committed directly.
     pub fn take_cursor_moved(&mut self) -> Option<Instant> {
-        let made = self.feed.take_made()?;
+        let direct = self.cursor_commit_at.take();
+        let Some(made) = self.feed.take_made() else {
+            return direct;
+        };
         if let (Some(at), CursorShown::At(slot, _)) = (made.cursor, self.committed_cursor) {
             self.committed_cursor = CursorShown::At(slot, at);
         }
@@ -2561,6 +2574,15 @@ fn is_transient_kms_error(error: &KmsError) -> bool {
     )
 }
 
+fn unheld_cursor_moved(
+    unheld: bool,
+    cursor_changed: bool,
+    cursor_shown: bool,
+    at: Instant,
+) -> Option<Instant> {
+    (unheld && cursor_changed && cursor_shown).then_some(at)
+}
+
 /// KMS 16.16 fixed-point `[src_x, src_y, src_w, src_h]` for direct scanout of
 /// a fullscreen client buffer covering `whole`. Allows the 1 px right/bottom
 /// overshoot produced by rounding a fractional-scale logical output size back
@@ -2938,5 +2960,14 @@ mod tests {
             })
             .can_skip()
         );
+    }
+
+    #[test]
+    fn unheld_cursor_commit_records_timestamp_only_when_shown_and_moved() {
+        let at = Instant::now();
+        assert_eq!(unheld_cursor_moved(true, true, true, at), Some(at));
+        assert_eq!(unheld_cursor_moved(false, true, true, at), None);
+        assert_eq!(unheld_cursor_moved(true, false, true, at), None);
+        assert_eq!(unheld_cursor_moved(true, true, false, at), None);
     }
 }

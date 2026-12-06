@@ -53,8 +53,8 @@ pub struct Flip {
     /// refreshes that went by without it, once it was and that is half a
     /// period or more.
     pub hitch: Option<(Duration, u32)>,
-    /// When its commit was made, where it was held back for the cursor to
-    /// go where the pointer had moved by then.
+    /// When a commit carrying a hardware cursor update was made, either when
+    /// released from a cursor hold or when submitted directly.
     pub moved: Option<Instant>,
     /// Why what changed in it waited for a later frame, if it did.
     pub held: Option<&'static str>,
