@@ -588,6 +588,7 @@ impl Shortcuts {
         dialog("", Shown::Shortcuts(Message::CloseRecording), content)
             .width(DIALOG_WIDTH)
             .accessible_name(Self::title_of(recording.target))
+            .on_key(|keystroke| Some(Shown::Struck(keystroke.clone())))
             .into()
     }
 
