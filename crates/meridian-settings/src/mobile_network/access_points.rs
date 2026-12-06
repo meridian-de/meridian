@@ -328,7 +328,7 @@ impl AccessPoints {
         .scrolled()
         .max_content_size(ui.dialog_room());
         let title = if form.editing.is_some() {
-            tr!("access-point")
+            tr!("edit-access-point")
         } else {
             tr!("add-access-point-2")
         };
@@ -359,7 +359,7 @@ fn point_row(point: &AccessPoint, ticked: bool, place: Option<usize>) -> View<Sh
     if let Some(place) = place {
         suffixes.push(row_button(
             "document-edit-symbolic",
-            &tr!("change"),
+            &tr!("edit"),
             told(Message::Edit(place)),
         ));
         suffixes.push(row_button(

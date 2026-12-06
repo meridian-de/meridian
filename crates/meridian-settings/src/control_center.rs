@@ -144,7 +144,7 @@ impl ControlCenter {
             )
             .into(),
         ];
-        section(tr!("look"))
+        section(tr!("layout"))
             .description(tr!("the-control-centers-own-pencil-button"))
             .contents(Some(card_list(look)))
             .key("look")

@@ -429,7 +429,7 @@ fn an_access_point_of_one_s_own_is_changed_and_removed() {
     page.settings.click_within(
         &[ACCESS_POINTS, (Role::Panel, "Mine")],
         Role::Button,
-        "Change",
+        "Edit",
     );
     page.settings.click_on(Role::Entry, "APN");
     page.settings.keys(&["End"]);

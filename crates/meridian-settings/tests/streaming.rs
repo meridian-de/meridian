@@ -200,7 +200,7 @@ fn desk(settings: &Settings) -> std::path::PathBuf {
 #[test]
 fn a_pc_is_paired_with_by_the_code_it_shows() {
     let (settings, _systemd) = open();
-    let (x, y) = settings.place(Role::Button, "Add a PC");
+    let (x, y) = settings.place(Role::Button, "Add a PC…");
     settings.click_to_open(x, y);
     let compositor = settings.session.compositor();
     compositor.type_text("laptop.lan");
@@ -290,7 +290,7 @@ fn live_previews_are_kept_in_settings() {
 fn a_code_shows_while_pairing_and_closing_stops_it() {
     let (settings, _systemd) = open();
     let running = settings.session.directory().join("pairing");
-    let (x, y) = settings.place(Role::Button, "Pair a Device");
+    let (x, y) = settings.place(Role::Button, "Pair a Device…");
     settings.click_to_open(x, y);
     wait_until("the program started", || running.exists());
     let pid = std::fs::read_to_string(&running).unwrap();

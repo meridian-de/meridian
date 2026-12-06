@@ -60,7 +60,7 @@ impl Page for Panel {
             "",
             (f64::from(*heights.start()), f64::from(*heights.end())),
         ));
-        if !["scheme", "solid"].contains(&shown.as_str()) {
+        if ["floating", "floating-bar", "attached"].contains(&shown.as_str()) {
             rows.push(config::scale::<groups::Panel, _>(
                 ui,
                 |panel| &mut panel.width,

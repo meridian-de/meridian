@@ -571,7 +571,7 @@ async fn vpns(
             let kind: String = get(about, "type")?;
             VPN_TYPES.contains(&kind.as_str()).then(|| Vpn {
                 path: path.clone(),
-                name: get(about, "id").unwrap_or_else(|| "VPN".to_owned()),
+                name: get(about, "id").unwrap_or_else(|| tr!("vpn")),
                 active: up.remove(path),
             })
         })

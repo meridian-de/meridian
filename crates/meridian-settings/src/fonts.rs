@@ -262,6 +262,7 @@ impl Page for Fonts {
             card_list([spin_row(tr!("size"), picking.size, SIZES, |size| {
                 Shown::Fonts(Message::Size(size))
             })
+            .subtitle(tr!("in-points"))
             .shown_as(size_text)])
             .key("size"),
             row![

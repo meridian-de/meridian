@@ -244,9 +244,15 @@ impl Sources {
                 opened.await.map_err(ShowError::Open)
             };
             if let Err(error) = shown.await {
+                let message = match error {
+                    ShowError::Folder(io_error) => {
+                        tr!("could-not-save-changes", error = &io_error.to_string())
+                    }
+                    other => other.to_string(),
+                };
                 sender.send(Shown::Ask(Rc::new(Asked::failure(
                     tr!("could-not-show-the-changes"),
-                    error.to_string(),
+                    message,
                 ))));
             }
         });
@@ -409,7 +415,7 @@ async fn left_out(name: &str, folder: &Path, commit: &str) -> Result<Vec<String>
 enum ShowError {
     #[error(transparent)]
     Source(#[from] SourceError),
-    #[error("keeping the changes: {0}")]
+    #[error("could not save changes: {0}")]
     Folder(#[source] std::io::Error),
     #[error(transparent)]
     Open(meridian_desktop::launch::Error),

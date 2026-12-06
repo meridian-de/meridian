@@ -178,7 +178,7 @@ fn a_keyring_is_locked() {
 #[test]
 fn a_keyring_is_given_a_new_password() {
     let (settings, keyring) = opened();
-    settings.click_within(&[LOGIN_ROW], Role::Button, "Change Password");
+    settings.click_within(&[LOGIN_ROW], Role::Button, "Change Password…");
     wait_until("the new password asked for", || {
         keyring
             .calls_to("ChangeLock")

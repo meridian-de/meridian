@@ -76,6 +76,7 @@ enum Pairing {
         code: Option<String>,
         here: Here,
     },
+    StartFailed,
     Failed,
 }
 
@@ -557,7 +558,7 @@ impl Streaming {
             .suffix(
                 row_button(
                     "list-add-symbolic",
-                    &tr!("pair-a-device"),
+                    &tr!("pair-a-device-2"),
                     Shown::Streaming(Message::Pair),
                 )
                 .key("pair"),
@@ -603,7 +604,7 @@ impl Streaming {
             .suffix(
                 row_button(
                     "list-add-symbolic",
-                    &tr!("add-a-pc"),
+                    &tr!("add-a-pc-2"),
                     Shown::Streaming(Message::PairPc),
                 )
                 .key("pair-pc"),
@@ -636,6 +637,11 @@ impl Streaming {
                     card_list(rows),
                 ]
             }
+            Pairing::StartFailed => column![
+                label(tr!("could-not-start-pairing"))
+                    .wrap()
+                    .align(Align::Center, Align::Center)
+            ],
             Pairing::Failed => column![
                 label(tr!("no-device-paired-a-code-works"))
                     .wrap()
@@ -685,7 +691,7 @@ impl Streaming {
 
     fn pc_pairing_dialog(ui: &Ui, pairing: &PcPairing) -> View<Shown> {
         let description = if pairing.trying {
-            tr!("pairing-2")
+            tr!("pairing")
         } else if pairing.wrong {
             tr!("that-did-not-work-check-the")
         } else {
@@ -863,7 +869,7 @@ impl Page for Streaming {
                     }
                     Err(error) => {
                         tracing::warn!("cannot start pairing: {error}");
-                        Pairing::Failed
+                        Pairing::StartFailed
                     }
                 });
             }

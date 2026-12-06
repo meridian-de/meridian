@@ -356,7 +356,7 @@ pub fn groups(read: &Read) -> Vec<View<Shown>> {
                 ))
                 .suffix(row_button(
                     "document-edit-symbolic",
-                    &tr!("change-password"),
+                    &tr!("change-password-2"),
                     Shown::Privacy(Message::ChangePassword(keyring.path.clone())),
                 ))
                 .key(keyring.path.clone())

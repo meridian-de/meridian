@@ -790,6 +790,30 @@ fn the_colours_wait_for_default_colours_to_be_off() {
 }
 
 #[test]
+fn border_width_and_gradient_angle_accept_typed_digits() {
+    let settings = settings();
+    settings.click_on(Role::Panel, "Window Borders");
+    settings.click_on(Role::ToggleButton, "Default Colors");
+    wait_until("colors of its own", || !borders(&settings).default_colors);
+    let width = settings.view(&[(Role::Panel, "Width")], Role::Entry, "Width");
+    let (wx, wy) = width.middle();
+    settings.click(wx, wy);
+    settings.keys(&["Home", "Delete"]);
+    settings.session.compositor().type_text("4");
+    settings.keys(&["Return"]);
+    wait_until("typed border width applied", || {
+        borders(&settings).width == 4
+    });
+    settings.click_within(&[FOCUSED], Role::Entry, "Angle");
+    settings.keys(&["Home", "Delete", "Delete"]);
+    settings.session.compositor().type_text("90");
+    settings.keys(&["Return"]);
+    wait_until("typed gradient angle applied", || {
+        borders(&settings).focused.angle == 90
+    });
+}
+
+#[test]
 fn animation_speed() {
     let settings = settings();
     settings.click_on(Role::ToggleButton, "Animations");

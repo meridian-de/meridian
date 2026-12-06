@@ -84,9 +84,9 @@ pub enum AccountError {
     /// The service's own words, put for a person.
     #[error("{0}")]
     Refused(String),
-    #[error("the password cannot be hashed")]
+    #[error("could not hash the password")]
     Unhashed,
-    #[error("no account can have the user id {0}")]
+    #[error("user ID {0} cannot be used")]
     Uid(u64),
 }
 

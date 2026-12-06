@@ -289,6 +289,7 @@ fn a_muted_output_shows_its_icon_in_full() {
         .properties(AUDIO_PATH)
         .set("Muted", true.to_variant());
     wait_until("the icon in full", || darkest() < 0x50);
+    settings.view(&[OUTPUT], Role::Button, "Unmute");
 }
 
 #[test]

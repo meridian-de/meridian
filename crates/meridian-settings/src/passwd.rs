@@ -37,6 +37,9 @@ pub enum Changed {
 pub fn change(current: &str, new: &str) -> Changed {
     match run(current, new) {
         Ok(changed) => changed,
+        Err(error) if error.kind() == io::ErrorKind::TimedOut => {
+            Changed::Failed(meridian_i18n::tr!("password-change-timed-out"))
+        }
         Err(error) => Changed::Failed(error.to_string()),
     }
 }
@@ -132,7 +135,10 @@ impl Said {
             }
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                return Err(io::Error::new(io::ErrorKind::TimedOut, "passwd went quiet"));
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "timed out waiting for passwd",
+                ));
             }
             let timeout = Timespec::try_from(left).map_err(io::Error::other)?;
             if poll(&mut [PollFd::new(&main, PollFlags::IN)], Some(&timeout))? == 0 {

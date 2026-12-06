@@ -652,6 +652,24 @@ fn the_panel_width() {
     wait_until("the narrowest bar", || panel(&settings).width == 30);
 }
 
+#[test]
+fn the_panel_width_is_hidden_for_transparent_style() {
+    let settings = Settings::start(
+        Session::builder()
+            .size(1600, 900)
+            .config::<groups::Panel>(|panel| panel.style = groups::EdgeStyle::Transparent),
+    )
+    .at(Page::Panel);
+    settings.view(&[], Role::Slider, "Height");
+    assert!(
+        !settings
+            .access()
+            .views(APPLICATION)
+            .iter()
+            .any(|view| view.role == Role::Slider as u32 && view.name == "Width")
+    );
+}
+
 mod panel_applets;
 
 mod clock;

@@ -496,7 +496,11 @@ impl Applets {
                     applet_settings::set(panel, &instance, &key, &mark);
                 }),
                 Err(error) => sender.send(Shown::Ask(Rc::new(Asked::failure(
-                    tr!("the-keyring-could-not-keep-it"),
+                    if secret.is_some() {
+                        tr!("the-keyring-could-not-keep-it")
+                    } else {
+                        tr!("could-not-clear-secret")
+                    },
                     error.to_string(),
                 )))),
             }

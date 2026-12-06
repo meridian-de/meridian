@@ -251,7 +251,7 @@ impl Page for Power {
                         |power| &mut power.power_button,
                         "power-button",
                         tr!("power-button"),
-                        tr!("what-pressing-it-does"),
+                        "",
                         vec![
                             (groups::PowerButton::PowerOff, tr!("power-off")),
                             (groups::PowerButton::Suspend, tr!("suspend")),
@@ -276,7 +276,7 @@ impl Power {
                         tr!("health"),
                         tr!(
                             "percent-of-what-it-held-new",
-                            percent = &format!("{} %", health.capacity.round())
+                            percent = &format!("{}%", health.capacity.round())
                         ),
                     )
                     .key("health"),
@@ -296,8 +296,8 @@ impl Power {
                     )
                     .subtitle(tr!(
                         "stops-at-end-and-starts-again",
-                        end = &format!("{end} %"),
-                        start = &format!("{start} %")
+                        end = &format!("{end}%"),
+                        start = &format!("{start}%")
                     ))
                     .key("limit")
                     .into(),
@@ -333,7 +333,7 @@ impl Power {
 }
 
 fn describe_charge(charge: &Charge, on_battery: bool) -> String {
-    let mut parts = vec![format!("{} %", charge.percentage.round())];
+    let mut parts = vec![format!("{}%", charge.percentage.round())];
     if let Some((_, state)) = STATES.iter().find(|(state, _)| *state == charge.state) {
         parts.push(tr!(*state));
     }
@@ -351,7 +351,9 @@ fn describe_charge(charge: &Charge, on_battery: bool) -> String {
 fn describe_time(seconds: i64) -> String {
     let minutes = (seconds + 30) / 60;
     let (hours, minutes) = (minutes / 60, minutes % 60);
-    if hours > 0 {
+    if hours > 0 && minutes == 0 {
+        tr!("hours-h", hours = &hours.to_string())
+    } else if hours > 0 {
         tr!(
             "hours-h-minutes-min",
             hours = &hours.to_string(),
@@ -363,7 +365,7 @@ fn describe_time(seconds: i64) -> String {
 }
 
 fn percentage(level: u32) -> String {
-    format!("{level} %")
+    format!("{level}%")
 }
 
 fn delay(seconds: u32) -> String {
@@ -539,15 +541,16 @@ mod tests {
     fn the_time_left_is_told_while_the_computer_runs_on_the_battery() {
         assert_eq!(
             describe_charge(&held_at_its_limit(), true),
-            "81 % · Discharging · 2208 h 0 min left"
+            "81% · Discharging · 2208 h left"
         );
+        assert_eq!(describe_time(5_400), "1 h 30 min");
     }
 
     #[test]
     fn no_time_left_is_told_while_plugged_in() {
         assert_eq!(
             describe_charge(&held_at_its_limit(), false),
-            "81 % · Discharging"
+            "81% · Discharging"
         );
     }
 }

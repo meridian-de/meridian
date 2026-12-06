@@ -320,7 +320,7 @@ fn ask_lock(locked: bool) -> Shown {
 
 fn ask_unlock(tries: Option<u32>) -> Shown {
     ask_pin(
-        tr!("unlock-the-sim"),
+        tr!("unlock-sim"),
         tries_left(tries),
         tr!("unlock"),
         Message::Unlock,

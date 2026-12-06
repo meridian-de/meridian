@@ -1044,7 +1044,7 @@ impl Appearance {
                     |borders| &mut borders.width,
                     "window-border-width",
                     tr!("width"),
-                    "",
+                    tr!("in-pixels"),
                     Steps::new(f64::from(least), f64::from(most), 1.0),
                 ),
                 colors(false, tr!("focused-window")),
@@ -1335,19 +1335,26 @@ fn gradient_row(borders: &groups::WindowBorders, others: bool, title: String) ->
             .align(Align::Center, Align::Center)
             .key(("swatch", end))
     };
-    let angle = spin_button(
-        f64::from(angle),
-        Steps::new(0.0, 359.0, 15.0).wrapping(),
-        move |angle| {
-            let angle = angle.round() as u32;
-            config::changing::<groups::WindowBorders>(move |borders| {
-                gradient(borders, others).angle = angle;
-            })
-        },
-    )
-    .accessible_name(tr!("angle"))
-    .align(Align::Center, Align::Center)
-    .key("angle");
+    let angle = row![
+        spin_button(
+            f64::from(angle),
+            Steps::new(0.0, 359.0, 15.0).wrapping(),
+            move |angle| {
+                let angle = angle.round() as u32;
+                config::changing::<groups::WindowBorders>(move |borders| {
+                    gradient(borders, others).angle = angle;
+                })
+            },
+        )
+        .accessible_name(tr!("angle"))
+        .align(Align::Center, Align::Center)
+        .key("angle"),
+        label("°")
+            .opacity(meridian_toolkit::style::DIM)
+            .align(Align::Center, Align::Center),
+    ]
+    .spacing(4.0)
+    .align(Align::Center, Align::Center);
     list_row(title)
         .suffix(swatch(&start, false))
         .suffix(swatch(&end, true))

@@ -197,10 +197,11 @@ impl Page for Bluetooth {
     fn view(&self, ui: &Ui) -> View<Shown> {
         let snapshot = &self.snapshot;
         let present = snapshot.adapter.is_some();
-        let described = match (present, snapshot.powered) {
-            (false, _) => tr!("no-bluetooth-adapter"),
-            (true, false) => tr!("bluetooth-is-off"),
-            (true, true) => tr!("visible-as-name-while-this-page", name = &snapshot.name),
+        let described = match (present, snapshot.powered, snapshot.discoverable) {
+            (false, _, _) => tr!("no-bluetooth-adapter"),
+            (true, false, _) => tr!("bluetooth-is-off"),
+            (true, true, true) => tr!("visible-as-name-while-this-page", name = &snapshot.name),
+            (true, true, false) => tr!("bluetooth-named", name = &snapshot.name),
         };
         let header = switch(snapshot.powered)
             .accessible_name(tr!("bluetooth"))

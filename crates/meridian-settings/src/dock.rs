@@ -134,7 +134,7 @@ impl Page for Dock {
                 |dock| &mut dock.edge_portrait,
                 "edge-portrait",
                 tr!("position-in-portrait"),
-                tr!("on-a-display-taller-than-wide"),
+                "",
                 edges(),
             ),
         ];

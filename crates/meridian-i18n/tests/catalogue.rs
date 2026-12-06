@@ -48,6 +48,78 @@ fn sibling_locale_catalogues_match_english_keys_and_variables() {
     check_siblings(Path::new(TOOLKIT));
 }
 
+// Dynamic tr!() sites backed by tr_noop! tables; counts catch new untracked calls.
+const DYNAMIC_TR_SITES: &[(&str, usize)] = &[
+    ("meridian-keyboard/src/emoji.rs", 1),
+    ("meridian-pages/src/lib.rs", 2),
+    ("meridian-settings/src/appearance.rs", 1),
+    ("meridian-settings/src/default_apps.rs", 1),
+    ("meridian-settings/src/displays.rs", 1),
+    ("meridian-settings/src/dock.rs", 2),
+    ("meridian-settings/src/power.rs", 3),
+    ("meridian-settings/src/privacy.rs", 1),
+    ("meridian-settings/src/shortcuts.rs", 4),
+    ("meridian-settings/src/sound.rs", 3),
+    ("meridian-settings/src/window.rs", 6),
+    ("meridian-settings/src/window_rules.rs", 1),
+    ("meridian-shell/src/bar/control_center/controls.rs", 2),
+    ("meridian-shell/src/emoji_picker.rs", 1),
+    ("meridian-shell/src/screenshot/bars.rs", 1),
+    ("meridian-shell/src/search.rs", 1),
+    ("meridian-shell/src/search_card.rs", 3),
+    ("meridian-shell/src/search_card/browse.rs", 2),
+];
+
+#[test]
+fn dynamic_tr_calls_match_tracked_tr_noop_sites() {
+    let root = Path::new(CRATES);
+    let mut found: BTreeMap<String, usize> = BTreeMap::new();
+    for path in rust_files(root) {
+        let text = fs::read_to_string(&path).expect("a source");
+        let count = dynamic_tr_in(&text);
+        if count > 0 {
+            let relative = path
+                .strip_prefix(root)
+                .expect("under crates")
+                .to_string_lossy()
+                .replace('\\', "/");
+            found.insert(relative, count);
+        }
+    }
+    let expected: BTreeMap<String, usize> = DYNAMIC_TR_SITES
+        .iter()
+        .map(|&(path, count)| (path.to_owned(), count))
+        .collect();
+    assert_eq!(found, expected, "unexpected or stale dynamic tr!() sites");
+}
+
+fn dynamic_tr_in(text: &str) -> usize {
+    macro_calls(text, "tr!(")
+        .filter(|&(_, rest)| !rest.starts_with('"') && !rest.starts_with('$'))
+        .count()
+}
+
+fn macro_calls<'a>(text: &'a str, macro_name: &'a str) -> impl Iterator<Item = (usize, &'a str)> {
+    let mut from = 0;
+    std::iter::from_fn(move || {
+        while let Some(found) = text[from..].find(macro_name) {
+            let start = from + found;
+            from = start + macro_name.len();
+            let before = text[..start].chars().next_back();
+            if before.is_some_and(|c| c.is_alphanumeric() || c == '_') {
+                continue;
+            }
+            let rest = text[from..].trim_start();
+            let rest = rest.strip_prefix('@').map_or(rest, |rest| {
+                rest.split_once(',')
+                    .map_or(rest, |(_, rest)| rest.trim_start())
+            });
+            return Some((start, rest));
+        }
+        None
+    })
+}
+
 fn check_siblings(english_path: &Path) {
     let english = messages(english_path.to_str().expect("UTF-8 path"));
     let file_name = english_path.file_name().expect("catalog file name");
@@ -189,19 +261,7 @@ fn inline_variables(inline: &InlineExpression<&str>, variables: &mut BTreeSet<St
 fn asked_in(path: &Path, text: &str) -> Vec<Asked> {
     let mut asked = Vec::new();
     for (macro_name, takes_variables) in [("tr!(", true), ("tr_noop!(", false)] {
-        let mut from = 0;
-        while let Some(found) = text[from..].find(macro_name) {
-            let start = from + found;
-            from = start + macro_name.len();
-            let before = text[..start].chars().next_back();
-            if before.is_some_and(|c| c.is_alphanumeric() || c == '_') {
-                continue;
-            }
-            let rest = text[from..].trim_start();
-            let rest = rest.strip_prefix('@').map_or(rest, |rest| {
-                rest.split_once(',')
-                    .map_or(rest, |(_, rest)| rest.trim_start())
-            });
+        for (start, rest) in macro_calls(text, macro_name) {
             let Some(rest) = rest.strip_prefix('"') else {
                 continue;
             };

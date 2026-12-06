@@ -137,21 +137,6 @@ fn format_time_with(minutes: u32, format: meridian_time::Clock) -> String {
     meridian_time::time(at, format, false)
 }
 
-/// Formats a whole hour (`0..=23`) according to `panel.clock_format`.
-pub fn format_hour(hour: u32) -> String {
-    format_hour_with(hour, clock_format())
-}
-
-fn format_hour_with(hour: u32, format: meridian_time::Clock) -> String {
-    let hour = hour % 24;
-    match format {
-        meridian_time::Clock::TwentyFourHour => format!("{hour:02}"),
-        meridian_time::Clock::TwelveHour => {
-            format!("{} {}", twelve_hour(hour), period_label(hour >= 12))
-        }
-    }
-}
-
 /// Active schedule summary subtitle, or empty when disabled.
 pub fn schedule_subtitle(scheduled: bool, from: u32, until: u32) -> String {
     if scheduled {
@@ -211,6 +196,31 @@ fn hour_spin(
     spin.accessible_name(tr!("hour")).key("hour").into()
 }
 
+fn period_button(pm: bool, pressed: Message) -> View<Message> {
+    meridian_toolkit::button(period_label(pm))
+        .on_press(pressed)
+        .align(Align::Center, Align::Center)
+        .key("period")
+        .into()
+}
+
+/// Whole `hour` (`0..=23`) as a wrapping spin control honoring `panel.clock_format`.
+pub fn hour_picker(hour: u32, set: impl Fn(u32) -> Message + Clone + 'static) -> View<Message> {
+    let hour = hour % 24;
+    let twelve = clock_format() == meridian_time::Clock::TwelveHour;
+    let set_hour = set.clone();
+    let mut parts: Vec<View<Message>> = vec![hour_spin(hour, 0, twelve, move |minutes| {
+        set_hour((minutes / 60) % 24)
+    })];
+    if twelve {
+        parts.push(period_button(hour >= 12, set((hour + 12) % 24)));
+    }
+    row(parts)
+        .spacing(4.0)
+        .align(Align::Center, Align::Center)
+        .into()
+}
+
 /// `minutes` after midnight with an explicit minute step and control spacing.
 pub fn clock_with_step(
     minutes: u32,
@@ -235,13 +245,10 @@ pub fn clock_with_step(
         minute_spin.into(),
     ];
     if twelve {
-        parts.push(
-            meridian_toolkit::button(period_label(hour >= 12))
-                .on_press(set(((hour + 12) % 24) * 60 + minute))
-                .align(Align::Center, Align::Center)
-                .key("period")
-                .into(),
-        );
+        parts.push(period_button(
+            hour >= 12,
+            set(((hour + 12) % 24) * 60 + minute),
+        ));
     }
     row(parts)
         .spacing(spacing)
@@ -293,22 +300,6 @@ mod tests {
             assert!((1..=12).contains(&shown), "hour {hour} -> {shown}");
             assert_eq!(hour_from_twelve(shown, hour >= 12), hour);
         }
-        assert_eq!(
-            format_hour_with(0, meridian_time::Clock::TwelveHour),
-            "12 AM"
-        );
-        assert_eq!(
-            format_hour_with(12, meridian_time::Clock::TwelveHour),
-            "12 PM"
-        );
-        assert_eq!(
-            format_hour_with(21, meridian_time::Clock::TwelveHour),
-            "9 PM"
-        );
-        assert_eq!(
-            format_hour_with(7, meridian_time::Clock::TwentyFourHour),
-            "07"
-        );
         assert_eq!(
             format_time_with(21 * 60 + 5, meridian_time::Clock::TwentyFourHour),
             "21:05"

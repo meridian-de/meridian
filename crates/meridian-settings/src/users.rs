@@ -338,7 +338,7 @@ impl Users {
                     let changed = meridian_loop::off_thread(move || passwd::change(&current, &new))
                         .await
                         .unwrap_or_else(|_| {
-                            passwd::Changed::Failed("password change panicked".to_owned())
+                            passwd::Changed::Failed(tr!("password-change-stopped"))
                         });
                     sender.send(told(Message::PasswordChanged(changed)));
                 });
@@ -394,9 +394,9 @@ impl Users {
             }
             (Err(refused), Some(asking)) => {
                 asking.waiting = false;
-                asking.refused = Some(refused.to_string());
+                asking.refused = Some(account_error(refused));
             }
-            (Err(refused), None) => self.sender.send(Shown::Toast(refused.to_string())),
+            (Err(refused), None) => self.sender.send(Shown::Toast(account_error(refused))),
         }
     }
 
@@ -573,11 +573,7 @@ impl Users {
         let about = if left == 0 {
             tr!("too-many-wrong-pins-unlock-with")
         } else {
-            tr!(
-                "length-digit",
-                length = &length.to_string(),
-                count = u32::from(length)
-            )
+            tr!("length-digit", length = u32::from(length))
         };
         vec![
             list_row(tr!("pin"))
@@ -1012,5 +1008,13 @@ impl Page for Users {
                 )
                 .into(),
         })
+    }
+}
+
+fn account_error(error: &AccountError) -> String {
+    match error {
+        AccountError::Refused(message) => message.clone(),
+        AccountError::Unhashed => tr!("could-not-hash-password"),
+        AccountError::Uid(uid) => tr!("user-id-cannot-be-used", uid = &uid.to_string()),
     }
 }

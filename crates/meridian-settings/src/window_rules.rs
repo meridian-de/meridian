@@ -129,7 +129,7 @@ impl Rule {
             ));
         }
         if let Some((width, height)) = self.size {
-            parts.push(format!("{width}×{height}"));
+            parts.push(format!("{width} × {height}"));
         }
         if let Some((x, y)) = self.position {
             parts.push(tr!("at-x-y", x = &x.to_string(), y = &y.to_string()));
@@ -484,7 +484,7 @@ impl Page for Rules {
                     pair(
                         Flag::Size,
                         tr!("size"),
-                        String::new(),
+                        tr!("in-pixels"),
                         rule.size.is_some(),
                         [
                             number(
@@ -722,7 +722,7 @@ mod tests {
         assert_eq!(Rule::from_kept(&rule.to_kept()), rule);
         assert_eq!(
             rule.describe(),
-            "Workspace 2 · 800×600 · Always on Top · 80% Opaque · Without a Titlebar"
+            "Workspace 2 · 800 × 600 · Always on Top · 80% Opaque · Without a Titlebar"
         );
         assert_eq!(Rule::default().title(), "Any App");
     }

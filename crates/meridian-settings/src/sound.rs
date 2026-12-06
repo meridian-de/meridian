@@ -871,7 +871,7 @@ fn mute_button(name: &str, muted: bool, pressed: Shown) -> View<Shown> {
     .radius(8.0)
     .hover_background(Paint::Foreground(0.07))
     .pressed_background(Paint::Foreground(0.16))
-    .tooltip(tr!("mute"))
+    .tooltip(if muted { tr!("unmute") } else { tr!("mute") })
     .on_press(pressed)
     .key("mute")
     .into()

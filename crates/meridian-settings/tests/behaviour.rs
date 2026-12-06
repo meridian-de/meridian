@@ -78,7 +78,7 @@ fn no_hot_corner() {
 fn the_top_bar_hidden_in_the_overview() {
     let settings = Settings::standard().tall(1025);
     settings.open(Page::Behaviour);
-    settings.click_on(Role::ToggleButton, "Hide the Top Bar");
+    settings.click_on(Role::ToggleButton, "Hide Panel");
     wait_until("overview-hides-top-bar on", || {
         windows(&settings).overview_hides_top_bar
     });
@@ -88,7 +88,7 @@ fn the_top_bar_hidden_in_the_overview() {
 fn the_dock_hidden_in_the_overview() {
     let settings = Settings::standard().tall(1025);
     settings.open(Page::Behaviour);
-    settings.click_on(Role::ToggleButton, "Hide the Dock");
+    settings.click_on(Role::ToggleButton, "Hide Dock");
     wait_until("overview-hides-dock on", || {
         windows(&settings).overview_hides_dock
     });
@@ -108,7 +108,7 @@ fn one_finger_from_the_bottom_for_three() {
 fn frame_rates_shown() {
     let settings = Settings::start(Session::builder().size(1600, 1300)).tall(1260);
     settings.open(Page::Behaviour);
-    settings.click_on(Role::ToggleButton, "Frame Rate and Delays");
+    settings.click_on(Role::ToggleButton, "Performance Overlay");
     wait_until("the overlay on", || performance(&settings).overlay);
 }
 
@@ -168,7 +168,7 @@ fn screenshots_back_in_the_pictures() {
     change_screenshots(&settings, |screenshots| {
         "/tmp/shots".clone_into(&mut screenshots.folder);
     });
-    settings.click_on(Role::Button, "Save to the Pictures Folder");
+    settings.click_on(Role::Button, "Reset to Pictures/Screenshots");
     wait_until("the Pictures folder", || {
         screenshots(&settings).folder.is_empty()
     });
@@ -196,7 +196,7 @@ fn recordings_back_in_the_videos() {
     change_screenshots(&settings, |screenshots| {
         "/tmp/recordings".clone_into(&mut screenshots.recording_folder);
     });
-    settings.click_on(Role::Button, "Save to the Videos Folder");
+    settings.click_on(Role::Button, "Reset to Videos/Screencasts");
     wait_until("the Videos folder", || {
         screenshots(&settings).recording_folder.is_empty()
     });

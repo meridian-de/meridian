@@ -266,7 +266,7 @@ pub const PAGES: &[Page] = &[
         icon: "view-grid-symbolic",
         keywords: "tiles toggles sliders buttons",
         rows: &[
-            row(tr_noop!("look"), "look"),
+            row(tr_noop!("layout"), "look"),
             row(tr_noop!("tiles-of-your-own"), "tiles"),
         ],
     },
@@ -297,7 +297,7 @@ pub const PAGES: &[Page] = &[
         name: "behaviour",
         title: tr_noop!("behaviour"),
         icon: "preferences-system-symbolic",
-        keywords: "windows tiling snap layouts overview hot corner screenshots frame rate",
+        keywords: "behaviour windows tiling snap layouts overview hot corner screenshots performance overlay frame rate",
         rows: &[
             row(tr_noop!("overview"), "overview"),
             row(tr_noop!("screenshots"), "screenshots"),

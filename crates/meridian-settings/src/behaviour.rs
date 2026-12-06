@@ -181,11 +181,11 @@ impl Page for Behaviour {
 
     #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
     fn view(&self, ui: &Ui) -> View<Shown> {
-        let windows = |field, key, title: &str, subtitle: &str| {
-            config::switch::<groups::Windows>(field, key, tr!(title), tr!(subtitle))
+        let windows = |field, key, title: String, subtitle: String| {
+            config::switch::<groups::Windows>(field, key, title, subtitle)
         };
-        let device = |field, key, title: &str, subtitle: &str| {
-            config::switch::<groups::DeviceSettings>(field, key, tr!(title), tr!(subtitle))
+        let device = |field, key, title: String, subtitle: String| {
+            config::switch::<groups::DeviceSettings>(field, key, title, subtitle)
         };
         let mut groups = vec![
             group(
@@ -195,33 +195,33 @@ impl Page for Behaviour {
                     windows(
                         |windows| &mut windows.cascade_windows,
                         "cascade-windows",
-                        "Cascade New Windows",
-                        "Each opens a step down and across from the last, rather than in the middle",
+                        tr!("cascade-new-windows"),
+                        tr!("cascade-new-windows-subtitle"),
                     ),
                     windows(
                         |windows| &mut windows.resize_with_right_button,
                         "resize-with-right-button",
-                        "Resize with Right Button",
-                        "Super and the right button resize a window; otherwise the middle button does",
+                        tr!("resize-with-right-button"),
+                        tr!("resize-with-right-button-subtitle"),
                     ),
                     windows(
                         |windows| &mut windows.edge_tiling,
                         "edge-tiling",
-                        "Tile at Screen Edges",
-                        "A window dropped at a side covers half the screen, at a corner a quarter, at the top all of it",
+                        tr!("tile-at-screen-edges"),
+                        tr!("tile-at-screen-edges-subtitle"),
                     ),
                     gaps_row(ui),
                     windows(
                         |windows| &mut windows.snap_layouts,
                         "snap-layouts",
-                        "Snap Layouts",
-                        "Resting on a maximize button offers halves, thirds and quarters",
+                        tr!("snap-layouts"),
+                        tr!("snap-layouts-subtitle"),
                     ),
                     windows(
                         |windows| &mut windows.swallow_terminals,
                         "swallow-terminals",
-                        "Open in the Terminal's Place",
-                        "A window opened from a terminal hides it and takes its place until it closes",
+                        tr!("open-in-the-terminals-place"),
+                        tr!("open-in-the-terminals-place-subtitle"),
                     ),
                 ],
             )
@@ -233,26 +233,26 @@ impl Page for Behaviour {
                     windows(
                         |windows| &mut windows.hot_corner,
                         "hot-corner",
-                        "Hot Corner",
-                        "Pushing the pointer into the top left corner opens the overview",
+                        tr!("hot-corner"),
+                        tr!("hot-corner-subtitle"),
                     ),
                     windows(
                         |windows| &mut windows.overview_hides_top_bar,
                         "overview-hides-top-bar",
-                        "Hide the Top Bar",
-                        "While the overview is open",
+                        tr!("hide-panel"),
+                        tr!("while-the-overview-is-open"),
                     ),
                     windows(
                         |windows| &mut windows.overview_hides_dock,
                         "overview-hides-dock",
-                        "Hide the Dock",
-                        "While the overview is open",
+                        tr!("hide-dock"),
+                        tr!("while-the-overview-is-open"),
                     ),
                     device(
                         |device| &mut device.bottom_edge_gestures,
                         "bottom-edge-gestures",
-                        "One Finger from the Bottom",
-                        "On a touchscreen, up and held opens the overview and along the edge goes between workspaces, as three fingers do",
+                        tr!("one-finger-from-the-bottom"),
+                        tr!("one-finger-from-the-bottom-subtitle"),
                     ),
                 ],
             )
@@ -294,29 +294,29 @@ impl Page for Behaviour {
             )
             .key("recordings"),
         ];
-        let speed = |field, key, title: &str, subtitle: &str| {
-            config::switch::<groups::Performance>(field, key, tr!(title), tr!(subtitle))
+        let speed = |field, key, title: String, subtitle: String| {
+            config::switch::<groups::Performance>(field, key, title, subtitle)
         };
         let mut performance = vec![speed(
             |performance| &mut performance.overlay,
             "performance-overlay",
-            "Frame Rate and Delays",
-            "Frames a second, drawing time and input delay in a corner of every display",
+            tr!("performance-overlay"),
+            tr!("performance-overlay-subtitle"),
         )];
         if self.cpu {
             performance.push(speed(
                 |performance| &mut performance.cpu_for_focused_app,
                 "cpu-for-focused-app",
-                "Prioritize CPU for the Focused App",
-                "When the CPU is fully busy, background apps wait longer",
+                tr!("prioritize-cpu-for-the-focused-app"),
+                tr!("prioritize-cpu-for-the-focused-app-subtitle"),
             ));
         }
         if self.vram {
             performance.push(speed(
                 |performance| &mut performance.vram_for_focused_app,
                 "vram-for-focused-app",
-                "Prioritize VRAM for the Focused App",
-                "When VRAM runs out, background apps are moved to system memory first",
+                tr!("prioritize-vram-for-the-focused-app"),
+                tr!("prioritize-vram-for-the-focused-app-subtitle"),
             ));
         }
         groups.push(group(tr!("performance"), "", performance).key("performance"));
@@ -359,8 +359,8 @@ impl Page for Behaviour {
                 [device(
                     |device| &mut device.num_lock_at_start,
                     "num-lock-at-start",
-                    "Num Lock On at Start",
-                    "The keypad types numbers from the start of the session",
+                    tr!("num-lock-on-at-start"),
+                    tr!("num-lock-on-at-start-subtitle"),
                 )],
             )
             .key("keyboard"),

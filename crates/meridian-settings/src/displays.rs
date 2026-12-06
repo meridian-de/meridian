@@ -12,14 +12,14 @@ use meridian_displays::{
     hdr_peak,
 };
 use meridian_toolkit::{
-    Answer, Sender, Steps, Timer, View, Widget, WidgetInput, alert, combo_row, section, sections,
-    spin_row, switch_row,
+    Answer, Sender, Steps, Timer, View, Widget, WidgetInput, alert, combo_row, list_row, section,
+    sections, spin_row, switch_row,
 };
 
 use crate::{
     arrangement::{self as drawn, Arrangement},
     config,
-    rows::{format_hour, group},
+    rows::{group, hour_picker},
     window::{Message as Shown, Page, Ui},
 };
 
@@ -496,7 +496,11 @@ impl Displays {
                     head.ten_bit,
                     change(Change::TenBit(!head.ten_bit)),
                 )
-                .subtitle(tr!("smoother-gradients-off-can-help-a"))
+                .subtitle(if head.hdr {
+                    tr!("required-while-hdr-is-on")
+                } else {
+                    tr!("smoother-gradients-off-can-help-a")
+                })
                 .enabled(!head.hdr)
                 .key("ten-bit")
                 .into(),
@@ -766,29 +770,18 @@ fn night_light_group(ui: &Ui) -> View<Shown> {
         .enabled(on),
     ];
     if displays.night_light_scheduled {
-        let hours = Steps::new(0.0, f64::from(groups::Displays::LAST_HOUR), 1.0);
-        rows.push(
-            config::spin_with::<groups::Displays>(
-                |displays| &mut displays.night_light_from,
-                "night-light-from",
-                tr!("from"),
-                tr!("the-hour-it-starts"),
-                hours,
-                format_hour,
-            )
-            .enabled(on),
-        );
-        rows.push(
-            config::spin_with::<groups::Displays>(
-                |displays| &mut displays.night_light_to,
-                "night-light-to",
-                tr!("to"),
-                tr!("the-hour-it-ends"),
-                hours,
-                format_hour,
-            )
-            .enabled(on),
-        );
+        rows.push(night_light_hour(
+            |displays| &mut displays.night_light_from,
+            "night-light-from",
+            tr!("from"),
+            on,
+        ));
+        rows.push(night_light_hour(
+            |displays| &mut displays.night_light_to,
+            "night-light-to",
+            tr!("until"),
+            on,
+        ));
     }
     let temperatures = groups::Displays::NIGHT_LIGHT_TEMPERATURES;
     // Warmer to the right.
@@ -807,6 +800,27 @@ fn night_light_group(ui: &Ui) -> View<Shown> {
         .enabled(on),
     );
     group(tr!("night-light"), "", rows).key("night-light")
+}
+
+fn night_light_hour(
+    field: fn(&mut groups::Displays) -> &mut u32,
+    key: &'static str,
+    title: String,
+    on: bool,
+) -> View<Shown> {
+    let set = *field(&mut config::get::<groups::Displays>());
+    let locked = config::locked::<groups::Displays>(|displays| {
+        *field(displays) = (set + 1) % (groups::Displays::LAST_HOUR + 1);
+    });
+    let picker = hour_picker(set, move |hour| {
+        config::changing::<groups::Displays>(move |displays| *field(displays) = hour)
+    });
+    list_row(title)
+        .subtitle(config::subtitle_of(locked, ""))
+        .suffix(picker)
+        .key(key)
+        .enabled(on && !locked)
+        .into()
 }
 
 fn orientations(head: &Head) -> &'static [(u32, &'static str); 4] {
