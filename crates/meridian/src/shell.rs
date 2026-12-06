@@ -292,6 +292,7 @@ impl State {
             toplevel.with_asked(|state| state.bounds = bounds);
         }
         window.tell_states();
+        self.prefer_window_buffers(id);
         window.configure_anyway();
     }
 
@@ -1241,8 +1242,12 @@ impl State {
         let size = size.map(|size| Size::from((size.w, size.h - titlebar)));
         window.ask_size(size);
         // Before its first configure, which carries all of this.
-        if window.configured() {
-            window.configure();
+        let configured = window.configured();
+        if configured {
+            self.prefer_window_buffers(id);
+            if let Some(window) = self.shell.window(id) {
+                window.configure();
+            }
         }
     }
 

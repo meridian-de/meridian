@@ -216,6 +216,21 @@ fn table(entries: &[(u32, u64)]) -> io::Result<OwnedFd> {
     Ok(file.into())
 }
 
+fn update_asked(asking: &mut Asking, feedback: &Feedback) {
+    asking.objects.retain(|object| object.upgrade().is_ok());
+    if asking.told == *feedback {
+        return;
+    }
+    for object in asking
+        .objects
+        .iter()
+        .filter_map(|object| object.upgrade().ok())
+    {
+        feedback.tell(&object);
+    }
+    asking.told = feedback.clone();
+}
+
 /// Tells the clients that asked what to make a surface's buffers in, by
 /// its `states`, to make them as `feedback` says, unless they were told so
 /// last.
@@ -224,18 +239,7 @@ pub fn prefer(states: &SurfaceData, feedback: &Feedback) {
         return;
     };
     let mut asked = asked.0.lock().expect("a surface's feedback");
-    if asked.told == *feedback {
-        return;
-    }
-    asked.objects.retain(|object| object.upgrade().is_ok());
-    for object in asked
-        .objects
-        .iter()
-        .filter_map(|object| object.upgrade().ok())
-    {
-        feedback.tell(&object);
-    }
-    asked.told = feedback.clone();
+    update_asked(&mut asked, feedback);
 }
 
 #[derive(Debug)]
@@ -337,7 +341,7 @@ impl Binds<ZwpLinuxDmabufV1> for Offered {
 impl Requests<ZwpLinuxDmabufV1> for Offered {
     fn request(
         &self,
-        _state: &mut State,
+        state: &mut State,
         _client: &Client,
         _resource: &ZwpLinuxDmabufV1,
         request: zwp_linux_dmabuf_v1::Request,
@@ -362,7 +366,10 @@ impl Requests<ZwpLinuxDmabufV1> for Offered {
             }
             zwp_linux_dmabuf_v1::Request::GetSurfaceFeedback { id, surface } => {
                 let object = data_init.init(id, FeedbackObject);
-                let Some(feedback) = &self.feedback else {
+                let Some(feedback) = state
+                    .preferred_dmabuf_feedback(&surface)
+                    .or(self.feedback.as_ref())
+                else {
                     return;
                 };
                 let told = with_states(&surface, |states| {
@@ -374,6 +381,7 @@ impl Requests<ZwpLinuxDmabufV1> for Offered {
                     });
                     let asked = states.data_map.get::<Asked>().expect("inserted above");
                     let mut asked = asked.0.lock().expect("a surface's feedback");
+                    update_asked(&mut asked, feedback);
                     asked.objects.push(object.downgrade());
                     asked.told.clone()
                 });
@@ -661,5 +669,29 @@ impl Requests<ZwpLinuxBufferParamsV1> for Params {
             },
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn surface_feedback_registration_replaces_stale_sampled_preference() {
+        let formats = [DmabufFormat {
+            fourcc: 0x3432_5258,
+            modifier: 0,
+            planes: 1,
+        }];
+        let sampled = Feedback::sampled(1, &formats).expect("sampled feedback");
+        let scanout =
+            Feedback::scanned_out(1, &formats, 1, &[(0x3432_5258, 0)]).expect("scanout feedback");
+        assert_ne!(sampled, scanout);
+        let mut asking = Asking {
+            told: sampled,
+            objects: Vec::new(),
+        };
+        update_asked(&mut asking, &scanout);
+        assert_eq!(asking.told, scanout);
     }
 }

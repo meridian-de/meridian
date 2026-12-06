@@ -556,6 +556,61 @@ impl State {
         feedback.presented(time, refresh, sequence, Shown::empty());
     }
 
+    /// Preferred dmabuf feedback for `surface` right now: scanout tranches for
+    /// a fullscreen-opening or front-covering window and its subsurfaces, and
+    /// sampled tranches otherwise.
+    pub(crate) fn preferred_dmabuf_feedback(
+        &self,
+        surface: &WlSurface,
+    ) -> Option<&crate::dmabuf::Feedback> {
+        let root = crate::pacing::root_of(surface);
+        let window = self
+            .shell
+            .windows
+            .iter()
+            .find(|window| window.wl_surface() == &root)?;
+        if let Some(output) = window.fullscreen_on.as_ref().filter(|_| !window.minimized)
+            && (!window.mapped
+                || self
+                    .shell
+                    .covering_in_front(output)
+                    .is_some_and(|front| front.id == window.id))
+        {
+            return self
+                .backend
+                .dmabuf_feedback(output)
+                .map(|(scanout, _)| scanout);
+        }
+        if let Some(output) = self.shell.outputs.iter().find(|output| {
+            self.shell
+                .covering_in_front(output)
+                .is_some_and(|front| front.id == window.id)
+        }) {
+            return self
+                .backend
+                .dmabuf_feedback(output)
+                .map(|(scanout, _)| scanout);
+        }
+        let output = self.home_of(window)?;
+        self.backend
+            .dmabuf_feedback(&output)
+            .map(|(_, sampled)| sampled)
+    }
+
+    /// Sends updated dmabuf feedback ahead of a window configure so clients
+    /// resizing into or out of fullscreen allocate matching modifiers at once.
+    pub(crate) fn prefer_window_buffers(&self, id: WindowId) {
+        if let Some(window) = self.shell.window(id)
+            && !window.mapped
+        {
+            if let Some(feedback) = self.preferred_dmabuf_feedback(window.wl_surface()) {
+                window.prefer_buffers(feedback);
+            }
+            return;
+        }
+        self.tell_buffer_preferences();
+    }
+
     /// Tells the window covering a display in front to hand over buffers
     /// its plane shows as they are, so it is shown without being drawn
     /// again, and every other window those the GPU draws from.

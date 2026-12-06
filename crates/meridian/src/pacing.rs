@@ -374,7 +374,7 @@ fn wake_for(left: Duration, now: Instant, target: Option<RefreshTarget>) -> Opti
     Some(draw_at.max(switch_at).max(now))
 }
 
-fn root_of(surface: &WlSurface) -> WlSurface {
+pub(crate) fn root_of(surface: &WlSurface) -> WlSurface {
     let mut root = surface.clone();
     while let Some(parent) = get_parent(&root) {
         root = parent;
