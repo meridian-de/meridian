@@ -314,6 +314,8 @@ pub struct Solid {
     /// Asks to be told when to draw next on that subsurface, as video
     /// players do.
     pub frames_on_subsurface: bool,
+    /// Asks on that subsurface to be shown as soon as it is drawn.
+    pub tearing_on_subsurface: bool,
     /// What the pointer looks like over its windows.
     pub cursor: Option<PointerImage>,
     /// The color space its window says it is drawn in.
@@ -463,6 +465,7 @@ impl Solid {
             geometry_first: false,
             on_subsurface: false,
             frames_on_subsurface: false,
+            tearing_on_subsurface: false,
             cursor: None,
             color_space: None,
         }
@@ -531,6 +534,12 @@ impl Solid {
     pub fn paced_on_subsurface(mut self) -> Self {
         self.on_subsurface = true;
         self.frames_on_subsurface = true;
+        self
+    }
+
+    pub fn tearing_on_subsurface(mut self) -> Self {
+        self.on_subsurface = true;
+        self.tearing_on_subsurface = true;
         self
     }
 
@@ -1734,6 +1743,12 @@ impl Client {
             let surface = self.compositor.create_surface(handle, self.turns.clone());
             let subsurface =
                 subcompositor.get_subsurface(&surface, &self.windows[index].surface, handle, ());
+            if self.options.tearing_on_subsurface
+                && let Some(manager) = &self.tearing
+            {
+                let control = manager.get_tearing_control(&surface, handle, ());
+                control.set_presentation_hint(wp_tearing_control_v1::PresentationHint::Async);
+            }
             self.windows[index].content = Some((surface, subsurface));
         }
         let stride = width * 4;

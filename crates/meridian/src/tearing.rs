@@ -2,7 +2,10 @@
 //! without waiting for the next refresh, for low-latency games. Only a window
 //! in front over all of its output, fullscreen or covering it, is shown so.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::{
+    cell::Cell,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 use wayland_protocols::wp::tearing_control::v1::server::{
     wp_tearing_control_manager_v1::{self, WpTearingControlManagerV1},
@@ -14,9 +17,10 @@ use wayland_server::{
 };
 
 use crate::{
-    compositor::{Cacheable, with_states},
+    compositor::{Cacheable, TraversalAction, with_states, with_surface_tree_downward},
     dispatch::{Binds, Requests},
     outputs::Output,
+    scene,
     shell::output_area,
     state::{Shell, State},
 };
@@ -40,11 +44,31 @@ pub fn create_global(display: &DisplayHandle) {
     display.create_global::<State, WpTearingControlManagerV1, _>(1, ManagerGlobal);
 }
 
-/// Whether the surface asked to be shown as soon as it is drawn.
+/// Whether `surface` or a mapped subsurface under it asked to be shown as soon
+/// as it is drawn.
 pub fn wants_tearing(surface: &WlSurface) -> bool {
-    with_states(surface, |states| {
-        states.cached_state.get::<Hint>().current().tearing
-    })
+    let asked = Cell::new(false);
+    with_surface_tree_downward(
+        surface,
+        &(),
+        |current, states, ()| {
+            if !asked.get() && (current == surface || scene::view_of(states).is_some()) {
+                TraversalAction::DoChildren(())
+            } else {
+                TraversalAction::SkipChildren
+            }
+        },
+        |current, states, ()| {
+            if !asked.get()
+                && (current == surface || scene::view_of(states).is_some())
+                && states.cached_state.get::<Hint>().current().tearing
+            {
+                asked.set(true);
+            }
+        },
+        |_, _, ()| !asked.get(),
+    );
+    asked.get()
 }
 
 impl Shell {
