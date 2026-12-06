@@ -48,6 +48,7 @@ struct Cli {
     /// X,Y,WIDTHxHEIGHT.
     #[arg(long, requires = "output", value_parser = parse_area)]
     area: Option<Area>,
+    /// Recording quality (standard or high).
     #[arg(long, value_enum, default_value_t = Quality::Standard)]
     quality: Quality,
     /// Most frames a second kept; the display's refresh rate keeps every
@@ -69,7 +70,7 @@ struct Cli {
 
 #[derive(Debug, thiserror::Error)]
 enum AreaError {
-    #[error("{0} is no X,Y,WIDTHxHEIGHT")]
+    #[error("{0} is not in X,Y,WIDTHxHEIGHT format")]
     Format(String),
     #[error("{0} is too small to record")]
     TooSmall(String),
@@ -123,5 +124,23 @@ fn main() -> ExitCode {
             tracing::error!("{error}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::CommandFactory;
+
+    #[test]
+    fn quality_flag_is_documented_and_area_error_names_format() {
+        let mut command = Cli::command();
+        let help = command.render_help().to_string();
+        assert!(
+            help.contains("Recording quality"),
+            "missing --quality description:\n{help}"
+        );
+        let error = parse_area("bad").expect_err("invalid area rejected");
+        assert_eq!(error.to_string(), "bad is not in X,Y,WIDTHxHEIGHT format");
     }
 }
