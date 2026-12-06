@@ -6,7 +6,9 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Chroma {
     Mono,
+    /// Half as wide and half as high.
     Half,
+    /// Half as wide.
     HalfWidth,
     Full,
 }

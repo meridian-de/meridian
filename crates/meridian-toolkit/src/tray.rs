@@ -141,8 +141,10 @@ const MENU_INTROSPECTION: &str = r#"<node>
 pub enum TrayStatus {
     /// Icon is hidden behind the overflow chevron until the user reveals it.
     Passive,
+    /// Icon is visible in the bar.
     #[default]
     Active,
+    /// Icon requests user attention (for example unread messages).
     NeedsAttention,
 }
 
