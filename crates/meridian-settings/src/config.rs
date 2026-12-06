@@ -110,12 +110,27 @@ pub fn spin<G: Group + Send>(
     subtitle: impl Into<String>,
     steps: Steps,
 ) -> View<Message> {
+    spin_with(field, key, title, subtitle, steps, |value| {
+        value.to_string()
+    })
+}
+
+/// A spin row over `field` of group `G` displaying values formatted by `shown`.
+pub fn spin_with<G: Group + Send>(
+    field: fn(&mut G) -> &mut u32,
+    key: &'static str,
+    title: impl Into<String>,
+    subtitle: impl Into<String>,
+    steps: Steps,
+    shown: impl FnOnce(u32) -> String,
+) -> View<Message> {
     let set = *field(&mut get::<G>());
     let locked = locked::<G>(|group| *field(group) = set.wrapping_add(1));
     spin_row(title, f64::from(set), steps, move |value| {
         let value = value.round().max(0.0) as u32;
         changing::<G>(move |group| *field(group) = value)
     })
+    .shown_as(shown(set))
     .subtitle(subtitle_of(locked, subtitle))
     .key(key)
     .enabled(!locked)

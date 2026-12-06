@@ -25,7 +25,7 @@ use meridian_toolkit::{
 use crate::{
     config,
     dark_choice::DarkChoice,
-    rows::clock,
+    rows::{clock, schedule_subtitle},
     wallpapers,
     window::{Message as Shown, Page, Toast, Ui},
 };
@@ -499,16 +499,11 @@ impl Appearance {
         let appearance = config::get::<groups::Appearance>();
         let surfaces = config::get::<groups::Surfaces>();
         let scheduled = appearance.dark_style_scheduled;
-        let hour = |minutes: u32| format!("{:02}:{:02}", minutes / 60, minutes % 60);
-        let subtitle = if scheduled {
-            tr!(
-                "from-from-until-until",
-                from = &hour(appearance.dark_style_from),
-                until = &hour(appearance.dark_style_until)
-            )
-        } else {
-            String::new()
-        };
+        let subtitle = schedule_subtitle(
+            scheduled,
+            appearance.dark_style_from,
+            appearance.dark_style_until,
+        );
         let expanded = ui.is_expanded(SCHEDULE);
         let schedule = config::changing::<groups::Appearance>(move |appearance| {
             appearance.dark_style_scheduled = !scheduled;

@@ -175,6 +175,26 @@ fn the_dark_style_on_a_schedule() {
 }
 
 #[test]
+fn the_dark_style_schedule_toggles_am_pm_in_twelve_hour_format() {
+    let settings = settings();
+    settings
+        .session
+        .config()
+        .update(|panel: &mut groups::Panel| panel.clock_format = groups::HourFormat::TwelveHour)
+        .expect("12-hour clock written");
+    settings.click_on(Role::ToggleButton, "Dark Style on a Schedule");
+    wait_until("the schedule on", || {
+        appearance(&settings).dark_style_scheduled
+    });
+    let before = appearance(&settings).dark_style_from;
+    assert_eq!(before, 1200);
+    settings.click_within(&[(Role::Panel, "From")], Role::Button, "PM");
+    wait_until("the schedule switched to AM", || {
+        appearance(&settings).dark_style_from == 480
+    });
+}
+
+#[test]
 fn an_accent_color() {
     let settings = settings();
     settings.click_on(Role::Button, "Slate");

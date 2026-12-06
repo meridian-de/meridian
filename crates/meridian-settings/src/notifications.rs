@@ -13,7 +13,7 @@ use meridian_toolkit::{
 
 use crate::{
     config,
-    rows::{app_name_and_icon, clock, group},
+    rows::{app_name_and_icon, clock, group, schedule_subtitle},
     window::{Message, Page, Ui},
 };
 
@@ -119,6 +119,11 @@ impl Page for Notifications {
                 ],
             )
             .expanded(expanded, Message::Expand(SCHEDULE.to_owned(), !expanded))
+            .subtitle(schedule_subtitle(
+                scheduled,
+                own.do_not_disturb_from,
+                own.do_not_disturb_until,
+            ))
             .enable_switch(scheduled, enable)
             .key(SCHEDULE)
             .into(),

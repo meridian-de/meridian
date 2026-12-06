@@ -19,7 +19,7 @@ use meridian_toolkit::{
 use crate::{
     arrangement::{self as drawn, Arrangement},
     config,
-    rows::group,
+    rows::{format_hour, group},
     window::{Message as Shown, Page, Ui},
 };
 
@@ -768,22 +768,24 @@ fn night_light_group(ui: &Ui) -> View<Shown> {
     if displays.night_light_scheduled {
         let hours = Steps::new(0.0, f64::from(groups::Displays::LAST_HOUR), 1.0);
         rows.push(
-            config::spin::<groups::Displays>(
+            config::spin_with::<groups::Displays>(
                 |displays| &mut displays.night_light_from,
                 "night-light-from",
                 tr!("from"),
                 tr!("the-hour-it-starts"),
                 hours,
+                format_hour,
             )
             .enabled(on),
         );
         rows.push(
-            config::spin::<groups::Displays>(
+            config::spin_with::<groups::Displays>(
                 |displays| &mut displays.night_light_to,
                 "night-light-to",
                 tr!("to"),
                 tr!("the-hour-it-ends"),
                 hours,
+                format_hour,
             )
             .enabled(on),
         );

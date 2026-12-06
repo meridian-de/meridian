@@ -6,15 +6,15 @@ use std::{rc::Rc, time::Duration};
 
 use meridian_config::groups;
 use meridian_toolkit::{
-    Align, Axis, Insets, Keysym, Paint, Sender, Steps, Timer, View, Widget, WidgetAccess,
-    WidgetInput, WidgetLayout, WidgetLook, button, column, dialog, grid, label, list_row, overlay,
-    paint, row, scroll, search_entry, section, sections, spin_button, switch_row,
+    Align, Axis, Insets, Keysym, Paint, Sender, Timer, View, Widget, WidgetInput, WidgetLayout,
+    WidgetLook, button, column, dialog, grid, label, list_row, overlay, paint, row, scroll,
+    search_entry, section, sections, switch_row,
 };
 
 use crate::{
     bus::{self, Properties, get},
     config,
-    rows::{group, row_button},
+    rows::{clock_format, clock_with_step, group, row_button},
     window::{Message as Shown, Page, Ui},
 };
 
@@ -46,8 +46,7 @@ pub enum Message {
     SetTime,
     Month(i32),
     Day(i32),
-    Hour(f64),
-    Minute(f64),
+    Time(u32),
     Set,
     Close,
 }
@@ -180,14 +179,10 @@ impl Page for DateTime {
                     chosen.day = day;
                 }
             }
-            &Message::Hour(hour) => {
+            &Message::Time(minutes) => {
                 if let Some(Open::Time(chosen)) = &mut self.open {
-                    chosen.hour = hour;
-                }
-            }
-            &Message::Minute(minute) => {
-                if let Some(Open::Time(chosen)) = &mut self.open {
-                    chosen.minute = minute;
+                    chosen.hour = f64::from(minutes / 60);
+                    chosen.minute = f64::from(minutes % 60);
                 }
             }
             Message::Set => {
@@ -455,25 +450,12 @@ fn time_dialog(chosen: &Chosen) -> View<Shown> {
             cell.into()
         });
     }
-    let time = row![
-        spin_button(chosen.hour, Steps::new(0.0, 23.0, 1.0).wrapping(), |hour| {
-            Shown::DateTime(Message::Hour(hour))
-        })
-        .shown_as(format!("{:02}", chosen.hour))
-        .accessible_name(tr!("hour"))
-        .key("hour"),
-        label(":").align(Align::Center, Align::Center),
-        spin_button(
-            chosen.minute,
-            Steps::new(0.0, 59.0, 1.0).wrapping(),
-            |minute| { Shown::DateTime(Message::Minute(minute)) }
-        )
-        .shown_as(format!("{:02}", chosen.minute))
-        .accessible_name(tr!("minute"))
-        .key("minute"),
-    ]
-    .spacing(6.0)
-    .align(Align::Center, Align::Center);
+    let time = clock_with_step(
+        (chosen.hour.round() as u32) * 60 + (chosen.minute.round() as u32),
+        1.0,
+        6.0,
+        |minutes| Shown::DateTime(Message::Time(minutes)),
+    );
     let content = column![
         heading.key("heading"),
         grid(cells).key("days"),
@@ -529,14 +511,10 @@ fn call(method: &'static str, body: impl serde::Serialize + zbus::zvariant::Dyna
 }
 
 fn now() -> String {
-    let clock = match config::get::<groups::Panel>().clock_format {
-        groups::HourFormat::TwelveHour => meridian_time::Clock::TwelveHour,
-        groups::HourFormat::TwentyFourHour => meridian_time::Clock::TwentyFourHour,
-    };
     meridian_time::date_time(
         meridian_time::now().datetime(),
         meridian_time::Written::WeekdayDayMonthYear,
-        clock,
+        clock_format(),
     )
 }
 
