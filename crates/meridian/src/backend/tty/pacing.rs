@@ -353,6 +353,23 @@ fn shifted(at: Instant, by: i128) -> Instant {
     }
 }
 
+pub(super) fn vrr_fence_deadline(
+    refreshed: Instant,
+    period: Duration,
+    longest: Duration,
+    expected: Option<Duration>,
+) -> Option<Instant> {
+    let lead = direct_lead(period);
+    let interval = expected.unwrap_or(longest).min(longest);
+    let margin = if interval < longest {
+        lead.least
+    } else {
+        lead.ahead
+    };
+    let target = refreshed.checked_add(interval)?;
+    Some(target.checked_sub(margin).unwrap_or(refreshed))
+}
+
 pub(super) fn fence_deadline(
     now: Instant,
     refreshed: Instant,
@@ -1384,6 +1401,26 @@ mod tests {
         assert_eq!(
             ahead_lead(draws, &wake, wake.expected(at + 6 * MS), period),
             None
+        );
+    }
+
+    #[test]
+    fn vrr_fence_deadline_stays_ahead_of_paced_interval_and_floor() {
+        let refreshed = Instant::now();
+        let longest = Duration::from_micros(20_833);
+        let lead = direct_lead(PERIOD);
+        let cap60 = Duration::from_micros(16_667);
+        assert_eq!(
+            vrr_fence_deadline(refreshed, PERIOD, longest, Some(cap60)),
+            (refreshed + cap60).checked_sub(lead.least)
+        );
+        assert_eq!(
+            vrr_fence_deadline(refreshed, PERIOD, longest, None),
+            (refreshed + longest).checked_sub(lead.ahead)
+        );
+        assert_eq!(
+            vrr_fence_deadline(refreshed, PERIOD, longest, Some(Duration::from_millis(25))),
+            (refreshed + longest).checked_sub(lead.ahead)
         );
     }
 

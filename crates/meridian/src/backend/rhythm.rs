@@ -74,6 +74,18 @@ impl Rhythm {
         }
         elapsed_ns.saturating_mul(2) < commits.saturating_mul(3).saturating_mul(period.as_nanos())
     }
+
+    /// Median kept interval when enough samples are recorded and the window
+    /// runs at or faster than `longest`.
+    pub fn expected_interval(&self, longest: Duration) -> Option<Duration> {
+        if self.counted < KEPT {
+            return None;
+        }
+        let mut sorted = self.intervals;
+        sorted.sort_unstable();
+        let median = sorted[KEPT / 2 - 1];
+        (median <= longest).then_some(median)
+    }
     /// Integer multiple of `period` when every kept interval sits on that same
     /// multiple, or `1` otherwise.
     pub fn steady_multiple(&self, period: Duration) -> u32 {
@@ -414,5 +426,19 @@ mod tests {
         assert!(full.exceeds_half_rate(hz120));
         full.shown(last + hz120 * 4, 1);
         assert!(!full.exceeds_half_rate(hz120));
+    }
+
+    #[test]
+    fn expected_interval_returns_median_within_longest_vrr_period() {
+        let start = Instant::now();
+        let longest = Duration::from_micros(20_833);
+        let cap60 = paced(start, Duration::from_micros(16_667));
+        assert_eq!(
+            cap60.expected_interval(longest),
+            Some(Duration::from_micros(16_667))
+        );
+        let cap40 = paced(start, Duration::from_millis(25));
+        assert_eq!(cap40.expected_interval(longest), None);
+        assert_eq!(Rhythm::default().expected_interval(longest), None);
     }
 }

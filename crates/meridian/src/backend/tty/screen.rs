@@ -27,7 +27,7 @@ use super::{
     },
     committer::{Committer, CursorFeed, Hold},
     overlay::{OnPlane, Overlay, Promotions, Zpos},
-    pacing::{DrawnFor, Grid, direct_lead, fence_deadline},
+    pacing::{DrawnFor, Grid, direct_lead, fence_deadline, vrr_fence_deadline},
     picture::{Picture, unchanged},
     refresh, yuv,
 };
@@ -1709,6 +1709,7 @@ impl Screen {
         {
             want_signalled_by(fence.as_fd(), by);
         }
+        self.hint_client_fence(primary, immediate);
         let committed_at = Instant::now();
         let serial = self
             .commits
@@ -1839,6 +1840,33 @@ impl Screen {
         let changed = self.cursor.is_some() && self.committed_cursor != self.wanted_cursor;
         let follows = self.pointing.moved && self.hold_for(shown, self.modeset()).is_some();
         changed || follows
+    }
+
+    fn hint_client_fence(&self, primary: &Primary, immediate: bool) {
+        if immediate {
+            return;
+        }
+        let Primary::Client(scanned) = primary else {
+            return;
+        };
+        if scanned.held.dmabuf.written() {
+            return;
+        }
+        let by = if self.wanted.vrr {
+            let expected = self.rhythm.expected_interval(self.longest);
+            vrr_fence_deadline(self.refreshed, self.period(), self.longest, expected)
+        } else {
+            self.fence_deadline()
+        };
+        let Some(by) = by else {
+            return;
+        };
+        for plane in scanned.held.dmabuf.planes() {
+            if let Ok(sync_file) = vulkan::export_sync_file(plane.fd.as_fd(), vulkan::Access::Read)
+            {
+                want_signalled_by(sync_file.as_fd(), by);
+            }
+        }
     }
 
     fn fence_deadline(&self) -> Option<Instant> {
