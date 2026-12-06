@@ -1206,11 +1206,12 @@ impl State {
             .chain(kept)
             .flatten()
             .min();
-        // A frame's deadline is slept to in two steps, the last short enough
-        // not to oversleep.
-        let early = due
-            .filter(|&due| deadline == Some(due))
-            .and_then(|due| due.checked_sub(clock::WAKE_EARLY))
+        // A frame or commit-timing deadline is slept to in two steps, the last
+        // short enough not to oversleep.
+        let paced = [due, self.timed_wake].into_iter().flatten().min();
+        let early = paced
+            .filter(|&at| deadline == Some(at))
+            .and_then(|at| at.checked_sub(clock::WAKE_EARLY))
             .filter(|&early| early > now);
         event_loop
             .dispatch(
@@ -1237,7 +1238,11 @@ impl State {
         let now = Instant::now();
         if self.timed_wake.is_some_and(|at| at <= now) {
             self.timed_wake = None;
-            self.queue_frame();
+            let release = self.release_timed_updates(now);
+            self.set_timed_wake(release.wake);
+            if release.applied || (release.signalled && !self.unfinished.is_empty()) {
+                self.queue_frame();
+            }
         }
         self.backend.let_go_of_kept(now);
         self.shell.let_go_of_canvas_pictures(now);

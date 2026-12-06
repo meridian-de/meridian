@@ -992,6 +992,45 @@ impl Tty {
         Some((at, refresh, sequence))
     }
 
+    /// Target scanout time and lead matching `render()` for `output` at `now`.
+    pub fn refresh_target(
+        &self,
+        output: &Output,
+        now: Instant,
+        draws: Draws,
+        cursor_only: bool,
+    ) -> Option<super::RefreshTarget> {
+        let wait = self.wake.expected(now);
+        if let Some(display) = self.virtual_display(output) {
+            let period = display.period();
+            let base = lead(draws.longest, wait, period);
+            let chosen = if display.is_queued() {
+                base.behind_one(period)
+            } else {
+                base
+            };
+            return Some(super::RefreshTarget {
+                shown: display.drawn_for(now, chosen),
+                period,
+                variable: false,
+                lead_ahead: chosen.ahead,
+                lead_least: chosen.least,
+            });
+        }
+        let screen = self.screen(output)?;
+        let period = screen.period();
+        let ahead = ahead_of(screen, draws, &self.wake, wait);
+        let (chosen, shown) =
+            target_show_time(screen, ahead, draws, &self.wake, now, period, cursor_only);
+        Some(super::RefreshTarget {
+            shown,
+            period,
+            variable: screen.following(),
+            lead_ahead: chosen.ahead,
+            lead_least: chosen.least,
+        })
+    }
+
     /// The time frame callbacks told on an output at `now` carry.
     pub fn callback_time(&mut self, output: &Output, now: Instant) -> Option<Instant> {
         if let Some(display) = self.virtual_display_mut(output) {

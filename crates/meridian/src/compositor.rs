@@ -155,10 +155,10 @@ fn from_client(x: i32, y: i32, width: i32, height: i32, scale: f64) -> Rectangle
 }
 
 /// Applies the updates of `client` that waited and are through: to be
-/// called once something they waited for is.
-pub fn blocker_cleared(state: &mut State, client: &Client) {
+/// called once something they waited for is. Reports whether any update ran.
+pub fn blocker_cleared(state: &mut State, client: &Client) -> bool {
     let Some(data) = client.get_data::<ClientState>() else {
-        return;
+        return false;
     };
     let ready = data
         .compositor
@@ -166,12 +166,14 @@ pub fn blocker_cleared(state: &mut State, client: &Client) {
         .lock()
         .expect("a client's waiting updates")
         .take_ready();
-    if !ready.is_empty() {
+    let applied = !ready.is_empty();
+    if applied {
         state.backend.update_let_through();
     }
     for transaction in ready {
         surface::apply(state, transaction);
     }
+    applied
 }
 
 /// Applies the updates of `client` that are ready, and those that wait

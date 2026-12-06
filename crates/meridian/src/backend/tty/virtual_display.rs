@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use meridian_vulkan::{self as vulkan, Ended};
 
-use super::pacing::{DrawnFor, Lead, callback_time, deadline, sequence_at, shown_at};
+use super::pacing::{DrawnFor, Lead, callback_time, deadline, drawn_for, sequence_at, shown_at};
 use crate::{
     backend::{flip_log::Flip, memory::MemoryScreen},
     clock,
@@ -95,7 +95,7 @@ impl VirtualDisplay {
         self.screen.drop_gpu_caches();
     }
 
-    fn period(&self) -> Duration {
+    pub fn period(&self) -> Duration {
         self.screen.steered.map_or_else(
             || refresh_period(self.output()).unwrap_or(FRAME),
             |steered| steered.period,
@@ -124,6 +124,11 @@ impl VirtualDisplay {
     /// The tick a frame drawn at `now` is shown at.
     pub fn shown_at(&self, now: Instant) -> Instant {
         shown_at(now, self.clock.refreshed, self.period(), false)
+    }
+
+    /// The tick a frame started at `now` with `lead` is drawn for.
+    pub fn drawn_for(&self, now: Instant, lead: Lead) -> Instant {
+        drawn_for(now, self.clock.refreshed, self.period(), lead, false)
     }
 
     pub fn next_refresh(&self, now: Instant) -> (Instant, Refresh, u64) {

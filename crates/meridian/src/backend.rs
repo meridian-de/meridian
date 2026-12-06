@@ -51,6 +51,17 @@ pub struct Pointing {
     pub moved: bool,
 }
 
+/// When a frame started on an output would be shown, whether that output
+/// follows its clients' pace, and the lead used to pick that target.
+#[derive(Debug, Clone, Copy)]
+pub struct RefreshTarget {
+    pub shown: Instant,
+    pub period: Duration,
+    pub variable: bool,
+    pub lead_ahead: Duration,
+    pub lead_least: Duration,
+}
+
 pub enum Backend {
     Headless(Box<Headless>),
     Nested(Box<Nested>),
@@ -366,6 +377,20 @@ impl Backend {
         match self {
             Self::Headless(_) | Self::Nested(_) => None,
             Self::Tty(tty) => tty.next_refresh(output, now),
+        }
+    }
+
+    /// Target scanout time and lead for a frame started on `output` at `now`.
+    pub fn refresh_target(
+        &self,
+        output: &Output,
+        now: Instant,
+        draws: Draws,
+        cursor_only: bool,
+    ) -> Option<RefreshTarget> {
+        match self {
+            Self::Headless(_) | Self::Nested(_) => None,
+            Self::Tty(tty) => tty.refresh_target(output, now, draws, cursor_only),
         }
     }
 

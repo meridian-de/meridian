@@ -48,7 +48,7 @@ impl State {
     /// to lead and nothing of the shell animating. Does not require
     /// `pointer_moved`, because held cursor commits queue the next frame
     /// before the next pointer event arrives.
-    fn cursor_only_expected(&self) -> bool {
+    pub(crate) fn cursor_only_expected(&self) -> bool {
         self.cursor_leads() && !self.shell.animating()
     }
 
@@ -186,7 +186,7 @@ impl State {
                 windows,
                 clients: clients.load(Ordering::Relaxed),
             });
-        let timing = self.release_timed_updates(now);
+        let timing = self.release_timed_updates(now).wake;
         let pointer_moved = self.shell.pointer != self.pointer_drawn;
         let cursor_only = self.cursor_only_expected();
         self.take_while_still();
@@ -284,7 +284,7 @@ impl State {
         if self.release_due_updates(&taking) {
             self.queue_frame();
         }
-        self.come_back_for_timed(timing);
+        self.set_timed_wake(timing);
         // Before the toplevels, so a dock has the picture of a window
         // minimized before its handle says so.
         self.publish_dock();
