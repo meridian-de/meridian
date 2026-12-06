@@ -15,7 +15,7 @@ fn mouse(settings: &Settings) -> Mouse {
 #[test]
 fn the_primary_button() {
     let settings = settings();
-    settings.choose("Primary Button", &["Down", "Down"]);
+    settings.choose("Primary Button", &["Down"]);
     wait_until("the right button primary", || mouse(&settings).left_handed);
 }
 

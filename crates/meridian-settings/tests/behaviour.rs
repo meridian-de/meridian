@@ -178,7 +178,7 @@ fn screenshots_back_in_the_pictures() {
 fn screenshots_squeezed_small() {
     let settings = Settings::standard().tall(1025);
     settings.open(Page::Behaviour);
-    settings.choose("Compression", &["Down", "Down"]);
+    settings.choose("Compression", &["Down"]);
     wait_until("small files", || {
         screenshots(&settings).compression == groups::Compression::Small
     });
@@ -205,7 +205,7 @@ fn recordings_back_in_the_videos() {
 #[test]
 fn recordings_of_high_quality() {
     let settings = recordings();
-    settings.choose("Quality", &["Down", "Down"]);
+    settings.choose("Quality", &["Down"]);
     wait_until("high quality", || {
         screenshots(&settings).recording_quality == groups::RecordingQuality::High
     });

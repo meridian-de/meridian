@@ -206,9 +206,9 @@ fn without_a_motor_there_is_nothing_of_vibration() {
 #[test]
 fn a_sound_theme_picked_is_heard() {
     let (settings, daemon) = open();
-    // The last found; the default, Meridian's own, is not installed
-    // here and is listed after them.
-    settings.choose("Sound Theme", &["End", "Up"]);
+    let (x, y) = settings.place(Role::ComboBox, "Sound Theme");
+    settings.click_to_open(x, y);
+    settings.click_on(Role::RadioMenuItem, "Zz Sounds");
     wait_until("the theme picked", || sound(&settings).theme == "zz-sounds");
     assert_eq!(
         called(&daemon, "Play"),
