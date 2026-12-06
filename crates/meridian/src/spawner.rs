@@ -17,7 +17,7 @@ use std::{
     io::{self, IoSlice, IoSliceMut},
     mem::MaybeUninit,
     os::{
-        fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd},
+        fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd},
         unix::process::CommandExt,
     },
     path::Path,
@@ -119,11 +119,13 @@ pub struct Spawner {
 }
 
 impl Spawner {
-    /// Runs `program`, which is Meridian, as the spawner.
+    /// Starts `program` (`meridian --spawner`) and returns the parent's end of
+    /// its seqpacket socket, so an unprivileged launcher can hand that socket
+    /// across `exec` to the privileged compositor binary.
     ///
     /// # Errors
-    /// When it cannot be run.
-    pub fn start(program: &Path) -> io::Result<Self> {
+    /// When the socket pair cannot be created or `program` cannot be spawned.
+    pub fn start_fd(program: &Path) -> io::Result<OwnedFd> {
         let (ours, theirs) = rustix::net::socketpair(
             AddressFamily::UNIX,
             SocketType::SEQPACKET,
@@ -139,11 +141,48 @@ impl Spawner {
             .arg("--spawner")
             .stdin(Stdio::from(theirs))
             .spawn()?;
-        Ok(Self {
-            socket: ours,
+        Ok(ours)
+    }
+
+    /// Runs `program`, which is Meridian, as the spawner.
+    ///
+    /// # Errors
+    /// When it cannot be run.
+    pub fn start(program: &Path) -> io::Result<Self> {
+        Ok(Self::from_socket(Self::start_fd(program)?))
+    }
+
+    /// Adopts a spawner socket descriptor inherited across `exec` from the
+    /// unprivileged `meridian` launcher, re-enabling `FD_CLOEXEC`.
+    ///
+    /// # Errors
+    /// When `fd` is invalid or its flags/timeout cannot be configured.
+    #[expect(
+        unsafe_code,
+        reason = "adopts an inherited file descriptor passed across exec"
+    )]
+    pub fn from_inherited_fd(fd: i32) -> io::Result<Self> {
+        if fd < 3 {
+            return Err(io::Error::from(io::ErrorKind::InvalidInput));
+        }
+        // SAFETY: `fd` was opened by the launcher for this compositor and not
+        // owned by any other handle in this process.
+        let socket = unsafe { OwnedFd::from_raw_fd(fd) };
+        rustix::io::fcntl_setfd(&socket, rustix::io::FdFlags::CLOEXEC)?;
+        rustix::net::sockopt::set_socket_timeout(
+            &socket,
+            rustix::net::sockopt::Timeout::Recv,
+            Some(PATIENCE),
+        )?;
+        Ok(Self::from_socket(socket))
+    }
+
+    fn from_socket(socket: OwnedFd) -> Self {
+        Self {
+            socket,
             lost: Cell::new(false),
             asked: Cell::new(0),
-        })
+        }
     }
 
     fn run(&self, program: &Program) -> io::Result<Started> {
@@ -430,4 +469,15 @@ fn receive<T: DeserializeOwned>(socket: BorrowedFd) -> io::Result<Option<(T, Vec
     }
     let message = serde_json::from_slice(&buffer[..received.bytes])?;
     Ok(Some((message, fds)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inherited_spawner_rejects_stdio_descriptors() {
+        assert!(Spawner::from_inherited_fd(0).is_err());
+        assert!(Spawner::from_inherited_fd(2).is_err());
+    }
 }

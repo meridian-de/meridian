@@ -34,7 +34,7 @@ release := "target/release"
 check_dir := "target/check"
 programs := "mdm meridian meridian-greeter meridian-lock meridian-recorder meridian-settings meridian-shell meridian-stream"
 pam_module := "libpam_meridian_keyring.so"
-helpers := "meridian-daemon meridian-ddc-helper meridian-dmem meridian-keyboard meridian-keyring meridian-picture-loader meridian-polkit-agent meridian-uinput-helper xdg-desktop-portal-meridian"
+helpers := "meridian-compositor meridian-daemon meridian-ddc-helper meridian-dmem meridian-keyboard meridian-keyring meridian-picture-loader meridian-polkit-agent meridian-stream-serve meridian-uinput-helper xdg-desktop-portal-meridian"
 # Cursor themes beside Meridian's icon theme, which holds the graphite cursors.
 cursor_themes := "Meridian-Light Meridian-Classic Meridian-Colour"
 # Fills in where the programs are installed, for the files that start them.
@@ -49,7 +49,7 @@ default:
 
 # Release build of every program.
 build:
-    LIBEXECDIR={{libexec}} cargo build --release --locked
+    BINDIR={{prefix}}/bin LIBEXECDIR={{libexec}} cargo build --release --locked
     {{release}}/meridian-cursor-theme data/cursors {{release}}/icons
     {{release}}/meridian-sound-theme data/sounds/sounds.toml {{release}}/sounds
 
@@ -114,6 +114,10 @@ install:
     @for program in {{programs}} {{helpers}} {{pam_module}}; do test -x {{release}}/$program || { echo "error: {{release}}/$program missing; run 'just build' first" >&2; exit 1; }; done
     for program in {{programs}}; do install -Dm755 {{release}}/$program {{bindir}}/$program; done
     for program in {{helpers}}; do install -Dm755 {{release}}/$program {{libexecdir}}/$program; done
+    # Permitted-only CAP_SYS_NICE for cross-vendor GPU queue priority and RT
+    # uclamp on live installs; staged DESTDIR installs leave capabilities to
+    # package metadata.
+    [ -n "{{destdir}}" ] || setcap cap_sys_nice=p {{libexecdir}}/meridian-compositor {{libexecdir}}/meridian-stream-serve || true
     # Shell completions, which ask meridian itself what to offer as they go.
     install -d {{datadir}}/bash-completion/completions {{datadir}}/zsh/site-functions {{datadir}}/fish/vendor_completions.d
     {{release}}/meridian completions bash > {{datadir}}/bash-completion/completions/meridian

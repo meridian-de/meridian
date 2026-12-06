@@ -8,10 +8,15 @@ description = "A display of the Meridian compositor encoded as it is drawn, to s
 repository.workspace = true
 publish = false
 autotests = false
+default-run = "meridian-stream"
 
 [[bin]]
 name = "meridian-stream"
 path = "src/main.rs"
+
+[[bin]]
+name = "meridian-stream-serve"
+path = "src/serve_bin.rs"
 
 [[bin]]
 name = "meridian-uinput-helper"

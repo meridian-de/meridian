@@ -5,7 +5,7 @@ After=graphical-session.target
 Requisite=graphical-session.target
 
 [Service]
-ExecStart=@bindir@/meridian-stream serve
+ExecStart=@libexecdir@/meridian-stream-serve
 Restart=on-failure
 RestartSec=2
 LimitCORE=0

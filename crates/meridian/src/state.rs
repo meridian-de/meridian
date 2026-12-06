@@ -942,11 +942,20 @@ impl State {
         };
         // Before the time limit realtime priority comes with, which what the
         // spawner starts is to be without.
-        state.spawner = config.spawner.as_deref().and_then(|program| {
-            Spawner::start(program)
-                .inspect_err(|error| tracing::warn!("no spawner: {error}"))
-                .ok()
-        });
+        state.spawner = config
+            .spawner_fd
+            .and_then(|fd| {
+                Spawner::from_inherited_fd(fd)
+                    .inspect_err(|error| tracing::warn!("no inherited spawner: {error}"))
+                    .ok()
+            })
+            .or_else(|| {
+                config.spawner.as_deref().and_then(|program| {
+                    Spawner::start(program)
+                        .inspect_err(|error| tracing::warn!("no spawner: {error}"))
+                        .ok()
+                })
+            });
         spawner::raise_open_files();
         let system_bus = session::bus_address(&config.environment, session::BusType::System);
         if config.power_key {

@@ -72,6 +72,9 @@ pub struct Config {
     /// Meridian, run again to start what Meridian runs, before the loop's
     /// realtime priority limits the process; with none, Meridian starts it.
     pub spawner: Option<PathBuf>,
+    /// Inherited spawner socket descriptor started by the unprivileged
+    /// `meridian` launcher before execing `meridian-compositor`.
+    pub spawner_fd: Option<i32>,
     /// The terminal of the login screen the session was started from, gone
     /// to as the session ends, for the displays to go straight to it.
     pub login_vt: Option<i32>,
@@ -103,6 +106,7 @@ impl Default for Config {
             cgroups: None,
             realtime: false,
             spawner: None,
+            spawner_fd: None,
             login_vt: None,
             fade_in: false,
             sounds: false,

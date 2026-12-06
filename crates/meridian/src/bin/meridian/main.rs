@@ -18,11 +18,8 @@ use std::{
 use clap::{ArgAction, Args, CommandFactory, Parser, Subcommand, ValueEnum, ValueHint};
 use clap_complete::{ArgValueCandidates, CompleteEnv};
 use meridian::{
-    Config,
-    config::{BackendKind, SettingsSource},
     control::{EVENT_KINDS, WindowChange},
-    geometry::{Physical, Size},
-    settings::{BACKDROP, KeyboardLayout, Wallpaper},
+    launcher::CompositorArgs,
 };
 
 /// A Wayland compositor.
@@ -36,45 +33,12 @@ use meridian::{
 )]
 struct Cli {
     #[command(flatten)]
-    compositor: Compositor,
+    compositor: CompositorArgs,
     /// Print the version.
     #[arg(short = 'V', long, short_alias = 'v', action = ArgAction::Version)]
     version: Option<bool>,
     #[command(subcommand)]
     command: Option<Command>,
-}
-
-#[derive(Debug, Args)]
-struct Compositor {
-    /// Run a command once the compositor is up.
-    #[arg(short, long, value_name = "COMMAND")]
-    startup: Option<String>,
-    /// Draw into memory without physical displays or nested windows.
-    #[arg(long)]
-    headless: bool,
-    /// Size of the outputs drawn into memory or windows, like 1600x900.
-    #[arg(short, long, value_name = "WxH", value_parser = parse_size)]
-    output_size: Option<Size<i32, Physical>>,
-    /// Number of outputs drawn into memory or windows.
-    #[arg(long, default_value_t = 1)]
-    outputs: usize,
-    /// Path of the control socket.
-    #[arg(short, long, value_name = "PATH")]
-    control: Option<PathBuf>,
-    /// Be the desktop session: autostart, and the environment for D-Bus and
-    /// systemd.
-    #[arg(long)]
-    session: bool,
-    /// Be the login screen's compositor: nothing of a session's, no X11,
-    /// and gone once the startup command is.
-    #[arg(long, conflicts_with = "session", requires = "startup")]
-    greeter: bool,
-    /// Run no Xwayland: no X11 display, and DISPLAY unset for what is started.
-    #[arg(long)]
-    no_x11: bool,
-    /// With --headless, stop when the startup command ends, with its status.
-    #[arg(long, requires_all = ["startup", "headless"])]
-    end_with_startup: bool,
 }
 
 /// How a command reaches the compositor and answers.
@@ -595,21 +559,6 @@ fn event_kind(word: &str) -> Result<String, EventKindError> {
     }
 }
 
-#[derive(Debug, thiserror::Error)]
-#[error("expected a size like 1600x900, got '{0}'")]
-struct SizeError(String);
-
-fn parse_size(text: &str) -> Result<Size<i32, Physical>, SizeError> {
-    let wrong = || SizeError(text.to_owned());
-    let (width, height) = text.split_once('x').ok_or_else(wrong)?;
-    let width: i32 = width.parse().map_err(|_| wrong())?;
-    let height: i32 = height.parse().map_err(|_| wrong())?;
-    if width <= 0 || height <= 0 {
-        return Err(wrong());
-    }
-    Ok((width, height).into())
-}
-
 fn main() -> ExitCode {
     meridian_malloc::share_arenas();
     CompleteEnv::with_factory(Cli::command)
@@ -623,7 +572,7 @@ fn main() -> ExitCode {
     lift_client_options(&mut arguments);
     let cli = Cli::parse_from(std::iter::once("meridian".to_owned()).chain(arguments.clone()));
     let Some(command) = cli.command else {
-        return compositor(cli.compositor);
+        return meridian::launcher::exec_or_run(cli.compositor, &arguments);
     };
     // What is asked of the compositor goes as it was typed, which clap has
     // checked; what is the command's own is left out.
@@ -711,141 +660,5 @@ fn main() -> ExitCode {
         | Command::Pointer(Plain { client })
         | Command::OnScreenKeyboard(OverviewCommand { client, .. })
         | Command::Test(TestCommand { client, .. }) => msg::ask(&client, &words),
-    }
-}
-
-fn login_wallpaper() -> Wallpaper {
-    Wallpaper {
-        primary: BACKDROP,
-        secondary: BACKDROP,
-        ..Wallpaper::default()
-    }
-}
-
-fn system_keyboard_layout() -> Option<KeyboardLayout> {
-    let read = || -> zbus::Result<_> {
-        let properties: meridian_loop::bus::Properties = zbus::blocking::Connection::system()?
-            .call_method(
-                Some("org.freedesktop.locale1"),
-                "/org/freedesktop/locale1",
-                Some(meridian_loop::bus::PROPERTIES),
-                "GetAll",
-                &("org.freedesktop.locale1",),
-            )?
-            .body()
-            .deserialize()?;
-        let property =
-            |name| meridian_loop::bus::get::<String>(&properties, name).unwrap_or_default();
-        Ok(KeyboardLayout::from_system(
-            &property("X11Layout"),
-            &property("X11Variant"),
-            &property("X11Options"),
-        ))
-    };
-    read().unwrap_or_else(|error| {
-        tracing::warn!("no system keymap from systemd-localed: {error}");
-        None
-    })
-}
-
-#[expect(unsafe_code, reason = "the environment is changed under the process")]
-fn forget_x11_display() {
-    // SAFETY: called before the compositor starts any thread.
-    unsafe { std::env::remove_var("DISPLAY") };
-}
-
-/// Names the desktop when what started the session did not, as a display
-/// manager does from the session's entry, so that the defaults the settings
-/// have for this desktop are the compositor's as well as its programs'.
-#[expect(unsafe_code, reason = "the environment is changed under the process")]
-fn name_desktop() {
-    if std::env::var_os("XDG_CURRENT_DESKTOP").is_none_or(|desktop| desktop.is_empty()) {
-        // SAFETY: called before the compositor starts any thread.
-        unsafe { std::env::set_var("XDG_CURRENT_DESKTOP", "meridian") };
-    }
-}
-
-fn compositor(cli: Compositor) -> ExitCode {
-    meridian_log::init();
-    let x11 = !cli.greeter && !cli.no_x11;
-    if cli.no_x11 {
-        forget_x11_display();
-    }
-    if cli.session {
-        name_desktop();
-    }
-    // Inside another compositor, the outputs are its windows; otherwise the
-    // seat's displays.
-    let backend = if cli.headless {
-        BackendKind::Headless {
-            outputs: cli.outputs,
-        }
-    } else if ["WAYLAND_DISPLAY", "WAYLAND_SOCKET"]
-        .iter()
-        .any(|name| std::env::var_os(name).is_some())
-    {
-        BackendKind::Nested {
-            outputs: cli.outputs,
-        }
-    } else {
-        BackendKind::Tty
-    };
-    let config = Config {
-        backend,
-        output_size: cli.output_size,
-        control_socket: cli.control,
-        startup: cli.startup,
-        ends_with_startup: cli.greeter || cli.end_with_startup,
-        settings: SettingsSource::Session,
-        wallpaper: cli.greeter.then(login_wallpaper),
-        // The login screen types in the system's layouts, being no one's.
-        keyboard_layout: cli.greeter.then(system_keyboard_layout).flatten(),
-        shortcuts: !cli.greeter,
-        // Only on the seat, the keys being another compositor's or none.
-        power_key: cli.greeter && backend == BackendKind::Tty,
-        sets_depth: !cli.greeter,
-        desktop_session: cli.session,
-        accelerometer: cli.session || cli.greeter,
-        cgroups: cli.session.then(meridian_dmem::Places::system),
-        realtime: backend == BackendKind::Tty,
-        // Itself, as it is running, should the file be replaced meanwhile.
-        spawner: (backend == BackendKind::Tty).then(|| "/proc/self/exe".into()),
-        // mdm's, which the login screen stays on.
-        login_vt: std::env::var("MERIDIAN_DM_LOGIN_VT")
-            .ok()
-            .and_then(|vt| vt.parse().ok())
-            .filter(|_| backend == BackendKind::Tty),
-        fade_in: backend == BackendKind::Tty && (cli.session || cli.greeter),
-        sounds: backend == BackendKind::Tty && cli.session,
-        x11,
-        // A headless run, as tests make, keeps nothing of the user's, and
-        // the login screen has no user to keep anything for.
-        window_sizes: (!cli.headless && !cli.greeter).then(|| {
-            meridian_dirs::state_home()
-                .join("meridian")
-                .join("window-sizes")
-        }),
-        screen_time: (!cli.headless && !cli.greeter).then(|| {
-            meridian_dirs::state_home()
-                .join("meridian")
-                .join("screen-time")
-        }),
-        wallpaper_copies: (!cli.headless && !cli.greeter).then(|| {
-            meridian_dirs::cache_home()
-                .join("meridian")
-                .join("wallpapers")
-        }),
-        pacing_log: std::env::var_os("MERIDIAN_PACING_LOG")
-            .filter(|path| !path.is_empty())
-            .map(PathBuf::from),
-        ..Config::default()
-    };
-    match meridian::run(&config) {
-        Ok(status) if cli.end_with_startup => ExitCode::from(status),
-        Ok(_) => ExitCode::SUCCESS,
-        Err(error) => {
-            tracing::error!("{error:#}");
-            ExitCode::FAILURE
-        }
     }
 }

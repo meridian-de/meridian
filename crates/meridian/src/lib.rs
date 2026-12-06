@@ -47,6 +47,7 @@ mod input;
 mod input_capture;
 mod instance;
 mod keyboard;
+pub mod launcher;
 mod layers;
 mod light;
 mod lock;

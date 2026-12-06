@@ -301,6 +301,21 @@ pub fn unit_escape(name: &str) -> String {
         .collect()
 }
 
+/// Locates `name` beside the running executable first (development and tests),
+/// then under `fallback_dir`.
+#[must_use]
+pub fn find_binary(name: &str, fallback_dir: &str) -> Option<PathBuf> {
+    let sibling = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join(name)))
+        .filter(|path| path.is_file());
+    if sibling.is_some() {
+        return sibling;
+    }
+    let installed = std::path::Path::new(fallback_dir).join(name);
+    installed.is_file().then_some(installed)
+}
+
 /// Returns the resolved path to `systemd-run` when the current user's systemd
 /// manager is listening at `$XDG_RUNTIME_DIR/systemd/private`.
 #[must_use]
@@ -435,6 +450,21 @@ NAME=\"Overridden\"
                 OsString::from("--description=Demo"),
                 OsString::from("--"),
             ]
+        );
+    }
+
+    #[test]
+    fn find_binary_falls_back_to_installed_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let helper = dir.path().join("meridian-helper-probe");
+        std::fs::write(&helper, b"").unwrap();
+        assert_eq!(
+            find_binary("meridian-helper-probe", dir.path().to_str().unwrap()),
+            Some(helper)
+        );
+        assert_eq!(
+            find_binary("meridian-missing-probe", dir.path().to_str().unwrap()),
+            None
         );
     }
 }

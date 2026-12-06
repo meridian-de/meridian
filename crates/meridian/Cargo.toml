@@ -8,6 +8,15 @@ description = "A Wayland compositor"
 repository.workspace = true
 publish = false
 autotests = false
+default-run = "meridian"
+
+[[bin]]
+name = "meridian"
+path = "src/bin/meridian/main.rs"
+
+[[bin]]
+name = "meridian-compositor"
+path = "src/bin/meridian-compositor.rs"
 
 [dependencies]
 anyhow = "1.0"

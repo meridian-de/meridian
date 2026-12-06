@@ -32,11 +32,6 @@ use rustix::{
     io::Errno,
 };
 
-use meridian_stream::{
-    uinput_device::{ForceFeedback, build_virtual_device},
-    uinput_protocol::{self, is_a_pad, is_a_pads_button},
-};
-
 use crate::{
     connect::ToPc,
     hands::Link,
@@ -44,6 +39,8 @@ use crate::{
         input::Input,
         wire::{MAX_PAD_NAME, Message, PadAxis, PadDescription, Rumble},
     },
+    uinput_device::{ForceFeedback, build_virtual_device},
+    uinput_protocol::{self, is_a_pad, is_a_pads_button},
 };
 
 const INPUT_DIRECTORY: &str = "/dev/input";
@@ -793,8 +790,8 @@ impl Mirrors {
 
 #[cfg(test)]
 mod tests {
+    use crate::uinput_device::Effect;
     use evdev::{AbsoluteAxisCode, KeyCode};
-    use meridian_stream::uinput_device::Effect;
 
     use super::*;
 
