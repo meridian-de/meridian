@@ -126,10 +126,12 @@ pub(super) fn hitch(
     asked: Option<Instant>,
     aimed: Option<Instant>,
     period: Duration,
+    cadence: Duration,
 ) -> Option<(Duration, u32)> {
-    let next = flipped.map(|flipped| flipped + period);
+    let step = cadence.max(period);
+    let next = flipped.and_then(|flipped| flipped.checked_add(step));
     let expected = match (asked, next) {
-        (Some(asked), Some(next)) if asked < next => next,
+        (Some(asked), Some(next)) if asked < next => aimed.map_or(next, |aimed| next.min(aimed)),
         _ => aimed?,
     };
     let late = shown.saturating_duration_since(expected);
@@ -1071,11 +1073,25 @@ mod tests {
         // Drawn for the refresh after, with too little left for the next.
         let aimed = Some(flipped + PERIOD * 2);
         assert_eq!(
-            hitch(flipped + PERIOD * 2, Some(flipped), asked, aimed, PERIOD),
+            hitch(
+                flipped + PERIOD * 2,
+                Some(flipped),
+                asked,
+                aimed,
+                PERIOD,
+                PERIOD
+            ),
             Some((PERIOD, 1))
         );
         assert_eq!(
-            hitch(flipped + PERIOD * 3, Some(flipped), asked, aimed, PERIOD),
+            hitch(
+                flipped + PERIOD * 3,
+                Some(flipped),
+                asked,
+                aimed,
+                PERIOD,
+                PERIOD
+            ),
             Some((PERIOD * 2, 2))
         );
         assert_eq!(
@@ -1084,9 +1100,54 @@ mod tests {
                 Some(flipped),
                 asked,
                 Some(flipped + PERIOD),
+                PERIOD,
                 PERIOD
             ),
             None
+        );
+    }
+
+    #[test]
+    fn steady_multi_vblank_cadence_ignores_idle_refreshes_and_counts_drops() {
+        let flipped = Instant::now();
+        let cadence = PERIOD * 2;
+        let asked_before_first = Some(flipped + PERIOD * 9 / 10);
+        let target = flipped + cadence;
+        assert_eq!(
+            hitch(
+                target,
+                Some(flipped),
+                asked_before_first,
+                Some(target),
+                PERIOD,
+                cadence
+            ),
+            None
+        );
+        // A late commit missing the second refresh still counts as skipped.
+        let late_ask = (flipped + cadence).checked_sub(MS);
+        assert_eq!(
+            hitch(
+                flipped + PERIOD * 3,
+                Some(flipped),
+                late_ask,
+                Some(flipped + PERIOD * 3),
+                PERIOD,
+                cadence
+            ),
+            Some((PERIOD, 1))
+        );
+        // A frame aimed earlier than the steady cadence still reports lateness.
+        assert_eq!(
+            hitch(
+                target,
+                Some(flipped),
+                asked_before_first,
+                Some(flipped + PERIOD),
+                PERIOD,
+                cadence
+            ),
+            Some((PERIOD, 1))
         );
     }
 
@@ -1096,16 +1157,23 @@ mod tests {
         let asked = Some(flipped + PERIOD * 99 / 10);
         let aimed = flipped + PERIOD * 11;
         assert_eq!(
-            hitch(aimed, Some(flipped), asked, Some(aimed), PERIOD),
+            hitch(aimed, Some(flipped), asked, Some(aimed), PERIOD, PERIOD),
             None
         );
         assert_eq!(
-            hitch(aimed + PERIOD, Some(flipped), asked, Some(aimed), PERIOD),
+            hitch(
+                aimed + PERIOD,
+                Some(flipped),
+                asked,
+                Some(aimed),
+                PERIOD,
+                PERIOD
+            ),
             Some((PERIOD, 1))
         );
         // Under VRR a frame after a rest has no refresh to be late for.
         assert_eq!(
-            hitch(aimed + PERIOD, Some(flipped), asked, None, PERIOD),
+            hitch(aimed + PERIOD, Some(flipped), asked, None, PERIOD, PERIOD),
             None
         );
     }
@@ -1115,7 +1183,10 @@ mod tests {
         let flipped = Instant::now();
         let asked = Some(flipped + MS);
         let shown = flipped + PERIOD + PERIOD / 3;
-        assert_eq!(hitch(shown, Some(flipped), asked, None, PERIOD), None);
+        assert_eq!(
+            hitch(shown, Some(flipped), asked, None, PERIOD, PERIOD),
+            None
+        );
     }
 
     #[test]

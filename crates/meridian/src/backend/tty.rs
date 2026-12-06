@@ -2406,15 +2406,17 @@ impl State {
                 .flip
                 .aimed
                 .is_some_and(|aimed| screen.refreshed > aimed + period / 2);
+            let game = std::mem::take(&mut screen.queued_game);
+            let cadence = flip_cadence(screen, game, period);
             screen.flip.hitch = hitch(
                 screen.refreshed,
                 screen.flipped,
                 screen.flip.asked,
                 screen.flip.aimed,
                 period,
+                cadence,
             );
             screen.flipped = Some(screen.refreshed);
-            let game = std::mem::take(&mut screen.queued_game);
             if game {
                 screen.rhythm.shown(screen.refreshed);
             }
@@ -2500,6 +2502,34 @@ impl Tty {
                 warn!("{} is left as it was: {error}", screen.output.name());
             }
         }
+    }
+}
+
+fn flip_cadence(screen: &Screen, game: bool, period: Duration) -> Duration {
+    cadence_for(
+        &screen.rhythm,
+        screen.following(),
+        game,
+        screen.flip.lead,
+        period,
+    )
+}
+
+fn cadence_for(
+    rhythm: &super::rhythm::Rhythm,
+    following: bool,
+    game: bool,
+    lead: Option<Duration>,
+    period: Duration,
+) -> Duration {
+    let within_period = lead.is_some_and(|lead| lead <= period);
+    if !game || !within_period {
+        return period;
+    }
+    if following {
+        rhythm.steady_interval(period).unwrap_or(period)
+    } else {
+        period.saturating_mul(rhythm.steady_multiple(period))
     }
 }
 
@@ -2780,4 +2810,54 @@ fn udev_property(syspath: &Path, key: &str) -> Option<String> {
     let device = udev::Device::from_syspath(&std::fs::canonicalize(syspath).ok()?).ok()?;
     let value = device.property_value(key)?;
     Some(value.to_string_lossy().into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vrr_steady_90hz_reports_no_hitch_on_pace_and_counts_real_drops() {
+        let hz144 = Duration::from_nanos(6_944_444);
+        let hz90 = Duration::from_nanos(11_111_111);
+        let lead = Some(Duration::from_micros(2_500));
+        let start = Instant::now();
+        let mut rhythm = super::super::rhythm::Rhythm::default();
+        for step in 0..=4 {
+            rhythm.shown(start + hz90 * step);
+        }
+        let flipped = start + hz90 * 4;
+        let cadence = cadence_for(&rhythm, true, true, lead, hz144);
+        assert_eq!(cadence, hz90);
+        // An early wakeup before flipped + min_period does not flag an on-pace 90 Hz flip.
+        let early_ask = Some(flipped + Duration::from_millis(1));
+        assert_eq!(
+            hitch(
+                flipped + hz90,
+                Some(flipped),
+                early_ask,
+                None,
+                hz144,
+                cadence
+            ),
+            None
+        );
+        // A real drop past the steady 90 Hz cadence still counts as skipped.
+        assert_eq!(
+            hitch(
+                flipped + hz90 + hz144,
+                Some(flipped),
+                early_ask,
+                None,
+                hz144,
+                cadence
+            ),
+            Some((hz144, 1))
+        );
+        // Slow compositor lead disables steady-cadence suppression.
+        assert_eq!(
+            cadence_for(&rhythm, true, true, Some(hz144 * 2), hz144),
+            hz144
+        );
+    }
 }

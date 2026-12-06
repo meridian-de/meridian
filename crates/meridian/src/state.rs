@@ -1240,7 +1240,10 @@ impl State {
             self.timed_wake = None;
             let release = self.release_timed_updates(now);
             self.set_timed_wake(release.wake);
-            if release.applied || (release.signalled && !self.unfinished.is_empty()) {
+            if release.queues_frame(!self.unfinished.is_empty()) {
+                if !release.applied {
+                    self.backend.update_let_through();
+                }
                 self.queue_frame();
             }
         }

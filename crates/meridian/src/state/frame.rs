@@ -53,12 +53,16 @@ impl State {
     }
 
     pub(crate) fn frame_at(&mut self, at: Instant) {
-        self.next_frame = Some(self.next_frame.map_or(at, |due| due.min(at)));
+        self.wake_frame_at(at);
         self.frame_asked = Some(self.frame_asked.map_or(at, |asked| asked.min(at)));
     }
 
+    pub(crate) fn wake_frame_at(&mut self, at: Instant) {
+        self.next_frame = Some(self.next_frame.map_or(at, |due| due.min(at)));
+    }
+
     pub(crate) fn frame_queued(&self) -> bool {
-        self.next_frame.is_some()
+        frame_asked_by(self.frame_asked, Instant::now())
     }
 
     pub(crate) fn refresh(&self) -> Duration {
@@ -166,7 +170,7 @@ impl State {
             .fold(1.0, f64::max);
         self.shell.cursor.set_scale(scale);
         if let Some(again) = self.follow_refresh_rates(now) {
-            self.frame_at(again);
+            self.wake_frame_at(again);
         }
         self.attach_dialogs();
         self.shell.dim_blocked(now);
@@ -238,7 +242,7 @@ impl State {
         }
         // Not asked for: the frame is for what the displays left still owe.
         if let Some(due) = again.into_iter().flatten().min() {
-            self.next_frame = Some(self.next_frame.map_or(due, |next| next.min(due)));
+            self.wake_frame_at(due);
         }
         let slid = self.shell.workspaces.finish_slides(now);
         if slid {
@@ -278,7 +282,7 @@ impl State {
             self.tell_unseen()
         };
         if let Some(next) = next {
-            self.frame_at(next);
+            self.wake_frame_at(next);
         }
         self.tell_buffer_preferences();
         if self.release_due_updates(&taking) {
@@ -300,7 +304,7 @@ impl State {
             self.frame_at(show);
         }
         if let Some(idle) = self.next_idle() {
-            self.frame_at(idle);
+            self.wake_frame_at(idle);
         }
         self.rest_still_pointer(now);
     }
@@ -563,6 +567,10 @@ impl State {
     }
 }
 
+fn frame_asked_by(asked: Option<Instant>, now: Instant) -> bool {
+    asked.is_some_and(|at| at <= now)
+}
+
 fn passes_by(
     passes: &[(meridian_vulkan::Pass, Duration)],
     key: impl Fn(&meridian_vulkan::Pass) -> Option<String>,
@@ -585,4 +593,21 @@ fn passes_by(
         .map(|(key, took, count)| format!("{key}:{:.2}/{count}", took.as_secs_f64() * 1000.0))
         .collect::<Vec<_>>()
         .join(",")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn future_timers_do_not_count_as_queued_frame_requests() {
+        let now = Instant::now();
+        assert!(!frame_asked_by(None, now));
+        assert!(!frame_asked_by(Some(now + Duration::from_secs(1)), now));
+        assert!(frame_asked_by(Some(now), now));
+        assert!(frame_asked_by(
+            now.checked_sub(Duration::from_millis(2)),
+            now
+        ));
+    }
 }

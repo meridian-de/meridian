@@ -50,6 +50,51 @@ impl Rhythm {
         self.intervals.iter().sum::<Duration>() / KEPT as u32
     }
 
+    /// Integer multiple of `period` when every kept interval sits on that same
+    /// multiple, or `1` otherwise.
+    pub fn steady_multiple(&self, period: Duration) -> u32 {
+        if self.counted < KEPT || period.is_zero() {
+            return 1;
+        }
+        let period_ns = period.as_nanos();
+        let half = period / 2;
+        let round = |interval: Duration| {
+            let steps = (interval.saturating_add(half).as_nanos() / period_ns).max(1);
+            u32::try_from(steps).ok()
+        };
+        let Some(first) = round(self.intervals[0]) else {
+            return 1;
+        };
+        let Some(expected) = period.checked_mul(first) else {
+            return 1;
+        };
+        if self
+            .intervals
+            .iter()
+            .all(|&interval| interval.abs_diff(expected) < half)
+        {
+            first
+        } else {
+            1
+        }
+    }
+
+    /// Median kept interval when every kept interval stays within half of
+    /// `period` of it, for steady variable-refresh pacing below top rate.
+    pub fn steady_interval(&self, period: Duration) -> Option<Duration> {
+        if self.counted < KEPT || period.is_zero() {
+            return None;
+        }
+        let mut sorted = self.intervals;
+        sorted.sort_unstable();
+        let median = sorted[KEPT / 2 - 1];
+        let half = period / 2;
+        self.intervals
+            .iter()
+            .all(|&interval| interval.abs_diff(median) < half)
+            .then_some(median)
+    }
+
     /// When a pointer move at `now` may be shown, if not at once. `refreshed`
     /// is the display's last refresh, `period` its shortest, `longest` its
     /// longest under VRR and the most the pointer waits for the window.
@@ -277,5 +322,45 @@ mod tests {
         let mut forgotten = fast;
         forgotten.forget();
         assert!(!forgotten.steady(last));
+    }
+
+    #[test]
+    fn steady_multiple_matches_fixed_divisor_streams_and_rejects_mixed_intervals() {
+        let start = Instant::now();
+        let hz120 = Duration::from_nanos(8_333_333);
+        let half = paced(start, hz120 * 2);
+        assert_eq!(half.steady_multiple(hz120), 2);
+        let quarter = paced(start, hz120 * 4);
+        assert_eq!(quarter.steady_multiple(hz120), 4);
+        assert_eq!(Rhythm::default().steady_multiple(hz120), 1);
+
+        let mut mixed = Rhythm::default();
+        let mut at = start;
+        mixed.shown(at);
+        for gap in [hz120 * 2, hz120 * 3, hz120 * 2, hz120 * 3] {
+            at += gap;
+            mixed.shown(at);
+        }
+        assert_eq!(mixed.steady_multiple(hz120), 1);
+    }
+
+    #[test]
+    fn steady_interval_matches_steady_vrr_rates_and_rejects_jitter() {
+        let start = Instant::now();
+        let hz144 = Duration::from_nanos(6_944_444);
+        let hz90 = Duration::from_nanos(11_111_111);
+        assert_eq!(Rhythm::default().steady_interval(hz144), None);
+        assert_eq!(paced(start, hz90).steady_interval(hz144), Some(hz90));
+        let hz40 = Duration::from_millis(25);
+        assert_eq!(paced(start, hz40).steady_interval(hz144), Some(hz40));
+
+        let mut jittery = Rhythm::default();
+        let mut at = start;
+        jittery.shown(at);
+        for us in [10_000, 15_000, 9_500, 15_500] {
+            at += Duration::from_micros(us);
+            jittery.shown(at);
+        }
+        assert_eq!(jittery.steady_interval(hz144), None);
     }
 }

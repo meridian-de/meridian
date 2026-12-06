@@ -42,6 +42,12 @@ pub(crate) struct TimedRelease {
     pub signalled: bool,
 }
 
+impl TimedRelease {
+    pub(crate) fn queues_frame(&self, has_unfinished: bool) -> bool {
+        self.applied || (self.signalled && has_unfinished)
+    }
+}
+
 impl State {
     pub(crate) fn release_due_updates(&mut self, taking: &[Output]) -> bool {
         if self.fifo_surfaces == 0 {
@@ -76,11 +82,21 @@ impl State {
             self.backend
                 .log_event("released", format_args!("surface={id}"));
         }
-        let any = !released.is_empty();
+        let signalled = !released.is_empty();
+        let mut applied = false;
         for client in released {
-            crate::compositor::blocker_cleared(self, &client);
+            applied |= crate::compositor::blocker_cleared(self, &client);
         }
-        any
+        let release = TimedRelease {
+            wake: None,
+            applied,
+            signalled,
+        };
+        let queue = release.queues_frame(!self.unfinished.is_empty());
+        if queue && !applied {
+            self.backend.update_let_through();
+        }
+        queue
     }
 
     pub(crate) fn time_commits(surface: &WlSurface) {
@@ -486,5 +502,22 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn barrier_release_without_applied_or_unfinished_commit_skips_frame_queue() {
+        let empty = TimedRelease {
+            wake: None,
+            applied: false,
+            signalled: true,
+        };
+        assert!(!empty.queues_frame(false));
+        assert!(empty.queues_frame(true));
+        let applied = TimedRelease {
+            wake: None,
+            applied: true,
+            signalled: true,
+        };
+        assert!(applied.queues_frame(false));
     }
 }
