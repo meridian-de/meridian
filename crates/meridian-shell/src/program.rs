@@ -814,8 +814,7 @@ impl Process {
             drop(process);
             if ended
                 && let Some(running) = weak.upgrade()
-                && (running.process.borrow().as_ref())
-                    .is_some_and(|now| Rc::ptr_eq(&now.input, &waited))
+                && running.is_current_input(&waited)
             {
                 running.process.replace(None);
                 running.scope.replace(None);
@@ -976,6 +975,13 @@ impl Process {
         self.spawn();
     }
 
+    fn is_current_input(&self, input: &Rc<RefCell<Option<async_process::ChildStdin>>>) -> bool {
+        self.process
+            .borrow()
+            .as_ref()
+            .is_some_and(|now| Rc::ptr_eq(&now.input, input))
+    }
+
     fn send(self: &Rc<Self>, event: &Value) {
         let Some(input) = (self.process.borrow().as_ref()).map(|running| Rc::clone(&running.input))
         else {
@@ -996,6 +1002,9 @@ impl Process {
                 let Some(process) = weak.upgrade() else {
                     return;
                 };
+                if !process.is_current_input(&input) {
+                    return;
+                }
                 let Some(line) = process.queue.borrow_mut().pop() else {
                     process.writing.set(false);
                     return;
@@ -1008,7 +1017,9 @@ impl Process {
                 let written = stdin.write_all(line.as_bytes()).await;
                 input.replace(Some(stdin));
                 if written.is_err() {
-                    if let Some(process) = weak.upgrade() {
+                    if let Some(process) = weak.upgrade()
+                        && process.is_current_input(&input)
+                    {
                         process.writing.set(false);
                     }
                     return;
@@ -1183,9 +1194,50 @@ impl<R: futures_util::AsyncRead + Unpin> Lines<R> {
 
 #[cfg(test)]
 mod tests {
+    use std::{cell::RefCell, path::PathBuf, rc::Rc};
+
+    use async_process::{Command, Stdio};
+    use futures_util::AsyncReadExt;
+    use meridian_applets::{Place, program::Manifest};
     use serde_json::{Value, json};
 
-    use super::{Gauge, Level, MAX_CHARS, MAX_ITEMS, MAX_WIDGETS, State, Waiting, fit, spoken};
+    use super::{
+        Gauge, Level, MAX_CHARS, MAX_ITEMS, MAX_WIDGETS, Process, Running, State, Waiting, fit,
+        spoken,
+    };
+
+    fn test_process() -> Rc<Process> {
+        Process::new(
+            Manifest {
+                id: "test/applet".to_owned(),
+                name: "Test".to_owned(),
+                description: String::new(),
+                icon: String::new(),
+                exec: PathBuf::from("/bin/true"),
+                places: vec![Place::Panel],
+                shared: false,
+                protocol: 2,
+                folder: PathBuf::from("/tmp"),
+                settings: Vec::new(),
+            },
+            "test/applet".to_owned(),
+        )
+    }
+
+    fn attach_child(
+        process: &Process,
+        child: &mut async_process::Child,
+    ) -> Rc<RefCell<Option<async_process::ChildStdin>>> {
+        let (stop, _stopped) = async_channel::bounded::<()>(1);
+        let input = Rc::new(RefCell::new(child.stdin.take()));
+        process.process.replace(Some(Running {
+            _stop: stop,
+            input: Rc::clone(&input),
+        }));
+        process.queue.borrow_mut().clear();
+        process.writing.set(false);
+        input
+    }
 
     #[test]
     fn screen_readers_hear_an_applet_s_name_and_its_label() {
@@ -1283,5 +1335,89 @@ mod tests {
         );
         assert_eq!(shown(json!({"name": "disk-symbolic"})).1, None);
         assert_eq!(shown(json!("disk-symbolic")).1, None);
+    }
+
+    #[test]
+    fn a_stale_writer_does_not_steal_events_from_a_restarted_process() {
+        let mut running = meridian_loop::Loop::new().expect("a loop");
+        let process = test_process();
+
+        let mut first = Command::new("cat")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .expect("first cat");
+        let mut first_out = first.stdout.take().expect("first stdout");
+        let _ = attach_child(&process, &mut first);
+        process.send(&json!({"event": "stale"}));
+
+        let mut second = Command::new("cat")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .expect("second cat");
+        let mut second_out = second.stdout.take().expect("second stdout");
+        let _ = attach_child(&process, &mut second);
+        process.send(&json!({"event": "hello"}));
+
+        running.turn_until(|| !process.writing.get() && process.queue.borrow().lines.is_empty());
+        process.process.take();
+        drop(process);
+
+        let (seen_first, seen_second) = zbus::block_on(async {
+            let mut a = String::new();
+            let mut b = String::new();
+            first_out.read_to_string(&mut a).await.expect("first read");
+            second_out
+                .read_to_string(&mut b)
+                .await
+                .expect("second read");
+            (a, b)
+        });
+        assert!(
+            seen_first.is_empty(),
+            "stale child received restarted events: {seen_first:?}"
+        );
+        assert_eq!(seen_second, "{\"event\":\"hello\"}\n");
+    }
+
+    #[test]
+    fn a_stale_writer_error_does_not_clear_writing_for_a_restarted_process() {
+        let mut running = meridian_loop::Loop::new().expect("a loop");
+        let process = test_process();
+        let fill = json!({"event": "fill", "data": "x".repeat(512 * 1024)});
+
+        let mut first = Command::new("sleep")
+            .arg("30")
+            .stdin(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .expect("first sleep");
+        let first_input = attach_child(&process, &mut first);
+        process.send(&fill);
+        running.turn_until(|| first_input.borrow().is_none());
+
+        let mut second = Command::new("sleep")
+            .arg("30")
+            .stdin(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .expect("second sleep");
+        let second_input = attach_child(&process, &mut second);
+        process.send(&fill);
+        running.turn_until(|| second_input.borrow().is_none());
+
+        let _ = first.kill();
+        let _ = zbus::block_on(first.status());
+        running.turn_until(|| first_input.borrow().is_some());
+
+        assert!(
+            process.writing.get(),
+            "stale writer error cleared writing flag while restarted writer was active"
+        );
+        let _ = second.kill();
+        let _ = zbus::block_on(second.status());
     }
 }
