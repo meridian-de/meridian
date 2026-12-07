@@ -1,6 +1,6 @@
 use crate::support;
 use meridian::{
-    control::{KeyAction, PointerAction, Request, Switch, WindowInfo},
+    control::{KeyAction, PointerAction, Request, Response, Switch, WindowInfo},
     settings::{ButtonLayout, WindowButton},
 };
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::Anchor;
@@ -508,4 +508,30 @@ fn rapid_resize_motions_coalesce_configures_per_frame() {
         frame(&session.window(window.id)),
         (x, y, width + 60, height + 60)
     );
+}
+
+#[test]
+fn relative_motion_survives_zero_outputs() {
+    let session = Session::start();
+    let name = session.outputs()[0].name.clone();
+    session.request(Request::Unplug(name));
+    session.settle();
+    assert!(session.outputs().is_empty());
+
+    session.request(Request::Pointer(PointerAction::MoveBy {
+        dx: 10.0,
+        dy: 5.0,
+    }));
+    let mut devices = support::virtual_input::Devices::new(session.connect());
+    devices.move_by(-4.0, 8.0);
+    session.settle();
+
+    let Response::Output(plugged) = session.request(Request::Plug {
+        name: None,
+        mode: None,
+    }) else {
+        panic!("no output plugged in");
+    };
+    assert_eq!(session.outputs().len(), 1);
+    assert_eq!(session.outputs()[0].name, plugged.name);
 }

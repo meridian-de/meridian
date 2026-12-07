@@ -232,11 +232,7 @@ impl State {
             }
         }
         if let Some(at) = at {
-            let bounds = self.layout_bounds().to_f64();
-            self.shell.pointer = Point::from((
-                at.x.clamp(bounds.loc.x, bounds.loc.x + bounds.size.w - 1.0),
-                at.y.clamp(bounds.loc.y, bounds.loc.y + bounds.size.h - 1.0),
-            ));
+            self.shell.pointer = self.clamp_to_layout(at);
         }
         let pointer = self.shell.pointer;
         if let Some(session) = self.input_capture.sessions.get(&session) {
