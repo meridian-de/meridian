@@ -1884,6 +1884,52 @@ mod tests {
     }
 
     #[test]
+    fn removing_tooltip_clears_rest_and_shown_tooltip_before_pointer_leaves() {
+        let view = |tipped: bool| -> View<Told> {
+            let first = empty().min_size(100.0, 100.0);
+            let first = if tipped { first.tooltip("tile") } else { first };
+            crate::row![first, empty().min_size(100.0, 100.0)].into()
+        };
+        let mut surface = Surface::new(view(true));
+        surface.take(&Input::Moved {
+            by: Finger::Pointer,
+            x: 50.0,
+            y: 50.0,
+        });
+        surface.wait(TOOLTIP_WAIT);
+        surface.root.children[0].tooltip =
+            Some(crate::tree::Popover::tooltip(label("tile").into()));
+        surface.root.sum();
+        assert_eq!(surface.root.children[0].rest, Some(crate::tree::Rest::Long));
+        assert!(surface.root.children[0].sent.drawn_from.is_some());
+        assert!(surface.root.children[0].sent.subtree_clean);
+
+        surface.root.update(view(false), &mut Vec::new());
+        surface.take(&Input::Moved {
+            by: Finger::Pointer,
+            x: 150.0,
+            y: 50.0,
+        });
+        surface.take(&Input::Left);
+
+        let first = &surface.root.children[0];
+        assert_eq!(first.rest, None, "removing a tooltip must clear rest state");
+        assert!(
+            first.tooltip.is_none(),
+            "removing a tooltip must clear an active tooltip popover"
+        );
+        assert!(
+            first.sent.drawn_from.is_none(),
+            "clearing a shown tooltip must invalidate draw cache"
+        );
+        assert!(
+            !first.sent.subtree_clean,
+            "clearing a shown tooltip must mark subtree dirty"
+        );
+        assert!(!super::resting_in(&surface.root));
+    }
+
+    #[test]
     fn pages_held_by_the_pointer_come_to_rest_when_it_is_taken_away() {
         let mut surface = Surface::new(
             carousel(

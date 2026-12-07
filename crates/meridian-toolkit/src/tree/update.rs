@@ -323,10 +323,17 @@ impl<M> Node<M> {
                 .expires_after()
                 .map(|after| Expiry::At(Instant::now() + after));
         }
+        let cleared_tooltip = if view.handlers.tooltip().is_none() {
+            self.rest = None;
+            self.tooltip.take().is_some()
+        } else {
+            false
+        };
         self.handlers = view.handlers;
         self.repopover(view.popover, view.popover_options);
         let mut draw_dirty = changed
             || look_changed
+            || cleared_tooltip
             || was_insensitive != self.handlers.insensitive()
             || was_popover_owned != self.popover.as_ref().is_some_and(|p| p.options.owned);
         match (&mut self.shown, shown) {
