@@ -77,6 +77,7 @@ fn run(
     connection: Connection,
     mut queue: EventQueue<Dragging>,
     text: Option<String>,
+    actions_first: bool,
 ) -> Listener<Dragged> {
     let (heard, receiver) = mpsc::channel();
     let mut dragging = Dragging {
@@ -84,6 +85,7 @@ fn run(
         heard,
         text,
         offer: None,
+        actions_first,
         done: false,
     };
     {
@@ -103,15 +105,24 @@ pub fn accept(surface: &WlSurface) -> Listener<Dragged> {
     accept_as(surface, 3)
 }
 
+/// Takes the text dropped on a window, sending `set_actions` before `accept`.
+pub fn accept_actions_first(surface: &WlSurface) -> Listener<Dragged> {
+    accept_with(surface, 3, true)
+}
+
 /// Takes the text dropped on a window, as a client of the data device of
 /// `version` does: one older than 3 knows no drag actions.
 pub fn accept_as(surface: &WlSurface, version: u32) -> Listener<Dragged> {
+    accept_with(surface, version, false)
+}
+
+fn accept_with(surface: &WlSurface, version: u32, actions_first: bool) -> Listener<Dragged> {
     let turns = Turns::of(surface).clone();
     let (connection, queue, _, _) = {
         let _turn = turns.hold();
         beside(surface, version)
     };
-    run(turns, connection, queue, None)
+    run(turns, connection, queue, None, actions_first)
 }
 
 /// Starts dragging text from a window, as the press with this serial asks,
@@ -134,6 +145,7 @@ pub fn drag_and_destroy(surface: &WlSurface, serial: u32) {
         heard: mpsc::channel().0,
         text: None,
         offer: None,
+        actions_first: false,
         done: false,
     };
     queue.roundtrip(&mut dragging).expect("the requests taken");
@@ -217,7 +229,7 @@ fn start(
         icon.commit();
     }
     drop(turn);
-    run(turns, connection, queue, Some(text.to_owned()))
+    run(turns, connection, queue, Some(text.to_owned()), false)
 }
 
 fn square(shm: &WlShm, handle: &QueueHandle<Dragging>, color: u32) -> WlBuffer {
@@ -246,6 +258,7 @@ struct Dragging {
     heard: Sender<Dragged>,
     text: Option<String>,
     offer: Option<WlDataOffer>,
+    actions_first: bool,
     done: bool,
 }
 
@@ -284,9 +297,14 @@ impl Dispatch<WlDataDevice, ()> for Dragging {
                 id: Some(offer),
                 ..
             } => {
-                offer.accept(serial, Some(TEXT.to_owned()));
-                if offer.version() >= 3 {
+                if dragging.actions_first && offer.version() >= 3 {
                     offer.set_actions(DndAction::Copy, DndAction::Copy);
+                    offer.accept(serial, Some(TEXT.to_owned()));
+                } else {
+                    offer.accept(serial, Some(TEXT.to_owned()));
+                    if offer.version() >= 3 {
+                        offer.set_actions(DndAction::Copy, DndAction::Copy);
+                    }
                 }
                 dragging.offer = Some(offer);
                 let _ = dragging.connection.flush();

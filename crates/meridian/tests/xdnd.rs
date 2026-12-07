@@ -123,14 +123,18 @@ fn text_dragged_from_a_wayland_window_drops_on_an_x11_window() {
     dragging.wait_for("the drag finishing", |heard| *heard == Dragged::Finished);
 }
 
-#[test]
-fn text_dragged_from_an_x11_window_drops_on_a_wayland_window() {
+fn drag_from_x11_to_wayland(actions_first: bool) {
     let (session, _runtime) = x11_session();
     let source = xdnd::source(&session, "x11 source", "dragged from X11");
     let source_id = x11_window(&session, "x11 source", 60);
     let (target, target_id) = wayland_window(&session, "beta", BLUE, 500);
     session.settle();
-    let dropped = dnd::accept(&surface(&target));
+    let target_surface = surface(&target);
+    let dropped = if actions_first {
+        dnd::accept_actions_first(&target_surface)
+    } else {
+        dnd::accept(&target_surface)
+    };
 
     let from = center(&session, source_id);
     pointer_to(&session, from);
@@ -155,4 +159,14 @@ fn text_dragged_from_an_x11_window_drops_on_a_wayland_window() {
     source.wait_for("the drop done with", |heard| {
         *heard == Xdnd::Finished { accepted: true }
     });
+}
+
+#[test]
+fn text_dragged_from_an_x11_window_drops_on_a_wayland_window() {
+    drag_from_x11_to_wayland(false);
+}
+
+#[test]
+fn text_dragged_from_an_x11_window_drops_when_actions_precede_accept() {
+    drag_from_x11_to_wayland(true);
 }

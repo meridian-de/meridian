@@ -908,6 +908,7 @@ impl Requests<WlDataOffer> for DragOffer {
                         source.target(accepted.clone());
                     }
                     session.accepted = accepted;
+                    session.renegotiate();
                 }
             }
             wl_data_offer::Request::Receive { mime_type, fd } => {
