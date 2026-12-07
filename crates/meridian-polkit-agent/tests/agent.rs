@@ -42,9 +42,36 @@ const AUTHORITY: &str = r#"<node><interface name="org.freedesktop.PolicyKit1.Aut
 
 struct Setup {
     agent: Client,
-    polkitd: Service,
+    polkitd: Option<Service>,
     _logind: Service,
     session: Session,
+}
+
+fn start_polkitd(address: &str) -> Service {
+    let registered = Mutex::new(None::<String>);
+    Service::builder("org.freedesktop.PolicyKit1")
+        .object(
+            "/org/freedesktop/PolicyKit1/Authority",
+            AUTHORITY,
+            move |call| {
+                let mut registered = registered.lock().expect("registered lock");
+                match call.method.as_str() {
+                    "RegisterAuthenticationAgent" if registered.is_some() => Err((
+                        "org.freedesktop.PolicyKit1.Error.Failed".to_owned(),
+                        "An authentication agent already exists for the given subject".to_owned(),
+                    )),
+                    "RegisterAuthenticationAgent" => {
+                        registered.clone_from(&call.sender);
+                        Ok(None)
+                    }
+                    _ => {
+                        *registered = None;
+                        Ok(None)
+                    }
+                }
+            },
+        )
+        .start(address)
 }
 
 impl Setup {
@@ -71,35 +98,11 @@ impl Setup {
             })
             .properties(SESSION_PATH, LOGIN_SESSION, &[("Id", "c7".to_variant())])
             .start(&address);
-        let registered = Mutex::new(None::<String>);
-        let polkitd = Service::builder("org.freedesktop.PolicyKit1")
-            .object(
-                "/org/freedesktop/PolicyKit1/Authority",
-                AUTHORITY,
-                move |call| {
-                    let mut registered = registered.lock().unwrap();
-                    match call.method.as_str() {
-                        "RegisterAuthenticationAgent" if registered.is_some() => Err((
-                            "org.freedesktop.PolicyKit1.Error.Failed".to_owned(),
-                            "An authentication agent already exists for the given subject"
-                                .to_owned(),
-                        )),
-                        "RegisterAuthenticationAgent" => {
-                            registered.clone_from(&call.sender);
-                            Ok(None)
-                        }
-                        _ => {
-                            *registered = None;
-                            Ok(None)
-                        }
-                    }
-                },
-            )
-            .start(&address);
+        let polkitd = start_polkitd(&address);
         let agent = session.client(session.command(env!("CARGO_BIN_EXE_meridian-polkit-agent")));
         let setup = Self {
             agent,
-            polkitd,
+            polkitd: Some(polkitd),
             _logind: logind,
             session,
         };
@@ -107,8 +110,12 @@ impl Setup {
         setup
     }
 
+    fn polkitd(&self) -> &Service {
+        self.polkitd.as_ref().expect("polkitd is running")
+    }
+
     fn registration(&self) -> Option<Call> {
-        self.polkitd
+        self.polkitd()
             .calls_to("RegisterAuthenticationAgent")
             .into_iter()
             .next()
@@ -145,7 +152,7 @@ impl Setup {
     }
 
     fn ask(&self, method: &str, parameters: Variant) -> mpsc::Receiver<Result<(), glib::Error>> {
-        self.ask_from(self.polkitd.connection().clone(), method, parameters)
+        self.ask_from(self.polkitd().connection().clone(), method, parameters)
     }
 
     fn ask_from(
@@ -324,7 +331,7 @@ fn an_agent_told_to_stop_answers_what_is_open_and_unregisters() {
     refused_with(&answer, CANCELLED);
     assert_eq!(
         setup
-            .polkitd
+            .polkitd()
             .calls_to("UnregisterAuthenticationAgent")
             .len(),
         1
@@ -460,4 +467,37 @@ fn polkit_waits_while_a_prompt_is_up() {
     setup.wait_dialog();
     setup.session.compositor().tap("Escape");
     refused_with(&answer, CANCELLED);
+}
+
+#[test]
+fn polkitd_restart_cancels_pending_dialogs_and_reregisters() {
+    let mut setup = Setup::start();
+    let _first = setup.begin("one");
+    setup.wait_dialog();
+    let _second = setup.begin("two");
+    assert_eq!(setup.dialogs(), 1);
+
+    setup.polkitd.take();
+    wait_until("dialogs cancelled after polkitd exits", || {
+        setup.dialogs() == 0
+    });
+
+    let address = setup.session.system_bus().address().to_owned();
+    setup.polkitd = Some(start_polkitd(&address));
+    wait_until("agent re-registers with restarted polkitd", || {
+        setup.registration().is_some()
+    });
+    assert_eq!(
+        setup
+            .polkitd()
+            .calls_to("RegisterAuthenticationAgent")
+            .len(),
+        1
+    );
+
+    let after = setup.begin("three");
+    setup.wait_dialog();
+    setup.session.compositor().tap("Escape");
+    refused_with(&after, CANCELLED);
+    wait_until("the dialog gone", || setup.dialogs() == 0);
 }

@@ -64,16 +64,27 @@ pub struct Agent {
 }
 
 struct Shared {
+    system: Connection,
     outbox: Outbox,
     sending: Rc<RefCell<Option<Sending>>>,
     on_loop: RefCell<Option<meridian_loop::Task>>,
     answering: RefCell<Option<meridian_loop::Task>>,
+    registering: RefCell<Option<meridian_loop::Task>>,
     screen: Rc<Screen>,
     asking: Asking,
-    subject: Subject,
+    session: String,
+    locale: String,
     polkitd: RefCell<Option<String>>,
+    registered: RefCell<Option<String>>,
     queue: RefCell<VecDeque<Rc<Authentication>>>,
     advancing: Cell<bool>,
+}
+
+fn subject(session: &str) -> Subject {
+    (
+        "unix-session",
+        HashMap::from([("session-id", bus::owned(session.to_owned()))]),
+    )
 }
 
 impl Agent {
@@ -97,10 +108,7 @@ impl Agent {
         let session = login_session(&system)
             .await
             .map_err(RegisterError::NoSession)?;
-        let subject = (
-            "unix-session",
-            HashMap::from([("session-id", bus::owned(session))]),
-        );
+        let locale = std::env::var("LANG").unwrap_or_else(|_| "C".to_owned());
         let (outbox, sending) = Outbox::sending(&system);
         let sending: Rc<RefCell<Option<Sending>>> = Rc::new(RefCell::new(Some(Box::pin(sending))));
         let on_loop = meridian_loop::Task::start({
@@ -111,30 +119,40 @@ impl Agent {
             })
         });
         let shared = Rc::new(Shared {
+            system: system.clone(),
             outbox,
             sending,
             on_loop: RefCell::new(Some(on_loop)),
             answering: RefCell::default(),
+            registering: RefCell::default(),
             screen: Rc::clone(&screen),
             asking,
-            subject,
+            session,
+            locale,
             polkitd: RefCell::new(polkitd),
+            registered: RefCell::default(),
             queue: RefCell::default(),
             advancing: Cell::new(false),
         });
-        let answering = meridian_loop::Task::start(answer(Rc::downgrade(&shared), calls, owners));
-        shared.answering.replace(Some(answering));
-        let locale = std::env::var("LANG").unwrap_or_else(|_| "C".to_owned());
-        system
+        let reply = system
             .call_method(
                 Some(POLKIT),
                 AUTHORITY_PATH,
                 Some(AUTHORITY),
                 "RegisterAuthenticationAgent",
-                &(&shared.subject, locale, PATH),
+                &(subject(&shared.session), shared.locale.as_str(), PATH),
             )
             .await
             .map_err(RegisterError::Refused)?;
+        if let Some(owner) = reply.header().sender() {
+            let owner = owner.as_str().to_owned();
+            shared.registered.replace(Some(owner.clone()));
+            if shared.polkitd.borrow().is_none() {
+                shared.polkitd.replace(Some(owner));
+            }
+        }
+        let answering = meridian_loop::Task::start(answer(Rc::downgrade(&shared), calls, owners));
+        shared.answering.replace(Some(answering));
         let weak = Rc::downgrade(&shared);
         screen.connect_release(move || {
             if let Some(shared) = weak.upgrade() {
@@ -148,12 +166,13 @@ impl Agent {
 impl Drop for Agent {
     fn drop(&mut self) {
         let shared = &self.shared;
+        shared.registering.take();
         shared.answering.take();
         let unregister = Message::method_call(AUTHORITY_PATH, "UnregisterAuthenticationAgent")
             .and_then(|builder| builder.destination(POLKIT))
             .and_then(|builder| builder.interface(AUTHORITY))
             .and_then(|builder| builder.with_flags(zbus::message::Flags::NoReplyExpected))
-            .and_then(|builder| builder.build(&(&shared.subject, PATH)));
+            .and_then(|builder| builder.build(&(subject(&shared.session), PATH)));
         match unregister {
             Ok(unregister) => shared.outbox.send(unregister),
             Err(error) => tracing::warn!("cannot unregister from polkitd: {error}"),
@@ -194,7 +213,7 @@ async fn answer(
         };
         let call = match told {
             Event::Owner(owner) => {
-                shared.polkitd.replace(owner);
+                shared.owner_changed(owner);
                 continue;
             }
             Event::Call(Ok(call)) => call,
@@ -242,6 +261,67 @@ async fn answer(
 }
 
 impl Shared {
+    fn owner_changed(self: &Rc<Self>, owner: Option<String>) {
+        let previous = self.polkitd.replace(owner.clone());
+        if previous == owner {
+            return;
+        }
+        self.registering.take();
+        let Some(owner) = owner else {
+            self.registered.replace(None);
+            self.cancel_all();
+            return;
+        };
+        if previous.is_some() {
+            self.cancel_all();
+        }
+        if self.registered.borrow().as_deref() == Some(owner.as_str()) {
+            return;
+        }
+        self.registered.replace(None);
+        self.register_with(owner);
+    }
+
+    fn cancel_all(&self) {
+        let pending: Vec<_> = self.queue.borrow_mut().drain(..).collect();
+        for authentication in pending {
+            authentication.refuse(&Refusal::WITHDRAWN);
+        }
+        self.screen.release(Asker::Polkit);
+    }
+
+    fn register_with(self: &Rc<Self>, owner: String) {
+        let weak = Rc::downgrade(self);
+        let system = self.system.clone();
+        let session = self.session.clone();
+        let locale = self.locale.clone();
+        let task = meridian_loop::Task::start(async move {
+            let registered = system
+                .call_method(
+                    Some(owner.as_str()),
+                    AUTHORITY_PATH,
+                    Some(AUTHORITY),
+                    "RegisterAuthenticationAgent",
+                    &(subject(&session), locale.as_str(), PATH),
+                )
+                .await;
+            let Some(shared) = weak.upgrade() else {
+                return;
+            };
+            match registered {
+                Ok(_) => {
+                    if shared.polkitd.borrow().as_deref() == Some(owner.as_str()) {
+                        shared.registered.replace(Some(owner));
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!("cannot re-register with polkitd: {error}");
+                }
+            }
+        });
+        self.registering.replace(Some(task));
+    }
+
     fn is_polkitd(&self, call: &Message) -> bool {
         let header = call.header();
         let sender = header.sender().map(zbus::names::UniqueName::as_str);
