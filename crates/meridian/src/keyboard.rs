@@ -82,6 +82,9 @@ impl State {
         time: InputTime,
         origin: KeyOrigin,
     ) {
+        if code.raw() < 8 {
+            return;
+        }
         if self.stream_session.is_some() {
             if origin == KeyOrigin::Local {
                 if self.key_at_pc(code, state, time) {
@@ -138,41 +141,8 @@ impl State {
                 self.rest_pointer();
             }
         }
-        match taken {
-            Some(Taken::Quit) => self.stop(),
-            Some(Taken::SwitchVt(vt)) => self.backend.change_vt(vt),
-            Some(Taken::Shortcut(Action::Shell(ShellAction::PowerButton), _))
-                if self.waking.woke_by(time) =>
-            {
-                tracing::debug!("the press that woke the machine is not taken");
-            }
-            Some(Taken::Shortcut(Action::Shell(ShellAction::PowerButton), _))
-                if self.power_waits() =>
-            {
-                self.power_pressed(code);
-            }
-            Some(Taken::Shortcut(action, held)) => {
-                if let Action::Shell(action) = action
-                    && action.repeats()
-                {
-                    self.repeat_shell_action(action);
-                }
-                self.run_action(action, held);
-            }
-            Some(Taken::Global(shortcut)) => {
-                self.global_shortcuts.press(code, shortcut, time.millis());
-            }
-            Some(Taken::GiveUpPick) => self.give_up_pick(time),
-            Some(Taken::CloseMenus) => self.release_menus(time),
-            Some(Taken::Overview(keysym, typed)) => self.overview_key(keysym, typed),
-            Some(Taken::Switcher(keysym)) => self.switcher_key(keysym),
-            Some(Taken::Captured) => self.capture_key(code.raw() - 8, true, time),
-            Some(Taken::GiveInputBack) => self.give_input_back(None),
-            Some(Taken::Release) => {
-                self.power_released(code);
-                self.capture_key(code.raw() - 8, false, time);
-            }
-            None => {}
+        if let Some(taken) = taken {
+            self.apply_taken(taken, code, time);
         }
         let modifiers = self.seat.keyboard.modifier_state();
         self.switcher_modifiers(&modifiers);
@@ -183,6 +153,42 @@ impl State {
             self.super_tap = SuperTap::Up;
             if !self.desktop_out_of_reach() {
                 self.toggle_overview();
+            }
+        }
+    }
+
+    fn apply_taken(&mut self, taken: Taken, code: Keycode, time: InputTime) {
+        match taken {
+            Taken::Quit => self.stop(),
+            Taken::SwitchVt(vt) => self.backend.change_vt(vt),
+            Taken::Shortcut(Action::Shell(ShellAction::PowerButton), _)
+                if self.waking.woke_by(time) =>
+            {
+                tracing::debug!("the press that woke the machine is not taken");
+            }
+            Taken::Shortcut(Action::Shell(ShellAction::PowerButton), _) if self.power_waits() => {
+                self.power_pressed(code);
+            }
+            Taken::Shortcut(action, held) => {
+                if let Action::Shell(action) = action
+                    && action.repeats()
+                {
+                    self.repeat_shell_action(action);
+                }
+                self.run_action(action, held);
+            }
+            Taken::Global(shortcut) => {
+                self.global_shortcuts.press(code, shortcut, time.millis());
+            }
+            Taken::GiveUpPick => self.give_up_pick(time),
+            Taken::CloseMenus => self.release_menus(time),
+            Taken::Overview(keysym, typed) => self.overview_key(keysym, typed),
+            Taken::Switcher(keysym) => self.switcher_key(keysym),
+            Taken::Captured => self.capture_key(code.raw() - 8, true, time),
+            Taken::GiveInputBack => self.give_input_back(None),
+            Taken::Release => {
+                self.power_released(code);
+                self.capture_key(code.raw() - 8, false, time);
             }
         }
     }

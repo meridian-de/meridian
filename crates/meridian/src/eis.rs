@@ -37,6 +37,33 @@ use crate::{
 
 const VERSION: u32 = 1;
 pub(crate) const DETENT: f64 = 15.0;
+// Linux input-event-codes.h KEY_MAX (0x2ff); adding the XKB +8 offset stays
+// within u32 and rejects out-of-range evdev keycodes.
+const MAX_EVDEV_KEY: u32 = 0x2ff;
+// Exceeds physical key rollover while preventing a remote client from growing
+// per-device held key state without bound.
+const MAX_HELD_KEYS: usize = 64;
+// Matches MAX_HELD_KEYS so remote keysym tracking stays bounded per device.
+const MAX_HELD_KEYSYMS: usize = 64;
+// Covers multi-button mice and tablets while bounding per-device button sets.
+const MAX_HELD_BUTTONS: usize = 32;
+// Exceeds multi-touch hardware limits while bounding per-device touch state.
+const MAX_HELD_FINGERS: usize = 32;
+
+fn evdev_keycode(key: u32) -> Option<Keycode> {
+    if key > MAX_EVDEV_KEY {
+        return None;
+    }
+    key.checked_add(8).map(Keycode::new)
+}
+
+fn track_press(held: &mut HashSet<u32>, code: u32, pressed: bool, limit: usize) -> bool {
+    if pressed {
+        held.len() < limit && held.insert(code)
+    } else {
+        held.remove(&code)
+    }
+}
 
 #[derive(Debug, Default)]
 pub struct Eis {
@@ -461,12 +488,12 @@ impl State {
             }
             EisRequest::Button(button) => {
                 let pressed = button.state == eis::button::ButtonState::Press;
-                let changed = if pressed {
-                    device.buttons.insert(button.button)
-                } else {
-                    device.buttons.remove(&button.button)
-                };
-                if changed {
+                if track_press(
+                    &mut device.buttons,
+                    button.button,
+                    pressed,
+                    MAX_HELD_BUTTONS,
+                ) {
                     let state = if pressed {
                         ButtonState::Pressed
                     } else {
@@ -523,28 +550,23 @@ impl State {
     fn eis_keys(&mut self, device: &mut Device, request: EisRequest, time: InputTime) {
         match request {
             EisRequest::KeyboardKey(key) => {
-                let pressed = key.state == eis::keyboard::KeyState::Press;
-                let changed = if pressed {
-                    device.keys.insert(key.key)
-                } else {
-                    device.keys.remove(&key.key)
+                let Some(keycode) = evdev_keycode(key.key) else {
+                    return;
                 };
-                if changed {
+                let pressed = key.state == eis::keyboard::KeyState::Press;
+                if track_press(&mut device.keys, key.key, pressed, MAX_HELD_KEYS) {
                     let state = if pressed {
                         KeyState::Pressed
                     } else {
                         KeyState::Released
                     };
-                    self.key(Keycode::new(key.key + 8), state, time, KeyOrigin::Remote);
+                    self.key(keycode, state, time, KeyOrigin::Remote);
                 }
             }
             EisRequest::TextKeysym(text) => {
                 let pressed = text.state == eis::keyboard::KeyState::Press;
-                let changed = if pressed {
-                    device.keysyms.insert(text.keysym)
-                } else {
-                    device.keysyms.remove(&text.keysym)
-                };
+                let changed =
+                    track_press(&mut device.keysyms, text.keysym, pressed, MAX_HELD_KEYSYMS);
                 let action = if pressed {
                     KeyAction::Press
                 } else {
@@ -574,7 +596,9 @@ impl State {
     ) {
         match request {
             EisRequest::TouchDown(down) => {
-                if device.fingers.contains_key(&down.touch_id) {
+                if device.fingers.contains_key(&down.touch_id)
+                    || device.fingers.len() >= MAX_HELD_FINGERS
+                {
                     return;
                 }
                 let at = (f64::from(down.x), f64::from(down.y)).into();
@@ -616,12 +640,9 @@ impl State {
     fn eis_release(&mut self, device: &mut Device) {
         let time = InputTime::now();
         for key in std::mem::take(&mut device.keys) {
-            self.key(
-                Keycode::new(key + 8),
-                KeyState::Released,
-                time,
-                KeyOrigin::Remote,
-            );
+            if let Some(keycode) = evdev_keycode(key) {
+                self.key(keycode, KeyState::Released, time, KeyOrigin::Remote);
+            }
         }
         for keysym in std::mem::take(&mut device.keysyms) {
             self.inject_keysym(Keysym::new(keysym), KeyAction::Release, KeyOrigin::Remote);

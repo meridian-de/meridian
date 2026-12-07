@@ -288,31 +288,45 @@ impl Emulator {
         })
     }
 
-    pub fn click(&mut self, button: u32) -> bool {
-        [
-            ei::button::ButtonState::Press,
-            ei::button::ButtonState::Released,
-        ]
-        .into_iter()
-        .all(|state| {
-            self.emulate(DeviceCapability::Button, None, |device| {
-                if let Some(buttons) = device.interface::<ei::Button>() {
+    pub fn button(&mut self, button: u32, pressed: bool) -> bool {
+        self.button_sequence(&[(button, pressed)])
+    }
+
+    pub fn button_sequence(&mut self, events: &[(u32, bool)]) -> bool {
+        self.emulate(DeviceCapability::Button, None, |device| {
+            if let Some(buttons) = device.interface::<ei::Button>() {
+                for &(button, pressed) in events {
+                    let state = if pressed {
+                        ei::button::ButtonState::Press
+                    } else {
+                        ei::button::ButtonState::Released
+                    };
                     buttons.button(button, state);
                 }
-            })
+            }
         })
+    }
+
+    pub fn click(&mut self, button: u32) -> bool {
+        self.button(button, true) && self.button(button, false)
     }
 
     /// Presses or lets go of a key by its evdev code.
     pub fn key(&mut self, key: u32, pressed: bool) -> bool {
-        let state = if pressed {
-            ei::keyboard::KeyState::Press
-        } else {
-            ei::keyboard::KeyState::Released
-        };
+        self.key_sequence(&[(key, pressed)])
+    }
+
+    pub fn key_sequence(&mut self, events: &[(u32, bool)]) -> bool {
         self.emulate(DeviceCapability::Keyboard, None, |device| {
             if let Some(keyboard) = device.interface::<ei::Keyboard>() {
-                keyboard.key(key, state);
+                for &(key, pressed) in events {
+                    let state = if pressed {
+                        ei::keyboard::KeyState::Press
+                    } else {
+                        ei::keyboard::KeyState::Released
+                    };
+                    keyboard.key(key, state);
+                }
             }
         })
     }
@@ -336,19 +350,27 @@ impl Emulator {
         self.key(key, true) && self.key(key, false)
     }
 
-    pub fn keysym(&mut self, keysym: u32) -> bool {
-        [
-            ei::keyboard::KeyState::Press,
-            ei::keyboard::KeyState::Released,
-        ]
-        .into_iter()
-        .all(|state| {
-            self.emulate(DeviceCapability::Text, None, |device| {
-                if let Some(text) = device.interface::<ei::Text>() {
+    pub fn keysym_state(&mut self, keysym: u32, pressed: bool) -> bool {
+        self.keysym_sequence(&[(keysym, pressed)])
+    }
+
+    pub fn keysym_sequence(&mut self, events: &[(u32, bool)]) -> bool {
+        self.emulate(DeviceCapability::Text, None, |device| {
+            if let Some(text) = device.interface::<ei::Text>() {
+                for &(keysym, pressed) in events {
+                    let state = if pressed {
+                        ei::keyboard::KeyState::Press
+                    } else {
+                        ei::keyboard::KeyState::Released
+                    };
                     text.keysym(keysym, state);
                 }
-            })
+            }
         })
+    }
+
+    pub fn keysym(&mut self, keysym: u32) -> bool {
+        self.keysym_state(keysym, true) && self.keysym_state(keysym, false)
     }
 
     pub fn text(&mut self, text: &str) -> bool {

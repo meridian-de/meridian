@@ -18,7 +18,9 @@ use support::{
 const WIDTH: i32 = 400;
 const HEIGHT: i32 = 300;
 const BTN_LEFT: u32 = 272;
+const BTN_RIGHT: u32 = 273;
 const KEY_A: u32 = 30;
+const KEY_B: u32 = 48;
 const KEY_LEFTSHIFT: u32 = 42;
 
 struct Probe {
@@ -618,4 +620,113 @@ fn a_tap_on_the_close_button_closes() {
     assert!(fingers.touch_down(1, x as f32, y as f32, None));
     assert!(fingers.touch_up(1));
     probe.session.wait_count(0);
+}
+
+#[test]
+fn overflowing_and_out_of_range_evdev_keycodes_are_ignored() {
+    let probe = Probe::start();
+    let mut emulator = probe.emulator(Granted::Keyboard, &[]);
+    let mark = probe.client.heard().mark();
+    for code in [u32::MAX, u32::MAX - 7, 0x300] {
+        assert!(emulator.key(code, true));
+        assert!(emulator.key(code, false));
+    }
+    assert!(emulator.tap(KEY_A));
+    let pressed = keys(&probe.heard_since(mark));
+    assert!(pressed.contains(&(KEY_A, true)), "{pressed:?}");
+    assert!(pressed.contains(&(KEY_A, false)), "{pressed:?}");
+    assert!(
+        pressed
+            .iter()
+            .all(|&(code, _)| ![u32::MAX, u32::MAX - 7, 0x300].contains(&code)),
+        "{pressed:?}"
+    );
+}
+
+#[test]
+fn held_buttons_are_capped_per_device() {
+    let probe = Probe::start();
+    let mut emulator = probe.emulator(Granted::Pointer, &[]);
+    let (x, y) = probe.at(50, 14);
+    assert!(emulator.move_to(x, y, None));
+
+    let mut events: Vec<(u32, bool)> = (0x120..0x140).map(|button| (button, true)).collect();
+    events.push((BTN_RIGHT, true));
+    events.push((0x120, false));
+    events.push((BTN_LEFT, true));
+    events.push((BTN_LEFT, false));
+    let mark = probe.client.heard().mark();
+    assert!(emulator.button_sequence(&events));
+    let heard = pointing(&probe.heard_since(mark));
+    assert!(
+        !heard.contains(&Pointing::Button {
+            button: BTN_RIGHT,
+            pressed: true,
+        }),
+        "33rd held button must be ignored: {heard:?}"
+    );
+    assert!(
+        heard.contains(&Pointing::Button {
+            button: BTN_LEFT,
+            pressed: true,
+        }),
+        "releasing a held button must free a slot: {heard:?}"
+    );
+}
+
+fn unshifted_keysyms() -> Vec<u32> {
+    let mut syms: Vec<u32> = (b'c'..=b'z').map(u32::from).collect();
+    syms.extend((b'0'..=b'9').map(u32::from));
+    syms.extend(
+        [
+            b'-', b'=', b'[', b']', b'\\', b';', b'\'', b'`', b',', b'.', b'/',
+        ]
+        .into_iter()
+        .map(u32::from),
+    );
+    syms.extend(0xffbe..=0xffc9);
+    syms.extend([0xff50, 0xff51, 0xff52, 0xff53, 0xff54, 0xff55, 0xff57]);
+    assert_eq!(syms.len(), 64);
+    syms
+}
+
+#[test]
+fn held_keys_and_keysyms_are_capped_per_device() {
+    let probe = Probe::start();
+    let mut emulator = probe.emulator(Granted::Keyboard, &[]);
+
+    let mut key_events: Vec<(u32, bool)> = (0x200..0x240).map(|code| (code, true)).collect();
+    key_events.push((KEY_B, true));
+    key_events.push((0x200, false));
+    key_events.push((KEY_A, true));
+    key_events.push((KEY_A, false));
+    let mark = probe.client.heard().mark();
+    assert!(emulator.key_sequence(&key_events));
+    let heard = keys(&probe.heard_since(mark));
+    assert!(
+        !heard.contains(&(KEY_B, true)),
+        "65th held key must be ignored: {heard:?}"
+    );
+    assert!(
+        heard.contains(&(KEY_A, true)),
+        "releasing a held key must free a slot: {heard:?}"
+    );
+
+    let held_syms = unshifted_keysyms();
+    let mut sym_events: Vec<(u32, bool)> = held_syms.iter().map(|&sym| (sym, true)).collect();
+    sym_events.push((u32::from(b'b'), true));
+    sym_events.push((held_syms[0], false));
+    sym_events.push((u32::from(b'a'), true));
+    sym_events.push((u32::from(b'a'), false));
+    let mark = probe.client.heard().mark();
+    assert!(emulator.keysym_sequence(&sym_events));
+    let heard = keys(&probe.heard_since(mark));
+    assert!(
+        !heard.contains(&(KEY_B, true)),
+        "65th held keysym must be ignored: {heard:?}"
+    );
+    assert!(
+        heard.contains(&(KEY_A, true)),
+        "releasing a held keysym must free a slot: {heard:?}"
+    );
 }
