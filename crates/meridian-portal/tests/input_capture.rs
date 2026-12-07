@@ -293,3 +293,103 @@ fn barriers_laid_out_for_other_zones_all_fail() {
     );
     assert_eq!(failed, [RIGHT_EDGE]);
 }
+
+#[test]
+fn concurrent_create_session_for_same_path_is_refused() {
+    let capture = Capture::start();
+    let session_path = capture.path("session");
+    let make_call = |request_path: String| {
+        let options = VariantDict::new(None);
+        options.insert("capabilities", KEYBOARD_AND_POINTER);
+        capture.portal.call(
+            INTERFACE,
+            "CreateSession",
+            (
+                ObjectPath::try_from(request_path).expect("request path"),
+                ObjectPath::try_from(session_path.clone()).expect("session path"),
+                APP,
+                "",
+                options,
+            )
+                .to_variant(),
+        )
+    };
+    let first = make_call(capture.path("request"));
+    capture
+        .portal
+        .session
+        .compositor()
+        .wait_window("Input Capture");
+    let second = make_call(capture.path("request"));
+    let second_error = second
+        .recv_timeout(std::time::Duration::from_secs(2))
+        .expect("duplicate CreateSession must fail immediately without opening a second dialog")
+        .expect_err("duplicate CreateSession must be refused");
+    assert!(
+        second_error.matches(gio::DBusError::InvalidArgs),
+        "{second_error}"
+    );
+    assert_eq!(capture.portal.dialogs("Input Capture"), 1);
+
+    capture.portal.answer("Input Capture", &["Tab", "space"]);
+    let (code, _) = response(&first);
+    assert_eq!(code, 0);
+}
+
+#[test]
+fn overlapping_set_pointer_barriers_keep_each_calls_failed_barriers() {
+    let capture = Capture::start();
+    let compositor = capture.portal.session.compositor();
+    let (session, code, _) = capture.create(&["Tab", "space"]);
+    assert_eq!(code, 0);
+    let output = &compositor.outputs()[0];
+    let (_, zone_set) = capture.zones(&session);
+    let right = output.x + output.width;
+    let bottom = output.y + output.height - 1;
+
+    let call_barrier = |id: u32, x: i32| {
+        let barrier = VariantDict::new(None);
+        barrier.insert("barrier_id", id);
+        barrier.insert("position", (x, output.y, x, bottom));
+        capture.portal.call(
+            INTERFACE,
+            "SetPointerBarriers",
+            (
+                ObjectPath::try_from(capture.path("request")).expect("request path"),
+                ObjectPath::try_from(session.as_str()).expect("session path"),
+                APP,
+                VariantDict::new(None),
+                vec![barrier],
+                zone_set,
+            )
+                .to_variant(),
+        )
+    };
+
+    for round in 0..8 {
+        let first_id = 100 + round * 2;
+        let second_id = first_id + 1;
+        let first = call_barrier(first_id, right / 2);
+        let second = call_barrier(second_id, right / 3);
+        let (first_code, first_results) = response(&first);
+        let (second_code, second_results) = response(&second);
+        assert_eq!(first_code, 0);
+        assert_eq!(second_code, 0);
+        let first_failed: Vec<u32> = first_results["failed_barriers"]
+            .get()
+            .expect("first failed_barriers");
+        let second_failed: Vec<u32> = second_results["failed_barriers"]
+            .get()
+            .expect("second failed_barriers");
+        assert_eq!(
+            first_failed,
+            [first_id],
+            "round {round}: first SetPointerBarriers lost its failed barrier"
+        );
+        assert_eq!(
+            second_failed,
+            [second_id],
+            "round {round}: second SetPointerBarriers lost its failed barrier"
+        );
+    }
+}
