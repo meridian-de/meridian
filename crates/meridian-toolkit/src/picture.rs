@@ -547,9 +547,19 @@ impl Pictures {
         if kept.shown > 0 {
             return;
         }
+        let canceled_again = kept.again.take().is_some();
+        let prev_queue_len = self.bytes_queue.len();
+        self.bytes_queue.retain(|(queued, ..)| *queued != key);
+        let pruned_again = self.bytes_queue.len() < prev_queue_len;
         match kept.state {
             BytesState::Read { memory, .. } => {
-                kept.again = None;
+                if canceled_again || pruned_again {
+                    kept.side = None;
+                }
+                if canceled_again {
+                    self.bytes_in_flight = self.bytes_in_flight.saturating_sub(1);
+                    self.pump_bytes_queue();
+                }
                 let prev_len = self.bytes_lru.len();
                 self.bytes_lru.retain(|&cached| cached != key);
                 if self.bytes_lru.len() == prev_len {
@@ -558,17 +568,15 @@ impl Pictures {
                 self.bytes_lru.push_back(key);
                 self.evict_bytes();
             }
-            BytesState::Queued => {
-                self.bytes_queue.retain(|(queued, ..)| *queued != key);
+            BytesState::Queued | BytesState::Unreadable => {
                 self.bytes_kept.remove(&key);
             }
             BytesState::Reading(_) => {
                 self.bytes_kept.remove(&key);
-                self.bytes_in_flight = self.bytes_in_flight.saturating_sub(1);
+                self.bytes_in_flight = self
+                    .bytes_in_flight
+                    .saturating_sub(1 + usize::from(canceled_again));
                 self.pump_bytes_queue();
-            }
-            BytesState::Unreadable => {
-                self.bytes_kept.remove(&key);
             }
         }
     }
@@ -594,6 +602,13 @@ impl Pictures {
         }
     }
 
+    fn enqueue_bytes(&mut self, key: BytesKey, bytes: Arc<[u8]>, side: Option<u32>, again: bool) {
+        self.bytes_queue
+            .retain(|(queued, _, _, queued_again)| !(*queued == key && *queued_again == again));
+        self.bytes_queue.push_back((key, bytes, side, again));
+        self.pump_bytes_queue();
+    }
+
     fn pump_bytes_queue(&mut self) {
         while self.bytes_in_flight < MAX_IN_FLIGHT_BYTES_PICTURES {
             let Some((key, bytes, side, again)) = self.bytes_queue.pop_front() else {
@@ -613,7 +628,9 @@ impl Pictures {
             let task = self.read_bytes(key, bytes, side, again);
             if let Some(kept) = self.bytes_kept.get_mut(&key) {
                 if again {
-                    kept.again = Some(task);
+                    if kept.again.replace(task).is_some() {
+                        self.bytes_in_flight = self.bytes_in_flight.saturating_sub(1);
+                    }
                 } else {
                     kept.state = BytesState::Reading(task);
                 }
@@ -694,12 +711,31 @@ impl Pictures {
                 return;
             }
         }
-        if matches!(next, BytesState::Read { .. }) {
-            kept.drawing = drawing;
-        }
+        let next_memory = match next {
+            BytesState::Read { memory, .. } => {
+                kept.drawing = drawing;
+                Some(memory)
+            }
+            _ => None,
+        };
+        let in_lru = kept.shown == 0 && self.bytes_lru.contains(&key);
         let old = std::mem::replace(&mut kept.state, next);
-        if let BytesState::Read { object, .. } = old {
+        if let BytesState::Read {
+            memory: old_memory,
+            object,
+            ..
+        } = old
+        {
+            if in_lru {
+                self.bytes_lru_memory = self.bytes_lru_memory.saturating_sub(old_memory);
+                if let Some(added) = next_memory {
+                    self.bytes_lru_memory = self.bytes_lru_memory.saturating_add(added);
+                }
+            }
             object.destroy();
+        }
+        if in_lru {
+            self.evict_bytes();
         }
     }
 
@@ -725,9 +761,7 @@ impl Pictures {
                     state: BytesState::Queued,
                 },
             );
-            self.bytes_queue
-                .push_back((key, Arc::clone(bytes), side, false));
-            self.pump_bytes_queue();
+            self.enqueue_bytes(key, Arc::clone(bytes), side, false);
         }
         let Some(kept) = self.bytes_kept.get_mut(&key) else {
             return (key, None);
@@ -745,9 +779,7 @@ impl Pictures {
                 drawn_side(Some(size), room, covering).filter(|&wanted| wanted > asked)
         {
             kept.side = Some(wanted);
-            self.bytes_queue
-                .push_back((key, Arc::clone(bytes), Some(wanted), true));
-            self.pump_bytes_queue();
+            self.enqueue_bytes(key, Arc::clone(bytes), Some(wanted), true);
         }
         (key, Some((id, size)))
     }
@@ -1413,6 +1445,168 @@ mod tests {
             zbus::block_on(decode_bytes(oversized, None, None)),
             Err(meridian_picture::LoadError::Refused(_))
         ));
+    }
+
+    fn test_pictures() -> (meridian_loop::Loop, Connection, Pictures) {
+        use wayland_client::Proxy;
+
+        let event_loop = meridian_loop::Loop::new().expect("event loop");
+        let (client, _server) = std::os::unix::net::UnixStream::pair().expect("socket pair");
+        let connection = Connection::from_socket(client).expect("wayland connection");
+        let weak = connection.backend().downgrade();
+        let canvases = Canvases::Compositor(
+            crate::protocol::meridian_canvas_manager_v1::MeridianCanvasManagerV1::inert(
+                weak.clone(),
+            ),
+        );
+        let shm = Some(WlShm::inert(weak));
+        let queue = connection.new_event_queue::<Heard>();
+        let pictures = Pictures::new(canvases, (shm, None), queue.handle(), Weak::new());
+        (event_loop, connection, pictures)
+    }
+
+    fn insert_read_vector(
+        pictures: &mut Pictures,
+        connection: &Connection,
+        bytes: &Arc<[u8]>,
+        side: u32,
+        memory: usize,
+    ) -> BytesKey {
+        use wayland_client::Proxy;
+
+        let key = pictures.bytes_key(bytes);
+        let id = pictures.next_handle().expect("image handle");
+        let object = Handed::Compositor(MeridianCanvasImageV1::inert(
+            connection.backend().downgrade(),
+        ));
+        pictures.bytes_kept.insert(
+            key,
+            KeptBytes {
+                shown: 1,
+                drawing: true,
+                side: Some(side),
+                again: None,
+                state: BytesState::Read {
+                    id,
+                    size: (side, side),
+                    memory,
+                    object,
+                },
+            },
+        );
+        key
+    }
+
+    #[test]
+    fn let_go_bytes_releases_again_slot_and_prunes_queue() {
+        let (_event_loop, connection, mut pictures) = test_pictures();
+        for index in 0..5_u8 {
+            let bytes: Arc<[u8]> = Arc::from([index; 8]);
+            let key = insert_read_vector(&mut pictures, &connection, &bytes, 32, 1024);
+            let _ = pictures.request_bytes(&bytes, (128.0, 128.0), false);
+            assert!(
+                pictures.bytes_kept[&key].again.is_some(),
+                "vector re-decode {index} should start immediately"
+            );
+            pictures.let_go_bytes(key);
+            assert_eq!(
+                pictures.bytes_in_flight, 0,
+                "canceling in-flight re-decode {index} must release its slot"
+            );
+        }
+
+        let mut active_keys = Vec::new();
+        for index in 10..14_u8 {
+            let bytes: Arc<[u8]> = Arc::from([index; 8]);
+            let key = insert_read_vector(&mut pictures, &connection, &bytes, 32, 1024);
+            let _ = pictures.request_bytes(&bytes, (128.0, 128.0), false);
+            active_keys.push(key);
+        }
+        assert_eq!(pictures.bytes_in_flight, MAX_IN_FLIGHT_BYTES_PICTURES);
+
+        let queued_bytes: Arc<[u8]> = Arc::from([20_u8; 8]);
+        let queued_key = insert_read_vector(&mut pictures, &connection, &queued_bytes, 32, 1024);
+        let _ = pictures.request_bytes(&queued_bytes, (128.0, 128.0), false);
+        assert!(pictures.bytes_queue.iter().any(|(q, ..)| *q == queued_key));
+        pictures.let_go_bytes(queued_key);
+        assert!(
+            !pictures.bytes_queue.iter().any(|(q, ..)| *q == queued_key),
+            "hiding an entry must prune its queued re-decode"
+        );
+
+        let waiting_bytes: Arc<[u8]> = Arc::from([21_u8; 8]);
+        let waiting_key = insert_read_vector(&mut pictures, &connection, &waiting_bytes, 32, 1024);
+        let _ = pictures.request_bytes(&waiting_bytes, (128.0, 128.0), false);
+        pictures.let_go_bytes(active_keys[0]);
+        assert!(
+            pictures.bytes_kept[&waiting_key].again.is_some(),
+            "releasing an active re-decode slot must pump queued work"
+        );
+    }
+
+    #[test]
+    fn request_bytes_deduplicates_queue_and_pump_decrements_replaced_again() {
+        let (_event_loop, connection, mut pictures) = test_pictures();
+        pictures.bytes_in_flight = MAX_IN_FLIGHT_BYTES_PICTURES;
+        let bytes: Arc<[u8]> = Arc::from([30_u8; 8]);
+        let key = insert_read_vector(&mut pictures, &connection, &bytes, 32, 1024);
+
+        let _ = pictures.request_bytes(&bytes, (128.0, 128.0), false);
+        let _ = pictures.request_bytes(&bytes, (256.0, 256.0), false);
+        assert_eq!(
+            pictures.bytes_queue.len(),
+            1,
+            "repeated re-decode requests must deduplicate bytes_queue"
+        );
+        assert_eq!(pictures.bytes_queue[0].2, Some(256));
+
+        pictures.bytes_queue.clear();
+        pictures.bytes_kept.get_mut(&key).expect("kept entry").again =
+            Some(meridian_loop::Task::start(async {}));
+        pictures.bytes_in_flight = 1;
+        pictures
+            .bytes_queue
+            .push_back((key, Arc::clone(&bytes), Some(512), true));
+        pictures.pump_bytes_queue();
+        assert_eq!(
+            pictures.bytes_in_flight, 1,
+            "replacing an existing again task must not leak a decoder slot"
+        );
+    }
+
+    #[test]
+    fn finish_bytes_decode_adjusts_lru_memory_for_unshown_entry() {
+        let (_event_loop, connection, mut pictures) = test_pictures();
+        let bytes: Arc<[u8]> = Arc::from([40_u8; 8]);
+        let key = insert_read_vector(&mut pictures, &connection, &bytes, 32, 1000);
+        pictures.let_go_bytes(key);
+        assert_eq!(pictures.bytes_lru_memory, 1000);
+
+        pictures.finish_bytes_decode(
+            key,
+            Ok(Pixels {
+                width: 20,
+                height: 50,
+                stride: 80,
+                bytes: vec![0_u8; 4000],
+                drawing: true,
+            }),
+            true,
+        );
+        let current_memory = match pictures.bytes_kept.get(&key).map(|kept| &kept.state) {
+            Some(BytesState::Read { memory, .. }) => *memory,
+            _ => unreachable!("cached read entry"),
+        };
+        assert_eq!(
+            pictures.bytes_lru_memory, current_memory,
+            "bytes_lru_memory must stay synchronized with cached Read entry memory"
+        );
+
+        pictures.shown_bytes(&HashSet::new(), &HashSet::from([key]));
+        assert_eq!(
+            pictures.bytes_lru_memory, 0,
+            "reclaiming the entry from LRU must subtract its full current memory"
+        );
     }
 }
 
