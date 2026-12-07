@@ -9,9 +9,10 @@
 //! whatever it puts in them, and have files outside its sandbox shown.
 
 use std::{
+    ffi::OsStr,
     hash::{DefaultHasher, Hash, Hasher},
     io::{self, Read},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     time::Duration,
 };
 
@@ -123,18 +124,75 @@ async fn fetched(url: &str) -> Option<Vec<u8>> {
         .ok()
 }
 
+fn is_valid_app_id(app: &str) -> bool {
+    !app.is_empty() && app != "." && app != ".." && !app.contains(['/', '\\', '\0'])
+}
+
+fn shared_folders_in(app: &str, home: Option<&Path>, runtime: Option<&Path>) -> Vec<PathBuf> {
+    if !is_valid_app_id(app) {
+        return Vec::new();
+    }
+    let mut shared = Vec::new();
+    if let Some(home) = home {
+        shared.push(home.join(".var/app").join(app));
+    }
+    if let Some(runtime) = runtime {
+        shared.push(runtime.join("app").join(app));
+        shared.push(runtime.join("doc/by-app").join(app));
+    }
+    shared
+}
+
+fn resolve_shared_target(
+    app: &str,
+    path: &Path,
+    home: Option<&Path>,
+    runtime: Option<&Path>,
+) -> Option<(PathBuf, PathBuf)> {
+    if !is_valid_app_id(app) {
+        return None;
+    }
+    for folder in shared_folders_in(app, home, runtime) {
+        if let Ok(inside) = path.strip_prefix(&folder) {
+            return Some((folder, inside.to_path_buf()));
+        }
+    }
+    // Flatpak mounts `$XDG_RUNTIME_DIR/doc/by-app/<app>` at `$XDG_RUNTIME_DIR/doc`
+    // inside the sandbox, so host opens must remap through `by-app/<app>`.
+    let runtime = runtime?;
+    let inside = path.strip_prefix(runtime.join("doc")).ok()?;
+    let first = inside
+        .components()
+        .find(|component| !matches!(component, Component::CurDir))?;
+    if first == Component::Normal(OsStr::new("by-app")) {
+        return None;
+    }
+    Some((runtime.join("doc/by-app").join(app), inside.to_path_buf()))
+}
+
+fn open_shared_file_in(
+    app: &str,
+    path: &Path,
+    home: Option<&Path>,
+    runtime: Option<&Path>,
+) -> io::Result<std::fs::File> {
+    let (folder, inside) = resolve_shared_target(app, path, home, runtime)
+        .ok_or_else(|| io::Error::other(format!("{} is not shared with {app}", path.display())))?;
+    let file = open_beneath(&folder, &inside)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other("not a file"));
+    }
+    Ok(file)
+}
+
 /// The host folders a Flatpak app's sandbox shares with the host.
 #[must_use]
 pub fn shared_folders(app: &str) -> Vec<PathBuf> {
-    let mut shared = Vec::new();
-    if let Some(home) = std::env::home_dir() {
-        shared.push(home.join(".var/app").join(app));
-    }
-    if let Some(runtime) = meridian_dirs::runtime_dir() {
-        shared.push(runtime.join("app").join(app));
-        shared.push(runtime.join("doc"));
-    }
-    shared
+    shared_folders_in(
+        app,
+        std::env::home_dir().as_deref(),
+        meridian_dirs::runtime_dir().as_deref(),
+    )
 }
 
 /// Opens a regular file inside one of the folders shared with Flatpak `app`
@@ -145,16 +203,12 @@ pub fn shared_folders(app: &str) -> Vec<PathBuf> {
 /// Returns an error if `path` is outside `app`'s shared folders, cannot be
 /// opened safely beneath the shared root, or is not a regular file.
 pub fn open_shared_file(app: &str, path: &Path) -> io::Result<std::fs::File> {
-    let shared = shared_folders(app);
-    let (folder, inside) = shared
-        .iter()
-        .find_map(|folder| Some((folder, path.strip_prefix(folder).ok()?)))
-        .ok_or_else(|| io::Error::other(format!("{} is not shared with {app}", path.display())))?;
-    let file = open_beneath(folder, inside)?;
-    if !file.metadata()?.is_file() {
-        return Err(io::Error::other("not a file"));
-    }
-    Ok(file)
+    open_shared_file_in(
+        app,
+        path,
+        std::env::home_dir().as_deref(),
+        meridian_dirs::runtime_dir().as_deref(),
+    )
 }
 
 /// Reads the regular file `path` inside a folder shared with Flatpak `app`,
@@ -277,5 +331,80 @@ mod tests {
         ] {
             assert_eq!(local(url, runs.clone()), None, "{url} from {runs:?}");
         }
+    }
+
+    #[test]
+    fn document_portal_access_is_scoped_to_each_app() {
+        let folders = shared_folders("org.example.Player");
+        if let Some(runtime) = meridian_dirs::runtime_dir() {
+            assert!(
+                !folders.contains(&runtime.join("doc")),
+                "shared_folders must not expose host document-portal root"
+            );
+            assert!(
+                folders.contains(&runtime.join("doc/by-app/org.example.Player")),
+                "shared_folders must scope document-portal root to by-app/<app>"
+            );
+        }
+        for bad in ["", ".", "..", "../org.other.App", "org.example/sub"] {
+            assert!(
+                shared_folders(bad).is_empty(),
+                "invalid app id {bad:?} must have no shared folders"
+            );
+        }
+    }
+
+    #[test]
+    fn open_shared_file_enforces_per_app_document_portal_isolation() {
+        let root = tempfile::tempdir().expect("temp root");
+        let home = root.path().join("home");
+        let runtime = root.path().join("runtime");
+
+        let own_doc = runtime.join("doc/by-app/org.example.Player/doc-own");
+        let other_doc = runtime.join("doc/by-app/org.other.App/doc-other");
+        let host_other_doc = runtime.join("doc/doc-other");
+        std::fs::create_dir_all(&own_doc).expect("own doc dir");
+        std::fs::create_dir_all(&other_doc).expect("other doc dir");
+        std::fs::create_dir_all(&host_other_doc).expect("host doc dir");
+
+        std::fs::write(own_doc.join("cover.png"), b"own-cover").expect("own cover");
+        std::fs::write(other_doc.join("secret.png"), b"other-secret").expect("other secret");
+        std::fs::write(host_other_doc.join("secret.png"), b"other-secret").expect("host secret");
+        std::os::unix::fs::symlink(other_doc.join("secret.png"), own_doc.join("escape.png"))
+            .expect("escape symlink");
+
+        let read = |app: &str, path: PathBuf| {
+            open_shared_file_in(app, &path, Some(&home), Some(&runtime)).and_then(read_bounded)
+        };
+
+        assert_eq!(
+            read("org.example.Player", runtime.join("doc/doc-own/cover.png"))
+                .expect("remapped own document-portal file opens"),
+            b"own-cover"
+        );
+        assert_eq!(
+            read("org.example.Player", own_doc.join("cover.png"))
+                .expect("direct by-app own document opens"),
+            b"own-cover"
+        );
+
+        for forbidden in [
+            runtime.join("doc/doc-other/secret.png"),
+            other_doc.join("secret.png"),
+            runtime.join("doc/./by-app/org.other.App/doc-other/secret.png"),
+            runtime.join("doc/doc-own/../../org.other.App/doc-other/secret.png"),
+            runtime.join("doc/doc-own/escape.png"),
+        ] {
+            assert!(
+                read("org.example.Player", forbidden.clone()).is_err(),
+                "must reject cross-app document path {}",
+                forbidden.display()
+            );
+        }
+
+        assert!(
+            read("../org.other.App", runtime.join("doc/doc-other/secret.png")).is_err(),
+            "must reject traversal app id"
+        );
     }
 }
