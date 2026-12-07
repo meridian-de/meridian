@@ -1525,3 +1525,79 @@ fn ycbcr_texture_outliving_renderer_destroys_cleanly() {
     drop(target);
     drop(held);
 }
+
+#[test]
+fn failed_frame_wait_preserves_batched_open_recording_and_layouts() {
+    let gpu = gpu();
+    let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");
+    let size = (8, 8);
+    let target = renderer
+        .create_texture(ABGR, size, "batched-target")
+        .expect("a target");
+    let other = renderer
+        .create_texture(ABGR, size, "other-target")
+        .expect("a second target");
+
+    let mut first = renderer.frame(&target, size).expect("first frame");
+    first.solid(
+        projection(size),
+        &[whole(size)],
+        [1.0, 0.0, 0.0, 1.0],
+        false,
+    );
+    first.record().expect("first frame recorded");
+
+    let uploaded = renderer
+        .import_memory(&pattern_bytes(size), ABGR, size, size.0 as usize * 4, false)
+        .expect("upload queued");
+
+    let bad_sync = std::os::fd::OwnedFd::from(tempfile::tempfile().expect("a temp file"));
+    let mut second = renderer.frame(&other, size).expect("second frame");
+    second.wait(bad_sync);
+    second.solid(
+        projection(size),
+        &[whole(size)],
+        [0.0, 0.0, 1.0, 1.0],
+        false,
+    );
+    assert!(second.finish().is_err(), "non-sync fd must fail wait");
+
+    let pixels = read(&mut renderer, &target);
+    assert!(
+        pixels.chunks_exact(4).all(|p| p == [255, 0, 0, 255]),
+        "batched draw in open recording was lost"
+    );
+    assert_eq!(read(&mut renderer, &uploaded), pattern_bytes(size));
+}
+
+#[test]
+fn failed_renderer_wait_preserves_batched_open_recording_and_layouts() {
+    let gpu = gpu();
+    let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");
+    let size = (8, 8);
+    let target = renderer
+        .create_texture(ABGR, size, "batched-target")
+        .expect("a target");
+
+    let mut first = renderer.frame(&target, size).expect("first frame");
+    first.solid(
+        projection(size),
+        &[whole(size)],
+        [0.0, 1.0, 0.0, 1.0],
+        false,
+    );
+    first.record().expect("first frame recorded");
+
+    let bad_sync = std::os::fd::OwnedFd::from(tempfile::tempfile().expect("a temp file"));
+    renderer.wait(bad_sync);
+    assert!(
+        renderer.keep_awake().is_err(),
+        "non-sync fd must fail begin"
+    );
+
+    let pixels = read(&mut renderer, &target);
+    assert!(
+        pixels.chunks_exact(4).all(|p| p == [0, 255, 0, 255]),
+        "batched draw in open recording was lost"
+    );
+}

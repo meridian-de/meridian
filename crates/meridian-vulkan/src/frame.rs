@@ -429,23 +429,27 @@ impl Frame<'_> {
             })
             .collect::<Result<_, VulkanError>>()?;
 
+        let wait_semaphores = renderer.import_waits(waits)?;
         let mut recording = renderer.begin()?;
-        let device = std::sync::Arc::clone(renderer.device());
-        for sync_file in waits {
-            recording.wait(&device, sync_file)?;
-        }
         let buffer = recording.buffer;
         let arena = if data.is_empty() {
             (vk::Buffer::null(), 0)
         } else {
-            renderer.arena(&mut recording, &data)?
+            match renderer.arena(&mut recording, &data) {
+                Ok(arena) => arena,
+                Err(error) => {
+                    renderer.restore_open(recording);
+                    return Err(error);
+                }
+            }
         };
+        recording.extend_waits(wait_semaphores);
 
         let mut barriers: Vec<_> = sampled
             .iter()
-            .map(|texture| before(texture, Use::Sampled))
+            .map(|texture| before(&mut recording, texture, Use::Sampled))
             .collect();
-        barriers.push(before(&target, Use::Target));
+        barriers.push(before(&mut recording, &target, Use::Target));
         renderer.barriers(buffer, &barriers);
         for texture in &sampled {
             recording.touch(texture, Use::Sampled);

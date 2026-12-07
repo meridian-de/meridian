@@ -293,11 +293,16 @@ impl Use {
     }
 }
 
-pub(crate) fn before(texture: &Texture, wanted: Use) -> vk::ImageMemoryBarrier2<'static> {
+pub(crate) fn before(
+    recording: &mut Recording,
+    texture: &Texture,
+    wanted: Use,
+) -> vk::ImageMemoryBarrier2<'static> {
     let (layout, stage, access) = wanted.layout();
     match &texture.0.storage {
         Storage::Own(image) => {
             let old = image.layout.replace(layout);
+            recording.save_layout(texture, old);
             vk::ImageMemoryBarrier2::default()
                 .src_stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
                 .src_access_mask(vk::AccessFlags2::MEMORY_WRITE)
@@ -309,7 +314,7 @@ pub(crate) fn before(texture: &Texture, wanted: Use) -> vk::ImageMemoryBarrier2<
                 .subresource_range(color_range())
         }
         Storage::Shared { image, .. } => image.acquiring(layout, stage, access),
-        Storage::Split { luma, .. } => before(luma, wanted),
+        Storage::Split { luma, .. } => before(recording, luma, wanted),
         Storage::External {
             image,
             layout: ext_layout,
@@ -513,6 +518,7 @@ pub(crate) struct Recording {
     shared: Vec<(Texture, Access)>,
     kept: Vec<Box<dyn Any>>,
     fenced: Vec<Box<dyn Fenced>>,
+    saved_layouts: Vec<(Texture, vk::ImageLayout)>,
     arena_used: usize,
 }
 
@@ -525,11 +531,18 @@ pub trait Fenced {
 }
 
 impl Recording {
-    /// Waits for `sync_file` before any of the run's commands.
-    pub fn wait(&mut self, device: &Arc<Device>, sync_file: OwnedFd) -> Result<(), VulkanError> {
-        self.waits
-            .push(Semaphore::from_sync_file(device, sync_file)?);
-        Ok(())
+    pub(crate) fn extend_waits(&mut self, waits: Vec<Semaphore>) {
+        self.waits.extend(waits);
+    }
+
+    fn save_layout(&mut self, texture: &Texture, old: vk::ImageLayout) {
+        if !self
+            .saved_layouts
+            .iter()
+            .any(|(saved, _)| saved.same(texture))
+        {
+            self.saved_layouts.push((texture.clone(), old));
+        }
     }
 
     /// Notes a dmabuf the run uses, to wait for its fences first and hand
@@ -1399,12 +1412,35 @@ impl Renderer {
         self.finished.push((ticket, took));
     }
 
+    pub(crate) fn import_waits(
+        &self,
+        sync_files: Vec<OwnedFd>,
+    ) -> Result<Vec<Semaphore>, VulkanError> {
+        sync_files
+            .into_iter()
+            .map(|sync_file| Semaphore::from_sync_file(&self.device, sync_file))
+            .collect()
+    }
+
+    pub(crate) fn restore_open(&mut self, recording: Recording) {
+        self.open = Some(recording);
+    }
+
+    fn abandon(&mut self, mut recording: Recording) {
+        for (texture, layout) in recording.saved_layouts.drain(..) {
+            if let Storage::Own(image) = &texture.0.storage {
+                image.layout.replace(layout);
+            }
+        }
+        self.runs[recording.run].commands.reset();
+    }
+
     pub(crate) fn begin(&mut self) -> Result<Recording, VulkanError> {
         self.device.ensure_alive("running commands")?;
+        let sync_files = std::mem::take(&mut self.waits);
+        let waits = self.import_waits(sync_files)?;
         if let Some(mut recording) = self.open.take() {
-            for sync_file in std::mem::take(&mut self.waits) {
-                recording.wait(&self.device, sync_file)?;
-            }
+            recording.extend_waits(waits);
             self.record_uploads(&mut recording);
             return Ok(recording);
         }
@@ -1446,15 +1482,13 @@ impl Renderer {
         let mut recording = Recording {
             run,
             buffer,
-            waits: Vec::new(),
+            waits,
             shared: Vec::new(),
             kept: Vec::new(),
             fenced: Vec::new(),
+            saved_layouts: Vec::new(),
             arena_used: 0,
         };
-        for sync_file in std::mem::take(&mut self.waits) {
-            recording.wait(&self.device, sync_file)?;
-        }
         self.record_uploads(&mut recording);
         Ok(recording)
     }
@@ -1465,7 +1499,8 @@ impl Renderer {
         // One barrier before each copy: two uploads to one texture write
         // it one after the other.
         for upload in &uploads {
-            self.barriers(buffer, &[before(&upload.texture, Use::CopyTarget)]);
+            let barrier = before(recording, &upload.texture, Use::CopyTarget);
+            self.barriers(buffer, &[barrier]);
             // SAFETY: the buffer is recording; the texture is in the layout
             // copies write to, the staging buffer holds every region.
             unsafe {
@@ -1577,7 +1612,9 @@ impl Renderer {
     /// When the GPU fails to run them.
     pub fn flush(&mut self) -> Result<(), VulkanError> {
         if self.device.is_lost() {
-            self.open = None;
+            if let Some(recording) = self.open.take() {
+                self.abandon(recording);
+            }
             return Err(VulkanError::Call(
                 "running commands",
                 vk::Result::ERROR_DEVICE_LOST,
@@ -1602,9 +1639,13 @@ impl Renderer {
             }
             for file in texture.files() {
                 match export_sync_file(file.as_fd(), *access) {
-                    Ok(fence) => recording
-                        .waits
-                        .push(Semaphore::from_sync_file(&self.device, fence)?),
+                    Ok(fence) => match Semaphore::from_sync_file(&self.device, fence) {
+                        Ok(semaphore) => recording.waits.push(semaphore),
+                        Err(error) => {
+                            self.restore_open(recording);
+                            return Err(error);
+                        }
+                    },
                     Err(error) => {
                         tracing::warn!(
                             "dmabufs are drawn without waiting for their fences: {error}"
@@ -1614,18 +1655,26 @@ impl Renderer {
                 }
             }
         }
-        let waits: Vec<_> = recording
-            .waits
-            .iter()
-            .map(|wait| wait.wait_info(vk::PipelineStageFlags2::ALL_COMMANDS))
-            .collect();
-        let run = &self.runs[recording.run];
-        // Taking a sync file out costs a call to the kernel, and closing it
-        // another: a run only the GPU waits for, on this queue, needs none.
         let export = export || !recording.shared.is_empty() || !recording.fenced.is_empty();
-        let signal = [run.done.wait_info(vk::PipelineStageFlags2::ALL_COMMANDS)];
-        run.commands
-            .submit(&waits, if export { &signal } else { &[] })?;
+        let submitted = {
+            let waits: Vec<_> = recording
+                .waits
+                .iter()
+                .map(|wait| wait.wait_info(vk::PipelineStageFlags2::ALL_COMMANDS))
+                .collect();
+            let run = &self.runs[recording.run];
+            // Taking a sync file out costs a call to the kernel, and closing it
+            // another: a run only the GPU waits for, on this queue, needs none.
+            let signal = [run.done.wait_info(vk::PipelineStageFlags2::ALL_COMMANDS)];
+            run.commands
+                .submit(&waits, if export { &signal } else { &[] })
+        };
+        if let Err(error) = submitted {
+            self.abandon(recording);
+            return Err(error);
+        }
+        recording.saved_layouts.clear();
+        let run = &self.runs[recording.run];
         let commands = &run.commands;
         commands.keep(std::mem::take(&mut recording.waits));
         commands.keep(std::mem::take(&mut recording.kept));
@@ -1735,14 +1784,25 @@ impl Renderer {
                 "a dmabuf whose modifier cannot be copied from",
             ));
         }
+        let converted = (!direct)
+            .then(|| {
+                Image::new(
+                    &self.device,
+                    u32::from_le_bytes(*b"AB24"),
+                    (region.width, region.height),
+                    vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::TRANSFER_SRC,
+                    &self.heap,
+                )
+            })
+            .transpose()?;
         let mut recording = self.begin()?;
         let buffer = recording.buffer;
         recording.touch(texture, Use::CopySource);
-        self.barriers(buffer, &[before(texture, Use::CopySource)]);
-        let (source, offset) = if direct {
-            (texture.image(), region.offset())
-        } else {
-            self.converted(&mut recording, texture, region)?
+        let barrier = before(&mut recording, texture, Use::CopySource);
+        self.barriers(buffer, &[barrier]);
+        let (source, offset) = match converted {
+            None => (texture.image(), region.offset()),
+            Some(converted) => self.blit_converted(&mut recording, texture, region, converted),
         };
         let layers = vk::ImageSubresourceLayers::default()
             .aspect_mask(vk::ImageAspectFlags::COLOR)
@@ -1791,23 +1851,17 @@ impl Renderer {
         })
     }
 
-    fn converted(
+    fn blit_converted(
         &self,
         recording: &mut Recording,
         texture: &Texture,
         region: Region,
-    ) -> Result<(vk::Image, vk::Offset3D), VulkanError> {
+        converted: Image,
+    ) -> (vk::Image, vk::Offset3D) {
         let buffer = recording.buffer;
         let layers = vk::ImageSubresourceLayers::default()
             .aspect_mask(vk::ImageAspectFlags::COLOR)
             .layer_count(1);
-        let converted = Image::new(
-            &self.device,
-            u32::from_le_bytes(*b"AB24"),
-            (region.width, region.height),
-            vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::TRANSFER_SRC,
-            &self.heap,
-        )?;
         let into = |old, new, src_access, dst_access| {
             vk::ImageMemoryBarrier2::default()
                 .src_stage_mask(vk::PipelineStageFlags2::ALL_TRANSFER)
@@ -1868,7 +1922,7 @@ impl Renderer {
         );
         let image = converted.image;
         recording.keep(converted);
-        Ok((image, whole.offset()))
+        (image, whole.offset())
     }
 
     /// Has the next run wait for `sync_file` before any of its commands.
@@ -2075,6 +2129,47 @@ mod tests {
             weak.upgrade().is_none(),
             "conversion must drop once the last reference is released"
         );
+        assert_eq!(device.validation_errors(), 0);
+    }
+
+    #[test]
+    fn abandon_rolls_back_own_layouts_and_resets_command_buffer() {
+        let device = Device::open(None, Priority::Normal, true).expect("a Vulkan device");
+        let mut renderer = Renderer::new(&device).expect("a renderer");
+        let target = renderer
+            .create_texture(ABGR, (8, 8), "abandon-target")
+            .expect("a target");
+
+        let mut frame = renderer.frame(&target, (8, 8)).expect("a frame");
+        frame.solid(
+            [[1.0, 0.0], [0.0, 1.0], [0.0, 0.0]],
+            &[[0.0, 0.0, 8.0, 8.0]],
+            [1.0, 0.0, 0.0, 1.0],
+            false,
+        );
+        frame.record().expect("frame recorded");
+
+        let super::Storage::Own(image) = &target.0.storage else {
+            panic!("expected owned image");
+        };
+        assert_eq!(
+            image.layout.get(),
+            ash::vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL
+        );
+
+        let recording = renderer.open.take().expect("open recording");
+        renderer.abandon(recording);
+        assert_eq!(image.layout.get(), ash::vk::ImageLayout::UNDEFINED);
+
+        let mut next = renderer.frame(&target, (8, 8)).expect("next frame");
+        next.solid(
+            [[1.0, 0.0], [0.0, 1.0], [0.0, 0.0]],
+            &[[0.0, 0.0, 8.0, 8.0]],
+            [0.0, 0.0, 1.0, 1.0],
+            false,
+        );
+        next.finish().expect("next frame finished");
+        renderer.flush().expect("flushed cleanly");
         assert_eq!(device.validation_errors(), 0);
     }
 }

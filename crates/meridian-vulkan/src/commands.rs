@@ -352,6 +352,20 @@ impl Commands {
         Ok(self.buffer)
     }
 
+    pub(crate) fn reset(&self) {
+        if !self.device.is_lost() {
+            // SAFETY: the buffer was never submitted, so resetting it returns
+            // it to the initial state.
+            let _ = unsafe {
+                self.device
+                    .device
+                    .reset_command_buffer(self.buffer, vk::CommandBufferResetFlags::empty())
+            };
+        }
+        self.timed.set(None);
+        self.marks.borrow_mut().clear();
+    }
+
     /// Marks the end of `pass`, for its time to be told apart from the rest
     /// of the run's.
     pub fn mark(&self, pass: Pass) {
