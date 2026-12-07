@@ -28,7 +28,7 @@ use pipewire::{
         buffer::DataType,
         param::{
             ParamType,
-            video::{VideoFormat, VideoInfoRaw},
+            video::{VideoFlags, VideoFormat, VideoInfoRaw},
         },
         pod::{ChoiceValue, Object, Pod, Property, PropertyFlags, Value},
         sys as spa_sys,
@@ -456,6 +456,24 @@ fn handle_camera_param_changed(
     if size.width == 0 || size.height == 0 {
         return;
     }
+    if info
+        .flags()
+        .contains(VideoFlags::MODIFIER_FIXATION_REQUIRED)
+    {
+        let fr = info.framerate();
+        let fps = fr
+            .num
+            .checked_div(fr.denom)
+            .map_or(30, |fps| fps.clamp(1, 60));
+        let fixated_bytes = fixated_dmabuf_format_pod(&info);
+        let shm_bytes = video_enum_format_pod(size.width, size.height, fps);
+        if let (Some(fixated_pod), Some(shm_pod)) =
+            (Pod::from_bytes(&fixated_bytes), Pod::from_bytes(&shm_bytes))
+        {
+            let _ = stream.update_params(&mut [fixated_pod, shm_pod]);
+        }
+        return;
+    }
     let has_modifier = object_of(Some(pod)).is_some_and(|obj| {
         obj.properties
             .iter()
@@ -875,17 +893,48 @@ fn build_video_enum_format_pod(
     if with_linear_modifier {
         properties.push(Property {
             key: spa_sys::SPA_FORMAT_VIDEO_modifier,
-            flags: PropertyFlags::from_bits_truncate(
-                spa_sys::SPA_POD_PROP_FLAG_MANDATORY | spa_sys::SPA_POD_PROP_FLAG_DONT_FIXATE,
-            ),
-            value: Value::Choice(ChoiceValue::Long(Choice(
-                ChoiceFlags::empty(),
-                ChoiceEnum::Enum {
-                    default: DRM_MOD_LINEAR.cast_signed(),
-                    alternatives: vec![DRM_MOD_LINEAR.cast_signed()],
-                },
-            ))),
+            flags: PropertyFlags::from_bits_truncate(spa_sys::SPA_POD_PROP_FLAG_MANDATORY),
+            value: Value::Long(DRM_MOD_LINEAR.cast_signed()),
         });
+    }
+    let object = Value::Object(Object {
+        type_: spa_sys::SPA_TYPE_OBJECT_Format,
+        id: spa_sys::SPA_PARAM_EnumFormat,
+        properties,
+    });
+    serialized(&object).unwrap_or_default()
+}
+
+fn fixated_dmabuf_format_pod(info: &VideoInfoRaw) -> Vec<u8> {
+    let mut properties = vec![
+        property(
+            spa_sys::SPA_FORMAT_mediaType,
+            Value::Id(Id(spa_sys::SPA_MEDIA_TYPE_video)),
+        ),
+        property(
+            spa_sys::SPA_FORMAT_mediaSubtype,
+            Value::Id(Id(spa_sys::SPA_MEDIA_SUBTYPE_raw)),
+        ),
+        property(
+            spa_sys::SPA_FORMAT_VIDEO_format,
+            Value::Id(Id(info.format().as_raw())),
+        ),
+        property(
+            spa_sys::SPA_FORMAT_VIDEO_size,
+            Value::Rectangle(info.size()),
+        ),
+        Property {
+            key: spa_sys::SPA_FORMAT_VIDEO_modifier,
+            flags: PropertyFlags::from_bits_truncate(spa_sys::SPA_POD_PROP_FLAG_MANDATORY),
+            value: Value::Long(DRM_MOD_LINEAR.cast_signed()),
+        },
+    ];
+    let framerate = info.framerate();
+    if framerate.denom > 0 {
+        properties.push(property(
+            spa_sys::SPA_FORMAT_VIDEO_framerate,
+            Value::Fraction(framerate),
+        ));
     }
     let object = Value::Object(Object {
         type_: spa_sys::SPA_TYPE_OBJECT_Format,
@@ -932,6 +981,70 @@ mod tests {
                 .properties
                 .iter()
                 .any(|p| p.key == spa_sys::SPA_FORMAT_VIDEO_modifier)
+        );
+    }
+
+    #[test]
+    fn dmabuf_enum_format_omits_dont_fixate_for_single_linear_modifier() {
+        let dmabuf_bytes = video_enum_format_dmabuf_pod(1280, 720, 30);
+        let pod = Pod::from_bytes(&dmabuf_bytes).expect("valid dmabuf format pod");
+        let obj = object_of(Some(pod)).expect("valid format object");
+        let modifier_prop = obj
+            .properties
+            .iter()
+            .find(|p| p.key == spa_sys::SPA_FORMAT_VIDEO_modifier)
+            .expect("modifier property present");
+        let mandatory = PropertyFlags::from_bits_truncate(spa_sys::SPA_POD_PROP_FLAG_MANDATORY);
+        let dont_fixate = PropertyFlags::from_bits_truncate(spa_sys::SPA_POD_PROP_FLAG_DONT_FIXATE);
+        assert!(modifier_prop.flags.contains(mandatory));
+        assert!(
+            !modifier_prop.flags.contains(dont_fixate),
+            "single linear modifier must not suppress SPA fixation"
+        );
+        assert_eq!(modifier_prop.value, Value::Long(0));
+
+        let mut parsed = VideoInfoRaw::new();
+        let _ = parsed.parse(pod);
+        assert!(parsed.flags().contains(VideoFlags::MODIFIER));
+        assert!(
+            !parsed
+                .flags()
+                .contains(VideoFlags::MODIFIER_FIXATION_REQUIRED)
+        );
+    }
+
+    #[test]
+    fn fixated_dmabuf_format_preserves_video_info_without_dont_fixate() {
+        let mut info = VideoInfoRaw::new();
+        info.set_format(VideoFormat::NV12);
+        info.set_size(Rectangle {
+            width: 1280,
+            height: 720,
+        });
+        info.set_framerate(Fraction { num: 30, denom: 1 });
+        info.set_flags(VideoFlags::MODIFIER | VideoFlags::MODIFIER_FIXATION_REQUIRED);
+
+        let bytes = fixated_dmabuf_format_pod(&info);
+        let pod = Pod::from_bytes(&bytes).expect("valid fixated format pod");
+        let mut parsed = VideoInfoRaw::new();
+        parsed
+            .parse(pod)
+            .expect("fixated pod parses as VideoInfoRaw");
+        assert_eq!(parsed.format(), VideoFormat::NV12);
+        assert_eq!(
+            parsed.size(),
+            Rectangle {
+                width: 1280,
+                height: 720
+            }
+        );
+        assert_eq!(parsed.framerate(), Fraction { num: 30, denom: 1 });
+        assert_eq!(parsed.modifier(), DRM_MOD_LINEAR);
+        assert!(parsed.flags().contains(VideoFlags::MODIFIER));
+        assert!(
+            !parsed
+                .flags()
+                .contains(VideoFlags::MODIFIER_FIXATION_REQUIRED)
         );
     }
 
