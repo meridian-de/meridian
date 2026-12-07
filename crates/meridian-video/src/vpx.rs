@@ -22,6 +22,12 @@ const LIBRARIES: [&str; 6] = [
     "libvpx.so.7",
 ];
 
+// `VPX_DECODER_ABI_VERSION` stays 12 (`3 + 4 + 5`) across `libvpx.so.7`..`libvpx.so.12`.
+const VERIFIED_DECODER_ABIS: [c_int; 1] = [12];
+// `VPX_ENCODER_ABI_VERSION` spans `libvpx.so.7` (v1.11) through `libvpx.so.12` (v1.17 = 39).
+const VERIFIED_ENCODER_ABI_MIN: c_int = 25;
+const VERIFIED_ENCODER_ABI_MAX: c_int = 39;
+
 /// Maximum frame dimension accepted by the VPX wrapper (16K).
 const MAX_DIMENSION: u32 = 16_384;
 /// Size of the opaque `vpx_codec_ctx_t` buffer in `u64` words (actual C struct is 56 bytes).
@@ -239,7 +245,7 @@ fn load_api() -> Result<Api, VpxError> {
 fn probe_decoder_abi(api: &Api) -> Result<c_int, VpxError> {
     // SAFETY: `vp8_dx` returns a static codec interface descriptor.
     let iface = unsafe { (api.vp8_dx)() };
-    for ver in [12, 11, 10, 13, 14, 15, 16] {
+    for ver in VERIFIED_DECODER_ABIS {
         let mut ctx = [0u64; CTX_WORDS];
         // SAFETY: `ctx` is 8-byte aligned and larger than `vpx_codec_ctx_t`; `dec_init`
         // checks `ver` first and returns `VPX_CODEC_ABI_MISMATCH` without allocating on mismatch.
@@ -269,7 +275,7 @@ fn probe_encoder_abi(api: &Api) -> Result<c_int, VpxError> {
             "vpx_codec_enc_config_default failed ({status})"
         )));
     }
-    for ver in (23..=45).rev() {
+    for ver in (VERIFIED_ENCODER_ABI_MIN..=VERIFIED_ENCODER_ABI_MAX).rev() {
         let mut ctx = [0u64; CTX_WORDS];
         // SAFETY: `ctx` and `cfg` are aligned and valid; `enc_init` validates `ver` first.
         let status =
@@ -881,5 +887,144 @@ mod tests {
         );
         assert_eq!(std::mem::offset_of!(VpxEncCfgPrefix, kf_mode), 160);
         assert_eq!(std::mem::offset_of!(VpxEncCfgPrefix, kf_max_dist), 168);
+    }
+
+    unsafe extern "C" fn stub_iface() -> *const c_void {
+        ptr::null()
+    }
+
+    unsafe extern "C" fn stub_destroy(_ctx: *mut c_void) -> c_int {
+        VPX_CODEC_OK
+    }
+
+    unsafe extern "C" fn stub_config_default(
+        _iface: *const c_void,
+        _cfg: *mut c_void,
+        _usage: c_uint,
+    ) -> c_int {
+        VPX_CODEC_OK
+    }
+
+    unsafe extern "C" fn accept_only_abi<const TARGET: c_int>(
+        _ctx: *mut c_void,
+        _iface: *const c_void,
+        _cfg: *const c_void,
+        _flags: c_long,
+        ver: c_int,
+    ) -> c_int {
+        if ver == TARGET {
+            VPX_CODEC_OK
+        } else {
+            VPX_CODEC_ABI_MISMATCH
+        }
+    }
+
+    fn stub_api_for_abi<const DEC: c_int, const ENC: c_int>(base: &Api) -> Api {
+        Api {
+            dec_abi: 0,
+            enc_abi: 0,
+            vp8_dx: stub_iface,
+            vp9_dx: base.vp9_dx,
+            vp8_cx: stub_iface,
+            vp9_cx: base.vp9_cx,
+            dec_init: accept_only_abi::<DEC>,
+            decode: base.decode,
+            get_frame: base.get_frame,
+            enc_config_default: stub_config_default,
+            enc_config_set: base.enc_config_set,
+            enc_init: accept_only_abi::<ENC>,
+            encode: base.encode,
+            get_cx_data: base.get_cx_data,
+            control: base.control,
+            destroy: stub_destroy,
+            error: base.error,
+            _library: libloading::os::unix::Library::this().into(),
+        }
+    }
+
+    #[test]
+    fn abi_probe_rejects_unverified_decoder_and_encoder_versions() {
+        let Ok(base) = api() else {
+            return;
+        };
+        assert_eq!(
+            probe_decoder_abi(&stub_api_for_abi::<12, 39>(base)).expect("dec 12"),
+            12
+        );
+        assert!(probe_decoder_abi(&stub_api_for_abi::<11, 39>(base)).is_err());
+        assert!(probe_decoder_abi(&stub_api_for_abi::<13, 39>(base)).is_err());
+
+        assert_eq!(
+            probe_encoder_abi(&stub_api_for_abi::<12, 25>(base)).expect("enc 25"),
+            25
+        );
+        assert_eq!(
+            probe_encoder_abi(&stub_api_for_abi::<12, 39>(base)).expect("enc 39"),
+            39
+        );
+        assert!(probe_encoder_abi(&stub_api_for_abi::<12, 24>(base)).is_err());
+        assert!(probe_encoder_abi(&stub_api_for_abi::<12, 40>(base)).is_err());
+    }
+
+    #[test]
+    fn soname_list_pins_explicit_major_versions() {
+        assert!(!LIBRARIES.is_empty());
+        for name in LIBRARIES {
+            let major = name
+                .strip_prefix("libvpx.so.")
+                .and_then(|suffix| suffix.parse::<u32>().ok());
+            assert!(
+                major.is_some_and(|ver| (7..=12).contains(&ver)),
+                "unexpected libvpx SONAME: {name}"
+            );
+        }
+    }
+
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn vpx_image_and_cx_packet_match_64bit_linux_abi() {
+        assert_eq!(size_of::<VpxImage>(), 136);
+        assert_eq!(std::mem::offset_of!(VpxImage, fmt), 0);
+        assert_eq!(std::mem::offset_of!(VpxImage, cs), 4);
+        assert_eq!(std::mem::offset_of!(VpxImage, range), 8);
+        assert_eq!(std::mem::offset_of!(VpxImage, w), 12);
+        assert_eq!(std::mem::offset_of!(VpxImage, h), 16);
+        assert_eq!(std::mem::offset_of!(VpxImage, bit_depth), 20);
+        assert_eq!(std::mem::offset_of!(VpxImage, d_w), 24);
+        assert_eq!(std::mem::offset_of!(VpxImage, d_h), 28);
+        assert_eq!(std::mem::offset_of!(VpxImage, r_w), 32);
+        assert_eq!(std::mem::offset_of!(VpxImage, r_h), 36);
+        assert_eq!(std::mem::offset_of!(VpxImage, x_chroma_shift), 40);
+        assert_eq!(std::mem::offset_of!(VpxImage, y_chroma_shift), 44);
+        assert_eq!(std::mem::offset_of!(VpxImage, planes), 48);
+        assert_eq!(std::mem::offset_of!(VpxImage, stride), 80);
+        assert_eq!(std::mem::offset_of!(VpxImage, bps), 96);
+        assert_eq!(std::mem::offset_of!(VpxImage, user_priv), 104);
+        assert_eq!(std::mem::offset_of!(VpxImage, img_data), 112);
+        assert_eq!(std::mem::offset_of!(VpxImage, img_data_owner), 120);
+        assert_eq!(std::mem::offset_of!(VpxImage, self_allocd), 124);
+        assert_eq!(std::mem::offset_of!(VpxImage, fb_priv), 128);
+
+        assert_eq!(std::mem::offset_of!(CxFramePacket, kind), 0);
+        assert_eq!(std::mem::offset_of!(CxFramePacket, buf), 8);
+        assert_eq!(std::mem::offset_of!(CxFramePacket, sz), 16);
+        assert_eq!(std::mem::offset_of!(CxFramePacket, pts), 24);
+        assert_eq!(std::mem::offset_of!(CxFramePacket, duration), 32);
+        assert_eq!(std::mem::offset_of!(CxFramePacket, flags), 40);
+
+        assert_eq!(std::mem::offset_of!(VpxEncCfgPrefix, g_usage), 0);
+        assert_eq!(std::mem::offset_of!(VpxEncCfgPrefix, g_profile), 8);
+        assert_eq!(std::mem::offset_of!(VpxEncCfgPrefix, g_bit_depth), 20);
+        assert_eq!(std::mem::offset_of!(VpxEncCfgPrefix, g_input_bit_depth), 24);
+        assert_eq!(std::mem::offset_of!(VpxEncCfgPrefix, g_pass), 40);
+        assert_eq!(
+            std::mem::offset_of!(VpxEncCfgPrefix, rc_twopass_stats_in),
+            80
+        );
+        assert_eq!(
+            std::mem::offset_of!(VpxEncCfgPrefix, rc_firstpass_mb_stats_in),
+            96
+        );
+        assert_eq!(std::mem::offset_of!(VpxEncCfgPrefix, kf_min_dist), 164);
     }
 }
