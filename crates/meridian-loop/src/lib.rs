@@ -511,18 +511,28 @@ fn watch_files(store: &meridian_config::Store, followers: Followers) -> Option<R
 }
 
 fn stop_following(number: u64) {
-    let unwatched = FOLLOWED.try_with(|followed| {
+    let mut removed_follower = None;
+    let mut removed_watched = None;
+    let _ = FOLLOWED.try_with(|followed| {
         let mut followed = followed.borrow_mut();
-        let index = followed.iter().position(|watched| {
+        let Some(index) = followed.iter().position(|watched| {
             let mut followers = watched.followers.borrow_mut();
-            let was = followers.len();
-            followers.retain(|(kept, _)| *kept != number);
-            followers.len() != was
-        })?;
-        let unfollowed = followed[index].followers.borrow().is_empty();
-        unfollowed.then(|| followed.remove(index).source)
+            let Some(pos) = followers.iter().position(|(kept, _)| *kept == number) else {
+                return false;
+            };
+            removed_follower = Some(followers.remove(pos));
+            true
+        }) else {
+            return;
+        };
+        if followed[index].followers.borrow().is_empty() {
+            removed_watched = Some(followed.remove(index));
+        }
     });
-    if let Ok(Some(token)) = unwatched {
+    drop(removed_follower);
+    if let Some(watched) = removed_watched {
+        let token = watched.source;
+        drop(watched);
         // Not at once: the last follower may stop as its files are told.
         let _ = RUNNING.try_with(|running| {
             if let Some(running) = running.borrow().as_ref() {
@@ -786,6 +796,38 @@ mod tests {
         assert_eq!(*told.borrow(), [Dock::NAME, Windows::NAME]);
         drop(windows);
         running.settle().expect("the loop settles");
+        assert_eq!(FOLLOWED.with_borrow(Vec::len), 0);
+    }
+
+    #[test]
+    fn dropping_a_follower_that_owns_another_follower_does_not_panic() {
+        use meridian_config::Store;
+        let root_a = tempfile::tempdir().expect("temp dir a");
+        let root_b = tempfile::tempdir().expect("temp dir b");
+        let store_a = Store::at(root_a.path());
+        let store_b = Store::at(root_b.path());
+        let mut running = Loop::new().expect("a loop");
+
+        let inner_same = follow_every(&store_a, |_| {}).expect("inner same");
+        let outer_same = follow_every(&store_a, move |_| {
+            let _keep = &inner_same;
+        })
+        .expect("outer same");
+        drop(outer_same);
+        running
+            .settle()
+            .expect("loop settles after same-store drop");
+        assert_eq!(FOLLOWED.with_borrow(Vec::len), 0);
+
+        let inner_other = follow_every(&store_b, |_| {}).expect("inner other");
+        let outer_other = follow_every(&store_a, move |_| {
+            let _keep = &inner_other;
+        })
+        .expect("outer other");
+        drop(outer_other);
+        running
+            .settle()
+            .expect("loop settles after cross-store drop");
         assert_eq!(FOLLOWED.with_borrow(Vec::len), 0);
     }
 
