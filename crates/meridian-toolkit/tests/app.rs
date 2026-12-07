@@ -7344,6 +7344,11 @@ fn the_desktop_s_settings_are_read_and_followed_through_the_portal() {
         })
         .unwrap();
         let settings = Settings::portal(&bus, &bus);
+        run_until("portal settings loaded", || {
+            settings
+                .get::<meridian_config::groups::Panel>()
+                .clock_seconds
+        });
         let panel = settings.get::<meridian_config::groups::Panel>();
         assert!(panel.clock_seconds);
         assert_eq!(panel.world_clocks, ["Europe/Kyiv"]);
@@ -7440,7 +7445,11 @@ fn changes_the_portal_says_before_answering_a_read_do_not_stall_it() {
             })
             .unwrap();
             let settings = Settings::portal(&bus, &bus);
-            crate::looping::turn();
+            run_until("portal read finished", || {
+                settings
+                    .get::<meridian_config::groups::Panel>()
+                    .clock_seconds
+            });
             let _ = told.send(
                 settings
                     .get::<meridian_config::groups::Panel>()
@@ -7456,6 +7465,56 @@ fn changes_the_portal_says_before_answering_a_read_do_not_stall_it() {
         clock_seconds,
         "the settings are not where the portal holds them"
     );
+}
+
+#[test]
+fn portal_settings_do_not_block_ui_thread_while_portal_is_slow() {
+    use glib::{Variant, prelude::*};
+    use std::collections::HashMap;
+
+    const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
+    const SETTINGS_XML: &str = r#"<node><interface name="org.freedesktop.portal.Settings">
+      <method name="ReadAll">
+        <arg type="as" direction="in"/><arg type="a{sa{sv}}" direction="out"/>
+      </method>
+      <signal name="SettingChanged">
+        <arg type="s"/><arg type="s"/><arg type="v"/>
+      </signal>
+    </interface></node>"#;
+
+    let directory = tempfile::tempdir().expect("bus dir");
+    let bus = meridian_testing::Bus::start(directory.path());
+    let _portal = meridian_testing::Service::builder("org.freedesktop.portal.Desktop")
+        .object(PORTAL_PATH, SETTINGS_XML, |_| {
+            std::thread::sleep(Duration::from_millis(600));
+            let panel: HashMap<&str, Variant> =
+                HashMap::from([("clock-seconds", true.to_variant())]);
+            Ok(Some(
+                (HashMap::from([("org.meridian.panel", panel)]),).to_variant(),
+            ))
+        })
+        .start(bus.address());
+    crate::looping::on_loop(|| {
+        let connection = zbus::block_on(async {
+            zbus::connection::Builder::address(bus.address())?
+                .build()
+                .await
+        })
+        .expect("bus connection");
+        let started = Instant::now();
+        let settings = Settings::portal(&connection, &connection);
+        assert!(
+            started.elapsed() < Duration::from_millis(200),
+            "Settings::portal must not block the UI thread while portal ReadAll is pending (took {:?})",
+            started.elapsed()
+        );
+        run_until("slow portal settings arrive asynchronously", || {
+            settings
+                .get::<meridian_config::groups::Panel>()
+                .clock_seconds
+        });
+    })
+    .expect("thread loop");
 }
 
 struct Grown {

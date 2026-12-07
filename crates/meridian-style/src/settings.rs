@@ -1,7 +1,7 @@
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
-    rc::Rc,
+    rc::{Rc, Weak},
 };
 
 use futures_util::{Stream, StreamExt};
@@ -113,6 +113,32 @@ const LOOK_KEYS: [&str; 19] = [
     "shadows",
 ];
 
+const FOLLOWED_GROUPS: &[&str] = &[
+    Appearance::NAME,
+    Fonts::NAME,
+    Glass::NAME,
+    Motion::NAME,
+    Surfaces::NAME,
+    Themes::NAME,
+    WallpaperAccent::NAME,
+];
+
+fn config_text(config: &Store) -> (String, f64) {
+    let fonts = config.get::<Fonts>();
+    (fonts.interface, fonts.text_scaling)
+}
+
+fn config_rendering(config: &Store) -> Rendering {
+    let motion = config.get::<Motion>();
+    Rendering {
+        hinting: config.get::<Fonts>().hinting.name().to_owned(),
+        icon_theme: config.get::<Themes>().icons,
+        animations: motion.animations,
+        speed: motion.speed,
+        reduced_motion: motion.reduced_motion,
+    }
+}
+
 impl Session {
     /// The session's own settings, from its settings files.
     pub fn open() -> Self {
@@ -123,17 +149,31 @@ impl Session {
         })
     }
 
-    /// The Settings portal's, where there is one, read on `read_on` and
-    /// followed on `followed` on the thread's loop. The thread waits for
-    /// the read, so `read_on` is best a connection nothing else follows.
-    pub fn portal(followed: &Connection, read_on: &Connection) -> Option<Self> {
-        let (portal, changes) = zbus::block_on(Portal::read(followed, read_on))?;
-        let portal = Rc::new(portal);
+    /// The Settings portal's, read asynchronously on `read_on` and followed on
+    /// `followed` on the thread's loop. Starts from local/default settings and
+    /// notifies listeners once the portal answers.
+    pub fn portal(followed: &Connection, read_on: &Connection) -> Self {
+        let portal = Rc::new(Portal::pending());
+        let weak = Rc::downgrade(&portal);
+        let followed = followed.clone();
+        let read_on = read_on.clone();
+        portal
+            .changes
+            .replace(Some(meridian_loop::Task::start(start_portal(
+                weak, followed, read_on,
+            ))));
+        Self(Source::Portal(portal))
+    }
+
+    /// The Settings portal's on the session bus, connecting and reading
+    /// asynchronously on the thread's loop without blocking startup.
+    pub fn portal_session() -> Self {
+        let portal = Rc::new(Portal::pending());
         let weak = Rc::downgrade(&portal);
         portal
             .changes
-            .replace(Some(meridian_loop::Task::start(follow(weak, changes))));
-        Some(Self(Source::Portal(portal)))
+            .replace(Some(meridian_loop::Task::start(start_session_portal(weak))));
+        Self(Source::Portal(portal))
     }
 
     pub fn choices(&self) -> Choices {
@@ -161,55 +201,41 @@ impl Session {
     /// The interface font as its description, empty when none is set, and
     /// how much larger than chosen all text is.
     pub fn text(&self) -> (String, f64) {
-        if let Source::Settings { config, .. } = &self.0 {
-            let fonts = config.get::<Fonts>();
-            return (fonts.interface, fonts.text_scaling);
+        match &self.0 {
+            Source::Settings { config, .. } => config_text(config),
+            Source::Portal(portal) if !portal.ready.get() => config_text(&portal.fallback),
+            Source::Portal(_) => {
+                let font = self.string(INTERFACE, "font-name").unwrap_or_default();
+                let scale = self
+                    .value(INTERFACE, "text-scaling-factor")
+                    .and_then(|value| f64::try_from(value).ok())
+                    .unwrap_or(1.0);
+                (font, scale)
+            }
         }
-        let font = self.string(INTERFACE, "font-name").unwrap_or_default();
-        let scale = self
-            .value(INTERFACE, "text-scaling-factor")
-            .and_then(|value| f64::try_from(value).ok())
-            .unwrap_or(1.0);
-        (font, scale)
     }
 
     pub fn rendering(&self) -> Rendering {
-        let (animations, speed, reduced_motion) = match &self.0 {
-            Source::Settings { config, .. } => {
-                let motion = config.get::<Motion>();
-                (motion.animations, motion.speed, motion.reduced_motion)
-            }
-            Source::Portal(portal) => (
-                self.value(INTERFACE, "enable-animations")
+        match &self.0 {
+            Source::Settings { config, .. } => config_rendering(config),
+            Source::Portal(portal) if !portal.ready.get() => config_rendering(&portal.fallback),
+            Source::Portal(portal) => Rendering {
+                hinting: self.string(INTERFACE, "font-hinting").unwrap_or_default(),
+                icon_theme: self.string(INTERFACE, "icon-theme").unwrap_or_default(),
+                animations: self
+                    .value(INTERFACE, "enable-animations")
                     .and_then(|value| bool::try_from(value).ok())
                     .unwrap_or(true),
-                portal
+                speed: portal
                     .value(MERIDIAN_MOTION, "speed")
                     .and_then(|value| f64::try_from(value).ok())
                     .filter(|speed| speed.is_finite() && *speed > 0.0)
                     .unwrap_or(1.0),
-                portal
+                reduced_motion: portal
                     .value(APPEARANCE, "reduced-motion")
                     .and_then(|value| u32::try_from(value).ok())
                     == Some(1),
-            ),
-        };
-        let (hinting, icon_theme) = match &self.0 {
-            Source::Settings { config, .. } => (
-                config.get::<Fonts>().hinting.name().to_owned(),
-                config.get::<Themes>().icons,
-            ),
-            Source::Portal(_) => (
-                self.string(INTERFACE, "font-hinting").unwrap_or_default(),
-                self.string(INTERFACE, "icon-theme").unwrap_or_default(),
-            ),
-        };
-        Rendering {
-            hinting,
-            icon_theme,
-            animations,
-            speed,
-            reduced_motion,
+            },
         }
     }
 
@@ -237,27 +263,26 @@ impl Session {
                 let invalidate = Rc::clone(cached_choices);
                 following.borrow_mut().extend(meridian_loop::follow(
                     config,
-                    &[
-                        Appearance::NAME,
-                        Fonts::NAME,
-                        Glass::NAME,
-                        Motion::NAME,
-                        Surfaces::NAME,
-                        Themes::NAME,
-                        WallpaperAccent::NAME,
-                    ],
+                    FOLLOWED_GROUPS,
                     move |_| {
                         invalidate.set(None);
                         changed();
                     },
                 ));
             }
-            Source::Portal(portal) => portal.told.borrow_mut().push(Box::new(changed)),
+            Source::Portal(portal) => {
+                portal.told.borrow_mut().push(Box::new(changed));
+                portal.follow_fallback();
+            }
         }
     }
 }
 
 struct Portal {
+    ready: Cell<bool>,
+    failed: Cell<bool>,
+    fallback: Store,
+    following: RefCell<Vec<meridian_loop::Source>>,
     values: RefCell<HashMap<(String, String), OwnedValue>>,
     told: RefCell<Vec<Box<dyn Fn()>>>,
     changes: RefCell<Option<meridian_loop::Task>>,
@@ -279,7 +304,7 @@ impl Portal {
     async fn read(
         followed: &Connection,
         read_on: &Connection,
-    ) -> Option<(Self, impl Stream<Item = Message> + Unpin + use<>)> {
+    ) -> Option<(Namespaces, impl Stream<Item = Message> + Unpin + use<>)> {
         let mut changes = Box::pin(
             meridian_loop::bus::signals(
                 followed,
@@ -308,26 +333,66 @@ impl Portal {
                 .body()
                 .deserialize()
                 .ok()?;
-        Some((
-            Self::of(read),
-            futures_util::stream::iter(early).chain(changes),
-        ))
+        Some((read, futures_util::stream::iter(early).chain(changes)))
     }
 
-    fn of(read: Namespaces) -> Self {
-        let values = read
-            .into_iter()
-            .flat_map(|(namespace, values)| {
-                values
-                    .into_iter()
-                    .map(move |(key, value)| ((namespace.clone(), key), value))
-            })
-            .collect();
+    fn pending() -> Self {
         Self {
-            values: RefCell::new(values),
+            ready: Cell::new(false),
+            failed: Cell::new(false),
+            fallback: desktop_settings(),
+            following: RefCell::default(),
+            values: RefCell::default(),
             told: RefCell::default(),
             changes: RefCell::default(),
         }
+    }
+
+    #[cfg(test)]
+    fn of(read: Namespaces) -> Self {
+        Self {
+            ready: Cell::new(true),
+            failed: Cell::new(false),
+            fallback: desktop_settings(),
+            following: RefCell::default(),
+            values: RefCell::new(flatten_namespaces(read)),
+            told: RefCell::default(),
+            changes: RefCell::default(),
+        }
+    }
+
+    fn notify(&self) {
+        // Taken out while told, so that one told may follow it too.
+        let told = self.told.take();
+        for changed in &told {
+            changed();
+        }
+        let added = self.told.replace(told);
+        self.told.borrow_mut().extend(added);
+    }
+
+    fn mark_failed(self: &Rc<Self>) {
+        self.failed.set(true);
+        self.follow_fallback();
+    }
+
+    fn follow_fallback(self: &Rc<Self>) {
+        if !self.failed.get()
+            || !self.following.borrow().is_empty()
+            || self.told.borrow().is_empty()
+        {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        self.following.borrow_mut().extend(meridian_loop::follow(
+            &self.fallback,
+            FOLLOWED_GROUPS,
+            move |_| {
+                if let Some(portal) = weak.upgrade() {
+                    portal.notify();
+                }
+            },
+        ));
     }
 
     fn value(&self, namespace: &str, key: &str) -> Option<OwnedValue> {
@@ -339,7 +404,15 @@ impl Portal {
     }
 
     fn choices(&self) -> Choices {
-        self.choices_with(&desktop_settings())
+        if !self.ready.get() {
+            return choices(
+                &self.fallback.get(),
+                &self.fallback.get(),
+                &self.fallback.get(),
+                &self.fallback.get(),
+            );
+        }
+        self.choices_with(&self.fallback)
     }
 
     fn choices_with(&self, fallback: &Store) -> Choices {
@@ -480,7 +553,53 @@ fn desktop_settings() -> Store {
     }
 }
 
-async fn follow(portal: std::rc::Weak<Portal>, mut changes: impl Stream<Item = Message> + Unpin) {
+fn flatten_namespaces(read: Namespaces) -> HashMap<(String, String), OwnedValue> {
+    read.into_iter()
+        .flat_map(|(namespace, values)| {
+            values
+                .into_iter()
+                .map(move |(key, value)| ((namespace.clone(), key), value))
+        })
+        .collect()
+}
+
+async fn start_session_portal(weak: Weak<Portal>) {
+    let buses = async {
+        Ok::<_, zbus::Error>((
+            meridian_loop::bus::session().await?,
+            Connection::session().await?,
+        ))
+    }
+    .await;
+    match buses {
+        Ok((followed, read_on)) => start_portal(weak, followed, read_on).await,
+        Err(_) => {
+            if let Some(portal) = weak.upgrade() {
+                portal.mark_failed();
+            }
+        }
+    }
+}
+
+async fn start_portal(weak: Weak<Portal>, followed: Connection, read_on: Connection) {
+    let Some((read, changes)) = Portal::read(&followed, &read_on).await else {
+        if let Some(portal) = weak.upgrade() {
+            portal.mark_failed();
+        }
+        return;
+    };
+    let Some(portal) = weak.upgrade() else {
+        return;
+    };
+    portal.values.replace(flatten_namespaces(read));
+    portal.ready.set(true);
+    portal.following.borrow_mut().clear();
+    portal.notify();
+    drop(portal);
+    follow(weak, changes).await;
+}
+
+async fn follow(portal: Weak<Portal>, mut changes: impl Stream<Item = Message> + Unpin) {
     while let Some(change) = changes.next().await {
         let Some(portal) = portal.upgrade() else {
             return;
@@ -505,13 +624,7 @@ async fn follow(portal: std::rc::Weak<Portal>, mut changes: impl Stream<Item = M
         let looks = LOOK_KEYS.contains(&key.as_str());
         portal.values.borrow_mut().insert((namespace, key), value);
         if looks {
-            // Taken out while told, so that one told may follow it too.
-            let told = portal.told.take();
-            for changed in &told {
-                changed();
-            }
-            let added = portal.told.replace(told);
-            portal.told.borrow_mut().extend(added);
+            portal.notify();
         }
     }
 }

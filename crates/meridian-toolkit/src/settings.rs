@@ -113,35 +113,25 @@ impl Settings {
         if !sandboxed() && store.folder().is_dir() {
             return Self::files(store, true);
         }
-        let told = TOLD.with_borrow_mut(|told| {
-            Rc::clone(told.get_or_insert_with(|| {
-                // Read on a connection of its own: on the shared one, a
-                // stream another part follows could fill while this thread
-                // waits, and hold the answer back for good.
-                let buses = zbus::block_on(async {
-                    Ok::<_, zbus::Error>((
-                        meridian_loop::bus::session().await?,
-                        Connection::session().await?,
-                    ))
-                });
-                buses.map_or_else(
-                    |_| Rc::new(Told::default()),
-                    |(followed, read_on)| Told::read(&followed, &read_on),
-                )
-            }))
-        });
+        if let Some(told) = TOLD.with_borrow(Clone::clone) {
+            return Self {
+                source: Source::Portal(told),
+            };
+        }
+        let told = Told::start_session();
+        let told = TOLD.with_borrow_mut(|slot| Rc::clone(slot.get_or_insert(told)));
         Self {
             source: Source::Portal(told),
         }
     }
 
-    /// The desktop's settings as the Settings portal tells them, read on
-    /// `read_on` and followed on `followed` on the thread's loop. Where it
-    /// tells none, each group is its defaults. The thread waits for the
-    /// read, so `read_on` is best a connection nothing else follows.
+    /// The desktop's settings as the Settings portal tells them, read
+    /// asynchronously on `read_on` and followed on `followed` on the thread's
+    /// loop. Starts on each group's defaults and notifies followers once the
+    /// read arrives.
     pub fn portal(followed: &Connection, read_on: &Connection) -> Self {
         Self {
-            source: Source::Portal(Told::read(followed, read_on)),
+            source: Source::Portal(Told::start_portal(followed.clone(), read_on.clone())),
         }
     }
 
@@ -251,22 +241,31 @@ type Hearing = Rc<RefCell<dyn FnMut(&str)>>;
 type Namespaces = HashMap<String, HashMap<String, OwnedValue>>;
 
 impl Told {
-    fn read(followed: &Connection, read_on: &Connection) -> Rc<Self> {
+    fn start_portal(followed: Connection, read_on: Connection) -> Rc<Self> {
         let told = Rc::new(Self::default());
-        let Some((namespaces, changes)) = zbus::block_on(read(followed, read_on)) else {
-            return told;
-        };
-        told.namespaces.replace(
-            namespaces
-                .into_iter()
-                .map(|(namespace, keys)| (namespace, table(&keys)))
-                .collect(),
-        );
+        let weak = Rc::downgrade(&told);
         told.changes
-            .replace(Some(meridian_loop::Task::start(changed(
-                Rc::downgrade(&told),
-                changes,
+            .replace(Some(meridian_loop::Task::start(load_and_follow(
+                weak, followed, read_on,
             ))));
+        told
+    }
+
+    fn start_session() -> Rc<Self> {
+        let told = Rc::new(Self::default());
+        let weak = Rc::downgrade(&told);
+        told.changes
+            .replace(Some(meridian_loop::Task::start(async move {
+                // Read on a connection of its own so unread streams on the
+                // shared bus cannot hold back the portal answer.
+                let Ok(followed) = meridian_loop::bus::session().await else {
+                    return;
+                };
+                let Ok(read_on) = Connection::session().await else {
+                    return;
+                };
+                load_and_follow(weak, followed, read_on).await;
+            })));
         told
     }
 
@@ -348,6 +347,39 @@ async fn read(
     Some((namespaces, futures_util::stream::iter(early).chain(changes)))
 }
 
+fn notify_followers(told: &Told, namespace: &str) {
+    let followers: Vec<_> = told
+        .followers
+        .borrow()
+        .iter()
+        .map(|(_, follower)| Rc::clone(follower))
+        .collect();
+    for follower in followers {
+        (follower.borrow_mut())(namespace);
+    }
+}
+
+async fn load_and_follow(weak: Weak<Told>, followed: Connection, read_on: Connection) {
+    let Some((namespaces, changes)) = read(&followed, &read_on).await else {
+        return;
+    };
+    let Some(told) = weak.upgrade() else {
+        return;
+    };
+    let loaded: Vec<String> = namespaces.keys().cloned().collect();
+    told.namespaces.replace(
+        namespaces
+            .into_iter()
+            .map(|(namespace, keys)| (namespace, table(&keys)))
+            .collect(),
+    );
+    for namespace in &loaded {
+        notify_followers(&told, namespace);
+    }
+    drop(told);
+    changed(weak, changes).await;
+}
+
 async fn changed(told: Weak<Told>, mut changes: impl Stream<Item = Message> + Unpin) {
     while let Some(change) = changes.next().await {
         let Some(told) = told.upgrade() else {
@@ -369,15 +401,7 @@ async fn changed(told: Weak<Told>, mut changes: impl Stream<Item = Message> + Un
             .entry(namespace.clone())
             .or_default()
             .insert(key, value);
-        let followers: Vec<_> = told
-            .followers
-            .borrow()
-            .iter()
-            .map(|(_, follower)| Rc::clone(follower))
-            .collect();
-        for follower in followers {
-            (follower.borrow_mut())(&namespace);
-        }
+        notify_followers(&told, &namespace);
     }
 }
 

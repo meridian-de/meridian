@@ -1015,19 +1015,9 @@ impl<C: Component + 'static> Running<C> {
             let wake: Weak<dyn Wake> = weak.clone();
             let sender = Sender::new(Rc::clone(&inbox), wake);
             // An app drawing itself may be sandboxed, or under another
-            // desktop: the portal tells it the session's look.
+            // desktop: the portal tells it the session's look asynchronously.
             let session = if display.draws_itself() {
-                // Read on a connection of its own, as the desktop's
-                // settings are.
-                zbus::block_on(async {
-                    Ok::<_, zbus::Error>((
-                        meridian_loop::bus::session().await?,
-                        zbus::Connection::session().await?,
-                    ))
-                })
-                .ok()
-                .and_then(|(followed, read_on)| Session::portal(&followed, &read_on))
-                .unwrap_or_else(Session::open)
+                Session::portal_session()
             } else {
                 Session::open()
             };

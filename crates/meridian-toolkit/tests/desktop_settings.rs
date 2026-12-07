@@ -28,7 +28,7 @@ fn reader() {
     if std::env::var_os(AS_READER).is_none() {
         return;
     }
-    let _running = meridian_loop::Loop::new().expect("a loop");
+    let mut running = meridian_loop::Loop::new().expect("a loop");
     let shared = zbus::block_on(meridian_loop::bus::session()).expect("the session bus");
     let rule = MatchRule::builder()
         .msg_type(Type::Signal)
@@ -38,6 +38,11 @@ fn reader() {
     let _unread = zbus::block_on(MessageStream::for_match_rule(rule, &shared, None))
         .expect("the noise followed");
     let settings = Settings::desktop();
+    running.turn_until(|| {
+        settings
+            .get::<meridian_config::groups::Panel>()
+            .clock_seconds
+    });
     assert!(
         settings
             .get::<meridian_config::groups::Panel>()
