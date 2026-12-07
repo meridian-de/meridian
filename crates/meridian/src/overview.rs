@@ -2057,12 +2057,16 @@ impl State {
         // A window waiting on its modal dialog is picked as the dialog, which
         // stays over it.
         let id = id.map(|mut id| {
-            while let Some(dialog) = self
-                .shell
-                .windows
-                .iter()
-                .find(|window| self.attached_to(window.id) == Some(id))
-            {
+            // Bounded, should parents ever be set in a loop.
+            for _ in 0..self.shell.windows.len() {
+                let Some(dialog) = self
+                    .shell
+                    .windows
+                    .iter()
+                    .find(|window| self.attached_to(window.id) == Some(id))
+                else {
+                    break;
+                };
                 id = dialog.id;
             }
             id

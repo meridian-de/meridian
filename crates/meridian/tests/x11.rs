@@ -1311,3 +1311,124 @@ fn x11_apps_find_the_window_manager_and_its_windows() {
             .any(|line| line.ends_with(" listed"))
     });
 }
+
+fn set_x11_name_and_transient(
+    connection: &x11rb::rust_connection::RustConnection,
+    window: u32,
+    title: &str,
+    transient_for: Option<u32>,
+) {
+    use x11rb::{
+        protocol::xproto::{AtomEnum, PropMode},
+        wrapper::ConnectionExt as _,
+    };
+    if let Some(parent) = transient_for {
+        connection
+            .change_property32(
+                PropMode::REPLACE,
+                window,
+                AtomEnum::WM_TRANSIENT_FOR,
+                AtomEnum::WINDOW,
+                &[parent],
+            )
+            .expect("set transient_for");
+    }
+    connection
+        .change_property8(
+            PropMode::REPLACE,
+            window,
+            AtomEnum::WM_NAME,
+            AtomEnum::STRING,
+            title.as_bytes(),
+        )
+        .expect("set title");
+}
+
+fn create_modal_x11_window(
+    connection: &x11rb::rust_connection::RustConnection,
+    screen: &x11rb::protocol::xproto::Screen,
+    title: &str,
+    transient_for: Option<u32>,
+) -> u32 {
+    use x11rb::{connection::Connection as _, protocol::xproto::*, wrapper::ConnectionExt as _};
+    let atom = |name: &str| {
+        connection
+            .intern_atom(false, name.as_bytes())
+            .expect("intern atom")
+            .reply()
+            .expect("atom reply")
+            .atom
+    };
+    let window = connection.generate_id().expect("window id");
+    connection
+        .create_window(
+            screen.root_depth,
+            window,
+            screen.root,
+            0,
+            0,
+            240,
+            160,
+            0,
+            WindowClass::INPUT_OUTPUT,
+            screen.root_visual,
+            &CreateWindowAux::new().background_pixel(0),
+        )
+        .expect("create window");
+    let modal = atom("_NET_WM_STATE_MODAL");
+    connection
+        .change_property32(
+            PropMode::REPLACE,
+            window,
+            atom("_NET_WM_STATE"),
+            AtomEnum::ATOM,
+            &[modal],
+        )
+        .expect("set modal");
+    set_x11_name_and_transient(connection, window, title, transient_for);
+    connection.map_window(window).expect("map window");
+    connection.flush().expect("flush");
+    window
+}
+
+#[test]
+fn x11_transient_for_cycles_are_rejected_and_overview_opens() {
+    use meridian::control::{Request, Switch};
+    use x11rb::connection::Connection as _;
+
+    let session = Session::builder().x11().start();
+    let compositor = session.compositor();
+    let display = compositor.x11_display().expect("an X11 display").to_owned();
+    let authority = compositor.x11_authority().expect("a cookie").to_owned();
+    let connection = xauth::connect_with(&display, &authority);
+    let screen = connection.setup().roots[0].clone();
+
+    let first_xid = create_modal_x11_window(&connection, &screen, "modal-first", None);
+    let first = compositor.wait_window("modal-first");
+    let second_xid = create_modal_x11_window(&connection, &screen, "modal-second", Some(first_xid));
+    let second = compositor.wait_window("modal-second");
+    wait_until("valid transient parent set", || {
+        compositor.window(second.id).parent == first.id.0
+    });
+
+    for (target, marker) in [
+        (first_xid, "modal-first-self"),
+        (second_xid, "modal-first-cycle"),
+    ] {
+        set_x11_name_and_transient(&connection, first_xid, marker, Some(target));
+        connection.flush().expect("flush");
+        wait_until("transient property processed", || {
+            compositor.window(first.id).title == marker
+        });
+        assert_eq!(
+            compositor.window(first.id).parent,
+            0,
+            "cyclic WM_TRANSIENT_FOR was accepted ({marker})"
+        );
+    }
+
+    compositor.request(Request::Overview(Some(Switch::On)));
+    assert!(compositor.overview_shown());
+    compositor.request(Request::Overview(Some(Switch::Off)));
+    assert!(!compositor.overview_shown());
+}

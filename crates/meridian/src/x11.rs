@@ -471,12 +471,41 @@ impl State {
     }
 
     fn x11_parent(&self, x11: &X11Window) -> Option<WlSurface> {
-        let parent = x11.transient_for()?;
-        self.shell
+        let parent_id = x11.transient_for()?;
+        if parent_id == x11.window_id() {
+            return None;
+        }
+        let surface = self
+            .shell
             .windows
             .iter()
-            .find(|window| window.x11().is_some_and(|x11| x11.window_id() == parent))
-            .map(|window| window.wl_surface().clone())
+            .find(|window| {
+                window
+                    .x11()
+                    .is_some_and(|other| other.window_id() == parent_id)
+            })
+            .map(|window| window.wl_surface().clone())?;
+        if self.x11_parent_would_loop(x11.window_id(), &surface) {
+            return None;
+        }
+        Some(surface)
+    }
+
+    fn x11_parent_would_loop(&self, child: XWindow, parent: &WlSurface) -> bool {
+        let mut at = Some(parent.clone());
+        for _ in 0..self.shell.windows.len() {
+            let Some(surface) = at else {
+                return false;
+            };
+            let Some(window) = self.shell.window_by_surface(&surface) else {
+                return false;
+            };
+            if window.x11().is_some_and(|other| other.window_id() == child) {
+                return true;
+            }
+            at = window.parent();
+        }
+        at.is_some()
     }
 
     fn x11_grab(&self, x11: &X11Window) -> Option<WindowId> {
