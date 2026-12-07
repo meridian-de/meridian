@@ -131,6 +131,10 @@ impl Loop {
 impl Drop for Loop {
     fn drop(&mut self) {
         RUNNING.set(None);
+        let stale = FOLLOWED
+            .try_with(|followed| std::mem::take(&mut *followed.borrow_mut()))
+            .unwrap_or_default();
+        drop(stale);
     }
 }
 
@@ -828,6 +832,41 @@ mod tests {
         running
             .settle()
             .expect("loop settles after cross-store drop");
+        assert_eq!(FOLLOWED.with_borrow(Vec::len), 0);
+    }
+
+    #[test]
+    fn following_works_after_a_previous_loop_on_the_same_thread_is_dropped() {
+        use meridian_config::{Group, Store, groups::Dock};
+        let root = tempfile::tempdir().expect("temp dir");
+        let store = Store::at(root.path());
+
+        let held = {
+            let first = Loop::new().expect("first loop");
+            follow_every(&store, |_| {}).expect("kept watch").keep();
+            let held = follow_every(&store, |_| {}).expect("held watch");
+            drop(first);
+            held
+        };
+        assert_eq!(FOLLOWED.with_borrow(Vec::len), 0);
+
+        let mut second = Loop::new().expect("second loop");
+        let told = Rc::new(RefCell::new(Vec::new()));
+        let recorded = Rc::clone(&told);
+        let active = follow_every(&store, move |written| {
+            if written.includes(Dock::NAME) {
+                recorded.borrow_mut().push(Dock::NAME);
+            }
+        })
+        .expect("second watch");
+        drop(held);
+        store
+            .update::<Dock>(|dock| dock.icon_size = 64)
+            .expect("written");
+        second.turn_until(|| !told.borrow().is_empty());
+        assert_eq!(*told.borrow(), [Dock::NAME]);
+        drop(active);
+        second.settle().expect("second loop settles");
         assert_eq!(FOLLOWED.with_borrow(Vec::len), 0);
     }
 
