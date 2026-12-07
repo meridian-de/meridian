@@ -26,7 +26,7 @@ use support::{
     BACKGROUND, BLUE, Heard, RED, Session, Solid, assert_color, close_to, content,
     dnd::{self, Dragged, ICON},
     handoff,
-    heard::{Pointing, Shell},
+    heard::{Pointing, Shell, Touching},
     solid::{Layered, Running},
     toplevels::{Dock, Told},
     wait_until,
@@ -758,6 +758,80 @@ fn text_dragged_by_a_finger_drops_on_another_window() {
         *heard == Dragged::Dropped("meridian-drag".to_owned())
     });
     dragging.wait_for("the drag finishing", |heard| *heard == Dragged::Finished);
+}
+
+#[test]
+fn starting_a_touch_drag_cancels_the_origin_clients_touches() {
+    let session = Session::start();
+    session.request(Request::Fake(Fake::Touchscreen(true)));
+    let [(source, source_id), (target, target_id)] = side_by_side(&session);
+    session.settle();
+    let dropped = dnd::accept(&surface(&target));
+    let (x, y) = center(&session, source_id);
+    let (x, y) = (f64::from(x), f64::from(y));
+    let mark = source.heard().mark();
+    session.request(Request::Touch(TouchAction::Down { finger: 0, x, y }));
+    let Heard::Touched { serial } = source
+        .heard()
+        .wait_since(mark, "the first finger", |heard| {
+            matches!(heard, Heard::Touched { .. })
+        })
+    else {
+        unreachable!()
+    };
+    session.request(Request::Touch(TouchAction::Down {
+        finger: 1,
+        x: x + 12.0,
+        y,
+    }));
+    source
+        .heard()
+        .wait_since(mark, "the second finger", |heard| {
+            matches!(heard, Heard::Touch(Touching::Down { id: 1, .. }))
+        });
+
+    let after_down = source.heard().mark();
+    let dragging = dnd::drag(&surface(&source), serial, "meridian-drag", None);
+    source
+        .heard()
+        .wait_since(after_down, "touch cancel on drag start", |heard| {
+            *heard == Heard::Touch(Touching::Cancel)
+        });
+
+    session.request(Request::Touch(TouchAction::Move {
+        finger: 1,
+        x: x + 20.0,
+        y,
+    }));
+    session.request(Request::Touch(TouchAction::Up { finger: 1 }));
+    let (to_x, to_y) = center(&session, target_id);
+    session.request(Request::Touch(TouchAction::Move {
+        finger: 0,
+        x: f64::from(to_x),
+        y: f64::from(to_y),
+    }));
+    dropped.wait_for("the drag over the target", |heard| {
+        *heard == Dragged::Entered
+    });
+    session.settle();
+    session.request(Request::Touch(TouchAction::Up { finger: 0 }));
+    dropped.wait_for("the drop", |heard| {
+        *heard == Dragged::Dropped("meridian-drag".to_owned())
+    });
+    dragging.wait_for("the drag finishing", |heard| *heard == Dragged::Finished);
+    session.settle();
+
+    let after: Vec<Touching> = source
+        .heard()
+        .heard()
+        .into_iter()
+        .skip(after_down)
+        .filter_map(|heard| match heard {
+            Heard::Touch(touching) => Some(touching),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(after, vec![Touching::Cancel]);
 }
 
 #[test]

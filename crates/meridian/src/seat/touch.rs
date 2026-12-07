@@ -328,6 +328,9 @@ impl State {
             touch
                 .fingers
                 .retain(|(_, (other, _))| !other.id().same_client_as(&surface.id()));
+            touch
+                .unframed
+                .retain(|other| !other.id().same_client_as(&surface.id()));
         }
     }
 
@@ -345,6 +348,11 @@ impl State {
     }
 
     pub(crate) fn set_touch_grab(&mut self, grab: DragGrab) {
+        if grab.keep.is_none()
+            && let Some(slot) = grab.finger
+        {
+            self.take_finger_from_client(slot);
+        }
         let touch = &mut self.seat.touch;
         touch.fingers.retain(|&(slot, _)| Some(slot) != grab.finger);
         if let Some(held) = touch.grab.replace(grab) {
