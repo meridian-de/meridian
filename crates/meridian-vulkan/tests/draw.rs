@@ -1469,3 +1469,59 @@ fn record_batches_shared_dmabuf_reads_with_the_next_finish() {
         assert!(g.abs_diff(128) <= 1, "at {point:?}: {g}");
     }
 }
+
+#[test]
+fn ycbcr_texture_outliving_renderer_destroys_cleanly() {
+    let gpu = gpu();
+    let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");
+    let size = (16, 8);
+    let (bo, stride, chroma_at) = yuv_bo(&gpu, size, 8, |_, _| [128, 128, 128]);
+    let fd = bo.fd_for_plane(0).expect("the plane exports");
+    let planes = [
+        Plane {
+            fd: fd.as_fd(),
+            offset: 0,
+            stride,
+        },
+        Plane {
+            fd: fd.as_fd(),
+            offset: chroma_at,
+            stride,
+        },
+    ];
+    let dmabuf = Dmabuf {
+        width: size.0,
+        height: size.1,
+        fourcc: NV12,
+        modifier: u64::from(Modifier::Linear),
+        planes: &planes,
+        encoding: Encoding {
+            matrix: Matrix::Bt709,
+            full_range: true,
+        },
+    };
+    let held = renderer
+        .import_dmabuf(&dmabuf, false, false)
+        .expect("NV12 dmabuf imports");
+    let released = renderer
+        .import_dmabuf(&dmabuf, false, false)
+        .expect("second NV12 dmabuf imports");
+    let target = renderer
+        .create_texture(ABGR, size, "ycbcr-drop-target")
+        .expect("a target");
+    let standard = Standard {
+        matrix: projection(size),
+        tex_matrix: coordinates(size),
+        alpha: 1.0,
+        ..Standard::default()
+    };
+    let mut frame = renderer.frame(&target, size).expect("a frame");
+    frame
+        .texture(&held, standard, &[whole(size)], false)
+        .expect("ycbcr texture draws");
+    frame.record().expect("frame recorded into open run");
+    drop(released);
+    drop(renderer);
+    drop(target);
+    drop(held);
+}

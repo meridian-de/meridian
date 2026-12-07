@@ -277,7 +277,8 @@ impl Ahead {
     }
 }
 
-struct Conversion {
+pub(crate) struct Conversion {
+    device: Arc<Device>,
     conversion: vk::SamplerYcbcrConversion,
     sampler: vk::Sampler,
     set_layout: vk::DescriptorSetLayout,
@@ -285,12 +286,18 @@ struct Conversion {
 }
 
 impl Conversion {
-    /// # Safety
-    /// The GPU is done with what was drawn through it, and every image
-    /// viewed through it is gone.
-    unsafe fn destroy(&self, device: &Device) {
-        let raw = &device.device;
-        // SAFETY: as the caller promises; null handles are ignored.
+    pub(crate) fn handle(&self) -> vk::SamplerYcbcrConversion {
+        self.conversion
+    }
+}
+
+impl Drop for Conversion {
+    fn drop(&mut self) {
+        let raw = &self.device.device;
+        // SAFETY: every image view created with `self.conversion` holds an
+        // `Arc<Conversion>` so views are destroyed first, and pipelines using
+        // `self.layout` are destroyed before `Pipelines` drops its reference;
+        // null handles are ignored.
         unsafe {
             raw.destroy_pipeline_layout(self.layout, None);
             raw.destroy_descriptor_set_layout(self.set_layout, None);
@@ -310,7 +317,7 @@ pub struct Pipelines {
     maker: Maker,
     pub set_layout: vk::DescriptorSetLayout,
     pub layout: vk::PipelineLayout,
-    conversions: RefCell<HashMap<Ycbcr, Conversion>>,
+    conversions: RefCell<HashMap<Ycbcr, Arc<Conversion>>>,
     modules: RefCell<HashMap<Fragment, vk::ShaderModule>>,
     made: Arc<Made>,
     formats: RefCell<Vec<vk::Format>>,
@@ -441,17 +448,15 @@ impl Pipelines {
     ///
     /// # Errors
     /// When the GPU cannot make it.
-    pub(crate) fn conversion(
-        &self,
-        ycbcr: Ycbcr,
-    ) -> Result<vk::SamplerYcbcrConversion, VulkanError> {
+    pub(crate) fn conversion(&self, ycbcr: Ycbcr) -> Result<Arc<Conversion>, VulkanError> {
         if let Some(made) = self.conversions.borrow().get(&ycbcr) {
-            return Ok(made.conversion);
+            return Ok(Arc::clone(made));
         }
-        let made = self.make_conversion(ycbcr)?;
-        let conversion = made.conversion;
-        self.conversions.borrow_mut().insert(ycbcr, made);
-        Ok(conversion)
+        let made = Arc::new(self.make_conversion(ycbcr)?);
+        self.conversions
+            .borrow_mut()
+            .insert(ycbcr, Arc::clone(&made));
+        Ok(made)
     }
 
     fn make_conversion(&self, ycbcr: Ycbcr) -> Result<Conversion, VulkanError> {
@@ -482,18 +487,13 @@ impl Pipelines {
             .y_chroma_offset(offset)
             .chroma_filter(filter);
         let mut made = Conversion {
+            device: Arc::clone(&self.maker.device),
             // SAFETY: the info is valid for the call.
             conversion: unsafe { raw.create_sampler_ycbcr_conversion(&info, None) }
                 .called_on(&self.maker.device, "making a YUV conversion")?,
             sampler: vk::Sampler::null(),
             set_layout: vk::DescriptorSetLayout::null(),
             layout: vk::PipelineLayout::null(),
-        };
-        let device = Arc::clone(&self.maker.device);
-        let destroy = |made: &Conversion| {
-            // SAFETY: made just now, nothing has used them; null handles are
-            // ignored.
-            unsafe { made.destroy(&device) };
         };
         let mut converted = vk::SamplerYcbcrConversionInfo::default().conversion(made.conversion);
         let info = vk::SamplerCreateInfo::default()
@@ -505,9 +505,7 @@ impl Pipelines {
             .address_mode_w(vk::SamplerAddressMode::CLAMP_TO_EDGE)
             .push_next(&mut converted);
         // SAFETY: the info and its chain live through the call.
-        made.sampler = unsafe { raw.create_sampler(&info, None) }
-            .called("making a YUV sampler")
-            .inspect_err(|_| destroy(&made))?;
+        made.sampler = unsafe { raw.create_sampler(&info, None) }.called("making a YUV sampler")?;
         let samplers = [made.sampler];
         let bindings = [
             vk::DescriptorSetLayoutBinding::default()
@@ -527,8 +525,7 @@ impl Pipelines {
             .bindings(&bindings);
         // SAFETY: the info is valid for the call.
         made.set_layout = unsafe { raw.create_descriptor_set_layout(&info, None) }
-            .called("making a YUV descriptor layout")
-            .inspect_err(|_| destroy(&made))?;
+            .called("making a YUV descriptor layout")?;
         let ranges = [push_constants()];
         let layouts = [made.set_layout];
         let info = vk::PipelineLayoutCreateInfo::default()
@@ -536,8 +533,7 @@ impl Pipelines {
             .push_constant_ranges(&ranges);
         // SAFETY: the info is valid for the call.
         made.layout = unsafe { raw.create_pipeline_layout(&info, None) }
-            .called("making a YUV pipeline layout")
-            .inspect_err(|_| destroy(&made))?;
+            .called("making a YUV pipeline layout")?;
         Ok(made)
     }
 
@@ -631,9 +627,7 @@ impl Drop for Pipelines {
             }
             raw.destroy_shader_module(self.maker.vertex, None);
             raw.destroy_pipeline_cache(self.maker.cache, None);
-            for (_, conversion) in self.conversions.get_mut().drain() {
-                conversion.destroy(&self.maker.device);
-            }
+            self.conversions.get_mut().clear();
             raw.destroy_pipeline_layout(self.layout, None);
             raw.destroy_descriptor_set_layout(self.set_layout, None);
         }

@@ -21,6 +21,7 @@ use crate::{
     commands::Timeline,
     format_of,
     heap::{Bound, Heap},
+    pipeline::Conversion,
 };
 
 /// One plane of a dmabuf, as its exporter describes it.
@@ -372,6 +373,7 @@ pub struct Imported {
     pub(crate) files: Vec<OwnedFd>,
     pub(crate) released: Option<Arc<Released>>,
     pub(crate) ycbcr: Option<Ycbcr>,
+    pub(crate) conversion: Option<Arc<Conversion>>,
     fresh: AtomicBool,
     pub(crate) shared: Option<Arc<SharedMemory>>,
 }
@@ -641,7 +643,7 @@ impl Imported {
         device: &Arc<Device>,
         dmabuf: &Dmabuf<'_>,
         usage: vk::ImageUsageFlags,
-        conversions: &dyn Fn(Ycbcr) -> Result<vk::SamplerYcbcrConversion, VulkanError>,
+        conversions: &dyn Fn(Ycbcr) -> Result<Arc<Conversion>, VulkanError>,
     ) -> Result<Self, VulkanError> {
         device.ensure_alive("taking in a dmabuf")?;
         let (format, disjoint, ycbcr) = check(device, dmabuf, usage)?;
@@ -698,6 +700,7 @@ impl Imported {
             files: Vec::new(),
             released: None,
             ycbcr,
+            conversion,
             fresh: AtomicBool::new(false),
             shared: None,
         };
@@ -741,7 +744,7 @@ impl Imported {
             image,
             format,
             usage,
-            conversion,
+            imported.conversion.as_deref().map(Conversion::handle),
             "taking in a dmabuf",
         )?;
         Ok(imported)
@@ -822,6 +825,7 @@ impl Imported {
             files: Vec::new(),
             released: None,
             ycbcr: None,
+            conversion: None,
             fresh: AtomicBool::new(true),
             shared: None,
         };
@@ -1218,6 +1222,7 @@ impl Drop for Imported {
                 files: std::mem::take(&mut self.files),
                 released: None,
                 ycbcr: self.ycbcr,
+                conversion: self.conversion.take(),
                 fresh: AtomicBool::new(false),
                 shared: self.shared.take(),
             });

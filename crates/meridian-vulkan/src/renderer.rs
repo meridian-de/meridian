@@ -781,13 +781,20 @@ pub struct DmabufFormat {
 }
 
 pub struct Renderer {
-    device: Arc<Device>,
-    pub(crate) pipelines: Pipelines,
-    samplers: [vk::Sampler; 4],
-    pub(crate) push: khr::push_descriptor::Device,
+    // Pending recordings, submitted runs, and deferred dmabuf releases drop
+    // before pipelines and device-owned allocators.
+    open: Option<Recording>,
     runs: Vec<Run>,
     uploads: Vec<Upload>,
     waits: Vec<OwnedFd>,
+    released: Arc<Released>,
+    staging: Arc<Spares<Mapped>>,
+    heap: Arc<Heap>,
+    held: Arc<Held>,
+    timeline: Arc<Timeline>,
+    pub(crate) pipelines: Pipelines,
+    samplers: [vk::Sampler; 4],
+    pub(crate) push: khr::push_descriptor::Device,
     pub(crate) uniform_align: usize,
     pub downscale: Filter,
     pub upscale: Filter,
@@ -798,12 +805,7 @@ pub struct Renderer {
     finished: Vec<(u64, crate::Took)>,
     timing_passes: bool,
     passes: Vec<(Pass, Duration)>,
-    heap: Arc<Heap>,
-    held: Arc<Held>,
-    staging: Arc<Spares<Mapped>>,
-    released: Arc<Released>,
-    timeline: Arc<Timeline>,
-    open: Option<Recording>,
+    device: Arc<Device>,
 }
 
 impl Renderer {
@@ -1931,7 +1933,12 @@ impl Drop for Renderer {
     fn drop(&mut self) {
         // SAFETY: waiting for the device to go idle needs nothing.
         let _ = unsafe { self.device.device.device_wait_idle() };
-        // SAFETY: the GPU is idle, so nothing uses the samplers.
+        // Release pending command buffers before destroying samplers so no
+        // live command buffer references them.
+        self.open = None;
+        self.runs.clear();
+        self.uploads.clear();
+        // SAFETY: the GPU is idle and no command buffers remain.
         unsafe {
             for sampler in self.samplers {
                 self.device.device.destroy_sampler(sampler, None);
@@ -1962,5 +1969,112 @@ pub(crate) fn push_standard(
             0,
             &standard.bytes(),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        cell::Cell,
+        rc::Rc,
+        sync::{Arc, Weak},
+    };
+
+    use super::{Device, Released, Renderer};
+    use crate::Priority;
+
+    const ABGR: u32 = u32::from_le_bytes(*b"AB24");
+
+    struct DropProbe {
+        device: Weak<Device>,
+        released: Weak<Released>,
+        seen: Rc<Cell<Option<(usize, usize)>>>,
+    }
+
+    impl Drop for DropProbe {
+        fn drop(&mut self) {
+            self.seen.set(Some((
+                self.device.strong_count(),
+                self.released.strong_count(),
+            )));
+        }
+    }
+
+    fn drop_counts(device: &Arc<Device>, submit: bool) -> (usize, usize, usize) {
+        let seen = Rc::new(Cell::new(None));
+        let mut renderer = Renderer::new(device).expect("a renderer");
+        let released = Arc::clone(&renderer.released);
+        let target = renderer
+            .create_texture(ABGR, (8, 8), "drop-order")
+            .expect("a target");
+        let mut frame = renderer.frame(&target, (8, 8)).expect("a frame");
+        frame.solid(
+            [[1.0, 0.0], [0.0, 1.0], [0.0, 0.0]],
+            &[[0.0, 0.0, 8.0, 8.0]],
+            [1.0; 4],
+            false,
+        );
+        frame.keep(DropProbe {
+            device: Arc::downgrade(device),
+            released: Arc::downgrade(&released),
+            seen: Rc::clone(&seen),
+        });
+        if submit {
+            frame.finish().expect("frame submitted");
+            renderer.flush().expect("frame flushed");
+        } else {
+            frame.record().expect("frame recorded");
+        }
+        let before = Arc::strong_count(device);
+        drop(renderer);
+        let (device_count, released_count) = seen.get().expect("probe dropped");
+        (before, device_count, released_count)
+    }
+
+    #[test]
+    fn renderer_drops_open_and_runs_before_pipelines_and_released() {
+        let device = Device::open(None, Priority::Normal, true).expect("a Vulkan device");
+        for (label, submit) in [("runs", true), ("open", false)] {
+            let (before, device_count, released_count) = drop_counts(&device, submit);
+            assert!(
+                released_count >= 2,
+                "renderer.released dropped before renderer.{label} (strong_count={released_count})"
+            );
+            assert!(
+                device_count >= before - 1,
+                "pipelines/device dropped before renderer.{label} ({device_count} vs before {before})"
+            );
+        }
+    }
+
+    #[test]
+    fn ycbcr_conversion_outlives_pipelines_while_held() {
+        let device = Device::open(None, Priority::Normal, true).expect("a Vulkan device");
+        if !device.ycbcr {
+            return;
+        }
+        let renderer = Renderer::new(&device).expect("a renderer");
+        let ycbcr = crate::image::Ycbcr {
+            format: ash::vk::Format::G8_B8R8_2PLANE_420_UNORM,
+            encoding: crate::Encoding::default(),
+            linear: false,
+            midpoint: false,
+        };
+        let conversion = renderer
+            .pipelines
+            .conversion(ycbcr)
+            .expect("a YCbCr conversion");
+        let weak = Arc::downgrade(&conversion);
+        drop(renderer);
+        assert!(
+            weak.upgrade().is_some(),
+            "conversion must stay alive while held outside Pipelines"
+        );
+        drop(conversion);
+        assert!(
+            weak.upgrade().is_none(),
+            "conversion must drop once the last reference is released"
+        );
+        assert_eq!(device.validation_errors(), 0);
     }
 }
