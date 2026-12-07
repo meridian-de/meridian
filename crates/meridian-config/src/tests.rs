@@ -1059,3 +1059,26 @@ fn kind_set_preserves_concurrent_updates_to_other_keys() {
     assert_eq!(dock.icon_size, 64);
     assert!(dock.autohide);
 }
+
+#[test]
+fn rejected_update_leaves_syntax_broken_file_untouched() {
+    let (_root, store) = store();
+    let file = store.file("shelf");
+    let broken = "size = [\n";
+    let mut damaged = file.as_os_str().to_owned();
+    damaged.push(".damaged");
+    let damaged = std::path::PathBuf::from(damaged);
+
+    write(&file, broken);
+    let refused = store.update::<Shelf>(|shelf| shelf.size = "huge".to_owned());
+    assert!(matches!(refused, Err(Error::Value { .. })));
+    assert_eq!(fs::read_to_string(&file).expect("still present"), broken);
+    assert!(!damaged.exists());
+
+    let locked = store.locked_file("shelf").expect("locked path");
+    write(&locked, "size = \"small\"\n");
+    let refused = store.update::<Shelf>(|shelf| shelf.size = "large".to_owned());
+    assert!(matches!(refused, Err(Error::Locked { .. })));
+    assert_eq!(fs::read_to_string(&file).expect("still present"), broken);
+    assert!(!damaged.exists());
+}

@@ -327,16 +327,10 @@ impl Store {
             return Ok(now);
         }
         let (was_table, now_table) = (table_of(&was), table_of(&now));
-        let defaults = self.defaults::<G>();
+        let changed: Vec<&String> = changed_keys(&was_table, &now_table).collect();
         let locked = self.locked(G::NAME);
-        let encoded = toml_edit::ser::to_document(&now).map_err(|error| Error::Encode {
-            group: G::NAME.to_owned(),
-            message: error.to_string(),
-        })?;
-        let path = written_path(&self.file(G::NAME))?;
-        let mut document = Self::document(&path)?;
         let keys = G::keys();
-        for key in changed_keys(&was_table, &now_table) {
+        for &key in &changed {
             if locked.contains_key(key) {
                 return Err(Error::Locked {
                     group: G::NAME.to_owned(),
@@ -353,6 +347,15 @@ impl Store {
                     message,
                 });
             }
+        }
+        let defaults = self.defaults::<G>();
+        let encoded = toml_edit::ser::to_document(&now).map_err(|error| Error::Encode {
+            group: G::NAME.to_owned(),
+            message: error.to_string(),
+        })?;
+        let path = written_path(&self.file(G::NAME))?;
+        let mut document = Self::document(&path)?;
+        for key in changed {
             match now_table.get(key) {
                 Some(value) if defaults.get(key) != Some(value) => {
                     if let Some(item) = encoded.get(key) {
