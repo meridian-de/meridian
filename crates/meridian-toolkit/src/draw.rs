@@ -1786,9 +1786,11 @@ impl Drawing<'_> {
             content,
             ring_group,
             ring,
+            band,
             attention_node,
             cut,
             bar,
+            caret,
             ..
         } = node.sent;
         let own = group
@@ -1798,15 +1800,22 @@ impl Drawing<'_> {
             .chain(background)
             .chain(ring_group)
             .chain(ring)
+            .chain(band)
             .chain(attention_node)
             .chain(cut)
             .chain(bar.group)
-            .chain(bar.fill);
+            .chain(bar.fill)
+            .chain(caret);
         for (id, _) in own.chain(content) {
             self.destroy(id);
         }
         let departed = node.departing.into_iter().map(|departing| departing.node);
-        for child in node.children.into_iter().chain(departed) {
+        for child in node
+            .children
+            .into_iter()
+            .chain(departed)
+            .chain(node.dropped)
+        {
             self.forget(child);
         }
     }
@@ -5871,5 +5880,110 @@ mod tests {
         // Subsequent redraws with on_settled still attached do not re-fire.
         let _ = never_drawn.draw(None);
         assert!(never_drawn.tell_settled().is_empty());
+    }
+
+    #[test]
+    fn forget_destroys_focused_entry_caret() {
+        let mut tree = Tree::<()>::default();
+        let mut canvas = Canvas::new(crate::column![entry("Hello")].into());
+        canvas.root.children[0].touched.typing = true;
+        for edit in canvas.draw(None) {
+            tree.apply(edit, &mut Vec::new()).expect("valid edit");
+        }
+        let caret_id = canvas.root.children[0]
+            .sent
+            .caret
+            .as_ref()
+            .expect("typing entry has a caret")
+            .0;
+        assert!(tree.get(caret_id).is_ok());
+
+        let edits = canvas.draw(Some(empty()));
+        for edit in &edits {
+            tree.apply(edit.clone(), &mut Vec::new())
+                .expect("valid edit");
+        }
+        assert!(
+            edits.contains(&Edit::Destroy(caret_id)),
+            "removing a focused entry must destroy its caret node"
+        );
+        assert!(
+            tree.get(caret_id).is_err(),
+            "caret node must not remain in canvas tree"
+        );
+        assert_eq!(
+            tree.len(),
+            1,
+            "only the empty root group should remain in canvas tree"
+        );
+    }
+
+    #[test]
+    fn forget_destroys_lazy_grid_band_and_dropped_cells() {
+        let mut tree = Tree::<()>::default();
+        let mut canvas = Canvas::new(
+            crate::column![
+                crate::scroll(
+                    crate::Axis::Down,
+                    crate::lazy_grid(2, 100, (80.0, 40.0), |_| empty().background([1.0; 4]))
+                        .on_band(|_| ()),
+                )
+                .expand()
+            ]
+            .into(),
+        );
+        for edit in canvas.draw(None) {
+            tree.apply(edit, &mut Vec::new()).expect("valid edit");
+        }
+        if let Shown::LazyGrid(lazy) = &mut canvas.root.children[0].children[0].shown {
+            lazy.band = Some(Rect {
+                x: 10.0,
+                y: 10.0,
+                width: 90.0,
+                height: 50.0,
+            });
+        }
+        for edit in canvas.draw(None) {
+            tree.apply(edit, &mut Vec::new()).expect("valid edit");
+        }
+        let band_id = canvas.root.children[0].children[0]
+            .sent
+            .band
+            .as_ref()
+            .expect("active band node")
+            .0;
+        if let Shown::Scroll(scrolled) = &mut canvas.root.children[0].shown {
+            scrolled.offset = 1000.0;
+        }
+        canvas
+            .root
+            .allocate_root(canvas.root.place, &mut canvas.typesetter);
+        let dropped_ids: Vec<NodeId> = canvas.root.children[0].children[0]
+            .dropped
+            .iter()
+            .filter_map(|cell| cell.sent.group.as_ref().map(|(id, _)| *id))
+            .collect();
+        assert!(!dropped_ids.is_empty(), "scrolling moves cells to dropped");
+
+        let edits = canvas.draw(Some(empty()));
+        for edit in &edits {
+            tree.apply(edit.clone(), &mut Vec::new())
+                .expect("valid edit");
+        }
+        assert!(
+            edits.contains(&Edit::Destroy(band_id)),
+            "removing a lazy grid must destroy its band node"
+        );
+        for id in dropped_ids {
+            assert!(
+                edits.contains(&Edit::Destroy(id)),
+                "removing a lazy grid must destroy pending dropped cells"
+            );
+        }
+        assert_eq!(
+            tree.len(),
+            1,
+            "only the empty root group should remain in canvas tree"
+        );
     }
 }
