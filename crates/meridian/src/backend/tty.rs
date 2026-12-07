@@ -236,6 +236,20 @@ struct QueuedFrame {
     placed: Option<Instant>,
 }
 
+fn select_frame_elements(
+    painted: &mut crate::render::Painted,
+    on_plane: bool,
+    keep_painted: bool,
+) -> Vec<crate::render::OutputElement> {
+    if on_plane {
+        painted.without_cursor()
+    } else if keep_painted {
+        painted.elements.clone()
+    } else {
+        painted.take_elements()
+    }
+}
+
 fn queue_screen_frame(
     screen: &mut Screen,
     device: &kms::Device,
@@ -251,11 +265,8 @@ fn queue_screen_frame(
     if plan.has_ahead {
         let on_plane = screen.place_cursor(device, gpu, painted);
         let cursor = (!painted.cursor.is_empty()).then_some(!on_plane);
-        let elements = if on_plane {
-            painted.without_cursor()
-        } else {
-            std::mem::take(&mut painted.elements)
-        };
+        let keep_painted = !screen.captures.is_empty() || plan.free;
+        let elements = select_frame_elements(painted, on_plane, keep_painted);
         if screen.covering(device, &elements).is_none() {
             placed = Some(Instant::now());
             let drawing = Drawing {
@@ -275,13 +286,7 @@ fn queue_screen_frame(
     }
     let on_plane = screen.place_cursor(device, gpu, painted);
     let cursor = (!painted.cursor.is_empty()).then_some(!on_plane);
-    let elements = if on_plane {
-        painted.without_cursor()
-    } else if screen.captures.is_empty() {
-        std::mem::take(&mut painted.elements)
-    } else {
-        painted.elements.clone()
-    };
+    let elements = select_frame_elements(painted, on_plane, !screen.captures.is_empty());
     // A window covering the display is shown as it is where the
     // card takes its buffer, and drawn where it does not.
     let shown = match screen.covering(device, &elements) {
@@ -1423,11 +1428,11 @@ impl Tty {
         // it would show, glass blurred and all, is only for captures. But
         // while most frames take longer than one at a time leaves them,
         // one is drawn to follow it.
-        let ahead = screen
-            .queued
-            .then(|| ahead_of(screen, ctx.draws, &self.wake, ctx.wait))
-            .flatten();
-        if screen.queued && ahead.is_none() && !screen.dark && screen.captures.is_empty() {
+        if screen.queued
+            && !screen.dark
+            && screen.captures.is_empty()
+            && ahead_of(screen, ctx.draws, &self.wake, ctx.wait).is_none()
+        {
             return ScreenOutcome::default();
         }
         if screen.fourcc().is_none() {
@@ -1448,6 +1453,19 @@ impl Tty {
             shell.desktop.idle_refresh_step_down,
             ctx.now,
         );
+        if screen.dark {
+            screen.dark = false;
+            screen.forget_queued();
+            screen.forget_contents();
+            screen.flipped = None;
+        }
+        let ahead = screen
+            .queued
+            .then(|| ahead_of(screen, ctx.draws, &self.wake, ctx.wait))
+            .flatten();
+        if screen.queued && ahead.is_none() && screen.captures.is_empty() {
+            return ScreenOutcome::default();
+        }
         let started = Instant::now();
         let clear = screen.target.color(shell.desktop.look.wallpaper.primary);
         let period = screen.period();
@@ -1470,12 +1488,6 @@ impl Tty {
             &mut screen.panes,
         );
         let listed = Instant::now();
-        if screen.dark {
-            screen.dark = false;
-            screen.forget_queued();
-            screen.forget_contents();
-            screen.flipped = None;
-        }
         self.commit_screen_frame(
             index,
             shell,
@@ -2949,5 +2961,61 @@ mod tests {
             cadence_for(&rhythm, true, true, Some(hz144 * 2), hz144),
             hz144
         );
+    }
+
+    #[test]
+    fn select_frame_elements_preserves_painted_when_needed_and_clears_cursor_on_drain() {
+        use crate::geometry::Rectangle;
+        use crate::scene::{Draw, Element, Id};
+
+        let solid = |id| {
+            Element::new(
+                id,
+                Rectangle::new((0, 0).into(), (10, 10).into()),
+                Draw::Solid([1.0, 0.0, 0.0, 1.0]),
+            )
+        };
+        let (cursor, window) = (Id::new(), Id::new());
+
+        let mut kept = crate::render::Painted {
+            elements: vec![solid(cursor), solid(window)],
+            cursor: 0..1,
+            wallpaper: 2,
+        };
+        let frame_ids: Vec<Id> = select_frame_elements(&mut kept, false, true)
+            .into_iter()
+            .map(|el| el.id)
+            .collect();
+        assert_eq!(frame_ids, vec![cursor, window]);
+        let capture_ids: Vec<Id> = kept.without_cursor().into_iter().map(|el| el.id).collect();
+        assert_eq!(capture_ids, vec![window]);
+
+        let mut drained = crate::render::Painted {
+            elements: vec![solid(cursor), solid(window)],
+            cursor: 0..1,
+            wallpaper: 2,
+        };
+        let frame_ids: Vec<Id> = select_frame_elements(&mut drained, false, false)
+            .into_iter()
+            .map(|el| el.id)
+            .collect();
+        assert_eq!(frame_ids, vec![cursor, window]);
+        assert!(drained.elements.is_empty());
+        assert_eq!(drained.cursor, 0..0);
+        assert_eq!(drained.wallpaper, 0);
+        assert!(drained.without_cursor().is_empty());
+
+        let mut on_plane = crate::render::Painted {
+            elements: vec![solid(cursor), solid(window)],
+            cursor: 0..1,
+            wallpaper: 2,
+        };
+        let frame_ids: Vec<Id> = select_frame_elements(&mut on_plane, true, false)
+            .into_iter()
+            .map(|el| el.id)
+            .collect();
+        assert_eq!(frame_ids, vec![window]);
+        assert_eq!(on_plane.elements.len(), 2);
+        assert_eq!(on_plane.cursor, 0..1);
     }
 }

@@ -128,9 +128,19 @@ pub struct Painted {
 impl Painted {
     /// The elements but the cursor's.
     pub fn without_cursor(&self) -> Vec<OutputElement> {
-        let mut elements = self.elements[..self.cursor.start].to_vec();
-        elements.extend_from_slice(&self.elements[self.cursor.end..]);
+        let len = self.elements.len();
+        let start = self.cursor.start.min(len);
+        let end = self.cursor.end.clamp(start, len);
+        let mut elements = self.elements[..start].to_vec();
+        elements.extend_from_slice(&self.elements[end..]);
         elements
+    }
+
+    /// Takes the elements, clearing the cursor and wallpaper ranges.
+    pub fn take_elements(&mut self) -> Vec<OutputElement> {
+        self.cursor = 0..0;
+        self.wallpaper = 0;
+        std::mem::take(&mut self.elements)
     }
 }
 
@@ -2148,4 +2158,80 @@ fn straight([red, green, blue, alpha]: [f32; 4]) -> [f32; 4] {
         return [0.0; 4];
     }
     [red / alpha, green / alpha, blue / alpha, alpha]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn solid(id: Id) -> OutputElement {
+        Element::new(
+            id,
+            Rectangle::new((0, 0).into(), (10, 10).into()),
+            Draw::Solid([1.0, 0.0, 0.0, 1.0]),
+        )
+    }
+
+    #[test]
+    fn without_cursor_skips_cursor_and_clamps_drained_or_out_of_range_bounds() {
+        let (cursor, window) = (Id::new(), Id::new());
+        let mut painted = Painted {
+            elements: vec![solid(cursor), solid(window)],
+            cursor: 0..1,
+            wallpaper: 2,
+        };
+        let ids: Vec<Id> = painted
+            .without_cursor()
+            .into_iter()
+            .map(|el| el.id)
+            .collect();
+        assert_eq!(ids, vec![window]);
+
+        painted.elements.clear();
+        assert!(painted.without_cursor().is_empty());
+
+        let partial = Painted {
+            elements: vec![solid(window), solid(cursor)],
+            cursor: 1..4,
+            wallpaper: 2,
+        };
+        let ids: Vec<Id> = partial
+            .without_cursor()
+            .into_iter()
+            .map(|el| el.id)
+            .collect();
+        assert_eq!(ids, vec![window]);
+
+        let past_end = Painted {
+            elements: vec![solid(window)],
+            cursor: 3..5,
+            wallpaper: 1,
+        };
+        let ids: Vec<Id> = past_end
+            .without_cursor()
+            .into_iter()
+            .map(|el| el.id)
+            .collect();
+        assert_eq!(ids, vec![window]);
+    }
+
+    #[test]
+    fn take_elements_clears_cursor_and_wallpaper_ranges() {
+        let (cursor, window) = (Id::new(), Id::new());
+        let mut painted = Painted {
+            elements: vec![solid(cursor), solid(window)],
+            cursor: 0..1,
+            wallpaper: 1,
+        };
+        let taken: Vec<Id> = painted
+            .take_elements()
+            .into_iter()
+            .map(|el| el.id)
+            .collect();
+        assert_eq!(taken, vec![cursor, window]);
+        assert!(painted.elements.is_empty());
+        assert_eq!(painted.cursor, 0..0);
+        assert_eq!(painted.wallpaper, 0);
+        assert!(painted.without_cursor().is_empty());
+    }
 }
