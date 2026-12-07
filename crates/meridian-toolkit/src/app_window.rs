@@ -848,7 +848,6 @@ pub struct AppWindow {
     default_shortcuts: Cell<bool>,
     sidebar_bounds: Cell<Option<(f32, f32)>>,
     info_bounds: Cell<Option<(f32, f32)>>,
-    left_room: Cell<f32>,
     inset: Cell<f32>,
     shown: Option<Shown>,
     scale: f32,
@@ -1890,7 +1889,6 @@ impl AppWindow {
             default_shortcuts: Cell::new(true),
             sidebar_bounds: Cell::new(None),
             info_bounds: Cell::new(None),
-            left_room: Cell::new(0.0),
             inset: Cell::new(INSET),
             shown: None,
             scale: 1.0,
@@ -1995,6 +1993,20 @@ impl AppWindow {
             .get()
             .unwrap_or((SIDEBAR_LEAST, SIDEBAR_MOST));
         (width * SIDEBAR_SHARE).clamp(info_min, info_max).round()
+    }
+
+    fn left_room_for(&self, width: f32) -> f32 {
+        if self.narrow() || self.sidebar_hidden {
+            return 0.0;
+        }
+        let inset = self.inset();
+        if self.has_sidebar.get() {
+            self.sidebar_width_for(width) + inset
+        } else if self.has_list.get() {
+            self.list_width_for(width) + inset
+        } else {
+            0.0
+        }
     }
 
     pub fn update(&mut self, message: AppWindowMessage) {
@@ -2143,29 +2155,12 @@ impl AppWindow {
         self.shown = Some(shown);
     }
 
-    fn rooms<M>(
-        &self,
-        width: f32,
-        panel: Option<&Panel<M>>,
-        sidebar_bounds: Option<(f32, f32)>,
-        info_bounds: Option<(f32, f32)>,
-        info_hidden_default: bool,
-        controlled_info: Option<bool>,
-    ) -> Rooms {
-        let narrow = self.narrow();
+    fn rooms(&self, width: f32, info_hidden_default: bool, controlled_info: Option<bool>) -> Rooms {
         let inset = self.inset();
-        let (sb_min, sb_max) = sidebar_bounds.unwrap_or((SIDEBAR_LEAST, SIDEBAR_MOST));
-        let sidebar = (width * SIDEBAR_SHARE).clamp(sb_min, sb_max).round();
-        let (list_min, list_max) = sidebar_bounds.unwrap_or((LIST_LEAST, LIST_MOST));
-        let list = (width * LIST_SHARE).clamp(list_min, list_max).round();
-        let left = match panel {
-            Some(Panel::Sidebar(_)) if !narrow && !self.sidebar_hidden => sidebar + inset,
-            Some(Panel::List { .. }) if !narrow && !self.sidebar_hidden => list + inset,
-            _ => 0.0,
-        };
-        self.left_room.set(left);
-        let (info_min, info_max) = info_bounds.unwrap_or((SIDEBAR_LEAST, SIDEBAR_MOST));
-        let info = (width * SIDEBAR_SHARE).clamp(info_min, info_max).round();
+        let sidebar = self.sidebar_width_for(width);
+        let list = self.list_width_for(width);
+        let left = self.left_room_for(width);
+        let info = self.info_width_for(width);
         let info_docked = info_docks(width, left, info, inset);
         let (info_shown, info_out) = if let Some(open) = controlled_info {
             (open, !info_docked && open)
@@ -2198,13 +2193,13 @@ impl AppWindow {
     }
 
     fn info_docks(&self) -> bool {
-        let (info_min, info_max) = self
-            .info_bounds
-            .get()
-            .unwrap_or((SIDEBAR_LEAST, SIDEBAR_MOST));
         self.width.is_none_or(|width| {
-            let info = (width * SIDEBAR_SHARE).clamp(info_min, info_max).round();
-            info_docks(width, self.left_room.get(), info, self.inset())
+            info_docks(
+                width,
+                self.left_room_for(width),
+                self.info_width_for(width),
+                self.inset(),
+            )
         })
     }
 
@@ -2415,14 +2410,7 @@ impl AppWindow {
             info_docked,
             info_shown,
             info_out,
-        } = self.rooms(
-            width,
-            panel.as_ref(),
-            sidebar_width,
-            info_width,
-            info_hidden_default,
-            controlled_info,
-        );
+        } = self.rooms(width, info_hidden_default, controlled_info);
         let chrome = Chrome {
             window: self,
             told: told.clone(),
@@ -4057,5 +4045,69 @@ mod tests {
                 narrow_top.place.height
             );
         });
+    }
+
+    #[test]
+    fn resizing_from_narrow_to_medium_keeps_floating_info_sidebar_open() {
+        let _loop = meridian_loop::Loop::new().expect("loop");
+        let build_sidebar = |win: &AppWindow| {
+            let _ = win.managed_window(
+                "main",
+                WindowOptions::default(),
+                Body::sidebar(empty().expand(), Page::new(empty::<()>().expand()))
+                    .info(empty().expand()),
+                noop_run(),
+                Rc::new(|| {}),
+                1.0,
+            );
+        };
+
+        let mut win = AppWindow::on_run(None, About::default(), &noop_run());
+        win.update(AppWindowMessage::Sized(500.0, 600.0));
+        build_sidebar(&win);
+        win.update(AppWindowMessage::Info);
+        assert!(win.info_out);
+        build_sidebar(&win);
+        assert!(win.facts().info_open && win.facts().info_floating);
+
+        win.update(AppWindowMessage::Sized(650.0, 600.0));
+        assert!(
+            !win.info_docks(),
+            "info sidebar cannot dock at 650 px when primary sidebar docks at 205 px"
+        );
+        assert!(
+            win.info_out,
+            "floating info sidebar must stay open after resizing from 500 px to 650 px"
+        );
+        build_sidebar(&win);
+        assert!(win.facts().info_open && win.facts().info_floating);
+
+        win.update(AppWindowMessage::Sized(850.0, 600.0));
+        assert!(win.info_docks());
+        assert!(!win.info_out);
+
+        let build_list = |win: &AppWindow| {
+            let _ = win.managed_window(
+                "list",
+                WindowOptions::default(),
+                Body::list(
+                    empty().expand(),
+                    Some(Page::new(empty::<()>().expand())),
+                    (),
+                )
+                .info(empty().expand()),
+                noop_run(),
+                Rc::new(|| {}),
+                1.0,
+            );
+        };
+        let mut list_win = AppWindow::on_run(None, About::default(), &noop_run());
+        list_win.update(AppWindowMessage::Sized(500.0, 600.0));
+        build_list(&list_win);
+        list_win.update(AppWindowMessage::Info);
+        assert!(list_win.info_out);
+        list_win.update(AppWindowMessage::Sized(650.0, 600.0));
+        assert!(!list_win.info_docks());
+        assert!(list_win.info_out);
     }
 }
