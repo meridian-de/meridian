@@ -21,6 +21,8 @@ pub use crate::render::glass::{Contrast, Shape};
 /// twice as many pixels as it ends up smaller.
 pub const MAX_FROST: u32 = 6;
 const DEFAULT_FROST: u32 = 4;
+// Caps client blur panes per surface to bound per-frame glass elements and draws.
+pub(crate) const MAX_BLUR_SHAPES: usize = 32;
 
 /// The look of a card the shell draws, with glass and without, in
 /// Meridian's style, for what Meridian draws itself.
@@ -173,6 +175,7 @@ fn blurred(region: &RegionAttributes, size: Size<i32, Logical>) -> Vec<Shape> {
         .rects()
         .filter_map(|rect| rect.intersection(surface))
         .filter(|rect| !rect.is_empty())
+        .take(MAX_BLUR_SHAPES)
         .map(|rect| Shape {
             rect,
             radii: [0; 4],
@@ -193,7 +196,43 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::settings::Look;
+    use crate::{compositor::RectangleKind, settings::Look};
+
+    #[test]
+    fn a_blur_region_of_many_rectangles_is_capped_within_the_surface() {
+        let mut ops: Vec<(RectangleKind, Rectangle<i32, Logical>)> = (0..1024)
+            .map(|at| {
+                let x = (at % 32) * 2;
+                let y = (at / 32) * 2;
+                (
+                    RectangleKind::Add,
+                    Rectangle::new((x, y).into(), (1, 1).into()),
+                )
+            })
+            .collect();
+        ops.push((
+            RectangleKind::Add,
+            Rectangle::new((-20, 0).into(), (20, 20).into()),
+        ));
+        ops.push((
+            RectangleKind::Subtract,
+            Rectangle::new((0, 0).into(), (10, 10).into()),
+        ));
+        let region = RegionAttributes::from_ops(ops);
+        let surface = Rectangle::from_size((400, 300).into());
+        let shapes = blurred(&region, surface.size);
+        assert!(!shapes.is_empty());
+        assert!(
+            shapes.len() <= MAX_BLUR_SHAPES,
+            "{} blur shapes",
+            shapes.len()
+        );
+        assert!(
+            shapes
+                .iter()
+                .all(|shape| surface.contains_rect(shape.rect) && region.contains(shape.rect.loc))
+        );
+    }
 
     #[test]
     fn the_accent_is_laid_over_glass_s_tint_but_not_its_rims() {
