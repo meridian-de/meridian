@@ -425,4 +425,32 @@ mod tests {
         assert_eq!(output.stdout, target.as_os_str().as_encoded_bytes());
         assert!(!ran.exists(), "the name ran");
     }
+
+    #[test]
+    fn a_shell_with_quoted_field_codes_does_not_run_what_a_name_holds() {
+        let folder = tempfile::tempdir().unwrap();
+        let ran = folder.path().join("ran");
+        let single_target = PathBuf::from(format!("/tmp/a'b$(touch {})", ran.display()));
+        let double_target = PathBuf::from(format!(
+            r#"/tmp/a"b\c$(touch {})`touch {}`$HOME"#,
+            ran.display(),
+            ran.display()
+        ));
+        for (exec, target) in [
+            (r#"sh -c "printf %%s '%f'""#, &single_target),
+            (r#"sh -c 'printf %%s "%f"'"#, &double_target),
+        ] {
+            let commands = run(exec, target);
+            let [command] = commands.as_slice() else {
+                panic!("one command: {commands:?}");
+            };
+            let output = std::process::Command::new(&command[0])
+                .args(&command[1..])
+                .output()
+                .unwrap();
+            assert!(output.status.success());
+            assert_eq!(output.stdout, target.as_os_str().as_encoded_bytes());
+            assert!(!ran.exists(), "the name ran for {exec}");
+        }
+    }
 }

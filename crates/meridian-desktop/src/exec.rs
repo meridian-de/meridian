@@ -117,50 +117,40 @@ pub fn uri_of_path(path: &Path) -> String {
 /// word in double quotes kept whole with `\"`, `` \` ``, `\$` and `\\`
 /// standing for the character. None for a quote left open.
 pub fn split(exec: &str) -> Option<Vec<String>> {
-    Some(words(exec)?.iter().map(Word::text).collect())
+    Some(words(exec)?.into_iter().map(|word| word.0).collect())
 }
 
-/// A word of a command line in the parts it was written in, each with
-/// whether it stood in quotes.
+/// A word of a command line, unquoted as [`split`] reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Word(Vec<(String, bool)>);
+pub struct Word(String);
 
 impl Word {
-    fn text(&self) -> String {
-        self.0.iter().map(|(text, _)| text.as_str()).collect()
-    }
-
-    fn push(&mut self, char: char, quoted: bool) {
-        match self.0.last_mut() {
-            Some((text, last_quoted)) if *last_quoted == quoted => text.push(char),
-            _ => self.0.push((char.to_string(), quoted)),
-        }
+    fn text(&self) -> &str {
+        &self.0
     }
 }
 
-/// The words of `exec`, as [`split`] reads them, telling which parts stood
-/// in quotes.
+/// The words of `exec`, as [`split`] reads them.
 pub fn words(exec: &str) -> Option<Vec<Word>> {
     let mut words = Vec::new();
-    let mut current = Word(Vec::new());
+    let mut current = String::new();
     let mut started = false;
     let mut chars = exec.chars();
     while let Some(char) = chars.next() {
         match char {
             '"' => {
                 started = true;
-                current.0.push((String::new(), true));
                 loop {
                     match chars.next()? {
                         '"' => break,
                         '\\' => match chars.next()? {
-                            escaped @ ('"' | '`' | '$' | '\\') => current.push(escaped, true),
+                            escaped @ ('"' | '`' | '$' | '\\') => current.push(escaped),
                             other => {
-                                current.push('\\', true);
-                                current.push(other, true);
+                                current.push('\\');
+                                current.push(other);
                             }
                         },
-                        char => current.push(char, true),
+                        char => current.push(char),
                     }
                 }
             }
@@ -168,28 +158,27 @@ pub fn words(exec: &str) -> Option<Vec<Word>> {
             // for a shell use them.
             '\'' => {
                 started = true;
-                current.0.push((String::new(), true));
                 loop {
                     match chars.next()? {
                         '\'' => break,
-                        char => current.push(char, true),
+                        char => current.push(char),
                     }
                 }
             }
             ' ' | '\t' | '\n' => {
                 if started {
-                    words.push(std::mem::replace(&mut current, Word(Vec::new())));
+                    words.push(Word(std::mem::take(&mut current)));
                     started = false;
                 }
             }
             char => {
                 started = true;
-                current.push(char, false);
+                current.push(char);
             }
         }
     }
     if started {
-        words.push(current);
+        words.push(Word(current));
     }
     Some(words)
 }
@@ -207,13 +196,10 @@ pub struct Fields<'a> {
 /// The command lines `words`, read from an `Exec` key, run to open
 /// `targets`: one, or one for each target when it takes a single one.
 pub fn commands(words: &[Word], targets: &[Target], fields: Fields<'_>) -> Vec<Vec<String>> {
-    let arguments: Vec<String> = words.iter().map(Word::text).collect();
-    let takes_many = arguments
+    let takes_many = words.iter().any(|word| matches!(word.text(), "%F" | "%U"));
+    let takes_one = words
         .iter()
-        .any(|argument| argument == "%F" || argument == "%U");
-    let takes_one = arguments
-        .iter()
-        .any(|argument| argument.contains("%f") || argument.contains("%u"));
+        .any(|word| word.text().contains("%f") || word.text().contains("%u"));
     if takes_one && !takes_many && targets.len() > 1 {
         return targets
             .iter()
@@ -223,11 +209,68 @@ pub fn commands(words: &[Word], targets: &[Target], fields: Fields<'_>) -> Vec<V
     vec![expand(words, targets, fields)]
 }
 
+fn program_name(program: &str) -> Option<&str> {
+    Path::new(program)
+        .file_name()
+        .and_then(std::ffi::OsStr::to_str)
+}
+
+fn skip_env(words: &[Word]) -> usize {
+    if words.first().and_then(|word| program_name(word.text())) != Some("env") {
+        return 0;
+    }
+    let mut at = 1;
+    while let Some(arg) = words.get(at).map(Word::text) {
+        if matches!(arg, "-i" | "--ignore-environment")
+            || (!arg.starts_with('-') && arg.contains('='))
+        {
+            at += 1;
+        } else if matches!(arg, "-u" | "--unset" | "-C" | "--chdir") {
+            at += 2;
+        } else {
+            if arg == "--" {
+                at += 1;
+            }
+            break;
+        }
+    }
+    at
+}
+
+fn shell_script_index(words: &[Word]) -> Option<usize> {
+    let program = skip_env(words);
+    if !matches!(
+        words
+            .get(program)
+            .and_then(|word| program_name(word.text())),
+        Some("sh" | "dash" | "bash" | "zsh" | "ksh" | "ash" | "mksh")
+    ) {
+        return None;
+    }
+    let mut flag = program + 1;
+    while let Some(arg) = words.get(flag).map(Word::text) {
+        let flags = arg.strip_prefix('-')?;
+        if flags.is_empty() || flags == "-" {
+            return None;
+        }
+        if flags == "c"
+            || (!flags.starts_with('-')
+                && flags.chars().all(|char| char.is_ascii_alphabetic())
+                && flags.contains('c'))
+        {
+            return (flag + 1 < words.len()).then_some(flag + 1);
+        }
+        flag += if arg == "-o" { 2 } else { 1 };
+    }
+    None
+}
+
 fn expand(words: &[Word], targets: &[Target], fields: Fields<'_>) -> Vec<String> {
+    let script_index = shell_script_index(words);
     let mut expanded = Vec::new();
-    for word in words {
+    for (index, word) in words.iter().enumerate() {
         let argument = word.text();
-        match argument.as_str() {
+        match argument {
             "%F" => expanded.extend(
                 targets
                     .iter()
@@ -242,11 +285,11 @@ fn expand(words: &[Word], targets: &[Target], fields: Fields<'_>) -> Vec<String>
                 }
             }
             _ => {
-                let filled: String = word
-                    .0
-                    .iter()
-                    .map(|(part, quoted)| fill(part, *quoted, targets.first(), fields))
-                    .collect();
+                let filled = if script_index == Some(index) {
+                    fill_shell(argument, targets.first(), fields)
+                } else {
+                    fill_plain(argument, targets.first(), fields)
+                };
                 // An argument that was only codes standing for nothing goes;
                 // one written empty stays.
                 if !filled.is_empty() || argument.is_empty() {
@@ -258,7 +301,20 @@ fn expand(words: &[Word], targets: &[Target], fields: Fields<'_>) -> Vec<String>
     expanded
 }
 
-fn fill(part: &str, quoted: bool, target: Option<&Target>, fields: Fields<'_>) -> String {
+fn field_value(code: char, target: Option<&Target>, fields: Fields<'_>) -> Option<String> {
+    match code {
+        'f' => target
+            .and_then(Target::local_path)
+            .map(|path| path.to_string_lossy().into_owned()),
+        'u' => target.map(Target::uri),
+        'c' => Some(fields.name.to_owned()),
+        'k' => Some(fields.location.to_string_lossy().into_owned()),
+        // %F, %U and %i only stand alone; the deprecated codes are taken out.
+        _ => None,
+    }
+}
+
+fn fill_plain(part: &str, target: Option<&Target>, fields: Fields<'_>) -> String {
     let mut filled = String::with_capacity(part.len());
     let mut chars = part.chars();
     while let Some(char) = chars.next() {
@@ -266,29 +322,83 @@ fn fill(part: &str, quoted: bool, target: Option<&Target>, fields: Fields<'_>) -
             filled.push(char);
             continue;
         }
-        let value = match chars.next() {
-            Some('%') => {
-                filled.push('%');
-                continue;
+        match chars.next() {
+            Some('%') => filled.push('%'),
+            Some(code) => {
+                if let Some(value) = field_value(code, target, fields) {
+                    filled.push_str(&value);
+                }
             }
-            Some('f') => target
-                .and_then(Target::local_path)
-                .map(|path| path.to_string_lossy().into_owned()),
-            Some('u') => target.map(Target::uri),
-            Some('c') => Some(fields.name.to_owned()),
-            Some('k') => Some(fields.location.to_string_lossy().into_owned()),
-            // %F, %U and %i only stand alone; the deprecated codes are
-            // taken out.
-            Some(_) | None => None,
-        };
-        match value {
-            Some(value) if quoted => {
-                filled.push('\'');
-                filled.push_str(&value.replace('\'', r"'\''"));
-                filled.push('\'');
-            }
-            Some(value) => filled.push_str(&value),
             None => {}
+        }
+    }
+    filled
+}
+
+#[derive(Clone, Copy)]
+enum ShellQuote {
+    None,
+    Single,
+    Double,
+}
+
+fn push_shell_value(filled: &mut String, value: &str, quote: ShellQuote) {
+    match quote {
+        ShellQuote::None => {
+            filled.push('\'');
+            filled.push_str(&value.replace('\'', r"'\''"));
+            filled.push('\'');
+        }
+        ShellQuote::Single => filled.push_str(&value.replace('\'', r"'\''")),
+        ShellQuote::Double => {
+            for char in value.chars() {
+                if matches!(char, '\\' | '"' | '$' | '`') {
+                    filled.push('\\');
+                }
+                filled.push(char);
+            }
+        }
+    }
+}
+
+fn fill_shell(script: &str, target: Option<&Target>, fields: Fields<'_>) -> String {
+    let mut filled = String::with_capacity(script.len());
+    let mut quote = ShellQuote::None;
+    let mut chars = script.chars();
+    while let Some(char) = chars.next() {
+        match (quote, char) {
+            (ShellQuote::None | ShellQuote::Double, '\\') => {
+                filled.push('\\');
+                if let Some(escaped) = chars.next() {
+                    filled.push(escaped);
+                }
+            }
+            (ShellQuote::None, '\'') => {
+                quote = ShellQuote::Single;
+                filled.push('\'');
+            }
+            (ShellQuote::Single, '\'') => {
+                quote = ShellQuote::None;
+                filled.push('\'');
+            }
+            (ShellQuote::None, '"') => {
+                quote = ShellQuote::Double;
+                filled.push('"');
+            }
+            (ShellQuote::Double, '"') => {
+                quote = ShellQuote::None;
+                filled.push('"');
+            }
+            (_, '%') => match chars.next() {
+                Some('%') => filled.push('%'),
+                Some(code) => {
+                    if let Some(value) = field_value(code, target, fields) {
+                        push_shell_value(&mut filled, &value, quote);
+                    }
+                }
+                None => {}
+            },
+            (_, char) => filled.push(char),
         }
     }
     filled
@@ -405,5 +515,66 @@ mod tests {
             Target::Path(std::env::current_dir().unwrap().join("a b/c:d"))
         );
         assert_eq!(path_of_uri("file://server/share"), None);
+    }
+
+    #[test]
+    fn quoted_direct_arguments_do_not_get_shell_quotes() {
+        let file = Target::Path(PathBuf::from("/tmp/a b.txt"));
+        assert_eq!(
+            commands(&read(r#"app "%f""#), std::slice::from_ref(&file), fields()),
+            [vec!["app", "/tmp/a b.txt"]]
+        );
+        assert_eq!(
+            commands(&read(r#"app --title="%c""#), &[], fields()),
+            [vec!["app", "--title=Editor"]]
+        );
+        let tricky = Target::Path(PathBuf::from("/tmp/$(id)"));
+        assert_eq!(
+            commands(
+                &read(r#"sh -c 'open "$1"' _ "%f""#),
+                std::slice::from_ref(&tricky),
+                fields()
+            ),
+            [vec!["sh", "-c", r#"open "$1""#, "_", "/tmp/$(id)"]]
+        );
+    }
+
+    #[test]
+    fn shell_script_preserves_surrounding_quotes() {
+        let single = Target::Path(PathBuf::from("/tmp/a'b$(id)"));
+        assert_eq!(
+            commands(
+                &read(r#"sh -c "open '%f'""#),
+                std::slice::from_ref(&single),
+                fields()
+            ),
+            [vec!["sh", "-c", r"open '/tmp/a'\''b$(id)'"]]
+        );
+        let double = Target::Path(PathBuf::from(r#"/tmp/a"b$c`d`"#));
+        assert_eq!(
+            commands(
+                &read(r#"sh -c 'open "%f"'"#),
+                std::slice::from_ref(&double),
+                fields()
+            ),
+            [vec!["sh", "-c", r#"open "/tmp/a\"b\$c\`d\`""#]]
+        );
+        let cmd = Target::Path(PathBuf::from("/tmp/$(id)"));
+        assert_eq!(
+            commands(
+                &read(r#"/bin/bash -lc "cat '%f'""#),
+                std::slice::from_ref(&cmd),
+                fields()
+            ),
+            [vec!["/bin/bash", "-lc", "cat '/tmp/$(id)'"]]
+        );
+        assert_eq!(
+            commands(
+                &read(r#"env FOO=1 sh -c "cat '%f'""#),
+                std::slice::from_ref(&cmd),
+                fields()
+            ),
+            [vec!["env", "FOO=1", "sh", "-c", "cat '/tmp/$(id)'"]]
+        );
     }
 }
