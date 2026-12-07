@@ -535,13 +535,14 @@ impl Style {
             foreground: ink,
             rim: alpha(ink, LINE),
         };
-        let (ground, sidebar, list_bg, raised, overlay) = if dark {
+        let (ground, sidebar, list_bg, raised, overlay, thumb) = if dark {
             (
                 grey(0.204, 0.0076),
                 grey(0.233, 0.0088),
                 grey(0.233, 0.0088),
                 grey(0.27, 0.0099),
                 grey(0.306, 0.011),
+                grey(0.352, 0.012),
             )
         } else {
             (
@@ -550,15 +551,17 @@ impl Style {
                 grey(0.963, 0.0058),
                 WHITE,
                 WHITE,
+                WHITE,
             )
         };
         let tinted = |surface: Color| mixed(surface, rgb(accent, 1.0), choices.surface_tint);
-        let (ground, sidebar, list_bg, raised, overlay) = (
+        let (ground, sidebar, list_bg, raised, overlay, thumb) = (
             tinted(ground),
             tinted(sidebar),
             tinted(list_bg),
             tinted(raised),
             tinted(overlay),
+            tinted(thumb),
         );
         let (danger, green, yellow) = if dark {
             (0xd73431, 0x26a269, 0xcd9309)
@@ -577,7 +580,7 @@ impl Style {
             dialog: surface(ground),
             sidebar: surface(sidebar),
             overlay: surface(overlay),
-            thumb: if dark { grey(0.352, 0.012) } else { WHITE },
+            thumb,
             list: List {
                 background: list_bg,
                 foreground: ink,
@@ -955,6 +958,42 @@ mod tests {
         assert_ne!(tinted.dialog.background, plain.dialog.background);
         assert_eq!(tinted.card.foreground, plain.card.foreground);
         assert_eq!(tinted.glass(Tier::Card).fill, plain.glass(Tier::Card).fill);
+    }
+
+    #[test]
+    fn thumb_is_tinted_with_surface_tint_in_light_and_dark_schemes() {
+        let light_plain = Style::new(Choices {
+            accent: 0xff0000,
+            ..Choices::default()
+        });
+        let light_tinted = Style::new(Choices {
+            surface_tint: 0.5,
+            accent: 0xff0000,
+            ..Choices::default()
+        });
+        assert_eq!(light_plain.thumb, WHITE);
+        assert!(
+            near(light_tinted.thumb, [1.0, 0.5, 0.5, 1.0]),
+            "light thumb must follow surface_tint: {:?}",
+            light_tinted.thumb
+        );
+
+        let dark_plain = Style::new(Choices {
+            scheme: Scheme::Dark,
+            accent: 0xff0000,
+            ..Choices::default()
+        });
+        let dark_tinted = Style::new(Choices {
+            scheme: Scheme::Dark,
+            surface_tint: 0.5,
+            accent: 0xff0000,
+            ..Choices::default()
+        });
+        assert_ne!(
+            dark_tinted.thumb, dark_plain.thumb,
+            "dark thumb must follow surface_tint"
+        );
+        assert!(dark_tinted.thumb[0] > dark_plain.thumb[0]);
     }
 
     #[test]
