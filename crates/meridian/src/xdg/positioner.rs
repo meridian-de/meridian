@@ -99,6 +99,7 @@ pub struct Positioner {
     size: Size<i32, Logical>,
     /// From the parent's window geometry.
     pub anchor_rect: Rectangle<i32, Logical>,
+    anchor_rect_set: bool,
     anchor: (Side, Side),
     gravity: (Side, Side),
     adjustment: ConstraintAdjustment,
@@ -114,6 +115,7 @@ impl Default for Positioner {
         Self {
             size: Size::default(),
             anchor_rect: Rectangle::default(),
+            anchor_rect_set: false,
             anchor: (Side::Middle, Side::Middle),
             gravity: (Side::Middle, Side::Middle),
             adjustment: ConstraintAdjustment::empty(),
@@ -127,8 +129,7 @@ impl Default for Positioner {
 
 impl Positioner {
     pub(super) fn complete(&self) -> bool {
-        let rect = self.anchor_rect.size;
-        self.size.w > 0 && self.size.h > 0 && (rect.w > 0 || rect.h > 0)
+        self.size.w > 0 && self.size.h > 0 && self.anchor_rect_set
     }
 
     /// Where the popup goes, from the parent's window geometry, before it
@@ -290,6 +291,7 @@ impl Requests<XdgPositioner> for Rules {
                     refuse(format!("anchor rectangle {width}x{height}"));
                 } else {
                     rules.anchor_rect = Rectangle::new((x, y).into(), (width, height).into());
+                    rules.anchor_rect_set = true;
                 }
             }
             Request::SetAnchor { anchor } => {
@@ -339,6 +341,7 @@ mod tests {
         Positioner {
             size: (100, 50).into(),
             anchor_rect: Rectangle::new((200, 100).into(), (20, 10).into()),
+            anchor_rect_set: true,
             anchor: sides(anchor).unwrap(),
             gravity: sides(gravity).unwrap(),
             adjustment,
@@ -412,5 +415,28 @@ mod tests {
         let mut far = positioner(8, 8, ConstraintAdjustment::empty());
         far.offset = (i32::MAX, i32::MAX).into();
         assert_eq!(far.geometry().loc, Point::from((i32::MAX, i32::MAX)));
+    }
+
+    #[test]
+    fn zero_size_anchor_rect_completes_only_when_explicitly_set() {
+        let mut pos = Positioner::default();
+        assert!(!pos.complete());
+
+        pos.size = (100, 60).into();
+        assert!(!pos.complete());
+
+        pos.anchor_rect = Rectangle::new((40, 30).into(), (0, 0).into());
+        pos.anchor_rect_set = true;
+        assert!(pos.complete());
+
+        pos.anchor = sides(7).expect("top right");
+        pos.gravity = sides(8).expect("bottom right");
+        assert_eq!(
+            pos.geometry(),
+            Rectangle::new((40, 30).into(), (100, 60).into())
+        );
+
+        pos.size = Size::default();
+        assert!(!pos.complete());
     }
 }

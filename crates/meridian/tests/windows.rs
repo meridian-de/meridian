@@ -1075,3 +1075,15 @@ fn window_menu_is_ignored_when_hidden_or_locked() {
     assert_eq!(window_menu_count(&shell), 1, "locked session opened menu");
     locker.unlock();
 }
+
+#[test]
+fn a_popup_with_a_zero_size_anchor_rect_is_placed() {
+    let session = Session::start();
+    let mut window = xdg::Window::new(session.connect(), "point-menu", (300, 200), false);
+    let id = session.wait_window("point-menu").id;
+    session.move_window(id, 100, 100);
+    session.settle();
+    let popup = window.popup((40, 30, 0, 0), (100, 60), ConstraintAdjustment::empty());
+    assert_eq!(window.placed(&popup), (40, 30, 100, 60));
+    assert!(window.ended().is_none());
+}
