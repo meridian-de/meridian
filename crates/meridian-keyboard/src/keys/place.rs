@@ -134,6 +134,7 @@ impl Keys {
     }
 
     pub(super) fn set_mode(&mut self, mode: Mode) {
+        self.pulled = false;
         self.kept.set_mode(self.orientation, mode);
         self.apply_mode(mode);
     }
@@ -480,21 +481,42 @@ impl Keys {
             }
             return;
         }
-        let (dx, dy) = (dx.round() as i32, dy.round() as i32);
-        let widest = (display.width - 2 * CARD_RADIUS as i32).max(NARROWEST);
+        self.resize_floating(
+            display,
+            edges,
+            start,
+            (dx.round() as i32, dy.round() as i32),
+        );
+    }
+
+    fn resize_floating(
+        &mut self,
+        display: &Output,
+        edges: Edges,
+        (left, bottom, width, row): (i32, i32, i32, i32),
+        (dx, dy): (i32, i32),
+    ) {
+        let rows = self.extras.rows();
+        let extra_width = floating_extra_width();
+        let widest = (display.width - extra_width).max(NARROWEST);
         let mut floating = (left, bottom, width, row);
         if edges.right {
-            floating.2 = (width + dx).clamp(NARROWEST, widest);
+            let max_right = widest.min((display.width - left - extra_width).max(NARROWEST));
+            floating.2 = (width + dx).clamp(NARROWEST, max_right);
         }
         if edges.left {
-            floating.2 = (width - dx).clamp(NARROWEST, widest);
+            let max_left = widest.min((left + width).max(NARROWEST));
+            floating.2 = (width - dx).clamp(NARROWEST, max_left);
             floating.0 = left + width - floating.2;
         }
         if edges.top {
-            floating.3 = (row - dy / rows).clamp(ROW_LOWEST, ROW_TALLEST);
+            let max_top = ((display.height - bottom - floating_chrome_height()).max(0) / rows)
+                .clamp(ROW_LOWEST, ROW_TALLEST);
+            floating.3 = (row - dy / rows).clamp(ROW_LOWEST, max_top);
         }
         if edges.bottom {
-            floating.3 = (row + dy / rows).clamp(ROW_LOWEST, ROW_TALLEST);
+            let max_bottom = (row + bottom.max(0) / rows).clamp(ROW_LOWEST, ROW_TALLEST);
+            floating.3 = (row + dy / rows).clamp(ROW_LOWEST, max_bottom);
             floating.1 = bottom - (floating.3 - row) * rows;
         }
         self.floating = Floating {
@@ -503,6 +525,7 @@ impl Keys {
             width: Some(floating.2),
             row: Some(floating.3),
         };
+        self.move_floating(0, 0);
     }
 
     pub(super) fn resize(&mut self, step: Resize) {
@@ -518,12 +541,16 @@ impl Keys {
                         row: None,
                         ..self.floating
                     };
+                    self.move_floating(0, 0);
                 } else {
                     self.height = 1.0;
                     self.centred = None;
                 }
             }
             Resize::Done => {
+                if self.mode == Mode::Floating {
+                    self.move_floating(0, 0);
+                }
                 // Kept while still resizing, or the first kept would set the
                 // plate out again as the rest was.
                 self.kept
@@ -541,6 +568,21 @@ pub fn one_handed_width(display: &Output) -> i32 {
 
 fn suited_row(display: &Output) -> f64 {
     (f64::from(display.height) * 0.07).clamp(44.0, 72.0)
+}
+
+fn floating_extra_width() -> i32 {
+    (PADDING.left + PADDING.right + FLOATING_MARGIN.left + FLOATING_MARGIN.right).ceil() as i32
+}
+
+fn floating_chrome_height() -> i32 {
+    (PADDING.top
+        + TOOLBAR_HEIGHT
+        + TOOLBAR_BELOW
+        + PADDING.bottom
+        + HANDLE
+        + FLOATING_MARGIN.top
+        + FLOATING_MARGIN.bottom)
+        .ceil() as i32
 }
 
 /// How wide a floating surface is round keys `keys` wide: the plate's

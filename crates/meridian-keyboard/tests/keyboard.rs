@@ -1691,3 +1691,78 @@ fn backspace_repeat_stops_when_text_field_loses_focus() {
     assert_repeat_stopped(&other, "text field deactivation");
     keyboard.finger_up(0);
 }
+
+#[test]
+fn choosing_floating_mode_after_pull_in_clears_pulled_state() {
+    let keyboard = Keyboard::start();
+    keyboard.pull_in();
+    keyboard.choose(Mode::Floating);
+    assert_eq!(keyboard.kept().mode_landscape, KeysMode::Floating);
+    let surface = keyboard.surface().expect("the keyboard's surface");
+    let handle = (
+        surface.x + surface.width / 2,
+        surface.y + surface.height - FLOATING_MARGIN.2 - BELOW - HANDLE / 2,
+    );
+    let to = (handle.0 - surface.x - surface.width / 2, handle.1);
+    keyboard.swipe(&[(handle, to)]);
+    std::thread::sleep(Duration::from_millis(300));
+    keyboard.session.compositor().settle();
+    assert!(
+        keyboard.session.compositor().on_screen_keyboard(None),
+        "explicitly chosen floating mode must not dismiss when dragged to an edge"
+    );
+    let after = keyboard.surface().expect("the keyboard's surface");
+    assert!(
+        after.x >= 0,
+        "floating surface went off left edge: {after:?}"
+    );
+}
+
+#[test]
+fn resized_floating_keys_stay_within_display_bounds() {
+    let keyboard =
+        Keyboard::start_with(Session::builder().config::<groups::Keyboard>(|keyboard| {
+            keyboard.mode_landscape = KeysMode::Floating;
+            keyboard.floating_landscape = groups::FloatingKeys {
+                left: Some(20),
+                bottom: Some(20),
+                width: Some(380),
+                row: Some(44),
+            };
+        }));
+    let output = &keyboard.session.compositor().outputs()[0];
+    let (display_width, display_height) = (output.width, output.height);
+    keyboard.bring_up();
+    keyboard.tap_at(keyboard.tool(RESIZE));
+    std::thread::sleep(Duration::from_millis(300));
+
+    let (x, y, _, keys_height) = keyboard.keys(Mode::Floating);
+    let corner = (x + 20, y + keys_height - 20);
+    keyboard.swipe(&[(corner, (2, display_height - 2))]);
+    std::thread::sleep(Duration::from_millis(300));
+    keyboard.session.compositor().settle();
+
+    let during = keyboard.surface().expect("surface while resizing");
+    assert!(
+        during.x >= 0
+            && during.y >= 0
+            && during.x + during.width <= display_width
+            && during.y + during.height <= display_height,
+        "floating surface left display bounds while resizing: {during:?}"
+    );
+
+    keyboard.tap_at(keyboard.last_tool());
+    wait_until("resized floating layout kept", || {
+        keyboard.kept().floating_landscape.left != Some(20)
+            || keyboard.kept().floating_landscape.bottom != Some(20)
+    });
+    let kept = keyboard.kept().floating_landscape;
+    assert!(
+        kept.left.is_some_and(|left| left >= 0),
+        "persisted negative left margin: {kept:?}"
+    );
+    assert!(
+        kept.bottom.is_some_and(|bottom| bottom >= 0),
+        "persisted negative bottom margin: {kept:?}"
+    );
+}
