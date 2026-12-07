@@ -5,9 +5,12 @@
 //! Surfaces in another space than the output's are converted as they are
 //! drawn.
 
-use std::sync::{
-    Mutex,
-    atomic::{AtomicBool, AtomicU64, Ordering},
+use std::{
+    collections::VecDeque,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
 };
 
 use wayland_protocols::wp::color_management::v1::server::{
@@ -89,10 +92,10 @@ fn shown_output(surface: &WlSurface) -> Option<Output> {
 pub struct Followers {
     outputs: Vec<(WpColorManagementOutputV1, Option<WeakOutput>, u64)>,
     feedbacks: Vec<(WpColorManagementSurfaceFeedbackV1, Weak<WlSurface>, u64)>,
-    told: Vec<(Description, u64)>,
+    told: VecDeque<(Description, u64)>,
 }
 
-fn identify(told: &mut Vec<(Description, u64)>, target: &Target) -> (Description, u64) {
+fn identify(told: &mut VecDeque<(Description, u64)>, target: &Target) -> (Description, u64) {
     let description = told_as(target);
     if description == OUTPUT {
         return (description, OUTPUT_IDENTITY);
@@ -102,9 +105,9 @@ fn identify(told: &mut Vec<(Description, u64)>, target: &Target) -> (Description
     }
     let identity = NEXT_IDENTITY.fetch_add(1, Ordering::Relaxed);
     if told.len() >= TOLD_KEPT {
-        told.remove(0);
+        told.pop_front();
     }
-    told.push((description, identity));
+    told.push_back((description, identity));
     (description, identity)
 }
 
@@ -805,7 +808,7 @@ mod tests {
 
     #[test]
     fn the_same_description_keeps_its_identity_and_sdr_has_its_own() {
-        let mut told = Vec::new();
+        let mut told = VecDeque::new();
         let hdr = Target::of(Description::hdr(0.0, 600.0, 203.0));
         let first = identify(&mut told, &hdr).1;
         assert_eq!(identify(&mut told, &hdr).1, first);
@@ -818,5 +821,22 @@ mod tests {
             );
         }
         assert_eq!(told.len(), TOLD_KEPT);
+    }
+
+    #[test]
+    fn the_oldest_told_description_is_evicted_first() {
+        let mut told = VecDeque::new();
+        let target = |peak: u32| Target::of(Description::hdr(0.0, f64::from(peak) + 300.0, 203.0));
+        let ids: Vec<u64> = (0..=TOLD_KEPT)
+            .map(|peak| identify(&mut told, &target(peak as u32)).1)
+            .collect();
+        assert_eq!(told.len(), TOLD_KEPT);
+        for (offset, &expected) in ids[1..].iter().enumerate() {
+            assert_eq!(
+                identify(&mut told, &target((offset + 1) as u32)).1,
+                expected
+            );
+        }
+        assert_ne!(identify(&mut told, &target(0)).1, ids[0]);
     }
 }

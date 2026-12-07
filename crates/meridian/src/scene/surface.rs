@@ -11,6 +11,7 @@
 
 use std::{
     cell::RefCell,
+    collections::VecDeque,
     os::fd::BorrowedFd,
     rc::Rc,
     sync::Arc,
@@ -133,7 +134,7 @@ struct State {
     memory: Option<(Texture, u64)>,
     ahead: Option<Arc<shm::Ahead>>,
     drawn: Option<Instant>,
-    imported: Vec<(WeakDmabuf, Encoding, Texture)>,
+    imported: VecDeque<(WeakDmabuf, Encoding, Texture)>,
     encoding: Encoding,
 }
 
@@ -153,7 +154,7 @@ impl State {
             memory: None,
             ahead: None,
             drawn: None,
-            imported: Vec::new(),
+            imported: VecDeque::new(),
             encoding: Encoding::default(),
         }
     }
@@ -328,9 +329,10 @@ impl State {
                 };
                 self.imported.retain(|(kept, _, _)| !kept.is_gone());
                 if self.imported.len() >= KEPT_IMPORTS {
-                    self.imported.remove(0);
+                    self.imported.pop_front();
                 }
-                self.imported.push((weak, self.encoding, texture.clone()));
+                self.imported
+                    .push_back((weak, self.encoding, texture.clone()));
                 Ok(Some(texture))
             }
             Some(Kind::Pixel(_) | Kind::Canvas) | None => Ok(None),
