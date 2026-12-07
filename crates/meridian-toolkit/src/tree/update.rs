@@ -214,9 +214,14 @@ impl<M> Node<M> {
         }
         let mut changed = false;
         if self.layout.aspect_fit.is_some()
-            && let Shown::Picture(Pictured::Live { sink, measured, .. }) = &mut self.shown
+            && let Shown::Picture(Pictured::Live {
+                sink,
+                transform,
+                measured,
+                ..
+            }) = &mut self.shown
         {
-            let current = sink.size();
+            let current = oriented_size(sink.size(), *transform);
             if *measured != current {
                 *measured = current;
                 changed = true;
@@ -546,13 +551,7 @@ impl<M> Node<M> {
                     ..
                 }),
             ) => {
-                let current = new_sink.size().map(|(w, h)| {
-                    if new_transform.swaps_axes() {
-                        (h, w)
-                    } else {
-                        (w, h)
-                    }
-                });
+                let current = oriented_size(new_sink.size(), new_transform);
                 let size_changed = self.layout.aspect_fit.is_some() && *measured != current;
                 let drawn_changed =
                     *old_sink != new_sink || *old_fit != new_fit || *old_transform != new_transform;
@@ -972,6 +971,19 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
     }
 }
 
+fn oriented_size(
+    size: Option<(u32, u32)>,
+    transform: meridian_canvas::Transform,
+) -> Option<(u32, u32)> {
+    size.map(|(w, h)| {
+        if transform.swaps_axes() {
+            (h, w)
+        } else {
+            (w, h)
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use meridian_motion::Spring;
@@ -1069,6 +1081,59 @@ mod tests {
         assert!(
             root.sent.drawn_from.is_none(),
             "replacing into a lazy list must invalidate draw cache"
+        );
+    }
+
+    #[test]
+    fn rotated_live_frame_aspect_stays_stable_across_sync_and_update() {
+        use meridian_canvas::Transform;
+
+        use crate::{
+            image::FrameSink,
+            view::{FrameFit, Pictured, frame_sink_with},
+        };
+
+        let sink = FrameSink::headless();
+        let initial = vec![0_u8; 40 * 20 * 4];
+        assert!(sink.update_pixels(40, 20, 40 * 4, &initial));
+
+        let make_view = || -> View<()> {
+            frame_sink_with(&sink, FrameFit::Contain, Transform::_90).aspect_fit(200.0, 200.0)
+        };
+
+        let style = Style::new(Choices::default());
+        let mut root = drawn(make_view().styled_in(&style), 200.0, 200.0);
+        let mut gone = Vec::new();
+        root.update(make_view().styled_in(&style), &mut gone);
+
+        assert!(
+            !root.sync_live_aspect(),
+            "sync_live_aspect must not flip measured size on a 90-degree rotated FrameSink"
+        );
+        assert!(
+            !root.update(make_view().styled_in(&style), &mut gone),
+            "subsequent update must not invalidate layout after sync_live_aspect"
+        );
+
+        let resized = vec![0_u8; 60 * 30 * 4];
+        assert!(sink.update_pixels(60, 30, 60 * 4, &resized));
+        assert!(
+            root.sync_live_aspect(),
+            "sync_live_aspect must detect genuine FrameSink size changes"
+        );
+        assert!(
+            matches!(
+                root.shown,
+                Shown::Picture(Pictured::Live {
+                    measured: Some((30, 60)),
+                    ..
+                })
+            ),
+            "sync_live_aspect must store axis-swapped dimensions for 90-degree transform"
+        );
+        assert!(
+            !root.update(make_view().styled_in(&style), &mut gone),
+            "update after resized sync_live_aspect must see matching swapped dimensions"
         );
     }
 }
