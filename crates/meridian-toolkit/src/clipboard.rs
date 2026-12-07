@@ -50,6 +50,9 @@ const CHUNK: usize = 4096;
 /// loop: one Linux default pipe buffer keeps normal pastes in a single turn
 /// while preventing a non-stop sender from starving input.
 const MAX_PER_WAKE: usize = 64 * 1024;
+// Matches the 64 MiB encoded image limit so clipboard screenshots fit while
+// bounding memory against a peer that streams indefinitely.
+const MAX_RECEIVED_BYTES: usize = 64 * 1024 * 1024;
 const MAX_WRITING: usize = 64;
 /// How long a paste may take nothing before a new one takes its place
 /// among the [`MAX_WRITING`]: a pipe never read gives way, one read
@@ -194,7 +197,7 @@ impl Display {
                 display.pasted(pasted);
             }
         });
-        shared.heard.borrow_mut().clipboard.reading = reading;
+        self.set_reading(reading);
     }
 
     pub(crate) fn receive(
@@ -205,6 +208,22 @@ impl Display {
         done: impl FnOnce(&Self, Option<&[u8]>) + 'static,
     ) -> Option<meridian_loop::Source> {
         self.receive_pipe(|fd| offer.receive(text.to_owned(), fd), name, done)
+    }
+
+    fn set_reading(&self, reading: Option<meridian_loop::Source>) {
+        let previous = std::mem::replace(
+            &mut self.shared().heard.borrow_mut().clipboard.reading,
+            reading,
+        );
+        drop(previous);
+    }
+
+    fn set_primary_reading(&self, reading: Option<meridian_loop::Source>) {
+        let previous = std::mem::replace(
+            &mut self.shared().heard.borrow_mut().clipboard.primary_reading,
+            reading,
+        );
+        drop(previous);
     }
 
     fn receive_pipe(
@@ -224,53 +243,18 @@ impl Display {
         ask(write.as_fd());
         drop(write);
         self.flush();
-        // Only this end: the other is the app's that offers it.
-        if let Err(error) = rustix::fs::fcntl_setfl(&read, OFlags::NONBLOCK) {
-            tracing::warn!("cannot read a {name} as it comes: {error}");
-            done(self, None);
-            return None;
-        }
-        let waited = match read.try_clone() {
-            Ok(waited) => waited,
-            Err(error) => {
-                tracing::warn!("cannot read a {name} as it comes: {error}");
-                done(self, None);
-                return None;
-            }
-        };
         let weak = Rc::downgrade(&self.0);
-        let mut done = Some(done);
-        let mut taken = Zeroizing::new(Vec::new());
-        let name = name.to_owned();
-        let source = meridian_loop::readable(waited, move || {
-            let mut chunk = Zeroizing::new([0; CHUNK]);
-            let mut read_this_wake = 0;
-            let read_out = loop {
-                match rustix::io::read(&read, &mut chunk[..]) {
-                    Ok(0) => break true,
-                    Ok(count) => {
-                        append(&mut taken, &chunk[..count]);
-                        read_this_wake += count;
-                        if read_this_wake >= MAX_PER_WAKE {
-                            return true;
-                        }
-                    }
-                    Err(Errno::AGAIN) => return true,
-                    Err(Errno::INTR) => {}
-                    Err(error) => {
-                        tracing::warn!("cannot read the {name}: {error}");
-                        break false;
-                    }
-                }
+        read_pipe(read, name, MAX_RECEIVED_BYTES, move |bytes| {
+            let Some(shared) = weak.upgrade() else {
+                return;
             };
-            if let (Some(shared), Some(done)) = (weak.upgrade(), done.take()) {
-                done(&Display(shared), read_out.then_some(&taken[..]));
+            if shared.heard.try_borrow_mut().is_ok() {
+                done(&Display(shared), bytes);
+            } else {
+                let owned = bytes.map(<[u8]>::to_vec);
+                meridian_loop::idle(move || done(&Display(shared), owned.as_deref()));
             }
-            false
-        });
-        source
-            .inspect_err(|error| tracing::warn!("cannot read a paste as it comes: {error}"))
-            .ok()
+        })
     }
 
     fn pasted(&self, bytes: &[u8]) {
@@ -348,7 +332,7 @@ impl Display {
         let reading = self.receive(&offer, mime, "clipboard text", move |_, bytes| {
             done(bytes.map(decode_utf8));
         });
-        shared.heard.borrow_mut().clipboard.reading = reading;
+        self.set_reading(reading);
     }
 
     /// Puts `text` on the primary selection, as the press or key last struck asks.
@@ -416,7 +400,7 @@ impl Display {
                 done(bytes.map(decode_utf8));
             },
         );
-        shared.heard.borrow_mut().clipboard.primary_reading = reading;
+        self.set_primary_reading(reading);
     }
 
     /// Puts file `uris` on the clipboard, marked as `cut` or copied, as the
@@ -493,7 +477,7 @@ impl Display {
                 bytes: bytes.to_vec(),
             }));
         });
-        shared.heard.borrow_mut().clipboard.reading = reading;
+        self.set_reading(reading);
     }
 
     /// Reads file URIs from the clipboard, calling `done` once they arrive.
@@ -533,7 +517,7 @@ impl Display {
             });
             done(parsed);
         });
-        shared.heard.borrow_mut().clipboard.reading = reading;
+        self.set_reading(reading);
     }
 }
 
@@ -600,15 +584,98 @@ fn parse_uri_list(text: &str) -> Option<ClipboardFiles> {
     (!uris.is_empty()).then_some(ClipboardFiles { uris, cut: false })
 }
 
-fn append(pasted: &mut Zeroizing<Vec<u8>>, bytes: &[u8]) {
+struct PendingRead<F: FnOnce(Option<&[u8]>)> {
+    done: Option<F>,
+}
+
+impl<F: FnOnce(Option<&[u8]>)> PendingRead<F> {
+    fn new(done: F) -> Self {
+        Self { done: Some(done) }
+    }
+
+    fn finish(&mut self, bytes: Option<&[u8]>) {
+        if let Some(done) = self.done.take() {
+            done(bytes);
+        }
+    }
+}
+
+impl<F: FnOnce(Option<&[u8]>)> Drop for PendingRead<F> {
+    fn drop(&mut self) {
+        self.finish(None);
+    }
+}
+
+fn read_pipe(
+    read: OwnedFd,
+    name: &str,
+    max_bytes: usize,
+    done: impl FnOnce(Option<&[u8]>) + 'static,
+) -> Option<meridian_loop::Source> {
+    let mut pending = PendingRead::new(done);
+    // Only this end: the other is the app's that offers it.
+    if let Err(error) = rustix::fs::fcntl_setfl(&read, OFlags::NONBLOCK) {
+        tracing::warn!("cannot read a {name} as it comes: {error}");
+        return None;
+    }
+    let waited = match read.try_clone() {
+        Ok(waited) => waited,
+        Err(error) => {
+            tracing::warn!("cannot read a {name} as it comes: {error}");
+            return None;
+        }
+    };
+    let mut taken = Zeroizing::new(Vec::new());
+    let name = name.to_owned();
+    let source = meridian_loop::readable(waited, move || {
+        let mut chunk = Zeroizing::new([0; CHUNK]);
+        let mut read_this_wake = 0;
+        let read_out = loop {
+            match rustix::io::read(&read, &mut chunk[..]) {
+                Ok(0) => break true,
+                Ok(count) => {
+                    if !append_bounded(&mut taken, &chunk[..count], max_bytes) {
+                        tracing::warn!("{name} exceeded the {max_bytes}-byte limit");
+                        break false;
+                    }
+                    read_this_wake += count;
+                    if read_this_wake >= MAX_PER_WAKE {
+                        return true;
+                    }
+                }
+                Err(Errno::AGAIN) => return true,
+                Err(Errno::INTR) => {}
+                Err(error) => {
+                    tracing::warn!("cannot read the {name}: {error}");
+                    break false;
+                }
+            }
+        };
+        pending.finish(read_out.then_some(&taken[..]));
+        false
+    });
+    source
+        .inspect_err(|error| tracing::warn!("cannot read a paste as it comes: {error}"))
+        .ok()
+}
+
+fn append_bounded(pasted: &mut Zeroizing<Vec<u8>>, bytes: &[u8], limit: usize) -> bool {
+    let Some(needed) = pasted.len().checked_add(bytes.len()) else {
+        return false;
+    };
+    if needed > limit {
+        return false;
+    }
     if pasted.capacity() - pasted.len() < bytes.len() {
-        let mut grown = Zeroizing::new(Vec::with_capacity(
-            (pasted.len() + bytes.len()).next_power_of_two(),
-        ));
+        let capacity = needed
+            .checked_next_power_of_two()
+            .map_or(limit, |grown| grown.min(limit));
+        let mut grown = Zeroizing::new(Vec::with_capacity(capacity));
         grown.extend_from_slice(pasted);
         *pasted = grown;
     }
     pasted.extend_from_slice(bytes);
+    true
 }
 
 /// Writes `bytes` to `fd` on this thread's loop as it takes them, then
@@ -1061,5 +1128,57 @@ mod tests {
             others.push(pasted(&bytes, stalled));
         }
         assert_eq!(read, *bytes);
+    }
+
+    #[test]
+    fn append_bounded_caps_growth_and_rejects_limit_overflow() {
+        let mut pasted = Zeroizing::new(Vec::new());
+        assert!(append_bounded(&mut pasted, &[1; 60], 100));
+        assert!(append_bounded(&mut pasted, &[2; 40], 100));
+        assert_eq!(pasted.len(), 100);
+        assert!(
+            pasted.capacity() <= 100,
+            "capacity must never grow past the configured byte limit"
+        );
+        assert!(!append_bounded(&mut pasted, &[3], 100));
+        assert_eq!(pasted.len(), 100);
+    }
+
+    #[test]
+    fn read_pipe_invokes_done_with_none_on_cap_drop_and_registration_error() {
+        let mut looping = meridian_loop::Loop::new().expect("loop");
+
+        // Exceeding max_bytes aborts with None.
+        let (read, write) = pipe_with(PipeFlags::CLOEXEC).expect("pipe");
+        let capped = Rc::new(RefCell::new(Vec::new()));
+        let capped_done = Rc::clone(&capped);
+        let _source = read_pipe(read, "test", 128, move |bytes| {
+            capped_done.borrow_mut().push(bytes.map(<[u8]>::to_vec));
+        })
+        .expect("pipe registered");
+        let _ = rustix::io::write(&write, &[b'x'; 200]);
+        turn_for(&mut looping, Duration::from_millis(20));
+        assert_eq!(*capped.borrow(), [None]);
+
+        // Dropping an active Source before EOF invokes done(None) once.
+        let (read, _write) = pipe_with(PipeFlags::CLOEXEC).expect("pipe");
+        let dropped = Rc::new(RefCell::new(Vec::new()));
+        let dropped_done = Rc::clone(&dropped);
+        let source = read_pipe(read, "test", 128, move |bytes| {
+            dropped_done.borrow_mut().push(bytes.map(<[u8]>::to_vec));
+        })
+        .expect("pipe registered");
+        drop(source);
+        assert_eq!(*dropped.borrow(), [None]);
+
+        // Failing meridian_loop::readable (regular file rejected by epoll) invokes done(None).
+        let regular: OwnedFd = tempfile::tempfile().expect("temp file").into();
+        let failed = Rc::new(RefCell::new(Vec::new()));
+        let failed_done = Rc::clone(&failed);
+        let source = read_pipe(regular, "test", 128, move |bytes| {
+            failed_done.borrow_mut().push(bytes.map(<[u8]>::to_vec));
+        });
+        assert!(source.is_none());
+        assert_eq!(*failed.borrow(), [None]);
     }
 }

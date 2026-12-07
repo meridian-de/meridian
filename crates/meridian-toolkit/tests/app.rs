@@ -4294,6 +4294,106 @@ fn a_picture_copied_is_read_as_png_where_it_is_offered_as_one() {
     .unwrap();
 }
 
+struct StopStreamOnDrop(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl Drop for StopStreamOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+#[test]
+fn overlapping_clipboard_read_completes_superseded_callback_with_none() {
+    use std::cell::RefCell;
+
+    let session = Session::start();
+    let compositor = session.compositor();
+    let copier = Copier::new(compositor);
+    crate::looping::on_loop(|| {
+        let display = Display::from_socket(compositor.connect()).expect("session display");
+        let _app = Running::new(&display, |_| Focused);
+        run_until("the square", || {
+            compositor.screenshot().pixel(50, 20) == [0, 0xFF, 0]
+        });
+        copier.copy_unended("hanging");
+        run_until("the text offered", || display.has_clipboard_text());
+
+        let first = Rc::new(RefCell::new(None));
+        let first_done = Rc::clone(&first);
+        display.read_clipboard_text(move |text| *first_done.borrow_mut() = Some(text));
+        run_until("the first read began", || {
+            copier.read().iter().any(|text| text == "hanging")
+        });
+
+        copier.copy("second-value");
+        compositor.settle();
+        display.roundtrip();
+        assert!(
+            first.borrow().is_none(),
+            "first read must still be pending before the second read supersedes it"
+        );
+
+        let second = Rc::new(RefCell::new(None));
+        let second_done = Rc::clone(&second);
+        display.read_clipboard_text(move |text| *second_done.borrow_mut() = Some(text));
+        assert_eq!(
+            first.borrow_mut().take(),
+            Some(None),
+            "superseded clipboard read must invoke its callback with None"
+        );
+
+        run_until("the second read completed", || second.borrow().is_some());
+        assert_eq!(
+            second.borrow_mut().take().flatten().as_deref(),
+            Some("second-value")
+        );
+    })
+    .expect("thread loop");
+}
+
+#[test]
+fn oversized_streaming_clipboard_read_aborts_with_none() {
+    use std::{
+        cell::RefCell,
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+    };
+
+    let session = Session::start();
+    let compositor = session.compositor();
+    let copier = Copier::new(compositor);
+    let stop = Arc::new(AtomicBool::new(false));
+    let _stop = StopStreamOnDrop(Arc::clone(&stop));
+    let chunk = "a".repeat(64 * 1024);
+    crate::looping::on_loop(|| {
+        let display = Display::from_socket(compositor.connect()).expect("session display");
+        let _app = Running::new(&display, |_| Focused);
+        run_until("the square", || {
+            compositor.screenshot().pixel(50, 20) == [0, 0xFF, 0]
+        });
+        copier.copy_streaming(&chunk, Arc::clone(&stop));
+        run_until("the text offered", || display.has_clipboard_text());
+
+        let result = Rc::new(RefCell::new(None));
+        let done = Rc::clone(&result);
+        display.read_clipboard_text(move |text| *done.borrow_mut() = Some(text));
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while result.borrow().is_none() && Instant::now() < deadline {
+            crate::looping::turn();
+        }
+        stop.store(true, Ordering::Relaxed);
+        assert_eq!(
+            result.borrow_mut().take(),
+            Some(None),
+            "oversized clipboard stream must abort and invoke callback with None"
+        );
+    })
+    .expect("thread loop");
+}
+
 #[test]
 fn a_press_puts_the_caret_where_it_lands_and_the_pointer_selects() {
     let session = Session::start();
