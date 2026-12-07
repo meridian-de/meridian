@@ -813,7 +813,12 @@ fn picture(
 ) -> Result<Option<Image>, VulkanError> {
     let renderer = &mut state.backend.gpu_mut().renderer;
     if let Some(dmabuf) = crate::dmabuf::dmabuf_of(buffer) {
-        let texture = crate::renderer::import_encoded(renderer, dmabuf, false, encoding)?;
+        let texture = match dmabuf.take_imported().filter(|texture| {
+            encoding == meridian_vulkan::Encoding::default() && texture.on(renderer.device())
+        }) {
+            Some(texture) => texture,
+            None => crate::renderer::import_encoded(renderer, dmabuf, false, encoding)?,
+        };
         let held = scene::Held::new(scene::ClientBuffer::of(buffer.clone(), dmabuf.clone()));
         return Ok(Some(Image {
             texture,

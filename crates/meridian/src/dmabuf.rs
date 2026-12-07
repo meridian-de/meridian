@@ -3,6 +3,7 @@
 //! and for each one.
 
 use std::{
+    collections::VecDeque,
     fs::File,
     io::{self, Write},
     os::fd::{AsFd, OwnedFd},
@@ -251,17 +252,43 @@ struct Asking {
     objects: Vec<Weak<ZwpLinuxDmabufFeedbackV1>>,
 }
 
+// Enough for dozens of multi-buffered client swapchains while capping unused
+// validation textures kept in VRAM before a client samples or destroys them.
+const MAX_PREIMPORTED: usize = 256;
+
+#[derive(Debug, Default)]
+pub struct Preimported {
+    buffers: VecDeque<WeakDmabuf>,
+}
+
+impl Preimported {
+    pub fn track(&mut self, dmabuf: &Dmabuf) {
+        if self.buffers.len() >= MAX_PREIMPORTED {
+            self.buffers.retain(WeakDmabuf::has_imported);
+        }
+        while self.buffers.len() >= MAX_PREIMPORTED {
+            if let Some(oldest) = self.buffers.pop_front() {
+                oldest.drop_imported();
+            }
+        }
+        self.buffers.push_back(dmabuf.weak());
+    }
+
+    pub fn drop_all(&mut self) {
+        for weak in self.buffers.drain(..) {
+            weak.drop_imported();
+        }
+    }
+}
+
 struct GpuBuffer {
     dmabuf: Dmabuf,
-    imported: Mutex<Option<Texture>>,
 }
 
 impl GpuBuffer {
     fn new(dmabuf: Dmabuf, texture: Texture) -> Self {
-        Self {
-            dmabuf,
-            imported: Mutex::new(Some(texture)),
-        }
+        dmabuf.set_imported(texture);
+        Self { dmabuf }
     }
 }
 
@@ -272,9 +299,7 @@ pub fn dmabuf_of(buffer: &WlBuffer) -> Option<&Dmabuf> {
 
 /// Takes the default-encoding texture validated at buffer creation, if unused.
 pub fn take_imported(buffer: &WlBuffer) -> Option<Texture> {
-    buffer
-        .data::<GpuBuffer>()
-        .and_then(|buffer| buffer.imported.lock().expect("imported dmabuf").take())
+    dmabuf_of(buffer).and_then(Dmabuf::take_imported)
 }
 
 impl Requests<WlBuffer> for GpuBuffer {
@@ -620,19 +645,14 @@ impl Requests<ZwpLinuxBufferParamsV1> for Params {
             } => match self.make(version, (width, height), format, flags) {
                 Err((error, message)) => resource.post_error(error, message),
                 Ok(dmabuf) => {
-                    let buffer = dmabuf
-                        .and_then(|dmabuf| {
-                            state
-                                .backend
-                                .gpu_mut()
-                                .import_dmabuf(&dmabuf)
-                                .map(|texture| GpuBuffer::new(dmabuf, texture))
-                        })
-                        .and_then(|gpu_buffer| {
-                            client
-                                .create_resource::<WlBuffer, _, State>(display, 1, gpu_buffer)
-                                .ok()
-                        });
+                    let buffer = validate_gpu_buffer(state, dmabuf).and_then(|gpu_buffer| {
+                        let dmabuf = gpu_buffer.dmabuf.clone();
+                        let created = client
+                            .create_resource::<WlBuffer, _, State>(display, 1, gpu_buffer)
+                            .ok()?;
+                        state.dmabuf_imports.track(&dmabuf);
+                        Some(created)
+                    });
                     match buffer {
                         Some(buffer) => resource.created(&buffer),
                         None => resource.failed(),
@@ -651,15 +671,10 @@ impl Requests<ZwpLinuxBufferParamsV1> for Params {
                     resource.post_error(error, message);
                 }
                 Ok(dmabuf) => {
-                    let imported = dmabuf.and_then(|dmabuf| {
-                        state
-                            .backend
-                            .gpu_mut()
-                            .import_dmabuf(&dmabuf)
-                            .map(|texture| GpuBuffer::new(dmabuf, texture))
-                    });
-                    if let Some(gpu_buffer) = imported {
+                    if let Some(gpu_buffer) = validate_gpu_buffer(state, dmabuf) {
+                        let dmabuf = gpu_buffer.dmabuf.clone();
                         data_init.init(buffer_id, gpu_buffer);
+                        state.dmabuf_imports.track(&dmabuf);
                     } else {
                         data_init.init(buffer_id, Refused);
                         resource
@@ -670,6 +685,12 @@ impl Requests<ZwpLinuxBufferParamsV1> for Params {
             _ => {}
         }
     }
+}
+
+fn validate_gpu_buffer(state: &mut State, dmabuf: Option<Dmabuf>) -> Option<GpuBuffer> {
+    let dmabuf = dmabuf?;
+    let texture = state.backend.gpu_mut().import_dmabuf(&dmabuf)?;
+    Some(GpuBuffer::new(dmabuf, texture))
 }
 
 #[cfg(test)]
@@ -693,5 +714,54 @@ mod tests {
         };
         update_asked(&mut asking, &scanout);
         assert_eq!(asking.told, scanout);
+    }
+
+    #[test]
+    fn gpu_target_drops_preimported_validation_texture() {
+        use std::os::unix::net::UnixStream;
+
+        use calloop::EventLoop;
+
+        use crate::{
+            config::{BackendKind, Config, SettingsSource},
+            geometry::Size,
+            state::ClientState,
+        };
+
+        let mut event_loop = EventLoop::try_new().expect("event loop");
+        let config = Config {
+            backend: BackendKind::Headless { outputs: 1 },
+            output_size: Some(Size::from((64, 48))),
+            settings: SettingsSource::Fixed,
+            ..Config::default()
+        };
+        let mut state = State::new(&config, &mut event_loop, false).expect("headless state");
+        let Some(dmabuf) = state.backend.gpu_mut().picture_buffer(Size::from((32, 32))) else {
+            return;
+        };
+        let texture = state
+            .backend
+            .gpu_mut()
+            .import_dmabuf(&dmabuf)
+            .expect("import dmabuf");
+        let (server_end, _client_end) = UnixStream::pair().expect("socket pair");
+        let client = state
+            .display
+            .insert_client(server_end, Arc::new(ClientState::default()))
+            .expect("insert client");
+        let buffer = client
+            .create_resource::<WlBuffer, _, State>(
+                &state.display,
+                1,
+                GpuBuffer::new(dmabuf.clone(), texture),
+            )
+            .expect("create wl_buffer");
+
+        let _target = state
+            .backend
+            .gpu_mut()
+            .target(&dmabuf)
+            .expect("capture target");
+        assert!(take_imported(&buffer).is_none());
     }
 }

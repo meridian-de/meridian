@@ -118,6 +118,7 @@ pub struct State {
     early_frame: bool,
     pub backend: Backend,
     gpu_recovery: Recovery,
+    pub(crate) dmabuf_imports: crate::dmabuf::Preimported,
     icon_wake: meridian_renderer::icon::Wake,
     pub shell: Shell,
     pub seat: Seat,
@@ -939,6 +940,7 @@ impl State {
             wallpaper_asked: wallpaper::Asked::default(),
             wallpaper_copies: config.wallpaper_copies.clone(),
             shm_reader: crate::shm::Reader::start(&handle),
+            dmabuf_imports: crate::dmabuf::Preimported::default(),
         };
         // Before the time limit realtime priority comes with, which what the
         // spawner starts is to be without.
@@ -1094,6 +1096,7 @@ impl State {
     fn drop_gpu_caches(&mut self) {
         self.shell.drop_gpu_caches();
         self.captures.drop_gpu_caches();
+        self.dmabuf_imports.drop_all();
         self.backend.drop_gpu_caches();
     }
 
@@ -1379,6 +1382,142 @@ mod tests {
             Backend::Headless(headless) => headless.drawn_image(output).expect("frame drawn"),
             _ => panic!("expected headless backend"),
         }
+    }
+
+    struct DmabufClient;
+
+    impl
+        wayland_client::Dispatch<
+            wayland_client::protocol::wl_registry::WlRegistry,
+            wayland_client::globals::GlobalListContents,
+        > for DmabufClient
+    {
+        fn event(
+            _state: &mut Self,
+            _proxy: &wayland_client::protocol::wl_registry::WlRegistry,
+            _event: wayland_client::protocol::wl_registry::Event,
+            _data: &wayland_client::globals::GlobalListContents,
+            _conn: &wayland_client::Connection,
+            _qh: &wayland_client::QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    impl
+        wayland_client::Dispatch<
+            wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
+            (),
+        > for DmabufClient
+    {
+        fn event(
+            _state: &mut Self,
+            _proxy: &wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
+            _event: wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_dmabuf_v1::Event,
+            _data: &(),
+            _conn: &wayland_client::Connection,
+            _qh: &wayland_client::QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    impl
+        wayland_client::Dispatch<
+            wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_buffer_params_v1::ZwpLinuxBufferParamsV1,
+            (),
+        > for DmabufClient
+    {
+        fn event(
+            _state: &mut Self,
+            _proxy: &wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_buffer_params_v1::ZwpLinuxBufferParamsV1,
+            _event: wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_buffer_params_v1::Event,
+            _data: &(),
+            _conn: &wayland_client::Connection,
+            _qh: &wayland_client::QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    impl wayland_client::Dispatch<wayland_client::protocol::wl_buffer::WlBuffer, ()> for DmabufClient {
+        fn event(
+            _state: &mut Self,
+            _proxy: &wayland_client::protocol::wl_buffer::WlBuffer,
+            _event: wayland_client::protocol::wl_buffer::Event,
+            _data: &(),
+            _conn: &wayland_client::Connection,
+            _qh: &wayland_client::QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    #[test]
+    fn a_lost_vulkan_device_releases_preimported_textures_on_live_dmabuf_buffers() {
+        use std::{os::fd::AsFd, sync::mpsc};
+
+        use wayland_client::{Connection, globals::registry_queue_init};
+        use wayland_protocols::wp::linux_dmabuf::zv1::client::{
+            zwp_linux_buffer_params_v1::Flags, zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
+        };
+
+        let (mut event_loop, mut state, _output) = headless_state();
+        let Some(dmabuf) = state.backend.gpu_mut().picture_buffer(Size::from((32, 32))) else {
+            return;
+        };
+        let (server_end, client_end) = UnixStream::pair().expect("socket pair");
+        state.add_client(server_end);
+
+        let (ready_tx, ready_rx) = mpsc::channel();
+        let (done_tx, done_rx) = mpsc::channel();
+        let client_thread = std::thread::spawn(move || {
+            let conn = Connection::from_socket(client_end).expect("wayland connection");
+            let (globals, mut queue) =
+                registry_queue_init::<DmabufClient>(&conn).expect("registry init");
+            let qh = queue.handle();
+            let manager: ZwpLinuxDmabufV1 =
+                globals.bind(&qh, 3..=4, ()).expect("bind linux-dmabuf");
+            let params = manager.create_params(&qh, ());
+            let format = dmabuf.format();
+            for (index, plane) in dmabuf.planes().iter().enumerate() {
+                params.add(
+                    plane.fd.as_fd(),
+                    index as u32,
+                    plane.offset,
+                    plane.stride,
+                    (format.modifier >> 32) as u32,
+                    format.modifier as u32,
+                );
+            }
+            let size = dmabuf.size();
+            let _buffer =
+                params.create_immed(size.w, size.h, format.fourcc, Flags::empty(), &qh, ());
+            let mut client = DmabufClient;
+            queue.roundtrip(&mut client).expect("dmabuf roundtrip");
+            ready_tx.send(()).expect("signal ready");
+            done_rx.recv().expect("wait done");
+        });
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while ready_rx.try_recv().is_err() {
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for dmabuf create_immed"
+            );
+            state
+                .turn(&mut event_loop, Some(Duration::from_millis(5)))
+                .expect("turn");
+        }
+
+        let old_weak = Arc::downgrade(state.backend.gpu().renderer.device());
+        state.backend.gpu().renderer.device().mark_lost();
+        state.frame();
+
+        let leaked = old_weak.upgrade().is_some();
+        done_tx.send(()).expect("signal done");
+        client_thread.join().expect("client thread");
+
+        assert!(
+            !leaked,
+            "live unsampled dmabuf buffers must not keep the lost Vulkan device alive"
+        );
     }
 
     #[test]

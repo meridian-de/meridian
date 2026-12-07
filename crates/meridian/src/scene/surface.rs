@@ -610,6 +610,9 @@ pub fn drop_gpu_caches(surface: &WlSurface) {
         |_, states, ()| {
             if let Some(kept) = states.data_map.get::<Kept>() {
                 let mut state = kept.borrow_mut();
+                if let Some(attached) = &state.attached {
+                    drop(crate::dmabuf::take_imported(&attached.buffer));
+                }
                 state.memory = None;
                 state.imported.clear();
                 state.ahead = None;

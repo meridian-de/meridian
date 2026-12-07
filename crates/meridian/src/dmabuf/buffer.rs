@@ -7,7 +7,7 @@ use std::{
     hash::{Hash, Hasher},
     io,
     os::fd::{AsFd, BorrowedFd, OwnedFd},
-    sync::{Arc, Weak},
+    sync::{Arc, Mutex, Weak},
 };
 
 use calloop::{
@@ -36,6 +36,7 @@ struct Shared {
     format: Format,
     y_inverted: bool,
     planes: Vec<Plane>,
+    imported: Mutex<Option<meridian_vulkan::Texture>>,
 }
 
 #[derive(Debug)]
@@ -62,6 +63,7 @@ impl Dmabuf {
             format,
             y_inverted,
             planes,
+            imported: Mutex::new(None),
         })))
     }
 
@@ -84,6 +86,14 @@ impl Dmabuf {
 
     pub fn weak(&self) -> WeakDmabuf {
         WeakDmabuf(Arc::downgrade(&self.0))
+    }
+
+    pub fn set_imported(&self, texture: meridian_vulkan::Texture) {
+        *self.0.imported.lock().expect("imported dmabuf") = Some(texture);
+    }
+
+    pub fn take_imported(&self) -> Option<meridian_vulkan::Texture> {
+        self.0.imported.lock().expect("imported dmabuf").take()
     }
 
     /// Whether the GPU work queued on it is done: every plane's implicit
@@ -191,6 +201,18 @@ impl fmt::Debug for Dmabuf {
 impl WeakDmabuf {
     pub fn is_gone(&self) -> bool {
         self.0.strong_count() == 0
+    }
+
+    pub fn has_imported(&self) -> bool {
+        self.0
+            .upgrade()
+            .is_some_and(|shared| shared.imported.lock().expect("imported dmabuf").is_some())
+    }
+
+    pub fn drop_imported(&self) {
+        if let Some(shared) = self.0.upgrade() {
+            drop(shared.imported.lock().expect("imported dmabuf").take());
+        }
     }
 }
 

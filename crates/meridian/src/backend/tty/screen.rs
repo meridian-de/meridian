@@ -1548,6 +1548,7 @@ impl Screen {
     /// A framebuffer of a client's dmabuf, made once and kept while the
     /// client cycles through its buffers; none where the card refuses it.
     fn framebuffer_of(&mut self, device: &Device, dmabuf: &Dmabuf) -> Option<Rc<Framebuffer>> {
+        drop(dmabuf.take_imported());
         let weak = dmabuf.weak();
         if let Some(entry) = self.scanned.iter().find(|entry| entry.weak == weak) {
             return Some(Rc::clone(&entry.framebuffer));

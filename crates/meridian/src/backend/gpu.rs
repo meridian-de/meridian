@@ -303,6 +303,7 @@ impl Gpu {
     /// # Errors
     /// When the GPU does not draw into it.
     pub fn target(&mut self, dmabuf: &Dmabuf) -> Result<Texture, VulkanError> {
+        drop(dmabuf.take_imported());
         let weak = dmabuf.weak();
         if let Some(texture) = self.targets.get(&weak)
             && texture.on(self.renderer.device())
