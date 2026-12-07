@@ -252,14 +252,37 @@ fn kind(data: &[u8]) -> Kind {
     Kind::Raster
 }
 
+fn decoded_limits() -> image::Limits {
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(MAX_DECODED);
+    limits
+}
+
+fn checked_decoded_bytes(width: u32, height: u32, channels: u32) -> Result<usize, LoaderError> {
+    if !(1..=4).contains(&channels) {
+        return Err(LoaderError::Channels(channels));
+    }
+    let pixels = u64::from(width)
+        .checked_mul(u64::from(height))
+        .filter(|&count| count > 0)
+        .ok_or(LoaderError::TooManyPixels { width, height })?;
+    let rgba_bytes = pixels
+        .checked_mul(4)
+        .filter(|&bytes| bytes <= MAX_DECODED)
+        .ok_or(LoaderError::TooManyPixels { width, height })?;
+    let sample_bytes = pixels
+        .checked_mul(u64::from(channels))
+        .filter(|&bytes| bytes <= rgba_bytes)
+        .ok_or(LoaderError::TooManyPixels { width, height })?;
+    usize::try_from(sample_bytes).map_err(|_| LoaderError::TooManyPixels { width, height })
+}
+
 fn raster(data: Vec<u8>) -> Result<Picture, LoaderError> {
     use image::ImageDecoder;
     let mut reader = image::ImageReader::new(io::Cursor::new(data))
         .with_guessed_format()
         .map_err(LoaderError::ReadIo)?;
-    let mut limits = image::Limits::default();
-    limits.max_alloc = Some(MAX_DECODED);
-    reader.limits(limits);
+    reader.limits(decoded_limits());
     let mut decoder = reader.into_decoder()?;
     let orientation = decoder
         .orientation()
@@ -283,50 +306,82 @@ fn still(picture: Picture, asked: &Asked, threads: usize) -> Frames {
 
 fn frames(data: Vec<u8>, asked: &Asked, threads: usize) -> Result<Frames, LoaderError> {
     if let Some(moving) = moving(&data)? {
-        let mut frames = Vec::new();
-        let mut own = (0, 0);
-        let mut taken = 0;
-        for frame in moving {
-            let frame = frame?;
-            let (numerator, denominator) = frame.delay().numer_denom_ms();
-            let delay = numerator / denominator.max(1);
-            let buffer = frame.into_buffer();
-            own = (buffer.width(), buffer.height());
-            let picture = scaled(
-                Picture {
-                    width: buffer.width(),
-                    height: buffer.height(),
-                    pixels: buffer.into_raw(),
-                },
-                asked,
-                threads,
-            );
-            taken += picture.pixels.len();
-            if taken > MAX_FRAMES && !frames.is_empty() {
-                break;
-            }
-            frames.push((delay, picture));
-        }
-        if frames.is_empty() {
-            return Err(LoaderError::NoFrames);
-        }
-        return Ok((own, frames));
+        return collect_frames(moving, asked, threads, MAX_FRAMES);
     }
     Ok(still(raster(data)?, asked, threads))
 }
 
+fn collect_frames(
+    moving: image::Frames<'_>,
+    asked: &Asked,
+    threads: usize,
+    max_frames: usize,
+) -> Result<Frames, LoaderError> {
+    let mut frames = Vec::new();
+    let mut own = (0, 0);
+    let mut taken = 0_usize;
+    for frame in moving {
+        let frame = frame?;
+        let (numerator, denominator) = frame.delay().numer_denom_ms();
+        let delay = numerator / denominator.max(1);
+        let buffer = frame.into_buffer();
+        own = (buffer.width(), buffer.height());
+        let picture = scaled(
+            Picture {
+                width: buffer.width(),
+                height: buffer.height(),
+                pixels: buffer.into_raw(),
+            },
+            asked,
+            threads,
+        );
+        let next = taken.saturating_add(picture.pixels.len());
+        if next > max_frames {
+            if frames.is_empty() {
+                return Err(LoaderError::TooManyPixels {
+                    width: picture.width,
+                    height: picture.height,
+                });
+            }
+            break;
+        }
+        taken = next;
+        frames.push((delay, picture));
+    }
+    if frames.is_empty() {
+        return Err(LoaderError::NoFrames);
+    }
+    Ok((own, frames))
+}
+
 fn moving(data: &[u8]) -> Result<Option<image::Frames<'_>>, LoaderError> {
-    use image::{AnimationDecoder, ImageFormat, codecs};
+    use image::{AnimationDecoder, ImageDecoder, ImageFormat, codecs};
     let cursor = io::Cursor::new(data);
+    let limits = decoded_limits();
     Ok(match image::guess_format(data).ok() {
-        Some(ImageFormat::Gif) => Some(codecs::gif::GifDecoder::new(cursor)?.into_frames()),
+        Some(ImageFormat::Gif) => {
+            let mut decoder = codecs::gif::GifDecoder::new(cursor)?;
+            decoder.set_limits(limits)?;
+            let (width, height) = decoder.dimensions();
+            checked_decoded_bytes(width, height, 4)?;
+            Some(decoder.into_frames())
+        }
         Some(ImageFormat::WebP) => {
-            let decoder = codecs::webp::WebPDecoder::new(cursor)?;
-            decoder.has_animation().then(|| decoder.into_frames())
+            let mut decoder = codecs::webp::WebPDecoder::new(cursor)?;
+            decoder.set_limits(limits)?;
+            if decoder.has_animation() {
+                let (width, height) = decoder.dimensions();
+                checked_decoded_bytes(width, height, 4)?;
+                Some(decoder.into_frames())
+            } else {
+                None
+            }
         }
         Some(ImageFormat::Png) => {
-            let decoder = codecs::png::PngDecoder::new(cursor)?;
+            let decoder = codecs::png::PngDecoder::with_limits(cursor, limits)?;
             if decoder.is_apng()? {
+                let (width, height) = decoder.dimensions();
+                checked_decoded_bytes(width, height, 4)?;
                 Some(decoder.apng()?.into_frames())
             } else {
                 None
@@ -350,9 +405,8 @@ fn jpeg_xl(data: &[u8]) -> Result<Picture, LoaderError> {
         .map_err(|error| LoaderError::JpegXl(error.to_string()))?;
     let mut stream = render.stream();
     let (width, height, channels) = (stream.width(), stream.height(), stream.channels());
-    let count = usize::try_from(u64::from(width) * u64::from(height))
-        .map_err(|_| LoaderError::TooManyPixels { width, height })?;
-    let mut samples = vec![0_u8; count * channels as usize];
+    let sample_bytes = checked_decoded_bytes(width, height, channels)?;
+    let mut samples = vec![0_u8; sample_bytes];
     stream.write_to_buffer(&mut samples);
     let pixels = match channels {
         1 => samples
@@ -539,5 +593,178 @@ mod tests {
         assert_eq!(covering((3001, 2000), (1500, 1000)), Some((1501, 1000)));
         assert_eq!(covering((2880, 1800), (2880, 1800)), None, "covers already");
         assert_eq!(covering((1000, 800), (2880, 1800)), None, "never enlarged");
+    }
+
+    fn png_chunk(kind: [u8; 4], payload: &[u8]) -> Vec<u8> {
+        let mut crc = 0xffff_ffff_u32;
+        for &byte in kind.iter().chain(payload) {
+            crc ^= u32::from(byte);
+            for _ in 0..8 {
+                let mask = (crc & 1).wrapping_neg();
+                crc = (crc >> 1) ^ (0xedb8_8320 & mask);
+            }
+        }
+        let mut out = Vec::with_capacity(12 + payload.len());
+        out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+        out.extend_from_slice(&kind);
+        out.extend_from_slice(payload);
+        out.extend_from_slice(&(!crc).to_be_bytes());
+        out
+    }
+
+    fn oversized_gif(width: u16, height: u16) -> Vec<u8> {
+        let mut bytes = Vec::from(&b"GIF89a"[..]);
+        bytes.extend_from_slice(&width.to_le_bytes());
+        bytes.extend_from_slice(&height.to_le_bytes());
+        bytes.extend_from_slice(&[0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0x3b]);
+        bytes
+    }
+
+    fn oversized_apng(width: u32, height: u32) -> Vec<u8> {
+        let mut bytes = Vec::from([137, 80, 78, 71, 13, 10, 26, 10]);
+        let mut ihdr = Vec::with_capacity(13);
+        ihdr.extend_from_slice(&width.to_be_bytes());
+        ihdr.extend_from_slice(&height.to_be_bytes());
+        ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+        bytes.extend_from_slice(&png_chunk(*b"IHDR", &ihdr));
+        let mut actl = Vec::with_capacity(8);
+        actl.extend_from_slice(&2_u32.to_be_bytes());
+        actl.extend_from_slice(&0_u32.to_be_bytes());
+        bytes.extend_from_slice(&png_chunk(*b"acTL", &actl));
+        bytes.extend_from_slice(&png_chunk(*b"IDAT", &[]));
+        bytes.extend_from_slice(&png_chunk(*b"IEND", &[]));
+        bytes
+    }
+
+    fn oversized_animated_webp(width: u32, height: u32) -> Vec<u8> {
+        let mut body = Vec::from(&b"WEBP"[..]);
+        body.extend_from_slice(b"VP8X");
+        body.extend_from_slice(&10_u32.to_le_bytes());
+        body.extend_from_slice(&[0x02, 0, 0, 0]);
+        body.extend_from_slice(&(width - 1).to_le_bytes()[..3]);
+        body.extend_from_slice(&(height - 1).to_le_bytes()[..3]);
+        body.extend_from_slice(b"ANIM");
+        body.extend_from_slice(&6_u32.to_le_bytes());
+        body.extend_from_slice(&[0; 6]);
+        body.extend_from_slice(b"ANMF");
+        body.extend_from_slice(&24_u32.to_le_bytes());
+        body.extend_from_slice(&[0; 16]);
+        body.extend_from_slice(b"VP8L");
+        body.extend_from_slice(&0_u32.to_le_bytes());
+        let mut bytes = Vec::with_capacity(8 + body.len());
+        bytes.extend_from_slice(b"RIFF");
+        bytes.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&body);
+        bytes
+    }
+
+    #[test]
+    fn moving_rejects_oversized_animated_headers() {
+        let gif = oversized_gif(20_000, 20_000);
+        assert!(
+            super::moving(&gif).is_err(),
+            "oversized GIF must be rejected before decoding frames"
+        );
+        let apng = oversized_apng(20_000, 20_000);
+        assert!(
+            matches!(
+                super::moving(&apng),
+                Err(super::LoaderError::TooManyPixels {
+                    width: 20_000,
+                    height: 20_000,
+                })
+            ),
+            "oversized APNG must be rejected with TooManyPixels before decoding frames"
+        );
+        let webp = oversized_animated_webp(20_000, 20_000);
+        assert!(
+            matches!(
+                super::moving(&webp),
+                Err(super::LoaderError::TooManyPixels {
+                    width: 20_000,
+                    height: 20_000,
+                })
+            ),
+            "oversized animated WebP must be rejected with TooManyPixels before decoding frames"
+        );
+    }
+
+    #[test]
+    fn collect_frames_rejects_oversized_first_frame_and_truncates_later_frames() {
+        use image::{Delay, Frame, Rgba, RgbaImage, codecs::gif::GifEncoder};
+
+        let mut gif_bytes = Vec::new();
+        {
+            let mut encoder = GifEncoder::new(&mut gif_bytes);
+            let make_frame = |color| {
+                Frame::from_parts(
+                    RgbaImage::from_pixel(4, 4, Rgba(color)),
+                    0,
+                    0,
+                    Delay::from_numer_denom_ms(40, 1),
+                )
+            };
+            encoder
+                .encode_frames([make_frame([255, 0, 0, 255]), make_frame([0, 0, 255, 255])])
+                .expect("encoded test gif");
+        }
+
+        let frames_iter = super::moving(&gif_bytes)
+            .expect("gif opens")
+            .expect("gif is animated");
+        let rejected = super::collect_frames(frames_iter, &Asked::default(), 1, 32);
+        assert!(matches!(
+            rejected,
+            Err(super::LoaderError::TooManyPixels {
+                width: 4,
+                height: 4,
+            })
+        ));
+
+        let frames_iter = super::moving(&gif_bytes)
+            .expect("gif opens")
+            .expect("gif is animated");
+        let (own, kept) =
+            super::collect_frames(frames_iter, &Asked::default(), 1, 64).expect("first frame fits");
+        assert_eq!(own, (4, 4));
+        assert_eq!(kept.len(), 1);
+    }
+
+    #[test]
+    fn checked_decoded_bytes_validates_channels_overflow_and_rgba_cap() {
+        assert!(matches!(
+            super::checked_decoded_bytes(4, 4, 0),
+            Err(super::LoaderError::Channels(0))
+        ));
+        assert!(matches!(
+            super::checked_decoded_bytes(4, 4, 5),
+            Err(super::LoaderError::Channels(5))
+        ));
+        assert!(matches!(
+            super::checked_decoded_bytes(0, 10, 4),
+            Err(super::LoaderError::TooManyPixels {
+                width: 0,
+                height: 10,
+            })
+        ));
+        assert!(matches!(
+            super::checked_decoded_bytes(16_385, 16_385, 1),
+            Err(super::LoaderError::TooManyPixels {
+                width: 16_385,
+                height: 16_385,
+            })
+        ));
+        assert!(matches!(
+            super::checked_decoded_bytes(u32::MAX, u32::MAX, 4),
+            Err(super::LoaderError::TooManyPixels { .. })
+        ));
+        assert_eq!(
+            super::checked_decoded_bytes(16_384, 16_384, 1).expect("max grayscale fits"),
+            268_435_456
+        );
+        assert_eq!(
+            super::checked_decoded_bytes(16_384, 16_384, 4).expect("max rgba fits"),
+            1_073_741_824
+        );
     }
 }
