@@ -298,8 +298,6 @@ fn sim(path: &str, properties: &Properties) -> Sim {
     }
 }
 
-/// The SIMs read so far, by their paths. One at a path stays as it is until
-/// it is taken out, so each is read once.
 type Sims = RefCell<HashMap<String, Sim>>;
 
 const ANSWER_WITHIN: Duration = Duration::from_secs(25);
@@ -387,8 +385,16 @@ pub async fn send_puk(
     call_sim(connection, sim, "SendPuk", &(puk, pin)).await
 }
 
+fn sim_complete(sim: &Sim) -> bool {
+    !sim.iccid.is_empty() && !sim.operator_code.is_empty()
+}
+
 async fn sim_at(connection: &Connection, sims: &Sims, path: String) -> Option<Sim> {
-    let kept = sims.borrow().get(&path).cloned();
+    let kept = sims
+        .borrow()
+        .get(&path)
+        .filter(|sim| sim_complete(sim))
+        .cloned();
     if kept.is_some() {
         return kept;
     }
@@ -535,7 +541,26 @@ pub async fn change_pin(
     call_sim(connection, sim, "ChangePin", &(old, new)).await
 }
 
-async fn read_with(connection: &Connection, sims: &Sims) -> Vec<Modem> {
+fn invalidate_changed_locks(sims: &Sims, found: &[Found], previous: Option<&[Modem]>) {
+    let Some(previous) = previous else {
+        return;
+    };
+    let mut cached = sims.borrow_mut();
+    for entry in found {
+        let lock_changed = previous
+            .iter()
+            .find(|prior| prior.path == entry.modem.path)
+            .is_some_and(|prior| prior.lock != entry.modem.lock);
+        if !lock_changed {
+            continue;
+        }
+        for path in entry.sim.iter().chain(entry.slots.iter().flatten()) {
+            cached.remove(path);
+        }
+    }
+}
+
+async fn read_with(connection: &Connection, sims: &Sims, previous: Option<&[Modem]>) -> Vec<Modem> {
     let reply: zbus::Result<(Objects,)> = ask(
         connection,
         (PATH, "org.freedesktop.DBus.ObjectManager"),
@@ -559,6 +584,7 @@ async fn read_with(connection: &Connection, sims: &Sims) -> Vec<Modem> {
                 .any(|sim| sim == path)
         })
     });
+    invalidate_changed_locks(sims, &found, previous);
     let mut read = Vec::new();
     for Found {
         mut modem,
@@ -583,10 +609,24 @@ async fn read_with(connection: &Connection, sims: &Sims) -> Vec<Modem> {
 /// The modems as they are now: none without `ModemManager`, which is never
 /// started for the asking.
 pub async fn read(connection: &Connection) -> Vec<Modem> {
-    read_with(connection, &Sims::default()).await
+    read_with(connection, &Sims::default(), None).await
 }
 
-type Told = Pin<Box<dyn Stream<Item = ()>>>;
+enum Notice {
+    Presence,
+    Signal(String),
+}
+
+type Told = Pin<Box<dyn Stream<Item = Notice>>>;
+
+fn invalidate_for_notice(sims: &Sims, notice: &Notice) {
+    match notice {
+        Notice::Presence => sims.borrow_mut().clear(),
+        Notice::Signal(path) => {
+            sims.borrow_mut().remove(path);
+        }
+    }
+}
 
 /// The modems each time they are other than last told: once they are read,
 /// then as `ModemManager` comes and goes, and whatever it says changed while
@@ -606,18 +646,19 @@ pub async fn follow(connection: &Connection) -> zbus::Result<Changes> {
     let said = meridian_loop::bus::signals_of(connection, SERVICE)
         .await?
         .filter_map(|signal| {
-            let under_path = signal.header().path().is_some_and(|path| {
+            let path = signal.header().path().and_then(|path| {
                 let path = path.as_str();
-                path == PATH
+                (path == PATH
                     || path
                         .strip_prefix(PATH)
-                        .is_some_and(|rest| rest.starts_with('/'))
+                        .is_some_and(|rest| rest.starts_with('/')))
+                .then(|| Notice::Signal(path.to_owned()))
             });
-            std::future::ready(under_path.then_some(()))
+            std::future::ready(path)
         });
     let came_or_went = meridian_loop::bus::presence(connection, SERVICE)
         .await?
-        .map(drop);
+        .map(|_| Notice::Presence);
     Ok(Changes {
         connection: connection.clone(),
         told: Box::pin(futures_util::stream::select(came_or_went, said)),
@@ -631,13 +672,18 @@ impl Changes {
     /// gone.
     pub async fn next(&mut self) -> Option<Vec<Modem>> {
         loop {
-            self.told.next().await?;
+            let notice = self.told.next().await?;
+            invalidate_for_notice(&self.sims, &notice);
             // Read again from the start while more is told meanwhile.
             let modems = loop {
-                let reading = pin!(read_with(&self.connection, &self.sims));
+                let reading = pin!(read_with(
+                    &self.connection,
+                    &self.sims,
+                    self.last.as_deref()
+                ));
                 match futures_util::future::select(reading, self.told.next()).await {
                     Either::Left((modems, _)) => break modems,
-                    Either::Right((Some(()), _)) => {}
+                    Either::Right((Some(notice), _)) => invalidate_for_notice(&self.sims, &notice),
                     Either::Right((None, _)) => return None,
                 }
             };
@@ -895,5 +941,280 @@ mod tests {
                 State::Registered,
             ]
         );
+    }
+
+    struct TestBus {
+        address: String,
+        daemon: std::process::Child,
+        dir: std::path::PathBuf,
+    }
+
+    impl TestBus {
+        fn start() -> Self {
+            use std::{
+                io::{BufRead, BufReader},
+                process::{Command, Stdio},
+                sync::atomic::{AtomicU64, Ordering},
+            };
+
+            static COUNTER: AtomicU64 = AtomicU64::new(0);
+            let dir = std::env::temp_dir().join(format!(
+                "meridian-modem-bus-{}-{}",
+                std::process::id(),
+                COUNTER.fetch_add(1, Ordering::Relaxed),
+            ));
+            std::fs::create_dir_all(&dir).expect("create bus dir");
+            let config = dir.join("bus.conf");
+            std::fs::write(
+                &config,
+                format!(
+                    "<busconfig><type>session</type><listen>unix:tmpdir={}</listen>\
+                     <policy context=\"default\"><allow send_destination=\"*\" eavesdrop=\"true\"/>\
+                     <allow eavesdrop=\"true\"/><allow own=\"*\"/></policy></busconfig>",
+                    dir.display()
+                ),
+            )
+            .expect("write bus config");
+            let mut daemon = Command::new("dbus-daemon")
+                .arg(format!("--config-file={}", config.display()))
+                .args(["--nofork", "--nopidfile", "--print-address"])
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("spawn dbus-daemon");
+            let mut address = String::new();
+            BufReader::new(daemon.stdout.take().expect("daemon stdout"))
+                .read_line(&mut address)
+                .expect("read bus address");
+            Self {
+                address: address.trim().to_owned(),
+                daemon,
+                dir,
+            }
+        }
+    }
+
+    impl Drop for TestBus {
+        fn drop(&mut self) {
+            let _ = self.daemon.kill();
+            let _ = self.daemon.wait();
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    struct FakeMmState {
+        locked: bool,
+        signal: u32,
+        iccid: String,
+        operator_code: String,
+        operator_name: String,
+        sim_reads: usize,
+    }
+
+    struct FakeObjectManager(std::sync::Arc<std::sync::Mutex<FakeMmState>>);
+
+    #[zbus::interface(name = "org.freedesktop.DBus.ObjectManager")]
+    impl FakeObjectManager {
+        fn get_managed_objects(&self) -> Objects {
+            let state = self.0.lock().expect("lock state");
+            let (modem_state, lock) = if state.locked {
+                (3i32, 2u32)
+            } else {
+                (11i32, 1u32)
+            };
+            [object(
+                "/org/freedesktop/ModemManager1/Modem/0",
+                &[
+                    (
+                        MODEM,
+                        &[
+                            ("State", owned(modem_state)),
+                            ("SignalQuality", owned((state.signal, true))),
+                            ("UnlockRequired", owned(lock)),
+                            ("Sim", path("/org/freedesktop/ModemManager1/SIM/0")),
+                        ],
+                    ),
+                    (MODEM_3GPP, &[("RegistrationState", owned(1u32))]),
+                ],
+            )]
+            .into()
+        }
+    }
+
+    struct FakeModem(std::sync::Arc<std::sync::Mutex<FakeMmState>>);
+
+    #[zbus::interface(name = "org.freedesktop.ModemManager1.Modem")]
+    impl FakeModem {
+        #[zbus(property)]
+        fn unlock_required(&self) -> u32 {
+            if self.0.lock().expect("lock state").locked {
+                2
+            } else {
+                1
+            }
+        }
+
+        #[zbus(property)]
+        fn signal_quality(&self) -> (u32, bool) {
+            (self.0.lock().expect("lock state").signal, true)
+        }
+    }
+
+    struct FakeSim(std::sync::Arc<std::sync::Mutex<FakeMmState>>);
+
+    #[zbus::interface(name = "org.freedesktop.ModemManager1.Sim")]
+    impl FakeSim {
+        #[zbus(property)]
+        fn sim_identifier(&self) -> String {
+            let mut state = self.0.lock().expect("lock state");
+            state.sim_reads += 1;
+            state.iccid.clone()
+        }
+
+        #[zbus(property)]
+        fn operator_identifier(&self) -> String {
+            self.0.lock().expect("lock state").operator_code.clone()
+        }
+
+        #[zbus(property)]
+        fn operator_name(&self) -> String {
+            self.0.lock().expect("lock state").operator_name.clone()
+        }
+
+        async fn send_pin(
+            &self,
+            pin: &str,
+            #[zbus(object_server)] server: &zbus::ObjectServer,
+        ) -> zbus::fdo::Result<()> {
+            assert_eq!(pin, "1234");
+            {
+                let mut state = self.0.lock().expect("lock state");
+                state.locked = false;
+                state.operator_code = "26201".to_owned();
+                state.operator_name = "Home Mobile".to_owned();
+            }
+            let iface = server
+                .interface::<_, FakeModem>("/org/freedesktop/ModemManager1/Modem/0")
+                .await
+                .expect("modem iface");
+            iface
+                .get()
+                .await
+                .unlock_required_changed(iface.signal_emitter())
+                .await
+                .expect("emit unlock");
+            Ok(())
+        }
+    }
+
+    async fn next_modems(changes: &mut Changes) -> Vec<Modem> {
+        let next = pin!(changes.next());
+        let timeout = pin!(async_io::Timer::after(Duration::from_secs(3)));
+        match futures_util::future::select(next, timeout).await {
+            Either::Left((Some(modems), _)) => modems,
+            Either::Left((None, _)) => panic!("modem stream ended"),
+            Either::Right(_) => panic!("timed out waiting for modem state"),
+        }
+    }
+
+    async fn start_fake_mm(
+        address: &str,
+        state: &std::sync::Arc<std::sync::Mutex<FakeMmState>>,
+    ) -> Connection {
+        use std::sync::Arc;
+
+        zbus::connection::Builder::address(address)
+            .expect("server builder")
+            .serve_at(PATH, FakeObjectManager(Arc::clone(state)))
+            .expect("serve manager")
+            .serve_at(
+                "/org/freedesktop/ModemManager1/Modem/0",
+                FakeModem(Arc::clone(state)),
+            )
+            .expect("serve modem")
+            .serve_at(
+                "/org/freedesktop/ModemManager1/SIM/0",
+                FakeSim(Arc::clone(state)),
+            )
+            .expect("serve sim")
+            .name(SERVICE)
+            .expect("service name")
+            .build()
+            .await
+            .expect("server connect")
+    }
+
+    #[test]
+    fn sim_cache_refreshes_on_pin_unlock_and_sim_property_signal() {
+        use std::sync::{Arc, Mutex};
+
+        let bus = TestBus::start();
+        let state = Arc::new(Mutex::new(FakeMmState {
+            locked: true,
+            signal: 40,
+            iccid: "8949000000000000001".to_owned(),
+            operator_code: String::new(),
+            operator_name: String::new(),
+            sim_reads: 0,
+        }));
+        async_io::block_on(async {
+            let server = start_fake_mm(&bus.address, &state).await;
+            let client = zbus::connection::Builder::address(bus.address.as_str())
+                .expect("client builder")
+                .build()
+                .await
+                .expect("client connect");
+            let mut changes = follow(&client).await.expect("follow");
+
+            let locked = next_modems(&mut changes).await;
+            assert_eq!(locked[0].lock, Lock::Pin);
+            assert_eq!(locked[0].sim.as_ref().expect("sim").operator_code, "");
+
+            send_pin(&client, "/org/freedesktop/ModemManager1/SIM/0", "1234")
+                .await
+                .expect("send pin");
+            let unlocked = next_modems(&mut changes).await;
+            assert_eq!(unlocked[0].lock, Lock::None);
+            let sim = unlocked[0].sim.as_ref().expect("unlocked sim");
+            assert_eq!(sim.operator_code, "26201");
+            assert_eq!(sim.operator, "Home Mobile");
+
+            let reads_after_unlock = state.lock().expect("lock state").sim_reads;
+            state.lock().expect("lock state").signal = 80;
+            let modem_iface = server
+                .object_server()
+                .interface::<_, FakeModem>("/org/freedesktop/ModemManager1/Modem/0")
+                .await
+                .expect("modem iface");
+            modem_iface
+                .get()
+                .await
+                .signal_quality_changed(modem_iface.signal_emitter())
+                .await
+                .expect("emit signal");
+            assert_eq!(next_modems(&mut changes).await[0].signal, 80);
+            assert_eq!(
+                state.lock().expect("lock state").sim_reads,
+                reads_after_unlock
+            );
+
+            state.lock().expect("lock state").operator_name = "Carrier Plus".to_owned();
+            let sim_iface = server
+                .object_server()
+                .interface::<_, FakeSim>("/org/freedesktop/ModemManager1/SIM/0")
+                .await
+                .expect("sim iface");
+            sim_iface
+                .get()
+                .await
+                .operator_name_changed(sim_iface.signal_emitter())
+                .await
+                .expect("emit sim property");
+            let renamed = next_modems(&mut changes).await;
+            assert_eq!(
+                renamed[0].sim.as_ref().expect("renamed sim").operator,
+                "Carrier Plus"
+            );
+        });
     }
 }
