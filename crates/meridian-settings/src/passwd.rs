@@ -5,10 +5,10 @@
 //! they come, in the C locale.
 
 use std::{
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     io::{self, Read, Write},
     os::{fd::OwnedFd, unix::process::CommandExt},
-    process::{Command, Stdio},
+    process::{Child, Command, ExitStatus, Stdio},
     time::{Duration, Instant},
 };
 
@@ -46,20 +46,26 @@ pub fn change(current: &str, new: &str) -> Changed {
 
 fn run(current: &str, new: &str) -> io::Result<Changed> {
     let program = std::env::var_os(PROGRAM_VARIABLE).unwrap_or_else(|| OsString::from("passwd"));
+    run_with(&program, current, new, PATIENCE)
+}
+
+fn run_with(program: &OsStr, current: &str, new: &str, patience: Duration) -> io::Result<Changed> {
     let (main, terminal) = terminal()?;
-    let mut child = Command::new(program)
-        .env_clear()
-        .env("LC_ALL", "C")
-        .env("PATH", "/usr/bin:/bin")
-        .stdin(Stdio::from(terminal.try_clone()?))
-        .stdout(Stdio::from(terminal.try_clone()?))
-        .stderr(Stdio::from(terminal))
-        .process_group(0)
-        .spawn()?;
+    let child = ChildGuard(Some(
+        Command::new(program)
+            .env_clear()
+            .env("LC_ALL", "C")
+            .env("PATH", "/usr/bin:/bin")
+            .stdin(Stdio::from(terminal.try_clone()?))
+            .stdout(Stdio::from(terminal.try_clone()?))
+            .stderr(Stdio::from(terminal))
+            .process_group(0)
+            .spawn()?,
+    ));
     let mut main = std::fs::File::from(main);
     let mut said = Said::default();
     let answered = loop {
-        let Some(prompt) = said.prompt(&main)? else {
+        let Some(prompt) = said.prompt(&main, patience)? else {
             break None;
         };
         let lower = prompt.to_ascii_lowercase();
@@ -81,10 +87,7 @@ fn run(current: &str, new: &str) -> io::Result<Changed> {
         line.push(b'\n');
         main.write_all(&line)?;
     };
-    if answered.is_some() {
-        let _ = child.kill();
-    }
-    let status = child.wait()?;
+    let status = child.finish(answered.is_some())?;
     if status.success() && answered.is_none() {
         return Ok(Changed::Done);
     }
@@ -95,6 +98,27 @@ fn run(current: &str, new: &str) -> io::Result<Changed> {
     } else {
         Changed::Failed(said.last_line().unwrap_or_else(|| status.to_string()))
     })
+}
+
+struct ChildGuard(Option<Child>);
+
+impl ChildGuard {
+    fn finish(mut self, kill: bool) -> io::Result<ExitStatus> {
+        let mut child = self.0.take().expect("child guard holds child");
+        if kill {
+            let _ = child.kill();
+        }
+        child.wait()
+    }
+}
+
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
 }
 
 /// A new terminal: its main side, and the side passwd talks to, which does
@@ -123,8 +147,12 @@ struct Said {
 }
 
 impl Said {
-    fn prompt(&mut self, mut main: &std::fs::File) -> io::Result<Option<String>> {
-        let deadline = Instant::now() + PATIENCE;
+    fn prompt(
+        &mut self,
+        mut main: &std::fs::File,
+        patience: Duration,
+    ) -> io::Result<Option<String>> {
+        let deadline = Instant::now() + patience;
         let mut buffer = [0; 512];
         loop {
             let unread = &self.text[self.read..];
@@ -176,5 +204,48 @@ impl Said {
             .map(str::trim)
             .find(|line| line.starts_with("passwd:") && !line.ends_with("unchanged"))
             .map(|line| line.trim_start_matches("passwd:").trim().to_owned())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{fs, os::unix::fs::PermissionsExt, path::Path};
+
+    use super::*;
+
+    #[test]
+    fn timed_out_passwd_child_is_killed_and_reaped() {
+        let folder = tempfile::tempdir().expect("temp folder");
+        let pid_file = folder.path().join("pid");
+        let script = folder.path().join("fake-passwd");
+        fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\necho $$ > \"{}\"\nexec sleep 60\n",
+                pid_file.display()
+            ),
+        )
+        .expect("script written");
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).expect("script executable");
+
+        let outcome = run_with(script.as_os_str(), "old", "new", Duration::from_millis(300));
+        assert_eq!(
+            outcome.expect_err("stalled child times out").kind(),
+            io::ErrorKind::TimedOut
+        );
+
+        let pid: i32 = fs::read_to_string(&pid_file)
+            .expect("script wrote its pid")
+            .trim()
+            .parse()
+            .expect("numeric pid");
+        let leaked = Path::new(&format!("/proc/{pid}")).exists();
+        if leaked && let Some(raw) = rustix::process::Pid::from_raw(pid) {
+            let _ = rustix::process::kill_process(raw, rustix::process::Signal::KILL);
+        }
+        assert!(
+            !leaked,
+            "timed-out passwd child {pid} was not killed and reaped"
+        );
     }
 }
