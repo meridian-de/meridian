@@ -8,6 +8,7 @@ use std::{
     collections::HashMap,
     os::fd::{AsFd, OwnedFd},
     rc::{Rc, Weak},
+    time::Duration,
 };
 
 use futures_util::StreamExt;
@@ -64,6 +65,15 @@ const INTERFACE: &str = r#"<node>
   </interface>
 </node>"#;
 const VERSION: u32 = 1;
+// Bounds pending clipboard write pipes per session so an unresponsive remote
+// client cannot exhaust portal file descriptors.
+const MAX_TRANSFERS: usize = 32;
+// Bounds MIME types offered per SetSelection call so a client cannot flood
+// the Wayland data source with arbitrary offers.
+const MAX_MIME_TYPES: usize = 64;
+// Closes unanswered clipboard transfer pipes so local pasting applications
+// receive EOF instead of blocking indefinitely.
+const TRANSFER_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub struct Clipboard {
     _registration: Registration,
@@ -149,7 +159,13 @@ fn no_clipboard(path: &str) -> Refusal {
 enum Event {
     Device(ext_data_control_device_v1::Event),
     Source(u64, ext_data_control_source_v1::Event),
+    ExpireTransfer(u32),
     Settled,
+}
+
+struct PendingTransfer {
+    fd: OwnedFd,
+    _timeout: meridian_loop::Source,
 }
 
 struct Inner {
@@ -162,7 +178,7 @@ struct Inner {
     source: Option<(u64, ExtDataControlSourceV1)>,
     generation: u64,
     settling: usize,
-    transfers: HashMap<u32, OwnedFd>,
+    transfers: HashMap<u32, PendingTransfer>,
     next_serial: u32,
 }
 
@@ -224,7 +240,11 @@ impl SharedClipboard {
     /// The end the app writes the data asked for under `serial` into,
     /// handed over once.
     pub fn take_transfer(&self, serial: u32) -> Option<OwnedFd> {
-        self.inner.borrow_mut().transfers.remove(&serial)
+        self.inner
+            .borrow_mut()
+            .transfers
+            .remove(&serial)
+            .map(|pending| pending.fd)
     }
 
     /// The app has the write end from `take_transfer`, and closing it is
@@ -255,6 +275,7 @@ impl Drop for SharedClipboard {
     fn drop(&mut self) {
         self.task.take();
         let mut inner = self.inner.borrow_mut();
+        inner.transfers.clear();
         if let Some((offer, _)) = inner.selection.take() {
             offer.destroy();
         }
@@ -287,6 +308,7 @@ impl Inner {
                 }
             }
             Event::Device(Device::Finished) => {
+                self.transfers.clear();
                 if let Some(device) = self.device.take() {
                     device.destroy();
                 }
@@ -296,10 +318,21 @@ impl Inner {
                     .source
                     .as_ref()
                     .is_some_and(|(current, _)| *current == generation)
+                    && self.transfers.len() < MAX_TRANSFERS
                 {
                     let serial = self.next_serial;
                     self.next_serial = self.next_serial.wrapping_add(1).max(1);
-                    self.transfers.insert(serial, fd);
+                    let expire = self.hand_on.clone();
+                    let timeout = meridian_loop::after(TRANSFER_TIMEOUT, move || {
+                        let _ = expire.unbounded_send(Event::ExpireTransfer(serial));
+                    });
+                    self.transfers.insert(
+                        serial,
+                        PendingTransfer {
+                            fd,
+                            _timeout: timeout,
+                        },
+                    );
                     self.bus.emit(
                         OBJECT_PATH,
                         NAME,
@@ -315,9 +348,13 @@ impl Inner {
                     .is_some_and(|(current, _)| *current == generation)
                     && let Some((_, source)) = self.source.take()
                 {
+                    self.transfers.clear();
                     source.destroy();
                     self.wayland.flush();
                 }
+            }
+            Event::ExpireTransfer(serial) => {
+                self.transfers.remove(&serial);
             }
             Event::Settled => {
                 self.settling -= 1;
@@ -372,6 +409,7 @@ impl Inner {
         let Some(manager) = self.wayland.globals.data_control.clone() else {
             return;
         };
+        self.transfers.clear();
         if let Some((_, source)) = self.source.take() {
             source.destroy();
         }
@@ -388,7 +426,7 @@ impl Inner {
                 let _ = events.unbounded_send(Event::Source(generation, event));
             }),
         );
-        for mime_type in mime_types {
+        for mime_type in mime_types.iter().take(MAX_MIME_TYPES) {
             source.offer(mime_type.clone());
         }
         device.set_selection(Some(&source));

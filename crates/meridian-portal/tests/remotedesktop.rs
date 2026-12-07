@@ -901,6 +901,147 @@ mod clipboard {
         let pasted = pasting.join().expect("the paste");
         assert!(pasted.stdout.is_empty(), "{pasted:?}");
     }
+
+    fn set_selection(remote: &Remote, sharing: &Sharing, mime_types: &[String]) {
+        let offered: Vec<&str> = mime_types.iter().map(String::as_str).collect();
+        remote
+            .portal
+            .call(
+                "Clipboard",
+                "SetSelection",
+                Variant::tuple_from_iter([
+                    path(sharing),
+                    HashMap::from([("mime_types", offered.to_variant())]).to_variant(),
+                ]),
+            )
+            .recv_timeout(PATIENCE)
+            .expect("SetSelection answer")
+            .expect("SetSelection succeeds");
+    }
+
+    fn spawn_paste(
+        remote: &Remote,
+        seconds: &str,
+    ) -> std::thread::JoinHandle<std::process::Output> {
+        let mut command = remote.portal.session.command("timeout");
+        command.args([seconds, "wl-paste", "--no-newline"]);
+        std::thread::spawn(move || command.output().expect("wl-paste runs"))
+    }
+
+    fn start_clipboard_session() -> (Remote, Heard, Sharing) {
+        let remote = Remote::start();
+        let heard = Heard::listen(&remote);
+        let (sharing, _) = remote.allowed(Asking {
+            devices: KEYBOARD,
+            clipboard: true,
+            ..Asking::default()
+        });
+        (remote, heard, sharing)
+    }
+
+    fn begin_paste(
+        remote: &Remote,
+        heard: &Heard,
+        sharing: &Sharing,
+        seconds: &str,
+    ) -> (std::thread::JoinHandle<std::process::Output>, u32) {
+        set_selection(remote, sharing, &[TEXT.to_owned()]);
+        heard.wait("the app's selection", |name, parameters| {
+            owner(name, parameters, TEXT, true)
+        });
+        let pasting = spawn_paste(remote, seconds);
+        let serial = heard.wait("a transfer", |name, parameters| {
+            let (_, _, serial) = parameters.get::<(ObjectPath, String, u32)>()?;
+            (name == "SelectionTransfer").then_some(serial)
+        });
+        (pasting, serial)
+    }
+
+    fn assert_transfer_unwritable(remote: &Remote, sharing: &Sharing, serial: u32, reason: &str) {
+        assert!(
+            remote
+                .portal
+                .call_for_fd(
+                    "Clipboard",
+                    "SelectionWrite",
+                    Variant::tuple_from_iter([path(sharing), serial.to_variant()]),
+                )
+                .is_err(),
+            "{reason}"
+        );
+    }
+
+    #[test]
+    fn replacing_selection_closes_pending_transfers_and_caps_mimes() {
+        let (remote, heard, sharing) = start_clipboard_session();
+        let many: Vec<String> = (0..100).map(|i| format!("text/x-meridian-{i}")).collect();
+        set_selection(&remote, &sharing, &many);
+        let offered = heard.wait("capped selection", |name, parameters| {
+            let (_, options) = parameters.get::<(ObjectPath, HashMap<String, Variant>)>()?;
+            let types: Vec<String> = options.get("mime_types")?.get()?;
+            let owned: bool = options.get("session_is_owner")?.get()?;
+            (name == "SelectionOwnerChanged" && owned && !types.is_empty()).then_some(types)
+        });
+        assert!(
+            offered.len() <= 64,
+            "expected MIME types to be capped at 64, got {}",
+            offered.len()
+        );
+
+        let (pasting, serial) = begin_paste(&remote, &heard, &sharing, "5");
+        let started = std::time::Instant::now();
+        set_selection(&remote, &sharing, &[]);
+        let pasted = pasting.join().expect("paste after clear joins");
+        assert!(
+            pasted.status.success() && started.elapsed() < std::time::Duration::from_secs(3),
+            "pending transfer stayed open after SetSelection cleared source: {pasted:?}"
+        );
+        assert_transfer_unwritable(
+            &remote,
+            &sharing,
+            serial,
+            "cleared transfer serial must no longer be writable",
+        );
+    }
+
+    #[test]
+    fn cancelling_selection_closes_pending_transfers() {
+        let (remote, heard, sharing) = start_clipboard_session();
+        let (pasting, serial) = begin_paste(&remote, &heard, &sharing, "5");
+        let started = std::time::Instant::now();
+        let mut copy = remote.portal.session.command("wl-copy");
+        copy.arg("taken by host");
+        let _copied = remote.portal.session.client(copy);
+        let pasted = pasting.join().expect("paste after cancel joins");
+        assert!(
+            pasted.status.success() && started.elapsed() < std::time::Duration::from_secs(3),
+            "pending transfer stayed open after Source::Cancelled: {pasted:?}"
+        );
+        assert_transfer_unwritable(
+            &remote,
+            &sharing,
+            serial,
+            "cancelled transfer serial must no longer be writable",
+        );
+    }
+
+    #[test]
+    fn an_unanswered_transfer_expires_and_closes_the_pipe() {
+        let (remote, heard, sharing) = start_clipboard_session();
+        let (pasting, serial) = begin_paste(&remote, &heard, &sharing, "10");
+        let pasted = pasting.join().expect("expired paste joins");
+        assert!(
+            pasted.status.success(),
+            "unanswered transfer never closed the pipe: {pasted:?}"
+        );
+        assert!(pasted.stdout.is_empty(), "{pasted:?}");
+        assert_transfer_unwritable(
+            &remote,
+            &sharing,
+            serial,
+            "expired transfer serial must no longer be writable",
+        );
+    }
 }
 
 #[test]
