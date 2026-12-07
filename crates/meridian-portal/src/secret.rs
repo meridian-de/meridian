@@ -4,7 +4,7 @@
 //! the first time the app asks, and written to the descriptor the app
 //! passed.
 
-use std::{collections::HashMap, io::Write, os::fd::OwnedFd, rc::Rc};
+use std::{cell::RefCell, collections::HashMap, io::Write, os::fd::OwnedFd, rc::Rc};
 
 use futures_util::{StreamExt, lock::Mutex};
 use serde::{Serialize, de::DeserializeOwned};
@@ -40,6 +40,7 @@ const SERVICE_PATH: &str = "/org/freedesktop/secrets";
 const SERVICE: &str = "org.freedesktop.Secret.Service";
 const COLLECTION: &str = "org.freedesktop.Secret.Collection";
 const ITEM: &str = "org.freedesktop.Secret.Item";
+const SESSION: &str = "org.freedesktop.Secret.Session";
 const PROMPT: &str = "org.freedesktop.Secret.Prompt";
 /// The schema of the apps' secrets in the keyring.
 pub const SCHEMA: &str = "org.freedesktop.impl.portal.Secret";
@@ -93,6 +94,12 @@ async fn retrieve(call: Call, turn: Rc<Mutex<()>>) {
     call.reply(answer);
 }
 
+#[derive(Default)]
+struct Active {
+    session: Option<String>,
+    prompt: Option<String>,
+}
+
 async fn answer(
     bus: &Bus,
     handle: &str,
@@ -105,32 +112,59 @@ async fn answer(
         tracing::warn!("a secret asked for without an app id");
         Response::Other
     } else {
-        // One at a time: two first asks of an app would each make it a
-        // secret, the second in place of the one the first handed out.
-        let secret = async {
-            let _turn = turn.lock().await;
-            secret_for(bus.connection(), app_id).await
-        };
-        match request.unless_closed(secret).await {
-            Some(Ok(secret)) => match hand_over(fd, &secret) {
-                Ok(()) => Response::Success,
-                Err(error) => {
-                    tracing::warn!("the secret of {app_id} did not reach it: {error}");
-                    Response::Other
-                }
-            },
-            Some(Err(error)) => {
-                tracing::warn!("no secret for {app_id}: {error}");
-                if matches!(error, SecretError::Cancelled) {
-                    Response::Cancelled
-                } else {
-                    Response::Other
-                }
-            }
-            None => Response::Cancelled,
-        }
+        retrieve_secret(bus.connection(), &mut request, app_id, fd, turn).await
     };
     Ok(portal::response(response, portal::Results::new()))
+}
+
+async fn retrieve_secret(
+    connection: &Connection,
+    request: &mut Request,
+    app_id: &str,
+    fd: OwnedFd,
+    turn: &Mutex<()>,
+) -> Response {
+    // One at a time: two first asks of an app would each make it a
+    // secret, the second in place of the one the first handed out.
+    let Some(_turn) = request.unless_closed(turn.lock()).await else {
+        return Response::Cancelled;
+    };
+    let active = RefCell::new(Active::default());
+    let outcome = request
+        .unless_closed(secret_for(connection, app_id, &active))
+        .await;
+    cleanup(connection, &active).await;
+    match outcome {
+        Some(Ok(secret)) => match hand_over(fd, &secret) {
+            Ok(()) => Response::Success,
+            Err(error) => {
+                tracing::warn!("the secret of {app_id} did not reach it: {error}");
+                Response::Other
+            }
+        },
+        Some(Err(error)) => {
+            tracing::warn!("no secret for {app_id}: {error}");
+            if matches!(error, SecretError::Cancelled) {
+                Response::Cancelled
+            } else {
+                Response::Other
+            }
+        }
+        None => Response::Cancelled,
+    }
+}
+
+async fn cleanup(connection: &Connection, active: &RefCell<Active>) {
+    let (prompt, session) = {
+        let mut active = active.borrow_mut();
+        (active.prompt.take(), active.session.take())
+    };
+    if let Some(prompt) = prompt {
+        let _ = call::<()>(connection, &prompt, PROMPT, "Dismiss", &()).await;
+    }
+    if let Some(session) = session {
+        let _ = call::<()>(connection, &session, SESSION, "Close", &()).await;
+    }
 }
 
 fn hand_over(fd: OwnedFd, secret: &[u8]) -> std::io::Result<()> {
@@ -159,6 +193,7 @@ fn object(path: &str) -> ObjectPath<'_> {
 async fn secret_for(
     connection: &Connection,
     app_id: &str,
+    active: &RefCell<Active>,
 ) -> Result<Zeroizing<Vec<u8>>, SecretError> {
     let (_, session): (OwnedValue, OwnedObjectPath) = call(
         connection,
@@ -168,24 +203,17 @@ async fn secret_for(
         &("plain", Value::from("")),
     )
     .await?;
-    let secret = kept_or_made(connection, session.as_str(), app_id).await;
-    let _ = call::<()>(
-        connection,
-        session.as_str(),
-        "org.freedesktop.Secret.Session",
-        "Close",
-        &(),
-    )
-    .await;
-    secret
+    active.borrow_mut().session = Some(session.as_str().to_owned());
+    kept_or_made(connection, session.as_str(), app_id, active).await
 }
 
 async fn kept_or_made(
     connection: &Connection,
     session: &str,
     app_id: &str,
+    active: &RefCell<Active>,
 ) -> Result<Zeroizing<Vec<u8>>, SecretError> {
-    let collection = default_collection(connection).await?;
+    let collection = default_collection(connection, active).await?;
     let (_, prompt): (Vec<OwnedObjectPath>, OwnedObjectPath) = call(
         connection,
         SERVICE_PATH,
@@ -195,7 +223,7 @@ async fn kept_or_made(
     )
     .await?;
     if prompt.as_str() != "/" {
-        prompted(connection, prompt.as_str()).await?;
+        prompted(connection, prompt.as_str(), active).await?;
     }
     let attributes = HashMap::from([("xdg:schema", SCHEMA), ("app_id", app_id)]);
     let found: Vec<OwnedObjectPath> = call(
@@ -237,7 +265,7 @@ async fn kept_or_made(
         &secret[..],
         "application/octet-stream",
     );
-    call::<(OwnedObjectPath, OwnedObjectPath)>(
+    let (_, prompt) = call::<(OwnedObjectPath, OwnedObjectPath)>(
         connection,
         &collection,
         COLLECTION,
@@ -245,10 +273,16 @@ async fn kept_or_made(
         &(properties, encoded, true),
     )
     .await?;
+    if prompt.as_str() != "/" {
+        prompted(connection, prompt.as_str(), active).await?;
+    }
     Ok(secret)
 }
 
-async fn default_collection(connection: &Connection) -> Result<String, SecretError> {
+async fn default_collection(
+    connection: &Connection,
+    active: &RefCell<Active>,
+) -> Result<String, SecretError> {
     let alias: OwnedObjectPath = call(
         connection,
         SERVICE_PATH,
@@ -275,14 +309,19 @@ async fn default_collection(connection: &Connection) -> Result<String, SecretErr
     if made.as_str() != "/" {
         return Ok(made.as_str().to_owned());
     }
-    OwnedObjectPath::try_from(prompted(connection, prompt.as_str()).await?)
+    OwnedObjectPath::try_from(prompted(connection, prompt.as_str(), active).await?)
         .ok()
         .map(|collection| collection.as_str().to_owned())
         .filter(|collection| collection != "/")
         .ok_or_else(|| failed("no default keyring was made"))
 }
 
-async fn prompted(connection: &Connection, path: &str) -> Result<OwnedValue, SecretError> {
+async fn prompted(
+    connection: &Connection,
+    path: &str,
+    active: &RefCell<Active>,
+) -> Result<OwnedValue, SecretError> {
+    active.borrow_mut().prompt = Some(path.to_owned());
     let completed =
         meridian_loop::bus::signals(connection, (Some(SECRETS), path, PROMPT), Some("Completed"))
             .await?;
@@ -291,6 +330,9 @@ async fn prompted(connection: &Connection, path: &str) -> Result<OwnedValue, Sec
         .next()
         .await
         .and_then(|signal| meridian_loop::bus::body::<(bool, OwnedValue)>(&signal));
+    if completed.is_some() {
+        active.borrow_mut().prompt = None;
+    }
     match completed {
         Some((false, result)) => Ok(result),
         Some((true, _)) => Err(SecretError::Cancelled),

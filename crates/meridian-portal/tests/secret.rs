@@ -237,3 +237,120 @@ fn it_says_which_version_it_implements() {
     let portal = Portal::start();
     assert_eq!(portal.version("Secret"), 1);
 }
+
+const PROMPT_XML: &str = r#"<node><interface name="org.freedesktop.Secret.Prompt">
+  <method name="Prompt"><arg type="s" direction="in"/></method>
+  <method name="Dismiss"/>
+</interface></node>"#;
+const PROMPT_PATH: &str = "/org/freedesktop/secrets/prompt/p1";
+
+#[derive(Default)]
+struct LeakCounts {
+    open_sessions: usize,
+    closed_sessions: usize,
+    open_prompts: usize,
+    dismissed_prompts: usize,
+}
+
+fn locked_service_call(
+    method: &str,
+    counts: &Mutex<LeakCounts>,
+) -> Result<Option<Variant>, (String, String)> {
+    Ok(Some(match method {
+        "OpenSession" => {
+            counts.lock().expect("counts lock").open_sessions += 1;
+            ("".to_variant(), path(OPENED)).to_variant()
+        }
+        "ReadAlias" => (path(LOGIN),).to_variant(),
+        "Unlock" => {
+            let mut state = counts.lock().expect("counts lock");
+            if state.open_prompts >= 16 {
+                return Err((
+                    "org.freedesktop.DBus.Error.LimitsExceeded".to_owned(),
+                    "too many open prompts".to_owned(),
+                ));
+            }
+            state.open_prompts += 1;
+            (Vec::<ObjectPath>::new(), path(PROMPT_PATH)).to_variant()
+        }
+        _ => return Ok(None),
+    }))
+}
+
+fn locked_keyring(
+    portal: &Portal,
+) -> (
+    Service,
+    Arc<Mutex<LeakCounts>>,
+    std::sync::mpsc::Receiver<()>,
+) {
+    let counts: Arc<Mutex<LeakCounts>> = Arc::default();
+    let (service_counts, session_counts, prompt_counts) = (
+        Arc::clone(&counts),
+        Arc::clone(&counts),
+        Arc::clone(&counts),
+    );
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    let service = Service::builder("org.freedesktop.secrets")
+        .object("/org/freedesktop/secrets", SERVICE, move |call| {
+            locked_service_call(call.method.as_str(), &service_counts)
+        })
+        .object(OPENED, SESSION, move |call| {
+            if call.method == "Close" {
+                let mut state = session_counts.lock().expect("counts lock");
+                state.open_sessions = state.open_sessions.saturating_sub(1);
+                state.closed_sessions += 1;
+            }
+            Ok(None)
+        })
+        .object(PROMPT_PATH, PROMPT_XML, move |call| {
+            match call.method.as_str() {
+                "Prompt" => {
+                    let _ = started_tx.send(());
+                }
+                "Dismiss" => {
+                    let mut state = prompt_counts.lock().expect("counts lock");
+                    state.open_prompts = state.open_prompts.saturating_sub(1);
+                    state.dismissed_prompts += 1;
+                }
+                _ => {}
+            }
+            Ok(None)
+        })
+        .start(portal.session.session_bus().address());
+    (service, counts, started_rx)
+}
+
+#[test]
+fn canceling_a_locked_secret_request_dismisses_prompt_and_closes_session() {
+    const ROUNDS: usize = 18;
+    let portal = Portal::start();
+    let (_service, counts, prompt_started) = locked_keyring(&portal);
+
+    for round in 0..ROUNDS {
+        let token = format!("cancel_{round}");
+        let handle = format!("/org/freedesktop/portal/desktop/request/1_1/{token}");
+        let connection = portal.connection.clone();
+        let worker =
+            std::thread::spawn(move || retrieve_on(&connection, &token, "org.example.App"));
+
+        prompt_started
+            .recv_timeout(meridian_testing::PATIENCE)
+            .expect("prompt started");
+        portal
+            .call_at(&handle, "Request", "Close", None)
+            .recv_timeout(meridian_testing::PATIENCE)
+            .expect("Close answered")
+            .expect("Close succeeds");
+
+        let (response, secret) = worker.join().expect("RetrieveSecret finishes");
+        assert_eq!(response, 1, "round {round} must report Cancelled");
+        assert!(secret.is_empty());
+    }
+
+    let state = counts.lock().expect("counts lock");
+    assert_eq!(state.open_prompts, 0, "canceled prompts leaked");
+    assert_eq!(state.dismissed_prompts, ROUNDS);
+    assert_eq!(state.open_sessions, 0, "canceled sessions leaked");
+    assert_eq!(state.closed_sessions, ROUNDS);
+}
