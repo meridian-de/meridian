@@ -531,8 +531,21 @@ fn glob_match(pattern: &str, name: &str) -> bool {
 
 impl Rule {
     fn matches(&self, bytes: &[u8]) -> bool {
-        let found = (self.start..self.start + self.range).any(|at| {
-            let Some(read) = bytes.get(at..at + self.value.len()) else {
+        let Some(max_start) = bytes.len().checked_sub(self.value.len()) else {
+            return false;
+        };
+        if self.start > max_start {
+            return false;
+        }
+        let end = self
+            .start
+            .saturating_add(self.range)
+            .min(max_start.saturating_add(1));
+        let found = (self.start..end).any(|at| {
+            let Some(read) = at
+                .checked_add(self.value.len())
+                .and_then(|stop| bytes.get(at..stop))
+            else {
                 return false;
             };
             match &self.mask {
@@ -601,22 +614,23 @@ fn nest(lines: Vec<(usize, Rule)>) -> Vec<Rule> {
     roots
 }
 
+fn parse_digits(from: &[u8]) -> Option<(usize, usize)> {
+    let count = from.iter().take_while(|byte| byte.is_ascii_digit()).count();
+    if count == 0 {
+        return Some((0, 0));
+    }
+    let value = std::str::from_utf8(&from[..count]).ok()?.parse().ok()?;
+    Some((value, count))
+}
+
 fn parse_rule(line: &[u8]) -> Option<(usize, Rule, &[u8])> {
-    let digits = |from: &[u8]| -> (usize, usize) {
-        let count = from.iter().take_while(|byte| byte.is_ascii_digit()).count();
-        let value = std::str::from_utf8(&from[..count])
-            .ok()
-            .and_then(|digits| digits.parse().ok())
-            .unwrap_or(0);
-        (value, count)
-    };
-    let (indent, used) = digits(line);
+    let (indent, used) = parse_digits(line)?;
     let mut at = used;
     if line.get(at) != Some(&b'>') {
         return None;
     }
     at += 1;
-    let (start, used) = digits(&line[at..]);
+    let (start, used) = parse_digits(&line[at..])?;
     at += used;
     if line.get(at) != Some(&b'=') {
         return None;
@@ -624,22 +638,25 @@ fn parse_rule(line: &[u8]) -> Option<(usize, Rule, &[u8])> {
     at += 1;
     let length = usize::from(u16::from_be_bytes([*line.get(at)?, *line.get(at + 1)?]));
     at += 2;
-    let mut value = line.get(at..at + length)?.to_vec();
-    at += length;
+    let value_end = at.checked_add(length)?;
+    let mut value = line.get(at..value_end)?.to_vec();
+    at = value_end;
     let mut mask = None;
     if line.get(at) == Some(&b'&') {
-        mask = Some(line.get(at + 1..at + 1 + length)?.to_vec());
-        at += 1 + length;
+        let mask_start = at + 1;
+        let mask_end = mask_start.checked_add(length)?;
+        mask = Some(line.get(mask_start..mask_end)?.to_vec());
+        at = mask_end;
     }
     let mut word = 1;
     if line.get(at) == Some(&b'~') {
-        let (size, used) = digits(&line[at + 1..]);
+        let (size, used) = parse_digits(&line[at + 1..])?;
         word = size;
         at += 1 + used;
     }
     let mut range = 1;
     if line.get(at) == Some(&b'+') {
-        let (length, used) = digits(&line[at + 1..]);
+        let (length, used) = parse_digits(&line[at + 1..])?;
         range = length.max(1);
         at += 1 + used;
     }
@@ -860,5 +877,38 @@ mod tests {
         // A non-existent path with a unique extension resolves by name alone.
         let missing = root.path().join("never-opened.png");
         assert_eq!(database.guess_file(&missing), "image/png");
+    }
+
+    #[test]
+    fn malformed_magic_offsets_and_ranges_do_not_overflow_or_stall() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let dir = root.path().join("mime");
+        fs::create_dir_all(&dir).expect("create mime dir");
+
+        let mut overflow_magic = b"MIME-Magic\0\n[50:application/x-overflow]\n>".to_vec();
+        overflow_magic.extend_from_slice(usize::MAX.to_string().as_bytes());
+        overflow_magic.extend_from_slice(b"=\x00\x01x+1\n");
+        fs::write(dir.join("magic"), &overflow_magic).expect("write overflow magic");
+        let db = Database::load_from(std::slice::from_ref(&dir));
+        assert_eq!(db.guess(None, Some(b"x")), TEXT);
+
+        let huge_range = b"MIME-Magic\0\n[50:application/x-range]\n>0=\x00\x01z+9999999999\n\
+              [50:application/x-huge-start]\n>99999999999999999999999999999=\x00\x01a\n";
+        fs::write(dir.join("magic"), huge_range).expect("write range magic");
+        let db = Database::load_from(std::slice::from_ref(&dir));
+        let started = std::time::Instant::now();
+        assert_eq!(db.guess(None, Some(b"abc")), TEXT);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(1),
+            "magic scan stalled for {:?}",
+            started.elapsed()
+        );
+
+        let mut match_end = b"MIME-Magic\0\n[50:application/x-end]\n>0=\x00\x01z+".to_vec();
+        match_end.extend_from_slice(usize::MAX.to_string().as_bytes());
+        match_end.push(b'\n');
+        fs::write(dir.join("magic"), &match_end).expect("write match-end magic");
+        let db = Database::load_from(std::slice::from_ref(&dir));
+        assert_eq!(db.guess(None, Some(b"abz")), "application/x-end");
     }
 }
