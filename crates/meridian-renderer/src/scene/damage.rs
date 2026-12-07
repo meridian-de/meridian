@@ -1150,4 +1150,37 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn changing_an_elements_hole_or_reach_emits_damage() {
+        let mut tracker = Tracker::default();
+        let id = Id::new();
+        let mut elem = solid(id, rect(0, 0, 40, 40), 1.0);
+        elem.hole = Some(rect(10, 10, 20, 20));
+        frame(&mut tracker, std::slice::from_ref(&elem));
+
+        let mut resized_hole = elem.clone();
+        resized_hole.hole = Some(rect(12, 12, 16, 16));
+        assert!(!resized_hole.same_as(&elem));
+        assert_eq!(
+            frame(&mut tracker, std::slice::from_ref(&resized_hole)),
+            vec![rect(0, 0, 40, 40)]
+        );
+
+        let mut no_hole = resized_hole.clone();
+        no_hole.hole = None;
+        assert_eq!(
+            frame(&mut tracker, std::slice::from_ref(&no_hole)),
+            vec![rect(0, 0, 40, 40)]
+        );
+        assert!(frame(&mut tracker, std::slice::from_ref(&no_hole)).is_empty());
+
+        let mut with_reach = no_hole.clone();
+        with_reach.reach = 8;
+        assert!(!with_reach.same_as(&no_hole));
+        assert_eq!(
+            frame(&mut tracker, std::slice::from_ref(&with_reach)),
+            vec![rect(0, 0, 40, 40)]
+        );
+    }
 }

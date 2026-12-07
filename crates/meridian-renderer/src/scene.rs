@@ -397,6 +397,8 @@ impl<T: Image> Element<T> {
     pub fn same_as(&self, other: &Self) -> bool {
         self.geometry == other.geometry
             && self.clip == other.clip
+            && self.hole == other.hole
+            && self.reach == other.reach
             && self.alpha.to_bits() == other.alpha.to_bits()
             && self.draw.same_as(&other.draw)
     }
