@@ -18,14 +18,13 @@ use std::{
 
 use crate::planes::{Chroma, Colour, Plane, Planes, Siting};
 
-const LIBRARIES: [&str; 7] = [
+const LIBRARIES: [&str; 6] = [
     "libavcodec.so.63",
     "libavcodec.so.62",
     "libavcodec.so.61",
     "libavcodec.so.60",
     "libavcodec.so.59",
     "libavcodec.so.58",
-    "libavcodec.so",
 ];
 
 const MAX_DIMENSION: u32 = 16_384;
@@ -104,9 +103,33 @@ struct PixFmts {
     gray8: c_int,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FrameLayout {
+    V59,
+    V60,
+}
+
+fn frame_layout_for_abi(
+    avcodec_major: u32,
+    avutil_major: u32,
+) -> Result<FrameLayout, AvcodecError> {
+    if !(58..=63).contains(&avcodec_major) {
+        return Err(AvcodecError::Unavailable(format!(
+            "unsupported libavcodec ABI major {avcodec_major}"
+        )));
+    }
+    match avutil_major {
+        56..=59 => Ok(FrameLayout::V59),
+        60..=61 => Ok(FrameLayout::V60),
+        _ => Err(AvcodecError::Unavailable(format!(
+            "unsupported libavutil ABI major {avutil_major}"
+        ))),
+    }
+}
+
 struct Api {
     _lib: libloading::Library,
-    avutil_major: u32,
+    frame_layout: FrameLayout,
     pix: PixFmts,
     find_decoder_by_name: unsafe extern "C" fn(*const c_char) -> *const c_void,
     alloc_context3: unsafe extern "C" fn(*const c_void) -> *mut c_void,
@@ -138,20 +161,14 @@ fn load_symbol<T: Copy>(lib: &libloading::Library, name: &[u8]) -> Result<T, Avc
     Ok(*sym)
 }
 
-fn try_load_library(name: &str) -> Result<Api, AvcodecError> {
-    // SAFETY: loading a standard system shared library by soname.
-    let lib = unsafe { libloading::Library::new(name) }
-        .map_err(|err| AvcodecError::Unavailable(err.to_string()))?;
-    let avutil_version: unsafe extern "C" fn() -> c_uint = load_symbol(&lib, b"avutil_version\0")?;
+fn resolve_pix_fmts(lib: &libloading::Library) -> Result<PixFmts, AvcodecError> {
     let get_pix_fmt: unsafe extern "C" fn(*const c_char) -> c_int =
-        load_symbol(&lib, b"av_get_pix_fmt\0")?;
-    // SAFETY: pure version query.
-    let avutil_major = unsafe { avutil_version() } >> 16;
+        load_symbol(lib, b"av_get_pix_fmt\0")?;
     let pix_id = |fmt: &CStr| -> c_int {
         // SAFETY: static NUL-terminated ASCII name.
         unsafe { get_pix_fmt(fmt.as_ptr()) }
     };
-    let pix = PixFmts {
+    Ok(PixFmts {
         yuv420p: pix_id(c"yuv420p"),
         yuvj420p: pix_id(c"yuvj420p"),
         yuv420p10le: pix_id(c"yuv420p10le"),
@@ -160,9 +177,23 @@ fn try_load_library(name: &str) -> Result<Api, AvcodecError> {
         yuv444p: pix_id(c"yuv444p"),
         yuvj444p: pix_id(c"yuvj444p"),
         gray8: pix_id(c"gray"),
-    };
+    })
+}
+
+fn try_load_library(name: &str) -> Result<Api, AvcodecError> {
+    // SAFETY: loading a standard system shared library by soname.
+    let lib = unsafe { libloading::Library::new(name) }
+        .map_err(|err| AvcodecError::Unavailable(err.to_string()))?;
+    let avcodec_version: unsafe extern "C" fn() -> c_uint =
+        load_symbol(&lib, b"avcodec_version\0")?;
+    let avutil_version: unsafe extern "C" fn() -> c_uint = load_symbol(&lib, b"avutil_version\0")?;
+    // SAFETY: pure version queries.
+    let (avcodec_major, avutil_major) =
+        unsafe { (avcodec_version() >> 16, avutil_version() >> 16) };
+    let frame_layout = frame_layout_for_abi(avcodec_major, avutil_major)?;
+    let pix = resolve_pix_fmts(&lib)?;
     let api = Api {
-        avutil_major,
+        frame_layout,
         pix,
         find_decoder_by_name: load_symbol(&lib, b"avcodec_find_decoder_by_name\0")?,
         alloc_context3: load_symbol(&lib, b"avcodec_alloc_context3\0")?,
@@ -392,14 +423,17 @@ impl AvcodecH264 {
 
     fn read_frame_head(&self) -> FrameHead {
         // SAFETY: `self.frame` was just filled by `avcodec_receive_frame` and matches
-        // the `libavutil` major version queried at load time.
+        // the `libavutil` major version verified at load time.
         let (data, linesize, width, height, format, pts) = unsafe {
-            if self.api.avutil_major >= 60 {
-                let f = &*self.frame.cast::<AvFrameHeadV60>();
-                (f.data, f.linesize, f.width, f.height, f.format, f.pts)
-            } else {
-                let f = &*self.frame.cast::<AvFrameHeadV59>();
-                (f.data, f.linesize, f.width, f.height, f.format, f.pts)
+            match self.api.frame_layout {
+                FrameLayout::V60 => {
+                    let f = &*self.frame.cast::<AvFrameHeadV60>();
+                    (f.data, f.linesize, f.width, f.height, f.format, f.pts)
+                }
+                FrameLayout::V59 => {
+                    let f = &*self.frame.cast::<AvFrameHeadV59>();
+                    (f.data, f.linesize, f.width, f.height, f.format, f.pts)
+                }
             }
         };
         FrameHead {
@@ -621,5 +655,88 @@ mod tests {
             Err(AvcodecError::UnsupportedFrame(0))
         ));
         assert!(slice_plane(buf.as_mut_ptr(), 8, 8, 4, 1, 0).is_ok());
+    }
+
+    #[test]
+    fn soname_list_pins_explicit_major_versions() {
+        assert!(!LIBRARIES.is_empty());
+        for name in LIBRARIES {
+            let major = name
+                .strip_prefix("libavcodec.so.")
+                .and_then(|suffix| suffix.parse::<u32>().ok());
+            assert!(
+                major.is_some_and(|ver| (58..=63).contains(&ver)),
+                "unexpected unpinned libavcodec SONAME: {name}"
+            );
+        }
+    }
+
+    #[test]
+    fn abi_version_gate_accepts_verified_majors_and_rejects_unknown() {
+        for avcodec_major in 58..=63 {
+            for avutil_major in 56..=59 {
+                assert_eq!(
+                    frame_layout_for_abi(avcodec_major, avutil_major).expect("verified v59 ABI"),
+                    FrameLayout::V59
+                );
+            }
+            for avutil_major in 60..=61 {
+                assert_eq!(
+                    frame_layout_for_abi(avcodec_major, avutil_major).expect("verified v60 ABI"),
+                    FrameLayout::V60
+                );
+            }
+        }
+        for bad_avcodec in [0, 57, 64, 99] {
+            assert!(matches!(
+                frame_layout_for_abi(bad_avcodec, 60),
+                Err(AvcodecError::Unavailable(_))
+            ));
+        }
+        for bad_avutil in [0, 55, 62, 99] {
+            assert!(matches!(
+                frame_layout_for_abi(63, bad_avutil),
+                Err(AvcodecError::Unavailable(_))
+            ));
+        }
+    }
+
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn packet_and_frame_heads_match_64bit_linux_abi() {
+        assert_eq!(std::mem::offset_of!(AvPacketHead, buf), 0);
+        assert_eq!(std::mem::offset_of!(AvPacketHead, pts), 8);
+        assert_eq!(std::mem::offset_of!(AvPacketHead, dts), 16);
+        assert_eq!(std::mem::offset_of!(AvPacketHead, data), 24);
+        assert_eq!(std::mem::offset_of!(AvPacketHead, size), 32);
+
+        assert_eq!(std::mem::offset_of!(AvFrameHeadV59, data), 0);
+        assert_eq!(std::mem::offset_of!(AvFrameHeadV59, linesize), 64);
+        assert_eq!(std::mem::offset_of!(AvFrameHeadV59, extended_data), 96);
+        assert_eq!(std::mem::offset_of!(AvFrameHeadV59, width), 104);
+        assert_eq!(std::mem::offset_of!(AvFrameHeadV59, height), 108);
+        assert_eq!(std::mem::offset_of!(AvFrameHeadV59, nb_samples), 112);
+        assert_eq!(std::mem::offset_of!(AvFrameHeadV59, format), 116);
+        assert_eq!(std::mem::offset_of!(AvFrameHeadV59, key_frame), 120);
+        assert_eq!(std::mem::offset_of!(AvFrameHeadV59, pict_type), 124);
+        assert_eq!(
+            std::mem::offset_of!(AvFrameHeadV59, sample_aspect_ratio),
+            128
+        );
+        assert_eq!(std::mem::offset_of!(AvFrameHeadV59, pts), 136);
+
+        assert_eq!(std::mem::offset_of!(AvFrameHeadV60, data), 0);
+        assert_eq!(std::mem::offset_of!(AvFrameHeadV60, linesize), 64);
+        assert_eq!(std::mem::offset_of!(AvFrameHeadV60, extended_data), 96);
+        assert_eq!(std::mem::offset_of!(AvFrameHeadV60, width), 104);
+        assert_eq!(std::mem::offset_of!(AvFrameHeadV60, height), 108);
+        assert_eq!(std::mem::offset_of!(AvFrameHeadV60, nb_samples), 112);
+        assert_eq!(std::mem::offset_of!(AvFrameHeadV60, format), 116);
+        assert_eq!(std::mem::offset_of!(AvFrameHeadV60, pict_type), 120);
+        assert_eq!(
+            std::mem::offset_of!(AvFrameHeadV60, sample_aspect_ratio),
+            124
+        );
+        assert_eq!(std::mem::offset_of!(AvFrameHeadV60, pts), 136);
     }
 }
