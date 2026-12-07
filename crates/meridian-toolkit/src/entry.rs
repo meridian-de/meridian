@@ -215,12 +215,7 @@ impl Field {
         if let Some(at) = self.completing
             && self.text.as_str()[at..] != self.completion
         {
-            self.text = self.text.replaced(at..self.text.0.len(), "");
-            self.anchor = self.anchor.min(at);
-            self.caret = self.caret.min(at);
-            self.completing = None;
-            self.line_dirty = true;
-            self.reflowed = true;
+            self.strip_completion();
         }
         let end = self.text.0.len();
         if self.completing.is_some()
@@ -239,6 +234,16 @@ impl Field {
         self.completing = Some(end);
         self.line_dirty = true;
         self.reflowed = true;
+    }
+
+    fn strip_completion(&mut self) {
+        if let Some(at) = self.completing.take() {
+            self.text = self.text.replaced(at..self.text.0.len(), "");
+            self.anchor = self.anchor.min(at);
+            self.caret = self.caret.min(at);
+            self.line_dirty = true;
+            self.reflowed = true;
+        }
     }
 
     pub(crate) fn completes(&self) -> bool {
@@ -790,6 +795,10 @@ impl Field {
         if self.read_only {
             return false;
         }
+        let preedit = composed.preedit.filter(|preedit| !preedit.text.is_empty());
+        if composed.delete != (0, 0) || composed.commit.is_some() || preedit.is_some() {
+            self.strip_completion();
+        }
         if composed.commit.is_some() || composed.delete != (0, 0) {
             self.keep();
         }
@@ -816,7 +825,7 @@ impl Field {
             changed |= !commit.is_empty() || !self.selection().is_empty();
             self.insert(commit.as_str());
         }
-        if let Some(preedit) = composed.preedit.filter(|preedit| !preedit.text.is_empty()) {
+        if let Some(preedit) = preedit {
             if !self.selection().is_empty() {
                 self.insert("");
                 changed = true;
@@ -1466,5 +1475,56 @@ mod tests {
             "Shift+Return inserts a newline"
         );
         assert_eq!(field.text.as_str(), "hello\n");
+    }
+
+    #[test]
+    fn ime_surrounding_delete_strips_active_completion() {
+        let mut entry = field("abcde", false);
+        entry.completion = "f".to_owned();
+        entry.describe(Secret::from("abcde"), false, false, Font::BODY);
+        assert_eq!(entry.text.as_str(), "abcdef");
+        assert!(entry.completes());
+
+        assert!(entry.compose(Composed {
+            delete: (2, 0),
+            commit: None,
+            preedit: None,
+        }));
+        entry.complete();
+        assert_eq!(entry.text.as_str(), "abc");
+        assert_eq!(entry.selection(), 3..3);
+        assert!(!entry.completes());
+        entry.describe(Secret::from("abc"), false, false, Font::BODY);
+        assert_eq!(entry.text.as_str(), "abcf");
+        assert_eq!(entry.selection(), 3..4);
+        assert!(entry.completes());
+
+        let mut multibyte = field("ab", false);
+        multibyte.completion = "é".to_owned();
+        multibyte.describe(Secret::from("ab"), false, false, Font::BODY);
+        assert!(multibyte.compose(Composed {
+            delete: (1, 0),
+            commit: None,
+            preedit: None,
+        }));
+        multibyte.completion.clear();
+        multibyte.describe(Secret::from("a"), false, false, Font::BODY);
+        assert_eq!(multibyte.text.as_str(), "a");
+        assert_eq!(multibyte.selection(), 1..1);
+        assert!(!multibyte.completes());
+
+        let mut preedited = field("/ho", false);
+        preedited.completion = "me/".to_owned();
+        preedited.describe(Secret::from("/ho"), false, false, Font::BODY);
+        assert!(!preedited.compose(Composed::default()));
+        assert!(preedited.completes());
+        assert_eq!(preedited.text.as_str(), "/home/");
+        assert!(!preedited.compose(Composed {
+            preedit: Some(preedit("m", None)),
+            ..Composed::default()
+        }));
+        assert!(!preedited.completes());
+        assert_eq!(preedited.text.as_str(), "/ho");
+        assert_eq!(preedited.shown(), "/hom");
     }
 }
