@@ -1154,6 +1154,7 @@ impl State {
                 gpu.assets.theme_icons.set_accent(accent);
                 self.backend.forget_contents();
                 self.tell_buffer_preferences();
+                self.captures.refresh_constraints(self.backend.gpu());
                 self.gpu_recovery.on_recovered();
                 self.queue_frame();
                 tracing::info!(renderer = %self.backend.gpu().describe(), "GPU renderer recovered");
@@ -1518,6 +1519,348 @@ mod tests {
             !leaked,
             "live unsampled dmabuf buffers must not keep the lost Vulkan device alive"
         );
+    }
+
+    #[derive(Default)]
+    struct CaptureClient {
+        done_count: usize,
+        dmabuf_in_batch: bool,
+        dmabuf_batches: Vec<bool>,
+        failed: Option<
+            wayland_protocols::ext::image_copy_capture::v1::client::ext_image_copy_capture_frame_v1::FailureReason,
+        >,
+    }
+
+    impl
+        wayland_client::Dispatch<
+            wayland_client::protocol::wl_registry::WlRegistry,
+            wayland_client::globals::GlobalListContents,
+        > for CaptureClient
+    {
+        fn event(
+            _state: &mut Self,
+            _proxy: &wayland_client::protocol::wl_registry::WlRegistry,
+            _event: wayland_client::protocol::wl_registry::Event,
+            _data: &wayland_client::globals::GlobalListContents,
+            _conn: &wayland_client::Connection,
+            _qh: &wayland_client::QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    impl wayland_client::Dispatch<wayland_client::protocol::wl_output::WlOutput, ()> for CaptureClient {
+        fn event(
+            _state: &mut Self,
+            _proxy: &wayland_client::protocol::wl_output::WlOutput,
+            _event: wayland_client::protocol::wl_output::Event,
+            _data: &(),
+            _conn: &wayland_client::Connection,
+            _qh: &wayland_client::QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    impl
+        wayland_client::Dispatch<
+            wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
+            (),
+        > for CaptureClient
+    {
+        fn event(
+            _state: &mut Self,
+            _proxy: &wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
+            _event: wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_dmabuf_v1::Event,
+            _data: &(),
+            _conn: &wayland_client::Connection,
+            _qh: &wayland_client::QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    impl
+        wayland_client::Dispatch<
+            wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_buffer_params_v1::ZwpLinuxBufferParamsV1,
+            (),
+        > for CaptureClient
+    {
+        fn event(
+            _state: &mut Self,
+            _proxy: &wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_buffer_params_v1::ZwpLinuxBufferParamsV1,
+            _event: wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_buffer_params_v1::Event,
+            _data: &(),
+            _conn: &wayland_client::Connection,
+            _qh: &wayland_client::QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    impl wayland_client::Dispatch<wayland_client::protocol::wl_buffer::WlBuffer, ()> for CaptureClient {
+        fn event(
+            _state: &mut Self,
+            _proxy: &wayland_client::protocol::wl_buffer::WlBuffer,
+            _event: wayland_client::protocol::wl_buffer::Event,
+            _data: &(),
+            _conn: &wayland_client::Connection,
+            _qh: &wayland_client::QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    impl
+        wayland_client::Dispatch<
+            wayland_protocols::ext::image_capture_source::v1::client::ext_output_image_capture_source_manager_v1::ExtOutputImageCaptureSourceManagerV1,
+            (),
+        > for CaptureClient
+    {
+        fn event(
+            _state: &mut Self,
+            _proxy: &wayland_protocols::ext::image_capture_source::v1::client::ext_output_image_capture_source_manager_v1::ExtOutputImageCaptureSourceManagerV1,
+            _event: wayland_protocols::ext::image_capture_source::v1::client::ext_output_image_capture_source_manager_v1::Event,
+            _data: &(),
+            _conn: &wayland_client::Connection,
+            _qh: &wayland_client::QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    impl
+        wayland_client::Dispatch<
+            wayland_protocols::ext::image_capture_source::v1::client::ext_image_capture_source_v1::ExtImageCaptureSourceV1,
+            (),
+        > for CaptureClient
+    {
+        fn event(
+            _state: &mut Self,
+            _proxy: &wayland_protocols::ext::image_capture_source::v1::client::ext_image_capture_source_v1::ExtImageCaptureSourceV1,
+            _event: wayland_protocols::ext::image_capture_source::v1::client::ext_image_capture_source_v1::Event,
+            _data: &(),
+            _conn: &wayland_client::Connection,
+            _qh: &wayland_client::QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    impl
+        wayland_client::Dispatch<
+            wayland_protocols::ext::image_copy_capture::v1::client::ext_image_copy_capture_manager_v1::ExtImageCopyCaptureManagerV1,
+            (),
+        > for CaptureClient
+    {
+        fn event(
+            _state: &mut Self,
+            _proxy: &wayland_protocols::ext::image_copy_capture::v1::client::ext_image_copy_capture_manager_v1::ExtImageCopyCaptureManagerV1,
+            _event: wayland_protocols::ext::image_copy_capture::v1::client::ext_image_copy_capture_manager_v1::Event,
+            _data: &(),
+            _conn: &wayland_client::Connection,
+            _qh: &wayland_client::QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    impl
+        wayland_client::Dispatch<
+            wayland_protocols::ext::image_copy_capture::v1::client::ext_image_copy_capture_session_v1::ExtImageCopyCaptureSessionV1,
+            (),
+        > for CaptureClient
+    {
+        fn event(
+            state: &mut Self,
+            _proxy: &wayland_protocols::ext::image_copy_capture::v1::client::ext_image_copy_capture_session_v1::ExtImageCopyCaptureSessionV1,
+            event: wayland_protocols::ext::image_copy_capture::v1::client::ext_image_copy_capture_session_v1::Event,
+            _data: &(),
+            _conn: &wayland_client::Connection,
+            _qh: &wayland_client::QueueHandle<Self>,
+        ) {
+            use wayland_protocols::ext::image_copy_capture::v1::client::ext_image_copy_capture_session_v1::Event;
+            match event {
+                Event::DmabufDevice { .. } | Event::DmabufFormat { .. } => {
+                    state.dmabuf_in_batch = true;
+                }
+                Event::Done => {
+                    state.done_count += 1;
+                    state.dmabuf_batches.push(state.dmabuf_in_batch);
+                    state.dmabuf_in_batch = false;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    impl
+        wayland_client::Dispatch<
+            wayland_protocols::ext::image_copy_capture::v1::client::ext_image_copy_capture_frame_v1::ExtImageCopyCaptureFrameV1,
+            (),
+        > for CaptureClient
+    {
+        fn event(
+            state: &mut Self,
+            _proxy: &wayland_protocols::ext::image_copy_capture::v1::client::ext_image_copy_capture_frame_v1::ExtImageCopyCaptureFrameV1,
+            event: wayland_protocols::ext::image_copy_capture::v1::client::ext_image_copy_capture_frame_v1::Event,
+            _data: &(),
+            _conn: &wayland_client::Connection,
+            _qh: &wayland_client::QueueHandle<Self>,
+        ) {
+            use wayland_client::WEnum;
+            use wayland_protocols::ext::image_copy_capture::v1::client::ext_image_copy_capture_frame_v1::Event;
+            if let Event::Failed {
+                reason: WEnum::Value(reason),
+            } = event
+            {
+                state.failed = Some(reason);
+            }
+        }
+    }
+
+    type CaptureResult = (
+        usize,
+        Vec<bool>,
+        Option<
+            wayland_protocols::ext::image_copy_capture::v1::client::ext_image_copy_capture_frame_v1::FailureReason,
+        >,
+    );
+
+    fn run_capture_client(
+        client_end: UnixStream,
+        dmabuf: &crate::dmabuf::Dmabuf,
+        started_tx: &std::sync::mpsc::Sender<Vec<bool>>,
+        recovered_rx: &std::sync::mpsc::Receiver<()>,
+        result_tx: &std::sync::mpsc::Sender<CaptureResult>,
+    ) {
+        use std::os::fd::AsFd;
+
+        use wayland_client::{
+            Connection, globals::registry_queue_init, protocol::wl_output::WlOutput,
+        };
+        use wayland_protocols::{
+            ext::{
+                image_capture_source::v1::client::ext_output_image_capture_source_manager_v1::ExtOutputImageCaptureSourceManagerV1,
+                image_copy_capture::v1::client::ext_image_copy_capture_manager_v1::{
+                    ExtImageCopyCaptureManagerV1, Options,
+                },
+            },
+            wp::linux_dmabuf::zv1::client::{
+                zwp_linux_buffer_params_v1::Flags, zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
+            },
+        };
+
+        let conn = Connection::from_socket(client_end).expect("wayland connection");
+        let (globals, mut queue) =
+            registry_queue_init::<CaptureClient>(&conn).expect("registry init");
+        let qh = queue.handle();
+        let output: WlOutput = globals.bind(&qh, 1..=4, ()).expect("bind wl_output");
+        let sources: ExtOutputImageCaptureSourceManagerV1 = globals
+            .bind(&qh, 1..=1, ())
+            .expect("bind output capture source manager");
+        let manager: ExtImageCopyCaptureManagerV1 = globals
+            .bind(&qh, 1..=1, ())
+            .expect("bind copy capture manager");
+        let dmabuf_global: ZwpLinuxDmabufV1 =
+            globals.bind(&qh, 3..=4, ()).expect("bind linux-dmabuf");
+
+        let params = dmabuf_global.create_params(&qh, ());
+        let format = dmabuf.format();
+        for (index, plane) in dmabuf.planes().iter().enumerate() {
+            params.add(
+                plane.fd.as_fd(),
+                index as u32,
+                plane.offset,
+                plane.stride,
+                (format.modifier >> 32) as u32,
+                format.modifier as u32,
+            );
+        }
+        let size = dmabuf.size();
+        let buffer = params.create_immed(size.w, size.h, format.fourcc, Flags::empty(), &qh, ());
+        let source = sources.create_source(&output, &qh, ());
+        let session = manager.create_session(&source, Options::empty(), &qh, ());
+        let mut client = CaptureClient::default();
+        queue.roundtrip(&mut client).expect("initial roundtrip");
+        started_tx
+            .send(client.dmabuf_batches.clone())
+            .expect("send started");
+
+        recovered_rx.recv().expect("wait software recovery");
+        queue
+            .roundtrip(&mut client)
+            .expect("post-recovery roundtrip");
+
+        let frame = session.create_frame(&qh, ());
+        frame.attach_buffer(&buffer);
+        frame.capture();
+        conn.flush().expect("flush capture");
+        while client.failed.is_none() {
+            queue
+                .blocking_dispatch(&mut client)
+                .expect("dispatch failed");
+        }
+        result_tx
+            .send((client.done_count, client.dmabuf_batches, client.failed))
+            .expect("send result");
+    }
+
+    #[test]
+    fn software_gpu_fallback_refreshes_capture_constraints_and_rejects_stale_dmabuf() {
+        use std::sync::mpsc;
+
+        use wayland_protocols::ext::image_copy_capture::v1::client::ext_image_copy_capture_frame_v1::FailureReason;
+
+        let (mut event_loop, mut state, _output) = headless_state();
+        if state.backend.gpu().node().is_none() {
+            return;
+        }
+        let Some(dmabuf) = state.backend.gpu_mut().picture_buffer(Size::from((64, 48))) else {
+            return;
+        };
+        let (server_end, client_end) = UnixStream::pair().expect("socket pair");
+        state.add_client(server_end);
+
+        let (started_tx, started_rx) = mpsc::channel();
+        let (recovered_tx, recovered_rx) = mpsc::channel();
+        let (result_tx, result_rx) = mpsc::channel();
+
+        let client_thread = std::thread::spawn(move || {
+            run_capture_client(client_end, &dmabuf, &started_tx, &recovered_rx, &result_tx);
+        });
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let initial_batches = loop {
+            if let Ok(batches) = started_rx.try_recv() {
+                break batches;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for capture session"
+            );
+            state
+                .turn(&mut event_loop, Some(Duration::from_millis(5)))
+                .expect("turn");
+        };
+        assert_eq!(initial_batches, vec![true]);
+
+        assert!(state.try_recreate_gpu(true, Instant::now()));
+        recovered_tx.send(()).expect("signal recovered");
+
+        let (done_count, batches, failed) = loop {
+            if let Ok(outcome) = result_rx.try_recv() {
+                break outcome;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for capture failure"
+            );
+            state
+                .turn(&mut event_loop, Some(Duration::from_millis(5)))
+                .expect("turn");
+            state.frame();
+        };
+        client_thread.join().expect("client thread");
+
+        assert_eq!(
+            done_count, 2,
+            "software fallback must resend capture constraints"
+        );
+        assert_eq!(batches, vec![true, false]);
+        assert_eq!(failed, Some(FailureReason::BufferConstraints));
     }
 
     #[test]

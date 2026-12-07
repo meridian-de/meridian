@@ -179,6 +179,19 @@ impl Captures {
         }
     }
 
+    /// Refreshes active capture session constraints from the current GPU and
+    /// resends them to clients whenever device or dmabuf formats change.
+    pub fn refresh_constraints(&mut self, gpu: &Gpu) {
+        for session in &mut self.sessions {
+            let size = Size::from((session.told.size.w, session.told.size.h));
+            let next = constraints(size, gpu);
+            if session.told != next {
+                session.told = next;
+                tell(&session.resource, &session.told);
+            }
+        }
+    }
+
     fn stop(&mut self, ends: impl Fn(&Session) -> bool) {
         let mut stopped = Vec::new();
         self.sessions.retain(|session| {
@@ -229,21 +242,26 @@ fn buffer_size(size: Size<i32, Physical>) -> Size<i32, BufferCoords> {
 }
 
 fn constraints(size: Size<i32, Physical>, gpu: &Gpu) -> Constraints {
-    let formats = gpu.render_formats();
-    let dmabuf = [DrmFourcc::Argb8888, DrmFourcc::Xrgb8888]
-        .into_iter()
-        .filter_map(|code| {
-            let modifiers: Vec<u64> = formats
-                .iter()
-                .filter(|format| format.fourcc == code as u32)
-                .map(|format| format.modifier)
-                .collect();
-            (!modifiers.is_empty()).then_some((code, modifiers))
-        })
-        .collect();
+    let device = gpu.node().map(|node| node.dev_id());
+    let dmabuf = if device.is_some() {
+        let formats = gpu.render_formats();
+        [DrmFourcc::Argb8888, DrmFourcc::Xrgb8888]
+            .into_iter()
+            .filter_map(|code| {
+                let modifiers: Vec<u64> = formats
+                    .iter()
+                    .filter(|format| format.fourcc == code as u32)
+                    .map(|format| format.modifier)
+                    .collect();
+                (!modifiers.is_empty()).then_some((code, modifiers))
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     Constraints {
         size: buffer_size(size),
-        device: gpu.node().map(|node| node.dev_id()),
+        device,
         dmabuf,
     }
 }
@@ -277,7 +295,8 @@ fn fits(buffer: &WlBuffer, told: &Constraints) -> bool {
     }
     if let Some(dmabuf) = dmabuf_of(buffer) {
         let format = dmabuf.format();
-        return dmabuf.size() == told.size
+        return told.device.is_some()
+            && dmabuf.size() == told.size
             && told.dmabuf.iter().any(|(code, modifiers)| {
                 *code as u32 == format.fourcc && modifiers.contains(&format.modifier)
             });
