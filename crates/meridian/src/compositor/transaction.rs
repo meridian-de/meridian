@@ -207,14 +207,14 @@ impl Queue {
         let mut held: HashMap<ObjectId, usize> = HashMap::new();
         let mut waiting = Vec::new();
         for transaction in self.waiting.drain(..) {
-            let state = transaction.state(unfinished);
-            if state == BlockerState::Cancelled {
-                continue;
-            }
             let after_held = transaction
                 .updates
                 .iter()
                 .any(|(surface, _)| held.contains_key(&surface.id()));
+            let state = transaction.state(unfinished.filter(|_| !after_held));
+            if state == BlockerState::Cancelled {
+                continue;
+            }
             if state == BlockerState::Released && !after_held {
                 ready.push(transaction);
             } else {
@@ -271,6 +271,59 @@ mod tests {
         })
     }
 
+    struct Cancelled;
+
+    impl Blocker for Cancelled {
+        fn state(&self) -> BlockerState {
+            BlockerState::Cancelled
+        }
+    }
+
+    struct TestClient;
+
+    impl wayland_server::backend::ClientData for TestClient {
+        fn initialized(&self, _client_id: wayland_server::backend::ClientId) {}
+
+        fn disconnected(
+            &self,
+            _client_id: wayland_server::backend::ClientId,
+            _reason: wayland_server::backend::DisconnectReason,
+        ) {
+        }
+    }
+
+    struct TestState;
+
+    impl wayland_server::Dispatch<WlSurface, ()> for TestState {
+        fn request(
+            _state: &mut Self,
+            _client: &wayland_server::Client,
+            _resource: &WlSurface,
+            _request: wayland_server::protocol::wl_surface::Request,
+            _data: &(),
+            _display: &wayland_server::DisplayHandle,
+            _data_init: &mut wayland_server::DataInit<'_, Self>,
+        ) {
+        }
+    }
+
+    fn live_surface() -> (
+        wayland_server::Display<TestState>,
+        std::os::unix::net::UnixStream,
+        WlSurface,
+    ) {
+        let display = wayland_server::Display::<TestState>::new().expect("wayland display");
+        let (server, peer) = std::os::unix::net::UnixStream::pair().expect("socket pair");
+        let mut handle = display.handle();
+        let client = handle
+            .insert_client(server, Arc::new(TestClient))
+            .expect("test client");
+        let surface = client
+            .create_resource::<WlSurface, (), TestState>(&handle, 1, ())
+            .expect("test surface");
+        (display, peer, surface)
+    }
+
     #[test]
     fn an_update_waiting_only_for_gpu_work_goes_when_unfinished_buffers_are_taken() {
         let asked = Arc::default();
@@ -310,16 +363,45 @@ mod tests {
 
     #[test]
     fn a_cancelled_blocker_after_gpu_work_cancels_without_handing_over() {
-        struct Cancelled;
-        impl Blocker for Cancelled {
-            fn state(&self) -> BlockerState {
-                BlockerState::Cancelled
-            }
-        }
         let asked = Arc::new(AtomicUsize::new(0));
         let blockers: [Box<dyn Blocker + Send>; 2] =
             [unfinished(REFRESH / 2, &asked), Box::new(Cancelled)];
         assert_eq!(state_of(&blockers, Some(REFRESH)), BlockerState::Cancelled);
         assert_eq!(asked.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn queued_update_behind_held_surface_does_not_hand_to_gpu_while_dropping_canceled() {
+        let (_display, _peer, surface) = live_surface();
+        let barrier = Barrier::new(false);
+        let asked = Arc::new(AtomicUsize::new(0));
+
+        let mut held = Transaction::default();
+        held.add(&surface, 1);
+        held.block(Box::new(barrier.clone()));
+
+        let mut behind = Transaction::default();
+        behind.add(&surface, 2);
+        behind.block(unfinished(REFRESH / 2, &asked));
+
+        let mut canceled = Transaction::default();
+        canceled.add(&surface, 3);
+        canceled.block(unfinished(REFRESH / 2, &asked));
+        canceled.block(Box::new(Cancelled));
+
+        let mut queue = Queue::default();
+        queue.push(held);
+        queue.push(behind);
+        queue.push(canceled);
+
+        assert!(queue.take_unfinished(REFRESH).is_empty());
+        assert_eq!(asked.load(Ordering::Relaxed), 0);
+        assert_eq!(queue.waiting.len(), 2);
+
+        barrier.signal();
+        let ready = queue.take_unfinished(REFRESH);
+        assert_eq!(ready.len(), 2);
+        assert_eq!(asked.load(Ordering::Relaxed), 1);
+        assert!(queue.is_empty());
     }
 }
