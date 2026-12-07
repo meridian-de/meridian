@@ -4,7 +4,7 @@
 //! `.Trash` the administrator made (sticky, no link) or in `.Trash-UID`.
 
 use std::{
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     fmt::Write as _,
     fs::{self, DirBuilder, OpenOptions},
     io::{self, Write as _},
@@ -15,7 +15,7 @@ use std::{
             fs::{DirBuilderExt, MetadataExt, PermissionsExt},
         },
     },
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 /// Why a file could not be put in the trash.
@@ -102,14 +102,7 @@ pub fn put_back(trashed: &Path) -> Result<PathBuf, Error> {
         path: trashed.to_owned(),
         source,
     };
-    let not_trashed = || io::Error::new(io::ErrorKind::InvalidInput, "not in a trash");
-    let name = trashed.file_name().ok_or_else(|| failed(not_trashed()))?;
-    let trash = (trashed.parent())
-        .and_then(Path::parent)
-        .ok_or_else(|| failed(not_trashed()))?;
-    let mut info_name = name.to_owned();
-    info_name.push(".trashinfo");
-    let info_file = trash.join("info").join(info_name);
+    let (trash, info_file) = trashed_layout(trashed).map_err(failed)?;
     let info = fs::read_to_string(&info_file).map_err(failed)?;
     let named = (info.lines())
         .find_map(|line| line.strip_prefix("Path="))
@@ -120,14 +113,88 @@ pub fn put_back(trashed: &Path) -> Result<PathBuf, Error> {
                 "an info file with no path",
             ))
         })?;
-    let original = if named.is_absolute() {
-        named
-    } else {
-        top_of(trash).join(named)
-    };
+    let original = restore_target(trash, named).map_err(failed)?;
     move_unless_taken(trashed, &original).map_err(failed)?;
     if let Err(error) = fs::remove_file(&info_file) {
         tracing::warn!("cannot delete {}: {error}", info_file.display());
+    }
+    Ok(original)
+}
+
+fn trashed_layout(trashed: &Path) -> io::Result<(&Path, PathBuf)> {
+    let not_trashed = || io::Error::new(io::ErrorKind::InvalidInput, "not in a trash");
+    let name = trashed.file_name().ok_or_else(not_trashed)?;
+    let files = trashed
+        .parent()
+        .filter(|parent| parent.file_name() == Some(OsStr::new("files")))
+        .ok_or_else(not_trashed)?;
+    let trash = files.parent().ok_or_else(not_trashed)?;
+    if trash.parent().is_some_and(|parent| {
+        parent.file_name() == Some(OsStr::new(".Trash"))
+            && !parent.symlink_metadata().is_ok_and(|meta| meta.is_dir())
+    }) {
+        return Err(not_trashed());
+    }
+    let info_dir = trash.join("info");
+    let uid = rustix::process::getuid().as_raw();
+    for folder in [trash, files, info_dir.as_path()] {
+        if !owned(folder, uid) {
+            return Err(not_own(folder));
+        }
+    }
+    let mut info_name = name.to_owned();
+    info_name.push(".trashinfo");
+    Ok((trash, info_dir.join(info_name)))
+}
+
+fn is_drive_trash(trash: &Path) -> bool {
+    trash
+        .file_name()
+        .and_then(OsStr::to_str)
+        .is_some_and(|name| name.starts_with(".Trash-"))
+        || trash
+            .parent()
+            .and_then(Path::file_name)
+            .is_some_and(|name| name == ".Trash")
+}
+
+fn restore_target(trash: &Path, named: PathBuf) -> io::Result<PathBuf> {
+    let invalid = |message| io::Error::new(io::ErrorKind::InvalidData, message);
+    let raw = named.as_os_str().as_bytes();
+    if raw.is_empty()
+        || raw.contains(&0)
+        || named
+            .components()
+            .any(|component| matches!(component, Component::ParentDir))
+        || !matches!(named.components().next_back(), Some(Component::Normal(_)))
+    {
+        return Err(invalid("invalid restore path"));
+    }
+    if !is_drive_trash(trash) {
+        return Ok(if named.is_absolute() {
+            named
+        } else {
+            top_of(trash).join(named)
+        });
+    }
+    let top = top_of(trash);
+    let top_canon = top.canonicalize()?;
+    let original = if named.is_absolute() {
+        if (!named.starts_with(top) && !named.starts_with(&top_canon))
+            || named == top
+            || named == top_canon
+        {
+            return Err(invalid("restore path outside drive"));
+        }
+        named
+    } else {
+        top.join(named)
+    };
+    let parent = original
+        .parent()
+        .ok_or_else(|| invalid("invalid restore path"))?;
+    if !parent.canonicalize()?.starts_with(&top_canon) {
+        return Err(invalid("restore path outside drive"));
     }
     Ok(original)
 }
@@ -749,6 +816,91 @@ mod tests {
             assert_eq!(back, top.path().join("photos/a b"));
             assert!(back.exists());
             fs::remove_file(back).unwrap();
+        }
+    }
+
+    fn write_trashed_entry(trash: &Path, name: &str, path_value: &str) -> PathBuf {
+        fs::create_dir_all(trash.join("files")).expect("files dir");
+        fs::create_dir_all(trash.join("info")).expect("info dir");
+        let item = trash.join("files").join(name);
+        fs::write(&item, "payload").expect("write item");
+        fs::write(
+            trash.join("info").join(format!("{name}.trashinfo")),
+            format!("[Trash Info]\nPath={path_value}\nDeletionDate=2026-11-27T12:00:00\n"),
+        )
+        .expect("write info");
+        item
+    }
+
+    #[test]
+    fn put_back_refuses_traversal_and_escape_outside_drive_trash() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let drive = root.path().join("drive");
+        let outside = root.path().join("outside");
+        fs::create_dir_all(&outside).expect("outside dir");
+        fs::create_dir_all(&drive).expect("drive dir");
+
+        let trash = drive.join(".Trash-1000");
+        let rel = write_trashed_entry(&trash, "rel", "../outside/escaped-rel");
+        assert!(put_back(&rel).is_err());
+        assert!(rel.exists() && !outside.join("escaped-rel").exists());
+
+        let shared = drive.join(".Trash/1000");
+        let escaped_abs = outside.join("escaped-abs");
+        let abs = write_trashed_entry(&shared, "abs", &escape(&escaped_abs));
+        assert!(put_back(&abs).is_err());
+        assert!(abs.exists() && !escaped_abs.exists());
+
+        symlink(&outside, drive.join("linked-dir")).expect("symlink subdir");
+        let via_link = write_trashed_entry(&trash, "via-link", "linked-dir/escaped-link");
+        assert!(put_back(&via_link).is_err());
+        assert!(via_link.exists() && !outside.join("escaped-link").exists());
+
+        for (name, bad_path) in [("empty", ""), ("nul", "bad%00name"), ("dot", ".")] {
+            let entry = write_trashed_entry(&trash, name, bad_path);
+            assert!(put_back(&entry).is_err(), "{name}");
+            assert!(entry.exists(), "{name}");
+        }
+    }
+
+    #[test]
+    fn put_back_refuses_non_files_parent_and_symlinked_trash_folders() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let drive = root.path().join("drive");
+        let trash = drive.join(".Trash-1000");
+        fs::create_dir_all(trash.join("other")).expect("other dir");
+        fs::create_dir_all(trash.join("info")).expect("info dir");
+        let wrong_parent = trash.join("other/not-in-files");
+        fs::write(&wrong_parent, "payload").expect("write item");
+        fs::write(
+            trash.join("info/not-in-files.trashinfo"),
+            "[Trash Info]\nPath=restored\nDeletionDate=2026-11-27T12:00:00\n",
+        )
+        .expect("write info");
+        assert!(put_back(&wrong_parent).is_err());
+        assert!(wrong_parent.exists());
+
+        let elsewhere = root.path().join("elsewhere");
+        fs::create_dir_all(&elsewhere).expect("elsewhere dir");
+        for linked in ["files", "info"] {
+            let bad_trash = drive.join(format!(".Trash-{linked}"));
+            fs::create_dir_all(&bad_trash).expect("bad trash");
+            for part in ["files", "info"] {
+                if part == linked {
+                    symlink(&elsewhere, bad_trash.join(part)).expect("symlink part");
+                } else {
+                    fs::create_dir(bad_trash.join(part)).expect("dir part");
+                }
+            }
+            let item = bad_trash.join("files/sym");
+            fs::write(&item, "payload").expect("write sym");
+            fs::write(
+                bad_trash.join("info/sym.trashinfo"),
+                "[Trash Info]\nPath=restored-sym\nDeletionDate=2026-11-27T12:00:00\n",
+            )
+            .expect("write sym info");
+            assert!(put_back(&item).is_err(), "{linked} linked");
+            assert!(item.exists(), "{linked} linked");
         }
     }
 }
