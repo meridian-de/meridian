@@ -412,8 +412,10 @@ impl Sps {
     pub fn shown_size(&self) -> (u32, u32) {
         match self.crop {
             Some([left, right, top, bottom]) => (
-                self.width - 2 * (left + right),
-                self.height - 2 * (top + bottom),
+                self.width
+                    .saturating_sub(left.saturating_add(right).saturating_mul(2)),
+                self.height
+                    .saturating_sub(top.saturating_add(bottom).saturating_mul(2)),
             ),
             None => (self.width, self.height),
         }
@@ -477,12 +479,22 @@ fn read_sps(bits: &mut Bits<'_>) -> Result<Option<Sps>, H265Error> {
     let width = get!(bits.golomb());
     let height = get!(bits.golomb());
     let crop = if get!(bits.bit()) == 1 {
-        Some([
-            get!(bits.golomb()),
-            get!(bits.golomb()),
-            get!(bits.golomb()),
-            get!(bits.golomb()),
-        ])
+        let left = get!(bits.golomb());
+        let right = get!(bits.golomb());
+        let top = get!(bits.golomb());
+        let bottom = get!(bits.golomb());
+        let crop_w = left
+            .checked_add(right)
+            .and_then(|sum| sum.checked_mul(2))
+            .ok_or(H265Error::OutOfRange("conformance_window"))?;
+        let crop_h = top
+            .checked_add(bottom)
+            .and_then(|sum| sum.checked_mul(2))
+            .ok_or(H265Error::OutOfRange("conformance_window"))?;
+        if crop_w >= width || crop_h >= height {
+            return Err(H265Error::OutOfRange("conformance_window"));
+        }
+        Some([left, right, top, bottom])
     } else {
         None
     };
@@ -691,15 +703,6 @@ pub struct Pps {
     pub slice_header_extension: bool,
 }
 
-fn signed_golomb(bits: &mut Bits<'_>) -> Option<i32> {
-    let code = bits.golomb()?.cast_signed();
-    Some(if code % 2 == 0 {
-        -(code / 2)
-    } else {
-        (code + 1) / 2
-    })
-}
-
 /// # Errors
 /// When it is cut short, or uses what is not decoded here.
 pub fn parse_pps(unit: &[u8]) -> Result<Pps, H265Error> {
@@ -724,7 +727,7 @@ fn read_pps(bits: &mut Bits<'_>) -> Result<Option<Pps>, H265Error> {
         cabac_init_present: flag!(),
         ref_l0_default_minus1: get!(bits.golomb()) as u8,
         ref_l1_default_minus1: get!(bits.golomb()) as u8,
-        init_qp_minus26: get!(signed_golomb(bits)) as i8,
+        init_qp_minus26: get!(bits.signed_golomb()) as i8,
         constrained_intra: flag!(),
         transform_skip: flag!(),
         cu_qp_delta: flag!(),
@@ -733,8 +736,8 @@ fn read_pps(bits: &mut Bits<'_>) -> Result<Option<Pps>, H265Error> {
     if pps.cu_qp_delta {
         pps.diff_cu_qp_delta_depth = get!(bits.golomb()) as u8;
     }
-    pps.cb_qp_offset = get!(signed_golomb(bits)) as i8;
-    pps.cr_qp_offset = get!(signed_golomb(bits)) as i8;
+    pps.cb_qp_offset = get!(bits.signed_golomb()) as i8;
+    pps.cr_qp_offset = get!(bits.signed_golomb()) as i8;
     pps.slice_chroma_qp_offsets = flag!();
     pps.weighted_pred = flag!();
     pps.weighted_bipred = flag!();
@@ -773,8 +776,8 @@ fn read_pps(bits: &mut Bits<'_>) -> Result<Option<Pps>, H265Error> {
         pps.deblocking_override = flag!();
         pps.deblocking_disabled = flag!();
         if !pps.deblocking_disabled {
-            pps.beta_offset_div2 = get!(signed_golomb(bits)) as i8;
-            pps.tc_offset_div2 = get!(signed_golomb(bits)) as i8;
+            pps.beta_offset_div2 = get!(bits.signed_golomb()) as i8;
+            pps.tc_offset_div2 = get!(bits.signed_golomb()) as i8;
         }
     }
     if flag!() {
@@ -895,7 +898,7 @@ pub fn slice_quantizer(unit: &[u8], pps: &Pps, sps: &Sps) -> Option<i32> {
             let entry = (usize::BITS - (total - 1).leading_zeros()) as usize;
             for (count, read) in [(l0, true), (l1, b)] {
                 if read && bits.bit()? == 1 {
-                    bits.skip((count as usize + 1) * entry)?;
+                    bits.skip((count as usize).checked_add(1)?.checked_mul(entry)?)?;
                 }
             }
         }
@@ -916,7 +919,9 @@ pub fn slice_quantizer(unit: &[u8], pps: &Pps, sps: &Sps) -> Option<i32> {
         }
         bits.golomb()?;
     }
-    Some(26 + i32::from(pps.init_qp_minus26) + signed_golomb(&mut bits)?)
+    26_i32
+        .checked_add(i32::from(pps.init_qp_minus26))?
+        .checked_add(bits.signed_golomb()?)
 }
 
 fn read_slice(
@@ -979,8 +984,11 @@ fn read_slice(
         } else {
             0
         };
-        let mut cycle = 0;
-        for at in 0..from_sequence + coded {
+        let mut cycle = 0_u32;
+        let total_long_term = from_sequence
+            .checked_add(coded)
+            .ok_or(H265Error::OutOfRange("num_long_term_pics"))?;
+        for at in 0..total_long_term {
             let (poc_lsb, used) = if at < from_sequence {
                 let index = get!(bits.read(index_bits)) as usize;
                 (
@@ -996,7 +1004,9 @@ fn read_slice(
                 cycle = 0;
             }
             let msb_cycle = if get!(bits.bit()) == 1 {
-                cycle += get!(bits.golomb());
+                cycle = cycle
+                    .checked_add(get!(bits.golomb()))
+                    .ok_or(H265Error::OutOfRange("delta_poc_msb_cycle_lt"))?;
                 Some(cycle)
             } else {
                 None
@@ -1043,6 +1053,34 @@ pub struct PictureReferences {
     pub missing: bool,
 }
 
+fn decode_poc(starts: bool, previous_poc: i32, lsb: i32, max_lsb: i32) -> Option<i32> {
+    if starts {
+        return Some(lsb);
+    }
+    let low = previous_poc & (max_lsb - 1);
+    let high = previous_poc.checked_sub(low)?;
+    let msb = if lsb < low && low.checked_sub(lsb)? >= max_lsb / 2 {
+        high.checked_add(max_lsb)?
+    } else if lsb > low && lsb.checked_sub(low)? > max_lsb / 2 {
+        high.checked_sub(max_lsb)?
+    } else {
+        high
+    };
+    msb.checked_add(lsb)
+}
+
+fn long_term_poc(poc: i32, max_lsb: i32, term: &LongTerm) -> Option<i32> {
+    match term.msb_cycle {
+        Some(cycle) => i32::try_from(cycle)
+            .ok()
+            .and_then(|c| c.checked_mul(max_lsb))
+            .and_then(|shift| poc.checked_sub(shift))
+            .and_then(|base| base.checked_sub(poc & (max_lsb - 1)))
+            .and_then(|base| base.checked_add(term.poc_lsb.cast_signed())),
+        None => Some(term.poc_lsb.cast_signed()),
+    }
+}
+
 impl References {
     /// Takes in a picture's first slice, with `slots` of them to keep pictures
     /// in. None when no slot is free, which a stream within its sequence's own
@@ -1053,24 +1091,18 @@ impl References {
         log2_max_poc_lsb: u32,
         slots: usize,
     ) -> Option<PictureReferences> {
+        if !(4..=16).contains(&log2_max_poc_lsb) {
+            return None;
+        }
         let starts = header.starts_sequence(!self.started);
         self.started = true;
         let max_lsb = 1_i32 << log2_max_poc_lsb;
-        let lsb = header.poc_lsb.cast_signed();
-        let poc = if starts {
-            lsb
-        } else {
-            let low = self.previous_poc & (max_lsb - 1);
-            let high = self.previous_poc - low;
-            let msb = if lsb < low && low - lsb >= max_lsb / 2 {
-                high + max_lsb
-            } else if lsb > low && lsb - low > max_lsb / 2 {
-                high - max_lsb
-            } else {
-                high
-            };
-            msb + lsb
-        };
+        let poc = decode_poc(
+            starts,
+            self.previous_poc,
+            header.poc_lsb.cast_signed(),
+            max_lsb,
+        )?;
         if starts {
             self.kept.clear();
         }
@@ -1096,14 +1128,8 @@ impl References {
         let mut long_term = Vec::new();
         for term in &header.long_term {
             let whole = term.msb_cycle.is_some();
-            let wanted = match term.msb_cycle {
-                Some(cycle) => {
-                    poc - cycle.cast_signed() * max_lsb - (poc & (max_lsb - 1))
-                        + term.poc_lsb.cast_signed()
-                }
-                None => term.poc_lsb.cast_signed(),
-            };
-            let slot = find(wanted, true, whole, &self.kept);
+            let slot = long_term_poc(poc, max_lsb, term)
+                .and_then(|target| find(target, true, whole, &self.kept));
             if term.used {
                 missing |= slot.is_none();
                 long_term.push(slot);
@@ -1112,7 +1138,9 @@ impl References {
         let mut side = |deltas: &[(i32, bool)], missing: &mut bool| {
             let mut slots = Vec::new();
             for (delta, used) in deltas {
-                let slot = find(poc + delta, false, true, &self.kept);
+                let slot = poc
+                    .checked_add(*delta)
+                    .and_then(|target| find(target, false, true, &self.kept));
                 if *used {
                     *missing |= slot.is_none();
                     slots.push(slot);
@@ -1364,10 +1392,12 @@ mod tests {
     struct Fields {
         sub_layers_minus1: u32,
         id: u32,
+        crop: Option<[u32; 4]>,
         log2_max_poc_lsb_minus4: u32,
         max_dec_minus1: u32,
         blocks: [u32; 4],
         sets: (u32, fn(&mut Writer)),
+        long_term_present: bool,
     }
 
     impl Default for Fields {
@@ -1375,10 +1405,12 @@ mod tests {
             Self {
                 sub_layers_minus1: 0,
                 id: 0,
+                crop: None,
                 log2_max_poc_lsb_minus4: 4,
                 max_dec_minus1: 4,
                 blocks: [0, 1, 0, 0],
                 sets: (0, |_| {}),
+                long_term_present: false,
             }
         }
     }
@@ -1389,11 +1421,16 @@ mod tests {
             bits.put(0, 4).put(self.sub_layers_minus1, 3).flag(true);
             // The profile, tier and level of a single layer.
             bits.put(0, 96);
-            bits.golomb(self.id)
-                .golomb(1)
-                .golomb(64)
-                .golomb(64)
-                .flag(false);
+            bits.golomb(self.id).golomb(1).golomb(64).golomb(64);
+            if let Some([left, right, top, bottom]) = self.crop {
+                bits.flag(true)
+                    .golomb(left)
+                    .golomb(right)
+                    .golomb(top)
+                    .golomb(bottom);
+            } else {
+                bits.flag(false);
+            }
             bits.golomb(0)
                 .golomb(0)
                 .golomb(self.log2_max_poc_lsb_minus4);
@@ -1409,9 +1446,12 @@ mod tests {
             bits.put(0, 4);
             bits.golomb(self.sets.0);
             (self.sets.1)(&mut bits);
-            // No long-term pictures, temporal prediction or smoothing, nor
-            // usability information.
-            bits.put(0, 4);
+            bits.flag(self.long_term_present);
+            if self.long_term_present {
+                bits.golomb(0);
+            }
+            // No temporal prediction, smoothing, or usability information.
+            bits.put(0, 3);
             bits.unit(SPS)
         }
     }
@@ -1620,5 +1660,128 @@ mod tests {
         let steps = ShortTermSet::steps_minus1(&[(-1, true), (-3, true)]);
         assert_eq!(&steps[..2], [0, 1]);
         assert_eq!(ShortTermSet::used_bits(&[(-1, true), (-3, false)]), 1);
+    }
+
+    #[test]
+    fn conformance_crop_past_picture_size_is_refused() {
+        for crop in [
+            [20, 12, 0, 0],
+            [0, 0, 16, 16],
+            [u32::MAX - 1, 2, 0, 0],
+            [0, 0, u32::MAX - 1, 2],
+        ] {
+            let sps = Fields {
+                crop: Some(crop),
+                ..Fields::default()
+            };
+            assert_eq!(
+                out_of_range(parse_sps(&sps.sps())),
+                "conformance_window",
+                "{crop:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn large_signed_golomb_and_long_term_cycle_do_not_overflow() {
+        let sps = parse_sps(
+            &Fields {
+                long_term_present: true,
+                ..Fields::default()
+            }
+            .sps(),
+        )
+        .expect("SPS parses");
+        let pps = parse_pps(&pps(0, 0, None)).expect("PPS parses");
+
+        // IDR I-slice with signed Golomb code 0x8000_0000 (se(v) = -1_073_741_824).
+        let mut neg_qp = Writer::default();
+        neg_qp
+            .flag(true)
+            .flag(false)
+            .golomb(0)
+            .golomb(2)
+            .golomb(0x8000_0000);
+        assert_eq!(
+            slice_quantizer(&neg_qp.unit(IDR_W_RADL), &pps, &sps),
+            Some(26 - 1_073_741_824)
+        );
+
+        // IDR I-slice with signed Golomb code 0xFFFF_FFFD (se(v) = i32::MAX) overflows 26 + delta.
+        let mut max_qp = Writer::default();
+        max_qp
+            .flag(true)
+            .flag(false)
+            .golomb(0)
+            .golomb(2)
+            .golomb(0xFFFF_FFFD);
+        assert_eq!(slice_quantizer(&max_qp.unit(IDR_W_RADL), &pps, &sps), None);
+
+        // Non-IDR slice with two coded long-term entries whose MSB cycles overflow u32.
+        let mut lt_slice = Writer::default();
+        lt_slice
+            .flag(true)
+            .golomb(0)
+            .golomb(1)
+            .put(0, 8)
+            .flag(false)
+            .golomb(0)
+            .golomb(0)
+            .golomb(2)
+            .put(0, 8)
+            .flag(true)
+            .flag(true)
+            .golomb(0x8000_0000)
+            .put(0, 8)
+            .flag(true)
+            .flag(true)
+            .golomb(0x8000_0000);
+        assert_eq!(
+            out_of_range(parse_slice(&lt_slice.unit(1), |_| Some((
+                pps.clone(),
+                sps.clone()
+            )))),
+            "delta_poc_msb_cycle_lt"
+        );
+
+        // Extreme POC deltas and long-term MSB cycles in References::picture must not panic.
+        let mut refs = References {
+            previous_poc: i32::MAX - 10,
+            kept: Vec::new(),
+            started: true,
+        };
+        let header = SliceHeader {
+            nal_type: 1,
+            temporal_id: 0,
+            pps_id: 0,
+            slice_type: 1,
+            poc_lsb: 1,
+            set: ShortTermSet {
+                before: vec![(i32::MIN, true)],
+                after: vec![(i32::MAX, true)],
+                ..ShortTermSet::default()
+            },
+            set_index: None,
+            set_bits: 0,
+            long_term: vec![LongTerm {
+                poc_lsb: 0,
+                used: true,
+                msb_cycle: Some(u32::MAX),
+            }],
+        };
+        assert_eq!(refs.picture(&header, 8, 4), None);
+
+        let mut refs_ok = References {
+            previous_poc: 100,
+            kept: Vec::new(),
+            started: true,
+        };
+        let pic = refs_ok
+            .picture(&header, 8, 4)
+            .expect("valid POC with overflowing ref deltas reports missing");
+        assert!(pic.missing);
+        assert_eq!(pic.before, vec![None]);
+        assert_eq!(pic.after, vec![None]);
+        assert_eq!(pic.long_term, vec![None]);
     }
 }

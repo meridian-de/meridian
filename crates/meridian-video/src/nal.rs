@@ -221,7 +221,10 @@ pub fn h264_size(sps: &[u8]) -> Option<(u32, u32)> {
                     for _ in 0..size {
                         if next != 0 {
                             let delta = bits.signed_golomb()?;
-                            next = (last + delta + 256) % 256;
+                            if !(-128..=127).contains(&delta) {
+                                return None;
+                            }
+                            next = (last + delta).rem_euclid(256);
                         }
                         if next != 0 {
                             last = next;
@@ -429,7 +432,7 @@ impl<'a> Bits<'a> {
     }
 
     pub(crate) fn skip(&mut self, count: usize) -> Option<()> {
-        self.at += count;
+        self.at = self.at.checked_add(count)?;
         (self.at <= self.bytes.len() * 8).then_some(())
     }
 
@@ -446,7 +449,7 @@ impl<'a> Bits<'a> {
 
     pub(crate) fn signed_golomb(&mut self) -> Option<i32> {
         let value = self.golomb()?;
-        let magnitude = value.div_ceil(2).cast_signed();
+        let magnitude = i32::try_from(value.div_ceil(2)).ok()?;
         Some(if value % 2 == 1 {
             magnitude
         } else {
@@ -602,5 +605,41 @@ mod tests {
             0x00, 0x04, 0x00, 0x00, 0x03, 0x00, 0xf0, 0x3c, 0x60, 0xc6, 0x58,
         ];
         assert_eq!(h264_size(sps), Some((1920, 1080)));
+    }
+
+    #[test]
+    fn h264_size_rejects_overflowing_scaling_list_delta() {
+        // High-profile SPS: profile=100, flags=0, level=40, sps_id=0 (1),
+        // chroma=1 (010), bit_depth_luma=0 (1), bit_depth_chroma=0 (1),
+        // qpprime=0 (0), scaling_matrix_present=1 (1), list0_present=1 (1),
+        // then delta_scale = ue(0xFFFF_FFFD) -> se = i32::MAX (31 zeros + 1 + 30 ones + 0).
+        let mut bits = Vec::new();
+        for byte in [100u8, 0, 40] {
+            for shift in (0..8).rev() {
+                bits.push((byte >> shift) & 1 == 1);
+            }
+        }
+        bits.extend([true, false, true, false, true, true, false, true, true]);
+        bits.extend(std::iter::repeat_n(false, 31));
+        bits.push(true);
+        bits.extend(std::iter::repeat_n(true, 30));
+        bits.push(false);
+        while !bits.len().is_multiple_of(8) {
+            bits.push(false);
+        }
+        let mut sps = vec![0x67];
+        let mut zeros = 0usize;
+        for chunk in bits.chunks(8) {
+            let byte = chunk
+                .iter()
+                .fold(0u8, |acc, &bit| (acc << 1) | u8::from(bit));
+            if zeros >= 2 && byte <= 3 {
+                sps.push(0x03);
+                zeros = 0;
+            }
+            sps.push(byte);
+            zeros = if byte == 0 { zeros + 1 } else { 0 };
+        }
+        assert_eq!(h264_size(&sps), None);
     }
 }
