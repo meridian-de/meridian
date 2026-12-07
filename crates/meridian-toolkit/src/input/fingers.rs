@@ -64,20 +64,8 @@ impl Fingers {
     ) -> Option<Instant> {
         let mut path = None;
         let long = self.respond(root, input, at, now, told, lifts, &mut path);
-        // A band or handle drag may have come to the edge of the scroll view it is in.
-        let edge_wake = self
-            .presses
-            .iter()
-            .any(|press| {
-                matches!(
-                    press.held,
-                    Held::Band { drawn: true, .. } | Held::Gesture { dragging: true, .. }
-                )
-            })
-            .then_some(now);
         long.into_iter()
             .chain(self.rest_with(root, input, now, path.as_deref()))
-            .chain(edge_wake)
             .min()
     }
 

@@ -601,6 +601,7 @@ struct Runtime<C: Component> {
     presenting: RefCell<Option<Present>>,
     showing: Cell<bool>,
     on_showing: RefCell<Option<OnShowing>>,
+    next_wake: RefCell<runtime::WakeSlot>,
     state: RefCell<State<C>>,
 }
 
@@ -624,7 +625,6 @@ struct State<C: Component> {
     told: Vec<C::Message>,
     subscribed: Subscribed,
     typesetter: Typesetter,
-    expiry_wake: Option<Instant>,
     touch: bool,
     pending_touch: Option<bool>,
 }
@@ -1058,6 +1058,7 @@ impl<C: Component + 'static> Running<C> {
                 presenting: RefCell::default(),
                 showing: Cell::new(false),
                 on_showing: RefCell::default(),
+                next_wake: RefCell::default(),
                 state: RefCell::new(State {
                     component,
                     described: false,
@@ -1066,7 +1067,6 @@ impl<C: Component + 'static> Running<C> {
                     told: Vec::new(),
                     subscribed: Subscribed::new(),
                     typesetter: Typesetter::default(),
-                    expiry_wake: None,
                     touch: false,
                     pending_touch: None,
                 }),
@@ -1195,7 +1195,6 @@ mod tests {
             told: Vec::new(),
             subscribed: Subscribed::new(),
             typesetter: Typesetter::default(),
-            expiry_wake: None,
             touch: false,
             pending_touch: None,
         }

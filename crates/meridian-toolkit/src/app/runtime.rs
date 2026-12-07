@@ -20,6 +20,36 @@ use crate::{
     view::Key,
 };
 
+#[derive(Default)]
+pub(super) struct WakeSlot {
+    armed: Option<(Instant, meridian_loop::Source)>,
+}
+
+impl WakeSlot {
+    pub(super) fn arm(
+        &mut self,
+        deadline: Instant,
+        now: Instant,
+        on_fire: impl FnOnce() + 'static,
+    ) -> bool {
+        if self
+            .armed
+            .as_ref()
+            .is_some_and(|(at, _)| *at <= deadline && (*at > now || deadline <= now))
+        {
+            return false;
+        }
+        let wait = deadline.saturating_duration_since(now);
+        let source = meridian_loop::after(wait, on_fire);
+        self.armed = Some((deadline, source));
+        true
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.armed = None;
+    }
+}
+
 pub(super) fn schedule<C: Component + 'static>(running: &Rc<Runtime<C>>) {
     if running.scheduled.replace(true) {
         return;
@@ -126,9 +156,6 @@ impl<C: Component + 'static> Runtime<C> {
             self.display.take_carried(taken);
         }
         self.carry(state, lifts, more, &mut messages);
-        for then in wakes {
-            self.wake_at(then);
-        }
         self.ask_display(clips, felt);
         // Taken after what the fingers did, which comes first.
         messages.append(&mut self.inbox.borrow_mut());
@@ -211,7 +238,8 @@ impl<C: Component + 'static> Runtime<C> {
         let again = self.draw_due(state, &style, &mut told);
         // After drawing, which marks what the pointer is on, and with the
         // views as the component last described them.
-        self.expire(state, now, &mut told);
+        let expiry = expire(state, now, &mut told);
+        self.sync_wake(wakes.into_iter().chain(expiry).min());
         self.display.redraw_due();
         let hid = leave(&mut state.shown, &mut told);
         self.drawn(&state.shown);
@@ -220,22 +248,6 @@ impl<C: Component + 'static> Runtime<C> {
         if again || more || hid || telling {
             schedule(self);
         }
-    }
-
-    fn expire(self: &Rc<Self>, state: &mut State<C>, now: Instant, told: &mut Vec<C::Message>) {
-        let blinks_until = (state.shown.iter())
-            .filter_map(|shown| shown.drawn.blinks_until())
-            .min();
-        let due = (state.shown.iter_mut())
-            .filter_map(|shown| shown.root.expire(now, told))
-            .chain(blinks_until)
-            .min();
-        if due != state.expiry_wake
-            && let Some(due) = due
-        {
-            self.wake_at(due);
-        }
-        state.expiry_wake = due;
     }
 
     fn command(&self, state: &mut State<C>) {
@@ -534,14 +546,122 @@ impl<C: Component + 'static> Runtime<C> {
         }
     }
 
-    fn wake_at(self: &Rc<Self>, then: Instant) {
+    fn sync_wake(self: &Rc<Self>, next: Option<Instant>) {
+        let mut slot = self.next_wake.borrow_mut();
+        let Some(then) = next else {
+            slot.clear();
+            return;
+        };
         let weak = Rc::downgrade(self);
-        let wait = then.saturating_duration_since(Instant::now());
-        meridian_loop::after(wait, move || {
+        slot.arm(then, Instant::now(), move || {
             if let Some(running) = weak.upgrade() {
+                running.next_wake.borrow_mut().clear();
                 schedule(&running);
             }
-        })
-        .keep();
+        });
+    }
+}
+
+fn expire<C: Component>(
+    state: &mut State<C>,
+    now: Instant,
+    told: &mut Vec<C::Message>,
+) -> Option<Instant> {
+    let blinks_until = (state.shown.iter())
+        .filter_map(|shown| shown.drawn.blinks_until())
+        .min();
+    (state.shown.iter_mut())
+        .filter_map(|shown| shown.root.expire(now, told))
+        .chain(blinks_until)
+        .min()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        cell::{Cell, RefCell},
+        rc::Rc,
+        time::{Duration, Instant},
+    };
+
+    use super::WakeSlot;
+
+    fn spin_for(event_loop: &mut meridian_loop::Loop, duration: Duration) {
+        let until = Instant::now() + duration;
+        while let Some(remaining) = until.checked_duration_since(Instant::now()) {
+            event_loop
+                .turn(Some(remaining.min(Duration::from_millis(10))))
+                .expect("loop turns");
+        }
+    }
+
+    #[test]
+    fn wake_slot_coalesces_later_deadlines_into_one_timer() {
+        let mut event_loop = meridian_loop::Loop::new().expect("event loop");
+        let slot = Rc::new(RefCell::new(WakeSlot::default()));
+        let fired = Rc::new(Cell::new(0_usize));
+        let start = Instant::now();
+
+        for step in 0..20_u64 {
+            let deadline = start + Duration::from_millis(25 + step * 5);
+            let slot_ref = Rc::clone(&slot);
+            let fired_ref = Rc::clone(&fired);
+            let armed = slot.borrow_mut().arm(deadline, start, move || {
+                slot_ref.borrow_mut().clear();
+                fired_ref.set(fired_ref.get() + 1);
+            });
+            assert_eq!(
+                armed,
+                step == 0,
+                "later deadline {step} must reuse the existing armed timer"
+            );
+        }
+
+        spin_for(&mut event_loop, Duration::from_millis(150));
+        assert_eq!(fired.get(), 1, "only one coalesced timer should fire");
+    }
+
+    #[test]
+    fn wake_slot_rearms_earlier_deadline_and_cancels_replaced_or_cleared_timer() {
+        let mut event_loop = meridian_loop::Loop::new().expect("event loop");
+        let slot = Rc::new(RefCell::new(WakeSlot::default()));
+        let first_fired = Rc::new(Cell::new(0_usize));
+        let second_fired = Rc::new(Cell::new(0_usize));
+        let cleared_fired = Rc::new(Cell::new(0_usize));
+        let start = Instant::now();
+
+        let later = Rc::clone(&first_fired);
+        assert!(
+            slot.borrow_mut()
+                .arm(start + Duration::from_millis(70), start, move || {
+                    later.set(later.get() + 1);
+                })
+        );
+
+        let slot_ref = Rc::clone(&slot);
+        let earlier = Rc::clone(&second_fired);
+        assert!(
+            slot.borrow_mut()
+                .arm(start + Duration::from_millis(15), start, move || {
+                    slot_ref.borrow_mut().clear();
+                    earlier.set(earlier.get() + 1);
+                })
+        );
+
+        spin_for(&mut event_loop, Duration::from_millis(100));
+        assert_eq!(second_fired.get(), 1, "earlier deadline must fire");
+        assert_eq!(first_fired.get(), 0, "replaced timer must be canceled");
+
+        let now = Instant::now();
+        let canceled = Rc::clone(&cleared_fired);
+        assert!(
+            slot.borrow_mut()
+                .arm(now + Duration::from_millis(15), now, move || {
+                    canceled.set(canceled.get() + 1);
+                })
+        );
+        slot.borrow_mut().clear();
+        spin_for(&mut event_loop, Duration::from_millis(40));
+        assert_eq!(cleared_fired.get(), 0, "cleared timer must not fire");
     }
 }

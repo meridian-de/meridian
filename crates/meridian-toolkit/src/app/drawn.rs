@@ -431,10 +431,6 @@ impl Drawn {
         rest
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "takes the canvas, its popups and the animations that ended in one place"
-    )]
     pub(super) fn take<M: Clone>(
         &mut self,
         surface: &dyn Showing,
@@ -501,14 +497,11 @@ impl Drawn {
                     self.escaped = true;
                     heard.told.extend(escaped.cloned());
                 }
-                self.submenu_hover_input(root, &input, heard.now, heard.told, heard.wakes);
+                self.submenu_hover_input(root, &input, heard.now, heard.told);
                 let mut lifts = Vec::new();
-                if let Some(long) = self
+                let _ = self
                     .fingers
-                    .take(root, &input, at, heard.now, heard.told, &mut lifts)
-                {
-                    heard.wakes.push(long);
-                }
+                    .take(root, &input, at, heard.now, heard.told, &mut lifts);
                 self.sync_deferred_popups(root, &input, !lifts.is_empty(), heard.told);
                 self.route_pointer_buttons(&input, root, heard);
                 let origin = surface.wl_surface();
@@ -519,9 +512,7 @@ impl Drawn {
                     | std::mem::take(&mut self.focus.pressed.picked);
             } else {
                 self.closed_by_press = matches!(input, Input::Secondary { .. });
-                heard
-                    .wakes
-                    .extend(self.fingers.rest(root, &input, heard.now));
+                let _ = self.fingers.rest(root, &input, heard.now);
                 // A press on another view that opens a menu goes on to that
                 // one's at once, as on a menu bar; one on the view whose
                 // menu it closed only closes it.
@@ -562,7 +553,6 @@ impl Drawn {
         input: &Input,
         now: Instant,
         told: &mut Vec<M>,
-        wakes: &mut Vec<Instant>,
     ) {
         match *input {
             Input::Left => {
@@ -614,7 +604,6 @@ impl Drawn {
                                 let until = now + SUBMENU_CLOSE_DELAY;
                                 self.submenu_hover.pending_open = Some((next_anchor, until));
                                 self.submenu_hover.pending_close = Some((open_anchor, until));
-                                wakes.push(until);
                             }
                         } else {
                             self.submenu_hover.pending_open = None;
@@ -628,7 +617,6 @@ impl Drawn {
                         if self.submenu_hover.pending_open.map(|(id, _)| id) != Some(next_anchor) {
                             let until = now + SUBMENU_OPEN_DELAY;
                             self.submenu_hover.pending_open = Some((next_anchor, until));
-                            wakes.push(until);
                         }
                     }
                     (None, Some((open_anchor, _))) => {
@@ -637,7 +625,6 @@ impl Drawn {
                             if self.submenu_hover.pending_close.is_none() {
                                 let until = now + SUBMENU_CLOSE_DELAY;
                                 self.submenu_hover.pending_close = Some((open_anchor, until));
-                                wakes.push(until);
                             }
                         } else {
                             self.submenu_hover.pending_close = None;
@@ -1573,6 +1560,203 @@ mod submenu_tests {
                 .touch_finger
                 .or_else(|| drawn_state.fingers.long_press_touch()),
             None
+        );
+    }
+
+    struct FakeShowing {
+        inputs: std::cell::RefCell<Vec<(crate::seat::Input, std::time::Instant)>>,
+        surface: wayland_client::protocol::wl_surface::WlSurface,
+        _connection: wayland_client::Connection,
+    }
+
+    impl FakeShowing {
+        fn new(inputs: Vec<(crate::seat::Input, std::time::Instant)>) -> Self {
+            use wayland_client::{Connection, Proxy, protocol::wl_surface::WlSurface};
+
+            let (client, _server) = std::os::unix::net::UnixStream::pair().expect("socket pair");
+            let connection = Connection::from_socket(client).expect("wayland connection");
+            let surface = WlSurface::inert(connection.backend().downgrade());
+            Self {
+                inputs: std::cell::RefCell::new(inputs),
+                surface,
+                _connection: connection,
+            }
+        }
+    }
+
+    impl crate::surface::Showing for FakeShowing {
+        fn size(&self) -> Option<(u32, u32)> {
+            Some((200, 200))
+        }
+
+        fn closed(&self) -> bool {
+            false
+        }
+
+        fn pending(&self) -> bool {
+            false
+        }
+
+        fn take_settled(&self) -> Vec<u32> {
+            Vec::new()
+        }
+
+        fn take_input(&self) -> Vec<(crate::seat::Input, std::time::Instant)> {
+            std::mem::take(&mut *self.inputs.borrow_mut())
+        }
+
+        fn put_back(&self, input: Vec<(crate::seat::Input, std::time::Instant)>) {
+            *self.inputs.borrow_mut() = input;
+        }
+
+        fn edit(&self, _: &[meridian_canvas::Edit]) {}
+
+        fn take_frame(&self) -> bool {
+            false
+        }
+
+        fn await_frame(&self) {}
+
+        fn wl_surface(&self) -> &wayland_client::protocol::wl_surface::WlSurface {
+            &self.surface
+        }
+
+        fn want_cursor(&self, _: Option<crate::view::Cursor>) {}
+    }
+
+    fn take_wakes(
+        drawn_state: &mut crate::app::Drawn,
+        root: &mut crate::tree::Node<()>,
+        inputs: Vec<(crate::seat::Input, std::time::Instant)>,
+        now: std::time::Instant,
+    ) -> Vec<std::time::Instant> {
+        let showing = FakeShowing::new(inputs);
+        let mut gone = Vec::new();
+        let mut typesetter = meridian_text::Typesetter::default();
+        let mut told = Vec::new();
+        let mut wakes = Vec::new();
+        let mut clips = Vec::new();
+        let mut lifts = Vec::new();
+        let mut taking = None;
+        let mut more = false;
+        let mut felt = Vec::new();
+        let mut used_by_touch = None;
+        let mut heard = crate::app::Heard {
+            now,
+            typesetter: &mut typesetter,
+            told: &mut told,
+            wakes: &mut wakes,
+            clips: &mut clips,
+            lifts: &mut lifts,
+            taking: &mut taking,
+            more: &mut more,
+            felt: &mut felt,
+            used_by_touch: &mut used_by_touch,
+            touch: false,
+        };
+        let _ = drawn_state.take(&showing, (root, &mut gone), None, false, &mut heard);
+        wakes
+    }
+
+    #[test]
+    fn drawn_take_does_not_emit_duplicate_or_stale_hover_wakes() {
+        use std::time::Instant;
+
+        use crate::{
+            WidgetAccess, WidgetLayout,
+            app::Drawn,
+            draw::drawn,
+            seat::Input,
+            view::{Finger, View, empty},
+        };
+
+        let view: View<()> = empty().min_size(100.0, 100.0).tooltip("Tip");
+        let mut root = drawn(view, 200.0, 200.0);
+        let mut drawn_state = Drawn::default();
+        let now = Instant::now();
+
+        let moves: Vec<_> = (0..5)
+            .map(|step| {
+                (
+                    Input::Moved {
+                        by: Finger::Pointer,
+                        x: 20.0 + step as f32,
+                        y: 20.0,
+                    },
+                    now,
+                )
+            })
+            .collect();
+        let wakes = take_wakes(&mut drawn_state, &mut root, moves, now);
+        assert_eq!(
+            wakes.len(),
+            1,
+            "batched hover motion must not emit duplicate wake deadlines"
+        );
+
+        let enter_and_leave = vec![
+            (
+                Input::Moved {
+                    by: Finger::Pointer,
+                    x: 30.0,
+                    y: 20.0,
+                },
+                now,
+            ),
+            (Input::Left, now),
+        ];
+        let wakes = take_wakes(&mut drawn_state, &mut root, enter_and_leave, now);
+        assert!(
+            wakes.is_empty(),
+            "hover canceled by Left in the same turn must emit no wake"
+        );
+    }
+
+    #[test]
+    fn drawn_take_does_not_emit_spurious_drag_edge_wake_in_middle() {
+        use std::time::Instant;
+
+        use crate::{
+            Axis,
+            app::Drawn,
+            draw::drawn,
+            lazy_grid, scroll,
+            seat::Input,
+            view::{Finger, Modifiers, View, empty},
+        };
+
+        let view: View<()> = scroll(
+            Axis::Down,
+            lazy_grid(2, 40, (80.0, 40.0), |_| empty()).on_band(|_| ()),
+        )
+        .into();
+        let mut root = drawn(view, 200.0, 200.0);
+        let mut drawn_state = Drawn::default();
+        let now = Instant::now();
+
+        let inputs = vec![
+            (
+                Input::Down {
+                    by: Finger::Pointer,
+                    x: 100.0,
+                    y: 100.0,
+                    keys: Modifiers::default(),
+                },
+                now,
+            ),
+            (
+                Input::Moved {
+                    by: Finger::Pointer,
+                    x: 120.0,
+                    y: 110.0,
+                },
+                now,
+            ),
+        ];
+        let wakes = take_wakes(&mut drawn_state, &mut root, inputs, now);
+        assert!(
+            wakes.is_empty(),
+            "rubber-band motion away from scroll edges must not schedule an immediate wake"
         );
     }
 }
