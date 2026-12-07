@@ -19,7 +19,7 @@ use meridian_video::{
     planes::{Colour, Planes},
 };
 
-use crate::{MAX_DECODED, Picture};
+use crate::{MAX_DECODED, MAX_READ, Picture};
 
 const BRANDS: &[&[u8; 4]] = &[
     b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevx", b"mif1", b"msf1", b"avif",
@@ -448,6 +448,9 @@ impl<'a> File<'a> {
         } else {
             self.data
         };
+        let limit = from
+            .len()
+            .min(usize::try_from(MAX_READ).unwrap_or(usize::MAX));
         let mut bytes = Vec::new();
         for &(offset, length) in &location.extents {
             let start = usize::try_from(offset).unwrap_or(usize::MAX);
@@ -462,6 +465,15 @@ impl<'a> File<'a> {
                 .filter(|&end| start <= end && end <= from.len())
                 .map(|end| &from[start..end])
                 .ok_or(HeifError::PastEnd(id))?;
+            if bytes
+                .len()
+                .checked_add(extent.len())
+                .is_none_or(|total| total > limit)
+            {
+                return Err(HeifError::Bytes(
+                    (bytes.len() as u64).saturating_add(extent.len() as u64),
+                ));
+            }
             bytes.extend_from_slice(extent);
         }
         Ok(bytes)
@@ -580,6 +592,7 @@ impl<'a> File<'a> {
         let side = if long { 4 } else { 2 };
         let width = u32::try_from(reader.number(side)?).map_err(|_| HeifError::GridWidth)?;
         let height = u32::try_from(reader.number(side)?).map_err(|_| HeifError::GridHeight)?;
+        decoded_bytes(width, height)?;
         let tiles = self.tiles.get(&id).map_or(&[][..], Vec::as_slice);
         if tiles.len() != (rows * columns) as usize {
             return Err(HeifError::GridCount {
@@ -589,14 +602,22 @@ impl<'a> File<'a> {
             });
         }
         let (tile_width, tile_height) = self.size(tiles[0])?;
+        if tile_width == 0 || tile_height == 0 {
+            return Err(HeifError::Size {
+                width: tile_width,
+                height: tile_height,
+            });
+        }
         let placed = (tiles.iter().enumerate())
             .map(|(at, &tile)| {
                 let at = at as u32;
                 let x = (at % columns)
                     .checked_mul(tile_width)
+                    .filter(|&x| x < width)
                     .ok_or(HeifError::GridWidth)?;
                 let y = (at / columns)
                     .checked_mul(tile_height)
+                    .filter(|&y| y < height)
                     .ok_or(HeifError::GridHeight)?;
                 Ok(Tile {
                     id: tile,
@@ -1113,6 +1134,39 @@ mod tests {
             decode(&heif_with_grid(64, 64, 3, (0x8000_0000, 64)), 1),
             Err(DecodeError::Decode(HeifError::GridWidth))
         ));
+    }
+
+    #[test]
+    fn grid_rejects_zero_and_out_of_bounds_tile_dimensions() {
+        assert!(matches!(
+            decode(&heif_with_grid(64, 64, 2, (0x4000_0000, 64)), 1),
+            Err(DecodeError::Decode(HeifError::GridWidth))
+        ));
+        assert!(matches!(
+            decode(&heif_with_grid(64, 64, 2, (0, 64)), 1),
+            Err(DecodeError::Decode(HeifError::Size {
+                width: 0,
+                height: 64,
+            }))
+        ));
+    }
+
+    #[test]
+    fn item_extents_cannot_amplify_past_source_size() {
+        let pitm = boxed(*b"pitm", &[0, 0, 0, 0, 0, 1]);
+        let mut iloc = vec![0, 0, 0, 0, 0x44, 0, 0, 1, 0, 1, 0, 0, 0, 4];
+        for _ in 0..4 {
+            iloc.extend([0, 0, 0, 0, 0, 0, 0, 0]);
+        }
+        let meta = boxed(
+            *b"meta",
+            &[&[0, 0, 0, 0][..], &pitm, &boxed(*b"iloc", &iloc)].concat(),
+        );
+        let file = File::read(&meta).expect("valid meta box");
+        assert!(
+            matches!(file.bytes(1), Err(HeifError::Bytes(_))),
+            "repeated full-file extents should be rejected"
+        );
     }
 
     #[test]
