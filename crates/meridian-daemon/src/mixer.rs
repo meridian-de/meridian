@@ -36,6 +36,7 @@ use rustix::io::Errno;
 
 const SINK: &str = "Audio/Sink";
 const SOURCE: &str = "Audio/Source";
+const DUPLEX: &str = "Audio/Duplex";
 const DEFAULT_SINK: &str = "default.audio.sink";
 const DEFAULT_SOURCE: &str = "default.audio.source";
 const CONFIGURED_SINK: &str = "default.configured.audio.sink";
@@ -45,6 +46,7 @@ const PLAYING: &str = "Stream/Output/Audio";
 const RECORDING: &str = "Stream/Input/Audio";
 const VIDEO_SOURCE: &str = "Video/Source";
 const SCREENCAST: &str = "meridian-screencast";
+const UNKNOWN_APP: &str = "Unknown";
 
 /// A sound output or input.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -697,11 +699,10 @@ impl Graph {
         if self.own(id) {
             return None;
         }
-        match node.facts.media_class.as_str() {
-            PLAYING if node.facts.link_group.is_none() => Some(PLAYING),
-            RECORDING if self.hears_input(id) && !self.recorded_further(id) => Some(RECORDING),
-            _ => None,
+        if self.hears_input(id) && !self.recorded_further(id) {
+            return Some(RECORDING);
         }
+        (node.facts.media_class == PLAYING && node.facts.link_group.is_none()).then_some(PLAYING)
     }
 
     fn own(&self, id: u32) -> bool {
@@ -715,10 +716,11 @@ impl Graph {
     fn hears_input(&self, id: u32) -> bool {
         self.links.values().any(|&(output, input)| {
             input == id
+                && output != id
                 && self
                     .nodes
                     .get(&output)
-                    .is_some_and(|node| node.facts.media_class.starts_with(SOURCE))
+                    .is_some_and(|node| is_audio_input(&node.facts.media_class))
         })
     }
 
@@ -726,7 +728,7 @@ impl Graph {
         let source = |node: u32| {
             self.nodes.get(&node).is_some_and(|node| {
                 node.facts.link_group.as_deref() == Some(group)
-                    && node.facts.media_class.starts_with(SOURCE)
+                    && is_audio_input(&node.facts.media_class)
             })
         };
         self.links
@@ -734,11 +736,7 @@ impl Graph {
             .filter(|&&(output, _)| source(output))
             .map(|&(_, reader)| reader)
             .filter(|&reader| reader != id && !self.own(reader))
-            .filter(|reader| {
-                self.nodes
-                    .get(reader)
-                    .is_some_and(|node| node.running && node.facts.media_class == RECORDING)
-            })
+            .filter(|reader| self.nodes.get(reader).is_some_and(|node| node.running))
             .collect()
     }
 
@@ -889,15 +887,16 @@ impl Graph {
             .nodes
             .iter()
             .filter(|&(&id, node)| node.running && self.stream_class(id) == Some(RECORDING))
-            .filter_map(|(_, node)| {
+            .map(|(_, node)| {
                 let client = node
                     .facts
                     .client
                     .and_then(|client| self.clients.get(&client));
-                client
-                    .and_then(|client| client.sandboxed.clone())
-                    .or_else(|| node.facts.app.clone())
-                    .or_else(|| node.facts.name.clone())
+                recording_label(
+                    client.and_then(|client| client.sandboxed.as_deref()),
+                    &node.facts,
+                    client.and_then(|client| client.app_id.as_deref()),
+                )
             })
             .collect();
         recording.sort();
@@ -969,6 +968,30 @@ impl Graph {
     }
 }
 
+fn is_audio_input(media_class: &str) -> bool {
+    media_class.starts_with(SOURCE) || media_class.starts_with(DUPLEX)
+}
+
+fn recording_label(
+    sandboxed: Option<&str>,
+    facts: &NodeFacts,
+    client_app_id: Option<&str>,
+) -> String {
+    [
+        sandboxed,
+        facts.app.as_deref(),
+        facts.name.as_deref(),
+        facts.description.as_deref(),
+        facts.app_id.as_deref(),
+        client_app_id,
+    ]
+    .into_iter()
+    .flatten()
+    .find(|label| !label.is_empty())
+    .unwrap_or(UNKNOWN_APP)
+    .to_owned()
+}
+
 fn app_id(props: Option<&DictRef>) -> Option<String> {
     [
         "pipewire.access.portal.app_id",
@@ -987,10 +1010,7 @@ fn prop<'a>(props: Option<&'a DictRef>, key: &str) -> Option<&'a str> {
 fn adopt(graph: &Rc<RefCell<Graph>>, registry: &RegistryRc, global: &GlobalObject<&DictRef>) {
     let props = global.props;
     match global.type_ {
-        ObjectType::Node
-            if prop(props, "media.class")
-                .is_some_and(|class| class.contains("Audio") || class == VIDEO_SOURCE) =>
-        {
+        ObjectType::Node => {
             let Ok(proxy) = registry.bind::<Node, _>(global) else {
                 return;
             };
@@ -1305,5 +1325,34 @@ mod tests {
             descriptions(Some(4)),
             ["The hdmi", "The analog", "The surround"]
         );
+    }
+
+    #[test]
+    fn recording_label_falls_back_to_non_empty_placeholder_when_names_are_missing() {
+        let empty = NodeFacts::default();
+        assert_eq!(recording_label(None, &empty, None), UNKNOWN_APP);
+        let blanks = NodeFacts {
+            app: Some(String::new()),
+            name: Some(String::new()),
+            description: Some(String::new()),
+            app_id: Some(String::new()),
+            ..NodeFacts::default()
+        };
+        assert_eq!(recording_label(Some(""), &blanks, Some("")), UNKNOWN_APP);
+        assert_eq!(
+            recording_label(Some("org.example.App"), &blanks, Some("binary")),
+            "org.example.App"
+        );
+        assert_eq!(recording_label(None, &blanks, Some("binary")), "binary");
+    }
+
+    #[test]
+    fn audio_input_matches_source_and_duplex_classes() {
+        assert!(is_audio_input("Audio/Source"));
+        assert!(is_audio_input("Audio/Source/Virtual"));
+        assert!(is_audio_input("Audio/Duplex"));
+        assert!(!is_audio_input("Audio/Sink"));
+        assert!(!is_audio_input("Stream/Output/Audio"));
+        assert!(!is_audio_input(""));
     }
 }

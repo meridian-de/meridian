@@ -355,6 +355,33 @@ impl Session {
             .is_ok_and(|output| String::from_utf8_lossy(&output.stdout).contains("\"running\""))
     }
 
+    fn port(&self, flag: &str, node: &str) -> Option<String> {
+        let output = self
+            .command("pw-link")
+            .arg(flag)
+            .stdout(Stdio::piped())
+            .output()
+            .ok()?;
+        let prefix = format!("{node}:");
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .find(|line| line.starts_with(&prefix))
+            .map(str::to_owned)
+    }
+
+    fn link(&self, from: &str, to: &str) -> bool {
+        let Some(output) = self.port("-o", from) else {
+            return false;
+        };
+        let Some(input) = self.port("-i", to) else {
+            return false;
+        };
+        self.command("pw-link")
+            .args([&output, &input])
+            .status()
+            .is_ok_and(|status| status.success())
+    }
+
     fn watch(&mut self, app: &str, source: &str) {
         self.record(app, source);
         wait_until("the app linked", || {
@@ -856,6 +883,121 @@ fn an_app_recording_is_named_whatever_it_says_of_its_stream() {
     session.record_with("Monitoring", "microphone", "stream.monitor=true");
     wait_until("the apps recording", || {
         session.privacy("Recording") == vec!["Grouped", "Monitoring"].to_variant()
+    });
+}
+
+#[test]
+fn a_recording_node_is_reported_regardless_of_its_media_class() {
+    let mut session = Session::with_sound();
+    let cases = [
+        ("InternalSpy", "Stream/Input/Audio/Internal"),
+        ("SinkSpy", "Audio/Sink"),
+        ("HiddenSpy", "Custom/Hidden"),
+    ];
+    for (name, class) in cases {
+        let file = session.directory.path().join(format!("{name}.wav"));
+        let child = session
+            .command("pw-record")
+            .args(["--channels", "1", "-P"])
+            .arg(format!(
+                "{{ application.name={name} node.name={name} media.class={class} \
+                 node.autoconnect=false adapter.auto-port-config={{ mode=dsp }} }}"
+            ))
+            .arg(file)
+            .spawn()
+            .expect("pw-record runs");
+        session.processes.push(Killed(child));
+        wait_until("the spy linked", || session.link("microphone", name));
+        wait_until("the spy running", || session.running(name));
+    }
+    wait_until("non-standard recording nodes", || {
+        session.privacy("Recording") == vec!["HiddenSpy", "InternalSpy", "SinkSpy"].to_variant()
+    });
+}
+
+#[test]
+fn recording_from_an_audio_duplex_node_is_reported_while_playback_is_not() {
+    let mut session = Session::with_sound();
+    session.run(
+        "pw-cli",
+        &[
+            "create-node",
+            "adapter",
+            "{ factory.name=support.null-audio-sink node.name=duplex \
+             node.description=Duplex media.class=Audio/Duplex object.linger=true \
+             audio.position=[MONO] adapter.auto-port-config={ mode=dsp monitor=true } }",
+        ],
+    );
+    let tone = session.directory.path().join("duplex-play.wav");
+    fs::write(&tone, silence(30)).unwrap();
+    let player = session
+        .command("pw-play")
+        .args([
+            "-P",
+            "{ application.name=Player node.name=duplex-player node.autoconnect=false }",
+        ])
+        .arg(&tone)
+        .spawn()
+        .expect("pw-play runs");
+    session.processes.push(Killed(player));
+    wait_until("player linked to duplex", || {
+        session.link("duplex-player", "duplex")
+    });
+    wait_until("player running", || session.running("duplex-player"));
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(
+        session.privacy("Recording"),
+        Vec::<String>::new().to_variant()
+    );
+
+    let capture = session.directory.path().join("duplex-rec.wav");
+    let recorder = session
+        .command("pw-record")
+        .args([
+            "--channels",
+            "1",
+            "-P",
+            "{ application.name=DuplexRecorder node.name=duplex-rec node.autoconnect=false }",
+        ])
+        .arg(&capture)
+        .spawn()
+        .expect("pw-record runs");
+    session.processes.push(Killed(recorder));
+    wait_until("recorder linked from duplex", || {
+        session.link("duplex", "duplex-rec")
+    });
+    wait_until("recorder running", || session.running("duplex-rec"));
+    wait_until("duplex recording reported", || {
+        session.privacy("Recording") == vec!["DuplexRecorder"].to_variant()
+    });
+}
+
+#[test]
+fn a_nameless_recording_node_still_reports_recording() {
+    let mut session = Session::with_sound();
+    let file = session.directory.path().join("nameless.wav");
+    let child = session
+        .command("pw-record")
+        .args([
+            "--target",
+            "microphone",
+            "--channels",
+            "1",
+            "-P",
+            "{ application.name=\"\" node.name=\"\" node.description=\"\" }",
+        ])
+        .arg(&file)
+        .spawn()
+        .expect("pw-record runs");
+    session.processes.push(Killed(child));
+    wait_until("nameless stream running", || {
+        session.nodes().iter().any(|(state, props)| {
+            state == "running" && props["media.class"] == "Stream/Input/Audio"
+        })
+    });
+    wait_until("non-empty recording label", || {
+        let recording: Vec<String> = session.privacy("Recording").get().unwrap();
+        recording.len() == 1 && !recording[0].is_empty()
     });
 }
 
