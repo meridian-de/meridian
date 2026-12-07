@@ -7589,6 +7589,60 @@ fn frame_sink_update_pixels_damaged_renders_subsequent_partial_updates_on_compos
     .unwrap();
 }
 
+#[test]
+fn image_from_dmabuf_runs_release_callback_when_import_fails() {
+    use std::{
+        os::fd::AsFd,
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+    };
+
+    let session = Session::start();
+    let compositor = session.compositor();
+    crate::looping::on_loop(|| {
+        let display = Display::from_socket(compositor.connect()).expect("display");
+        let file = tempfile::tempfile().expect("temp file");
+        let plane = meridian_toolkit::DmabufPlane {
+            fd: file.as_fd(),
+            offset: 0,
+            stride: 256,
+        };
+        let dmabuf = meridian_toolkit::Dmabuf {
+            width: u32::MAX,
+            height: 64,
+            fourcc: 0x3432_5241,
+            modifier: 0,
+            planes: &[plane],
+            encoding: meridian_toolkit::ColorEncoding::default(),
+        };
+
+        let fired = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&fired);
+        let image = display.image_from_dmabuf(dmabuf, move || {
+            flag.store(true, Ordering::SeqCst);
+        });
+        assert!(image.is_none());
+        assert!(
+            fired.load(Ordering::SeqCst),
+            "image_from_dmabuf must run released callback on import failure"
+        );
+
+        let sink = display.frame_sink();
+        let fired_sink = Arc::new(AtomicBool::new(false));
+        let flag_sink = Arc::clone(&fired_sink);
+        assert!(!sink.update_dmabuf(dmabuf, move || {
+            flag_sink.store(true, Ordering::SeqCst);
+        }));
+        assert!(
+            fired_sink.load(Ordering::SeqCst),
+            "update_dmabuf must run released callback on import failure"
+        );
+    })
+    .expect("loop");
+}
+
 #[derive(Default)]
 struct TouchLongPressApp {
     picked: usize,

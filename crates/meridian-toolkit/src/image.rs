@@ -1188,9 +1188,16 @@ impl FrameSink {
             .dmabuf
             .as_ref()
             .ok_or(FrameError::Unsupported("no zwp_linux_dmabuf_v1"))?;
-        let released: Released = Mutex::new(None);
+        let released: Released = Arc::new(Mutex::new(None));
         let buffer = create_dmabuf_wl_buffer(dmabuf_global, &pictures.handle, dmabuf, released)?;
-        let id = pictures.next_handle().map_err(io::Error::other)?;
+        let id = match pictures.next_handle() {
+            Ok(id) => id,
+            Err(error) => {
+                buffer.destroy();
+                let _ = display.0.connection.flush();
+                return Err(io::Error::other(error).into());
+            }
+        };
         let object = create_canvas_image(
             &manager,
             id.0,
@@ -1382,28 +1389,25 @@ impl FrameSink {
         )]
         let mut live = self.0.borrow_mut();
         let Some(display) = live.display.clone() else {
+            drop(live);
             released();
             return false;
         };
         #[cfg(feature = "own-drawing")]
         if let Canvases::Own(drawing) = &display.0.globals.canvases {
             let drawing = Rc::clone(drawing);
-            let id = if let Some((id, _)) = &live.own {
-                *id
-            } else {
-                let Ok(id) = display.0.pictures.borrow_mut().next_handle() else {
-                    released();
-                    return false;
-                };
-                drawing.create_image_slot(id.0);
-                id
-            };
-            let Ok(texture) = drawing.import_dmabuf_texture(dmabuf) else {
-                released();
+            let mut released = ReleaseGuard::new(Some(Box::new(released)));
+            let Ok(id) = populate_own_slot(&live, &display.0.pictures, &drawing, |id| {
+                let texture = drawing.import_dmabuf_texture(dmabuf)?;
+                let held = released
+                    .take()
+                    .map(|cb| scene::Held::new(OwnRelease::new(cb)));
+                drawing.update_slot_texture(id.0, texture, held, Vec::new());
+                Ok::<(), meridian_vulkan::VulkanError>(())
+            }) else {
+                drop(live);
                 return false;
             };
-            let held = Some(scene::Held::new(OwnRelease::new(Box::new(released))));
-            drawing.update_slot_texture(id.0, texture, held, Vec::new());
             live.own = Some((id, Rc::downgrade(&drawing)));
             live.size = Some((dmabuf.width, dmabuf.height));
             drawing.all_due();
@@ -1467,21 +1471,16 @@ impl FrameSink {
         #[cfg(feature = "own-drawing")]
         if let Canvases::Own(drawing) = &display.0.globals.canvases {
             let drawing = Rc::clone(drawing);
-            let id = if let Some((id, _)) = &live.own {
-                *id
-            } else {
-                let Ok(id) = display.0.pictures.borrow_mut().next_handle() else {
-                    return false;
-                };
-                drawing.create_image_slot(id.0);
-                id
-            };
-            if let Err(error) =
+            let id = match populate_own_slot(&live, &display.0.pictures, &drawing, |id| {
                 drawing.upload_slot_pixels(id.0, (width, height), stride, pixels, damage)
-            {
-                tracing::warn!("cannot update live pixel frame: {error}");
-                return false;
-            }
+            }) {
+                Ok(id) => id,
+                Err(Some(error)) => {
+                    tracing::warn!("cannot update live pixel frame: {error}");
+                    return false;
+                }
+                Err(None) => return false,
+            };
             live.own = Some((id, Rc::downgrade(&drawing)));
             live.size = Some((width, height));
             drawing.all_due();
@@ -2599,13 +2598,108 @@ fn create_canvas_image(
     }
 }
 
+#[cfg(feature = "own-drawing")]
+fn populate_own_slot<E>(
+    live: &LiveFrame,
+    pictures: &RefCell<crate::picture::Pictures>,
+    drawing: &OwnDrawing,
+    populate: impl FnOnce(ImageId) -> Result<(), E>,
+) -> Result<ImageId, Option<E>> {
+    let (id, created) = if let Some((id, _)) = &live.own {
+        (*id, false)
+    } else {
+        let Ok(id) = pictures.borrow_mut().next_handle() else {
+            return Err(None);
+        };
+        drawing.create_image_slot(id.0);
+        (id, true)
+    };
+    if let Err(error) = populate(id) {
+        if created {
+            drawing.let_go_of_image(id.0);
+        }
+        return Err(Some(error));
+    }
+    Ok(id)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kept {
     Copied,
     UntilReleased,
 }
 
-type Released = Mutex<Option<Box<dyn FnOnce() + Send>>>;
+type Released = Arc<Mutex<Option<ReleaseCallback>>>;
+
+fn hand_over_pictures(
+    pictures: &mut crate::picture::Pictures,
+    width: u32,
+    height: u32,
+    encoding: ColorEncoding,
+    make: impl FnOnce(&crate::picture::Pictures) -> io::Result<(WlBuffer, Kept)>,
+) -> io::Result<(ImageId, Handed)> {
+    let (buffer, kept) = make(pictures)?;
+    #[cfg_attr(
+        not(feature = "own-drawing"),
+        expect(
+            irrefutable_let_patterns,
+            reason = "only Compositor variant exists without own-drawing"
+        )
+    )]
+    let Canvases::Compositor(manager) = pictures.canvases.clone() else {
+        buffer.destroy();
+        return Err(io::Error::other("the compositor draws no canvases"));
+    };
+    let id = match pictures.next_handle() {
+        Ok(id) => id,
+        Err(error) => {
+            buffer.destroy();
+            return Err(error);
+        }
+    };
+    let object = Handed::Compositor(create_canvas_image(
+        &manager,
+        id.0,
+        &buffer,
+        encoding,
+        &pictures.handle,
+        (width, height),
+    ));
+    if kept == Kept::Copied {
+        buffer.destroy();
+    }
+    Ok((id, object))
+}
+
+#[cfg(feature = "own-drawing")]
+fn take_own_image(
+    pictures: &RefCell<crate::picture::Pictures>,
+    connection: &Connection,
+    drawing: &Rc<OwnDrawing>,
+    size: (u32, u32),
+    take: impl FnOnce(&OwnDrawing, u32) -> Result<(), meridian_vulkan::VulkanError>,
+    released: Option<ReleaseCallback>,
+) -> Option<Image> {
+    let mut released = ReleaseGuard::new(released);
+    let id = pictures
+        .borrow_mut()
+        .next_handle()
+        .inspect_err(|error| tracing::warn!("cannot take an image: {error}"))
+        .ok()?;
+    take(drawing, id.0)
+        .inspect_err(|error| tracing::warn!("cannot take an image: {error}"))
+        .ok()?;
+    Some(Image(Rc::new(Held {
+        id,
+        size,
+        object: Handed::Own {
+            id: id.0,
+            drawing: Rc::downgrade(drawing),
+            released: RefCell::new(released.take().map(|cb| cb as Box<dyn FnOnce()>)),
+        },
+        connection: connection.clone(),
+    })))
+}
 
 impl Display {
     /// Creates a live [`FrameSink`] that updates video or camera frames in
@@ -2685,8 +2779,9 @@ impl Display {
                 Some(Box::new(released)),
             );
         }
-        let released: Released = Mutex::new(Some(Box::new(released)));
-        self.hand_over(
+        let released: Released = Arc::new(Mutex::new(Some(Box::new(released))));
+        let on_failure = Arc::clone(&released);
+        let image = self.hand_over(
             dmabuf.width,
             dmabuf.height,
             dmabuf.encoding,
@@ -2699,7 +2794,13 @@ impl Display {
                     create_dmabuf_wl_buffer(dmabuf_global, &pictures.handle, dmabuf, released)?;
                 Ok((buffer, Kept::UntilReleased))
             },
-        )
+        );
+        if image.is_none()
+            && let Some(cb) = on_failure.lock().ok().and_then(|mut guard| guard.take())
+        {
+            cb();
+        }
+        image
     }
 
     pub(crate) fn hand_out_pictured(&self) {
@@ -2733,37 +2834,21 @@ impl Display {
         encoding: ColorEncoding,
         make: impl FnOnce(&crate::picture::Pictures) -> io::Result<(WlBuffer, Kept)>,
     ) -> Option<Image> {
-        let handed = {
-            let mut pictures = self.0.pictures.borrow_mut();
-            make(&pictures).and_then(|(buffer, kept)| {
-                #[cfg_attr(
-                    not(feature = "own-drawing"),
-                    expect(
-                        irrefutable_let_patterns,
-                        reason = "only Compositor variant exists without own-drawing"
-                    )
-                )]
-                let Canvases::Compositor(manager) = pictures.canvases.clone() else {
-                    return Err(io::Error::other("the compositor draws no canvases"));
-                };
-                let id = pictures.next_handle()?;
-                let object = Handed::Compositor(create_canvas_image(
-                    &manager,
-                    id.0,
-                    &buffer,
-                    encoding,
-                    &pictures.handle,
-                    (width, height),
-                ));
-                if kept == Kept::Copied {
-                    buffer.destroy();
-                }
-                Ok((id, object))
-            })
+        let handed = hand_over_pictures(
+            &mut self.0.pictures.borrow_mut(),
+            width,
+            height,
+            encoding,
+            make,
+        );
+        let (id, object) = match handed {
+            Ok(handed) => handed,
+            Err(error) => {
+                tracing::warn!("cannot hand an image over: {error}");
+                self.flush();
+                return None;
+            }
         };
-        let (id, object) = handed
-            .inspect_err(|error| tracing::warn!("cannot hand an image over: {error}"))
-            .ok()?;
         self.flush();
         Some(Image(Rc::new(Held {
             id,
@@ -2779,28 +2864,16 @@ impl Display {
         drawing: &Rc<OwnDrawing>,
         size: (u32, u32),
         take: impl FnOnce(&OwnDrawing, u32) -> Result<(), meridian_vulkan::VulkanError>,
-        released: Option<Box<dyn FnOnce()>>,
+        released: Option<ReleaseCallback>,
     ) -> Option<Image> {
-        let id = self
-            .0
-            .pictures
-            .borrow_mut()
-            .next_handle()
-            .inspect_err(|error| tracing::warn!("cannot take an image: {error}"))
-            .ok()?;
-        take(drawing, id.0)
-            .inspect_err(|error| tracing::warn!("cannot take an image: {error}"))
-            .ok()?;
-        Some(Image(Rc::new(Held {
-            id,
+        take_own_image(
+            &self.0.pictures,
+            &self.0.connection,
+            drawing,
             size,
-            object: Handed::Own {
-                id: id.0,
-                drawing: Rc::downgrade(drawing),
-                released: RefCell::new(released),
-            },
-            connection: self.0.connection.clone(),
-        })))
+            take,
+            released,
+        )
     }
 }
 
@@ -3595,5 +3668,154 @@ mod tests {
         loop_.turn(Some(Duration::from_millis(50))).expect("turn");
         assert!(fired_two.load(Ordering::SeqCst));
         assert!(sink.0.borrow().pending_v9_acquire.is_none());
+    }
+
+    #[cfg(feature = "own-drawing")]
+    fn test_own_context() -> (
+        wayland_client::Connection,
+        std::os::unix::net::UnixStream,
+        std::rc::Rc<crate::drawing::OwnDrawing>,
+        std::cell::RefCell<crate::picture::Pictures>,
+    ) {
+        use std::{
+            cell::RefCell,
+            rc::{Rc, Weak},
+        };
+        use wayland_client::{Proxy, protocol::wl_compositor::WlCompositor};
+
+        let (connection, server) = test_connection();
+        let queue = connection.new_event_queue::<crate::display::Heard>();
+        let bound = crate::drawing::Bound {
+            compositor: WlCompositor::inert(connection.backend().downgrade()),
+            shm: None,
+            dmabuf: None,
+            fractional: None,
+            viewporter: None,
+            effects: None,
+            syncobj: None,
+            presentation: None,
+        };
+        let drawing = Rc::new(
+            crate::drawing::OwnDrawing::open(None, bound, &[], queue.handle())
+                .expect("software OwnDrawing"),
+        );
+        let pictures = RefCell::new(crate::picture::Pictures::new(
+            crate::display::Canvases::Own(Rc::clone(&drawing)),
+            (None, None),
+            queue.handle(),
+            Weak::new(),
+        ));
+        (connection, server, drawing, pictures)
+    }
+
+    #[cfg(feature = "own-drawing")]
+    #[test]
+    fn take_own_image_runs_release_callback_on_import_error_and_drop() {
+        use std::{os::fd::AsFd, sync::atomic::Ordering};
+
+        let (connection, _server, drawing, pictures) = test_own_context();
+        let memfd =
+            rustix::fs::memfd_create("bad-dmabuf", rustix::fs::MemfdFlags::CLOEXEC).expect("memfd");
+        let plane = super::DmabufPlane {
+            fd: memfd.as_fd(),
+            offset: 0,
+            stride: 64,
+        };
+        let bad_dmabuf = super::Dmabuf {
+            width: 16,
+            height: 16,
+            fourcc: drm_fourcc::DrmFourcc::Argb8888 as u32,
+            modifier: 0,
+            planes: &[plane],
+            encoding: super::ColorEncoding::default(),
+        };
+
+        let (fired_err, cb_err) = flag_callback();
+        let failed = super::take_own_image(
+            &pictures,
+            &connection,
+            &drawing,
+            (16, 16),
+            |drawing, id| drawing.image_of_dmabuf(id, bad_dmabuf),
+            Some(cb_err),
+        );
+        assert!(failed.is_none());
+        assert!(
+            fired_err.load(Ordering::SeqCst),
+            "own_image must run release callback when import fails"
+        );
+
+        let (fired_ok, cb_ok) = flag_callback();
+        let image = super::take_own_image(
+            &pictures,
+            &connection,
+            &drawing,
+            (2, 2),
+            |drawing, id| drawing.image(id, (2, 2), 8, &[0xFF; 16]),
+            Some(cb_ok),
+        )
+        .expect("valid own image");
+        assert!(!fired_ok.load(Ordering::SeqCst));
+        drop(image);
+        assert!(fired_ok.load(Ordering::SeqCst));
+    }
+
+    #[cfg(feature = "own-drawing")]
+    #[test]
+    fn populate_own_slot_rolls_back_initial_slot_and_keeps_existing_slot() {
+        use std::rc::Rc;
+
+        let (_connection, _server, drawing, pictures) = test_own_context();
+        let sink = super::FrameSink::headless();
+
+        let err = super::populate_own_slot(&sink.0.borrow(), &pictures, &drawing, |id| {
+            drawing.upload_slot_pixels(id.0, (0, 0), 0, &[], &[])
+        });
+        assert!(matches!(err, Err(Some(_))));
+        assert!(sink.0.borrow().own.is_none());
+
+        let id = super::populate_own_slot(&sink.0.borrow(), &pictures, &drawing, |id| {
+            drawing.upload_slot_pixels(id.0, (2, 2), 8, &[0xAA; 16], &[])
+        })
+        .expect("initial pixel upload");
+        sink.0.borrow_mut().own = Some((id, Rc::downgrade(&drawing)));
+
+        let err = super::populate_own_slot(&sink.0.borrow(), &pictures, &drawing, |id| {
+            drawing.upload_slot_pixels(id.0, (0, 0), 0, &[], &[])
+        });
+        assert!(matches!(err, Err(Some(_))));
+
+        let reuse = super::populate_own_slot(&sink.0.borrow(), &pictures, &drawing, |id| {
+            drawing.upload_slot_pixels(
+                id.0,
+                (2, 2),
+                8,
+                &[0xBB; 16],
+                &[super::DamageRect {
+                    x: 0,
+                    y: 0,
+                    width: 1,
+                    height: 1,
+                }],
+            )
+        });
+        assert_eq!(reuse.expect("reuse existing slot"), id);
+    }
+
+    #[cfg(feature = "own-drawing")]
+    #[test]
+    fn hand_over_pictures_rejects_non_compositor_backend() {
+        use wayland_client::{Proxy, protocol::wl_buffer::WlBuffer};
+
+        let (connection, _server, _drawing, pictures) = test_own_context();
+        let buffer = WlBuffer::inert(connection.backend().downgrade());
+        let outcome = super::hand_over_pictures(
+            &mut pictures.borrow_mut(),
+            16,
+            16,
+            super::ColorEncoding::default(),
+            |_| Ok((buffer, super::Kept::UntilReleased)),
+        );
+        assert!(outcome.is_err());
     }
 }
