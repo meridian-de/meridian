@@ -315,20 +315,21 @@ fn id_in(space: u32, id: NodeId) -> AccessId {
 
 pub(crate) type Origins = Vec<(u32, (f32, f32))>;
 
+fn skipped<M>(node: &Node<M>) -> bool {
+    node.leaving.is_some()
+        || node
+            .handlers
+            .get()
+            .and_then(|h| h.access.as_deref())
+            .is_some_and(|access| access.hidden)
+}
+
 fn modal_framed<M>(
     node: &Node<M>,
     parent: Frame,
     insensitive: bool,
 ) -> Option<(&Node<M>, Frame, bool)> {
-    if !node.holds.modal || node.leaving.is_some() {
-        return None;
-    }
-    let hidden = node
-        .handlers
-        .get()
-        .and_then(|h| h.access.as_deref())
-        .is_some_and(|access| access.hidden);
-    if hidden {
+    if !node.holds.modal || skipped(node) {
         return None;
     }
     let frame = parent.of(node);
@@ -634,7 +635,10 @@ fn describe<M>(node: &Node<M>, described: &mut Described, insensitive: bool) {
             if !field.placeholder.is_empty() {
                 described.set_placeholder(field.placeholder.as_str());
             }
-            if node.handlers.get().is_some_and(|h| h.input.is_some()) && !insensitive {
+            if !field.read_only
+                && node.handlers.get().is_some_and(|h| h.input.is_some())
+                && !insensitive
+            {
                 described.add_action(Action::SetValue);
             }
         }
@@ -793,8 +797,8 @@ pub(crate) fn act<M: Clone>(root: &Node<M>, request: &ActionRequest) -> Option<A
     if insensitive {
         return None;
     }
-    let (node, space, anchor) = find(scope, 0, request.target_node, None)?;
-    if node.handlers.insensitive() {
+    let (node, space, anchor, insensitive) = find(scope, 0, request.target_node, None, false)?;
+    if insensitive {
         return None;
     }
     let handlers = node.handlers.get();
@@ -805,9 +809,14 @@ pub(crate) fn act<M: Clone>(root: &Node<M>, request: &ActionRequest) -> Option<A
         (Action::Click | Action::Expand | Action::Collapse, _) => act_click(scope, node, anchor),
         // The focus on a popup is its own.
         (Action::Focus, _) => id_of(node).filter(|_| space == 0).map(Asked::Focus),
-        (Action::SetValue, Some(ActionData::Value(text))) => handlers
-            .and_then(|h| h.input.as_ref())
-            .map(|edited| Asked::Told(vec![edited(text)])),
+        (Action::SetValue, Some(ActionData::Value(text))) => {
+            if matches!(&node.shown, Shown::Entry(field) if field.read_only) {
+                return None;
+            }
+            handlers
+                .and_then(|h| h.input.as_ref())
+                .map(|edited| Asked::Told(vec![edited(text)]))
+        }
         (Action::SetValue, Some(ActionData::NumericValue(number))) => {
             value.map(|value| Asked::Told(vec![value.set(*number)]))
         }
@@ -819,7 +828,7 @@ pub(crate) fn act<M: Clone>(root: &Node<M>, request: &ActionRequest) -> Option<A
 
 pub(crate) fn view_of<M>(root: &Node<M>, id: AccessId) -> Option<&Node<M>> {
     let scope = modal_framed(root, Frame::SURFACE, false).map_or(root, |(node, ..)| node);
-    find(scope, 0, id, None).map(|(node, ..)| node)
+    find(scope, 0, id, None, false).map(|(node, ..)| node)
 }
 
 fn find<M>(
@@ -827,14 +836,19 @@ fn find<M>(
     space: u32,
     id: AccessId,
     anchor: Option<NodeId>,
-) -> Option<(&Node<M>, u32, Option<NodeId>)> {
+    insensitive: bool,
+) -> Option<(&Node<M>, u32, Option<NodeId>, bool)> {
+    if skipped(node) {
+        return None;
+    }
+    let insensitive = insensitive || node.handlers.insensitive();
     if access_id(node, space) == Some(id) {
-        return Some((node, space, anchor));
+        return Some((node, space, anchor, insensitive));
     }
     node.children
         .iter()
         .filter(|child| node.shown.shows(child))
-        .find_map(|child| find(child, space, id, anchor))
+        .find_map(|child| find(child, space, id, anchor, insensitive))
         .or_else(|| {
             let popover = node.popover.as_ref()?;
             let at = id_of(node);
@@ -843,7 +857,13 @@ fn find<M>(
             } else {
                 at.or(anchor)
             };
-            find(&popover.root, popup_space(space, at), id, next_anchor)
+            find(
+                &popover.root,
+                popup_space(space, at),
+                id,
+                next_anchor,
+                insensitive,
+            )
         })
 }
 
@@ -1445,5 +1465,108 @@ mod tests {
             Some(&[0.0, 20.0, 40.0, 60.0][..])
         );
         assert_eq!(scaled_run.character_widths(), Some(&[20.0; 4][..]));
+    }
+
+    fn pressable_access_id(node: &Node<Told>) -> Option<accesskit::NodeId> {
+        if node.handlers.pressable() {
+            return super::access_id(node, 0);
+        }
+        node.children.iter().find_map(pressable_access_id)
+    }
+
+    #[test]
+    fn disabled_leaving_and_hidden_ancestors_block_access_actions() {
+        use crate::button;
+
+        let click = |target| ActionRequest {
+            action: Action::Click,
+            target_tree: TreeId::ROOT,
+            target_node: target,
+            data: None,
+        };
+
+        let disabled: View<Told> = crate::column![button("Go").on_press(Told::Opened)]
+            .enabled(false)
+            .into();
+        let (disabled_root, disabled_nodes) = described(disabled.styled_in(&style()));
+        let buttons = with(&disabled_nodes, Kind::Button);
+        assert_eq!(buttons.len(), 1);
+        assert!(buttons[0].is_disabled());
+        assert!(!buttons[0].supports_action(Action::Click));
+        assert_eq!(
+            asked(&disabled_root, Kind::Button, Action::Click, None),
+            None
+        );
+
+        let active: View<Told> = crate::column![button("Go").on_press(Told::Opened)].into();
+        let (mut leaving_root, _) = described(active.styled_in(&style()));
+        let leaving_target = pressable_access_id(&leaving_root).expect("active button id");
+        assert!(act(&leaving_root, &click(leaving_target)).is_some());
+        leaving_root.leaving = Some(1);
+        assert!(act(&leaving_root, &click(leaving_target)).is_none());
+        assert!(super::view_of(&leaving_root, leaving_target).is_none());
+
+        let hidden: View<Told> = crate::column![button("Go").on_press(Told::Opened)]
+            .hidden_from_access()
+            .into();
+        let (hidden_root, hidden_nodes) = described(hidden.styled_in(&style()));
+        assert!(with(&hidden_nodes, Kind::Button).is_empty());
+        let hidden_target = pressable_access_id(&hidden_root).expect("hidden button id");
+        assert!(act(&hidden_root, &click(hidden_target)).is_none());
+        assert!(super::view_of(&hidden_root, hidden_target).is_none());
+    }
+
+    #[test]
+    fn read_only_entry_omits_and_rejects_set_value() {
+        let locked = entry::<Told>("fixed")
+            .read_only()
+            .on_input(|_| Told::Opened);
+        let (locked_root, locked_nodes) = described(locked);
+        let inputs = with(&locked_nodes, Kind::TextInput);
+        assert_eq!(inputs.len(), 1);
+        assert!(!inputs[0].supports_action(Action::SetValue));
+        assert!(inputs[0].supports_action(Action::Focus));
+        assert_eq!(
+            asked(
+                &locked_root,
+                Kind::TextInput,
+                Action::SetValue,
+                Some(ActionData::Value("changed".into())),
+            ),
+            None
+        );
+
+        let multiline = entry::<Told>("lines")
+            .multiline()
+            .read_only()
+            .on_input(|_| Told::Opened);
+        let (multiline_root, multiline_nodes) = described(multiline);
+        let areas = with(&multiline_nodes, Kind::TextInput);
+        assert_eq!(areas.len(), 1);
+        assert!(!areas[0].supports_action(Action::SetValue));
+        assert_eq!(
+            asked(
+                &multiline_root,
+                Kind::TextInput,
+                Action::SetValue,
+                Some(ActionData::Value("changed".into())),
+            ),
+            None
+        );
+
+        let editable = entry::<Told>("edit").on_input(|_| Told::Opened);
+        let (editable_root, editable_nodes) = described(editable);
+        let inputs = with(&editable_nodes, Kind::TextInput);
+        assert_eq!(inputs.len(), 1);
+        assert!(inputs[0].supports_action(Action::SetValue));
+        assert_eq!(
+            asked(
+                &editable_root,
+                Kind::TextInput,
+                Action::SetValue,
+                Some(ActionData::Value("changed".into())),
+            ),
+            Some(Told::Opened)
+        );
     }
 }
