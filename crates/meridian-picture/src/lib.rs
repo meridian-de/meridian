@@ -28,6 +28,9 @@ const LIBEXECDIR: &str = match option_env!("LIBEXECDIR") {
     None => "/usr/libexec",
 };
 
+/// Matches the sandboxed loader's 1 GiB decoded image cap.
+const MAX_DECODED_BYTES: u64 = 1 << 30;
+
 /// The most loaders running at once in a process. Decoding is the
 /// processor's work, so more than it has cores gains nothing, and each may
 /// hold up to a gigabyte decoded: a folder of large pictures opened at
@@ -282,6 +285,19 @@ impl Drop for Turn {
     }
 }
 
+fn pixel_bytes(width: u32, height: u32) -> Option<usize> {
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let bytes = u64::from(width)
+        .checked_mul(u64::from(height))?
+        .checked_mul(4)?;
+    if bytes > MAX_DECODED_BYTES {
+        return None;
+    }
+    usize::try_from(bytes).ok()
+}
+
 fn taken(mut written: Vec<u8>) -> Result<Picture, LoadError> {
     let side = |at: usize| {
         written
@@ -297,8 +313,7 @@ fn taken(mut written: Vec<u8>) -> Result<Picture, LoadError> {
         });
     };
     let length = written.len() - 12;
-    let needed = u64::from(width) * u64::from(height) * 4;
-    if u64::try_from(length).ok() != Some(needed) {
+    if pixel_bytes(width, height) != Some(length) {
         return Err(LoadError::Short {
             width,
             height,
@@ -331,11 +346,14 @@ fn frames_taken(written: &[u8]) -> Result<Frames, LoadError> {
     else {
         return Err(short(0, 0));
     };
-    let pixels = usize::try_from(u64::from(width) * u64::from(height) * 4)
-        .map_err(|_| short(width, height))?;
+    let pixels = pixel_bytes(width, height).ok_or_else(|| short(width, height))?;
+    let total_pixels = u64::try_from(pixels)
+        .ok()
+        .and_then(|bytes| bytes.checked_mul(u64::from(count)));
     let count = usize::try_from(count).map_err(|_| short(width, height))?;
-    let frame = pixels + 4;
+    let frame = pixels.checked_add(4).ok_or_else(|| short(width, height))?;
     if count == 0
+        || total_pixels.is_none_or(|total| total > MAX_DECODED_BYTES)
         || frame.checked_mul(count).and_then(|all| all.checked_add(24)) != Some(written.len())
     {
         return Err(short(width, height));
@@ -364,7 +382,7 @@ fn frames_taken(written: &[u8]) -> Result<Frames, LoadError> {
 mod tests {
     use std::time::Duration;
 
-    use super::{LoadError, Picture, frames_taken, taken};
+    use super::{LoadError, Picture, frames_taken, pixel_bytes, taken};
 
     #[test]
     fn frames_the_loader_wrote_are_read_with_their_delays() {
@@ -449,5 +467,91 @@ mod tests {
         let Poll::Ready(Err(LoadError::Refused(_))) = fut.as_mut().poll(&mut cx) else {
             panic!("expected immediate LoadError::Refused for oversized input");
         };
+    }
+
+    #[test]
+    fn taken_rejects_overflowing_dimensions() {
+        let header = [
+            0x8000_0000_u32.to_le_bytes(),
+            0x8000_0000_u32.to_le_bytes(),
+            0_u32.to_le_bytes(),
+        ]
+        .concat();
+        assert!(matches!(
+            taken(header),
+            Err(LoadError::Short {
+                width: 0x8000_0000,
+                height: 0x8000_0000,
+                length: 0,
+            })
+        ));
+    }
+
+    #[test]
+    fn taken_rejects_zero_dimensions() {
+        for (width, height) in [(0_u32, 1_u32), (1, 0), (0, 0)] {
+            let header = [
+                width.to_le_bytes(),
+                height.to_le_bytes(),
+                0_u32.to_le_bytes(),
+            ]
+            .concat();
+            assert!(
+                matches!(
+                    taken(header),
+                    Err(LoadError::Short {
+                        width: got_width,
+                        height: got_height,
+                        length: 0,
+                    }) if got_width == width && got_height == height
+                ),
+                "{width}x{height} should be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn frames_taken_rejects_overflowing_dimensions() {
+        let written: Vec<u8> = [0x8000_0000_u32, 0x8000_0000, 0, 1, 1, 1, 40]
+            .iter()
+            .flat_map(|word| word.to_le_bytes())
+            .collect();
+        assert!(matches!(
+            frames_taken(&written),
+            Err(LoadError::Short {
+                width: 0x8000_0000,
+                height: 0x8000_0000,
+                length,
+            }) if length == written.len()
+        ));
+    }
+
+    #[test]
+    fn frames_taken_rejects_zero_dimensions() {
+        for (width, height) in [(0_u32, 1_u32), (1, 0), (0, 0)] {
+            let written: Vec<u8> = [width, height, 0, 1, 1, 1, 40]
+                .iter()
+                .flat_map(|word| word.to_le_bytes())
+                .collect();
+            assert!(
+                matches!(
+                    frames_taken(&written),
+                    Err(LoadError::Short {
+                        width: got_width,
+                        height: got_height,
+                        length,
+                    }) if got_width == width && got_height == height && length == written.len()
+                ),
+                "{width}x{height} should be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn pixel_bytes_enforces_decoded_limit() {
+        assert_eq!(pixel_bytes(16_384, 16_384), Some(1 << 30));
+        assert_eq!(pixel_bytes(16_385, 16_384), None);
+        assert_eq!(pixel_bytes(0x8000_0000, 0x8000_0000), None);
+        assert_eq!(pixel_bytes(0, 1), None);
     }
 }

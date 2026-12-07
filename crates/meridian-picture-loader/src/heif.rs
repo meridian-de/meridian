@@ -541,10 +541,7 @@ impl<'a> File<'a> {
             Some(kind) => return Err(HeifError::Kind(name(*kind))),
             None => return Err(HeifError::NotPicture(id)),
         };
-        let bytes = u64::from(width) * u64::from(height) * 4;
-        if width == 0 || height == 0 || bytes > MAX_DECODED {
-            return Err(HeifError::Size { width, height });
-        }
+        decoded_bytes(width, height)?;
         Ok((width, height, tiles))
     }
 
@@ -595,12 +592,18 @@ impl<'a> File<'a> {
         let placed = (tiles.iter().enumerate())
             .map(|(at, &tile)| {
                 let at = at as u32;
-                Tile {
+                let x = (at % columns)
+                    .checked_mul(tile_width)
+                    .ok_or(HeifError::GridWidth)?;
+                let y = (at / columns)
+                    .checked_mul(tile_height)
+                    .ok_or(HeifError::GridHeight)?;
+                Ok(Tile {
                     id: tile,
-                    at: (at % columns * tile_width, at / columns * tile_height),
-                }
+                    at: (x, y),
+                })
             })
-            .collect();
+            .collect::<Result<Vec<_>, HeifError>>()?;
         Ok((width, height, placed))
     }
 
@@ -745,12 +748,23 @@ fn cut(
     Ok(piece)
 }
 
+fn decoded_bytes(width: u32, height: u32) -> Result<usize, HeifError> {
+    if width == 0 || height == 0 {
+        return Err(HeifError::Size { width, height });
+    }
+    let bytes = u64::from(width)
+        .checked_mul(u64::from(height))
+        .and_then(|pixels| pixels.checked_mul(4))
+        .filter(|&bytes| bytes <= MAX_DECODED)
+        .ok_or(HeifError::Size { width, height })?;
+    usize::try_from(bytes).map_err(|_| HeifError::Bytes(bytes))
+}
+
 fn blank((width, height): (u32, u32)) -> Result<Picture, HeifError> {
-    let bytes = u64::from(width) * u64::from(height) * 4;
     Ok(Picture {
         width,
         height,
-        pixels: vec![0; usize::try_from(bytes).map_err(|_| HeifError::Bytes(bytes))?],
+        pixels: vec![0; decoded_bytes(width, height)?],
     })
 }
 
@@ -1014,5 +1028,106 @@ mod tests {
                 height: 32_768
             })
         ));
+    }
+
+    fn ispe_box(width: u32, height: u32) -> Vec<u8> {
+        let mut body = vec![0, 0, 0, 0];
+        body.extend(width.to_be_bytes());
+        body.extend(height.to_be_bytes());
+        boxed(*b"ispe", &body)
+    }
+
+    fn heif_with_ispe(width: u32, height: u32) -> Vec<u8> {
+        let pitm = boxed(*b"pitm", &[0, 0, 0, 0, 0, 1]);
+        let infe = boxed(*b"infe", &[2, 0, 0, 0, 0, 1, 0, 0, b'h', b'v', b'c', b'1']);
+        let iinf = boxed(*b"iinf", &[&[0, 0, 0, 0, 0, 1][..], &infe].concat());
+        let ipco = boxed(*b"ipco", &ispe_box(width, height));
+        let ipma = boxed(*b"ipma", &[0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 1, 1]);
+        let iprp = boxed(*b"iprp", &[ipco, ipma].concat());
+        boxed(*b"meta", &[&[0, 0, 0, 0][..], &pitm, &iinf, &iprp].concat())
+    }
+
+    fn heif_with_grid(width: u32, height: u32, columns: u8, tile_size: (u32, u32)) -> Vec<u8> {
+        let pitm = boxed(*b"pitm", &[0, 0, 0, 0, 0, 1]);
+        let grid_infe = boxed(*b"infe", &[2, 0, 0, 0, 0, 1, 0, 0, b'g', b'r', b'i', b'd']);
+        let tile_infe = boxed(*b"infe", &[2, 0, 0, 0, 0, 2, 0, 0, b'h', b'v', b'c', b'1']);
+        let iinf = boxed(
+            *b"iinf",
+            &[&[0, 0, 0, 0, 0, 2][..], &grid_infe, &tile_infe].concat(),
+        );
+        let mut grid_body = vec![0, 1, 0, columns - 1];
+        grid_body.extend(width.to_be_bytes());
+        grid_body.extend(height.to_be_bytes());
+        let idat = boxed(*b"idat", &grid_body);
+        let iloc = boxed(
+            *b"iloc",
+            &[
+                1, 0, 0, 0, 0x44, 0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 12,
+            ],
+        );
+        let mut dimg_body = vec![0, 1];
+        dimg_body.extend(u16::from(columns).to_be_bytes());
+        for _ in 0..columns {
+            dimg_body.extend([0, 2]);
+        }
+        let dimg = boxed(*b"dimg", &dimg_body);
+        let iref = boxed(*b"iref", &[&[0, 0, 0, 0][..], &dimg].concat());
+        let ipco = boxed(*b"ipco", &ispe_box(tile_size.0, tile_size.1));
+        let ipma = boxed(*b"ipma", &[0, 0, 0, 0, 0, 0, 0, 1, 0, 2, 1, 1]);
+        let iprp = boxed(*b"iprp", &[ipco, ipma].concat());
+        boxed(
+            *b"meta",
+            &[&[0, 0, 0, 0][..], &pitm, &iinf, &iloc, &idat, &iref, &iprp].concat(),
+        )
+    }
+
+    #[test]
+    fn ispe_and_grid_reject_overflowing_and_zero_dimensions() {
+        for (width, height) in [(0x8000_0000, 0x8000_0000), (0, 1), (1, 0)] {
+            assert!(
+                matches!(
+                    decode(&heif_with_ispe(width, height), 1),
+                    Err(DecodeError::Decode(HeifError::Size {
+                        width: got_width,
+                        height: got_height,
+                    })) if got_width == width && got_height == height
+                ),
+                "ispe {width}x{height} should be rejected"
+            );
+            assert!(
+                matches!(
+                    decode(&heif_with_grid(width, height, 1, (64, 64)), 1),
+                    Err(DecodeError::Decode(HeifError::Size {
+                        width: got_width,
+                        height: got_height,
+                    })) if got_width == width && got_height == height
+                ),
+                "grid {width}x{height} should be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn grid_rejects_overflowing_tile_offset() {
+        assert!(matches!(
+            decode(&heif_with_grid(64, 64, 3, (0x8000_0000, 64)), 1),
+            Err(DecodeError::Decode(HeifError::GridWidth))
+        ));
+    }
+
+    #[test]
+    fn blank_rejects_zero_and_overflowing_dimensions() {
+        for (width, height) in [(0, 1), (1, 0), (0x8000_0000, 0x8000_0000)] {
+            assert!(
+                matches!(
+                    blank((width, height)),
+                    Err(HeifError::Size {
+                        width: got_width,
+                        height: got_height,
+                    }) if got_width == width && got_height == height
+                ),
+                "blank {width}x{height} should be rejected"
+            );
+        }
     }
 }
