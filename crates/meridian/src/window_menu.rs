@@ -48,7 +48,15 @@ impl State {
     }
 
     pub(crate) fn show_window_menu(&mut self, id: WindowId, point: Point<f64, Logical>) {
-        let (Some(window), Some(output)) = (self.shell.window(id), self.output_at(point)) else {
+        if self.locked() {
+            return;
+        }
+        let (Some(window), Some(output)) = (
+            self.shell
+                .window(id)
+                .filter(|window| self.shell.shows(window)),
+            self.output_at(point),
+        ) else {
             return;
         };
         let at = point - output.current_location().to_f64();

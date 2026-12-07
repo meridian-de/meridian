@@ -22,6 +22,7 @@ use wayland_client::{
         wl_buffer::WlBuffer,
         wl_compositor::WlCompositor,
         wl_output::WlOutput,
+        wl_pointer::{self, ButtonState, WlPointer},
         wl_registry,
         wl_seat::WlSeat,
         wl_shm::{self, WlShm},
@@ -369,6 +370,7 @@ pub struct Window {
     xdg: XdgSurface,
     toplevel: XdgToplevel,
     decoration: Option<ZxdgToplevelDecorationV1>,
+    pointer: Option<WlPointer>,
     size: (i32, i32),
     app_id: String,
 }
@@ -412,6 +414,7 @@ impl Window {
             xdg,
             toplevel,
             decoration,
+            pointer: None,
             size,
             app_id: app_id.to_owned(),
         };
@@ -642,6 +645,27 @@ impl Window {
     pub fn ended(&mut self) -> Option<ProtocolError> {
         self.client.ended()
     }
+
+    pub fn listen_pointer(&mut self) {
+        self.pointer = Some(self.client.seat.get_pointer(&self.client.handle, ()));
+        self.client.roundtrip();
+    }
+
+    pub fn last_press_serial(&mut self) -> Option<u32> {
+        self.client.roundtrip();
+        self.client.told.press_serial
+    }
+
+    pub fn button_releases(&mut self) -> usize {
+        self.client.roundtrip();
+        self.client.told.button_releases
+    }
+
+    pub fn show_window_menu(&mut self, serial: u32, x: i32, y: i32) {
+        self.toplevel
+            .show_window_menu(&self.client.seat, serial, x, y);
+        self.client.roundtrip();
+    }
 }
 
 /// Another window of a [`Window`]'s client.
@@ -687,6 +711,8 @@ struct Told {
     dismissed: Vec<ObjectId>,
     modes: HashMap<ObjectId, Vec<Mode>>,
     entered: HashMap<ObjectId, usize>,
+    press_serial: Option<u32>,
+    button_releases: usize,
 }
 
 impl Told {
@@ -931,6 +957,29 @@ impl Dispatch<WlSurface, ()> for Told {
     ) {
         if let wl_surface::Event::Enter { .. } = event {
             *told.entered.entry(surface.id()).or_default() += 1;
+        }
+    }
+}
+
+impl Dispatch<WlPointer, ()> for Told {
+    fn event(
+        told: &mut Self,
+        _: &WlPointer,
+        event: wl_pointer::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_pointer::Event::Button { serial, state, .. } = event {
+            match state {
+                wayland_client::WEnum::Value(ButtonState::Pressed) => {
+                    told.press_serial = Some(serial);
+                }
+                wayland_client::WEnum::Value(ButtonState::Released) => {
+                    told.button_releases += 1;
+                }
+                _ => {}
+            }
         }
     }
 }

@@ -77,18 +77,35 @@ impl State {
         serial: Serial,
         location: Point<i32, Logical>,
     ) {
-        if let Some((id, origin)) = self
-            .shell
-            .window_by_surface(toplevel.wl_surface())
-            .map(|window| (window.id, window.content_origin()))
-        {
-            // The press that asked holds the pointer until let go, and the
-            // shell's menu cannot take a held pointer.
-            if self.seat.pointer.held_press(serial).is_some() {
-                self.unset_pointer_grab(InputTime::now());
-            }
-            self.show_window_menu(id, (origin + location).to_f64());
+        if self.locked() {
+            return;
         }
+        let surface = toplevel.wl_surface();
+        let Some((id, origin)) = self
+            .shell
+            .window_by_surface(surface)
+            .filter(|window| self.shell.shows(window))
+            .map(|window| (window.id, window.content_origin()))
+        else {
+            return;
+        };
+        if !self.input_serial_for(surface, serial) {
+            return;
+        }
+        // The press that asked holds the pointer until let go, and the
+        // shell's menu cannot take a held pointer.
+        if self
+            .seat
+            .pointer
+            .held_press(serial)
+            .and_then(|press| press.focus.as_ref())
+            .is_some_and(|(focus, _)| focus.id().same_client_as(&surface.id()))
+        {
+            self.unset_pointer_grab(InputTime::now());
+        }
+        let scale = client_scale_of(surface);
+        let point = origin.to_f64() + location.to_f64().downscale(scale);
+        self.show_window_menu(id, point);
     }
 
     pub(super) fn move_asked(&mut self, toplevel: &Toplevel, serial: Serial) {

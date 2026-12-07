@@ -1,10 +1,14 @@
 use crate::support;
 use std::time::{Duration, Instant};
 
-use meridian::control::{Request, Switch};
+use meridian::control::{KeyAction, PointerAction, Request, Switch};
 
 use support::{
-    BACKGROUND, BLUE, Decorations, RED, Session, Solid, assert_color, close_to, frame,
+    BACKGROUND, BLUE, Decorations, RED, Session, Solid, assert_color,
+    bus::Bus,
+    close_to, frame,
+    locker::Locker,
+    wait_until,
     xdg::{self, Misuse},
 };
 use wayland_protocols::xdg::{
@@ -931,4 +935,143 @@ fn a_window_is_modal_while_its_dialog_object_says_so() {
     assert!(session.wait_window("dialog").modal);
     window.destroy_dialog(&dialog);
     assert!(!session.window(id).modal);
+}
+
+const SHELL_ACTIONS_XML: &str = r#"<node><interface name="org.gtk.Actions">
+  <method name="Activate">
+    <arg type="s" direction="in"/><arg type="av" direction="in"/>
+    <arg type="a{sv}" direction="in"/>
+  </method>
+</interface></node>"#;
+
+const MENU_BTN_LEFT: u32 = 0x110;
+
+fn shell_session() -> (tempfile::TempDir, Bus, meridian_testing::Service, Session) {
+    let directory = tempfile::tempdir().expect("a temp dir");
+    let bus = Bus::start(directory.path());
+    let shell = meridian_testing::Service::builder("org.meridian.Shell")
+        .object("/org/meridian/Shell", SHELL_ACTIONS_XML, |_| Ok(None))
+        .start(&bus.address);
+    let address = bus.address.clone();
+    let session = Session::configured(|config| {
+        config
+            .environment
+            .push(("DBUS_SESSION_BUS_ADDRESS".into(), address.into()));
+    });
+    (directory, bus, shell, session)
+}
+
+fn shell_actions(shell: &meridian_testing::Service) -> Vec<String> {
+    shell
+        .calls_to("Activate")
+        .iter()
+        .filter_map(|call| call.parameters.child_value(0).get::<String>())
+        .collect()
+}
+
+fn flush_shell_actions(
+    session: &Session,
+    shell: &meridian_testing::Service,
+    expected_mutes: usize,
+) {
+    session.key("XF86AudioMute", KeyAction::Tap);
+    wait_until(
+        || {
+            shell_actions(shell)
+                .iter()
+                .filter(|action| action.as_str() == "volume-mute")
+                .count()
+                >= expected_mutes
+        },
+        "the shell actions flushed",
+    );
+}
+
+fn window_menu_count(shell: &meridian_testing::Service) -> usize {
+    shell_actions(shell)
+        .iter()
+        .filter(|action| action.as_str() == "window-menu")
+        .count()
+}
+
+#[test]
+fn window_menu_rejects_unowned_serials_and_keeps_pointer_grab() {
+    let (_dir, _bus, shell, session) = shell_session();
+    let mut victim = xdg::Window::new(session.connect(), "victim", (300, 200), false);
+    victim.listen_pointer();
+    let victim_id = session.wait_window("victim").id;
+    session.move_window(victim_id, 60, 100);
+
+    let mut attacker = xdg::Window::new(session.connect(), "attacker", (300, 200), false);
+    attacker.listen_pointer();
+    let attacker_id = session.wait_window("attacker").id;
+    session.move_window(attacker_id, 460, 100);
+    session.settle();
+
+    attacker.show_window_menu(0, 10, 10);
+    attacker.show_window_menu(999, 10, 10);
+    flush_shell_actions(&session, &shell, 1);
+    assert_eq!(window_menu_count(&shell), 0, "forged serial opened menu");
+
+    let victim_info = session.window(victim_id);
+    let attacker_info = session.window(attacker_id);
+    session.request(Request::Pointer(PointerAction::MoveTo {
+        x: f64::from(victim_info.x + 100),
+        y: f64::from(victim_info.y + 100),
+    }));
+    session.request(Request::Pointer(PointerAction::Press(MENU_BTN_LEFT)));
+    session.settle();
+    let victim_serial = victim.last_press_serial().expect("victim press serial");
+
+    attacker.show_window_menu(victim_serial, 10, 10);
+    session.request(Request::Pointer(PointerAction::MoveTo {
+        x: f64::from(attacker_info.x + 100),
+        y: f64::from(attacker_info.y + 100),
+    }));
+    session.request(Request::Pointer(PointerAction::Release(MENU_BTN_LEFT)));
+    session.settle();
+    flush_shell_actions(&session, &shell, 2);
+    assert_eq!(window_menu_count(&shell), 0, "stolen serial opened menu");
+    assert_eq!(victim.button_releases(), 1, "victim lost pointer grab");
+
+    session.click(attacker_info.x + 100, attacker_info.y + 100);
+    session.settle();
+    let attacker_serial = attacker.last_press_serial().expect("attacker press serial");
+    attacker.show_window_menu(attacker_serial, 20, 30);
+    wait_until(
+        || window_menu_count(&shell) == 1,
+        "valid serial opened menu",
+    );
+}
+
+#[test]
+fn window_menu_is_ignored_when_hidden_or_locked() {
+    let (_dir, _bus, shell, session) = shell_session();
+    let mut window = xdg::Window::new(session.connect(), "menu-app", (300, 200), false);
+    window.listen_pointer();
+    let id = session.wait_window("menu-app").id;
+    session.move_window(id, 100, 100);
+    session.settle();
+
+    let info = session.window(id);
+    session.click(info.x + 100, info.y + 100);
+    session.settle();
+    let serial = window.last_press_serial().expect("press serial");
+    window.show_window_menu(serial, 20, 30);
+    wait_until(|| window_menu_count(&shell) == 1, "initial menu shown");
+
+    session.minimize(id, Switch::On);
+    session.settle();
+    window.show_window_menu(serial, 20, 30);
+    flush_shell_actions(&session, &shell, 1);
+    assert_eq!(window_menu_count(&shell), 1, "minimized window opened menu");
+
+    session.minimize(id, Switch::Off);
+    session.settle();
+    let locker = Locker::lock(session.connect(), 0xC01C28);
+    locker.wait_locked();
+    window.show_window_menu(serial, 20, 30);
+    flush_shell_actions(&session, &shell, 2);
+    assert_eq!(window_menu_count(&shell), 1, "locked session opened menu");
+    locker.unlock();
 }

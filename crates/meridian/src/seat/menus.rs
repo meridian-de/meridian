@@ -111,7 +111,7 @@ impl State {
         // Layer surfaces are the desktop's own, unsandboxed only, which open
         // menus for input the compositor took, as a gesture or the window
         // menu's click, and so have no serial of it.
-        if held || !(kept || layer.is_some() || self.menu_serial_valid(&popup, serial)) {
+        if held || !(kept || layer.is_some() || self.input_serial_for(popup.wl_surface(), serial)) {
             self.dismiss_popup(&popup);
             return;
         }
@@ -140,23 +140,23 @@ impl State {
         self.update_keyboard_focus();
     }
 
-    fn menu_serial_valid(&self, popup: &Popup, serial: Serial) -> bool {
-        let ours = |surface: &WlSurface| surface.id().same_client_as(&popup.wl_surface().id());
+    pub(crate) fn input_serial_for(&self, surface: &WlSurface, serial: Serial) -> bool {
+        let ours = |other: &WlSurface| other.id().same_client_as(&surface.id());
         let seat = &self.seat;
         seat.pointer
             .press()
             .filter(|press| press.serial == serial)
             .and_then(|press| press.focus.as_ref())
-            .is_some_and(|(surface, _)| ours(surface))
+            .is_some_and(|(focus, _)| ours(focus))
             || seat
                 .keyboard
                 .last_press()
-                .is_some_and(|(pressed, surface)| *pressed == serial && ours(surface))
+                .is_some_and(|(pressed, focus)| *pressed == serial && ours(focus))
             || seat
                 .touch
                 .last_down()
-                .is_some_and(|(down, surface)| *down == serial && ours(surface))
-            || self.tool_pressed_with(popup.wl_surface(), serial)
+                .is_some_and(|(down, focus)| *down == serial && ours(focus))
+            || self.tool_pressed_with(surface, serial)
     }
 
     pub(crate) fn menu_destroyed(&mut self, popup: &Popup) {
