@@ -131,6 +131,10 @@ impl State {
     }
 
     pub(crate) fn inject_pen(&mut self, action: PenAction) -> Response {
+        if self.stream_session.is_some() {
+            self.input_at_pc();
+            return Response::Done;
+        }
         let (tablet, tool) = made_up();
         let time = InputTime::now();
         match action {

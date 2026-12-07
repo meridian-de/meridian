@@ -10,7 +10,7 @@ use std::{
 
 use meridian::{
     WindowId,
-    control::{Image, LayoutSwitch, Request, Response, Shot},
+    control::{Image, LayoutSwitch, PenAction, Request, Response, Shot},
     settings::{KeyboardLayout, WindowRule},
 };
 use support::{
@@ -514,5 +514,44 @@ fn another_capture_of_a_streams_display_shows_the_lock_black() {
         close(copied.pixel(10, 10), [0, 0, 0]),
         "{:?}",
         copied.pixel(10, 10)
+    );
+}
+
+#[test]
+fn a_pen_at_the_pc_brings_the_lock_and_does_not_reach_the_stream() {
+    let session = Session::start();
+    let (client, window) = session.open_window(Solid::new("canvas", WINDOW).with_input());
+    session.request(Request::Move {
+        window: window.id,
+        x: 90,
+        y: 70,
+    });
+    session.settle();
+    let _taker = take(&session);
+    let info = session.window(window.id);
+    let mark = client.heard().mark();
+
+    let (x, y) = (
+        f64::from(info.x + info.width / 2),
+        f64::from(info.y + info.height / 2),
+    );
+    session.request(Request::Pen(PenAction::Near { x, y }));
+    session.request(Request::Pen(PenAction::Tip(true)));
+    session.request(Request::Pen(PenAction::Tip(false)));
+    session.request(Request::Pen(PenAction::Away));
+    session.settle();
+
+    let reached = client.heard().heard().split_off(mark);
+    assert!(
+        !reached
+            .iter()
+            .any(|heard| matches!(heard, Heard::Pressed { .. })),
+        "pen input at the PC reached the stream session: {reached:?}"
+    );
+    let locker = Locker::lock_in(session.connect(), LOCK, Manner::FollowsDisplays);
+    locker.wait_locked();
+    wait_until(
+        || outputs(&session).contains(&MONITOR.to_owned()),
+        "the monitors back for the lock",
     );
 }
