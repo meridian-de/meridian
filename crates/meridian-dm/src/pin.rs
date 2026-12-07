@@ -8,6 +8,7 @@
 #![expect(unsafe_code, reason = "the caller's credentials come from getsockopt")]
 
 use std::{
+    collections::HashMap,
     fs,
     io::{self, BufReader, Read, Write},
     os::{
@@ -19,6 +20,7 @@ use std::{
     },
     path::{Path, PathBuf},
     process::{Command, ExitCode, Stdio},
+    sync::{Arc, Mutex, PoisonError},
     thread,
     time::{Duration, Instant},
 };
@@ -39,8 +41,14 @@ pub const SHORTEST: usize = 4;
 pub const LONGEST: usize = 12;
 const SERVICE: &str = "meridian-pin";
 const PATIENCE: Duration = Duration::from_secs(5);
-/// How long PAM may take over a password before it is given up on.
+// How long PAM may take over a password before it is given up on.
 const PAM_PATIENCE: Duration = Duration::from_secs(30);
+// Caps total in-flight PIN requests across the host so socket floods cannot
+// exhaust worker threads or file descriptors.
+const MAX_CONCURRENT_REQUESTS: usize = 32;
+// Caps concurrent in-flight PIN requests per UID so one user cannot fill all
+// global worker slots and starve PIN checks for other users.
+const MAX_REQUESTS_PER_UID: usize = 4;
 /// Argon2id's costs, as OWASP has them for passwords: a guess at a stolen
 /// file costs 19 MiB and two passes.
 const MEMORY_KIB: u32 = 19 * 1024;
@@ -174,13 +182,20 @@ impl Kept {
 #[derive(Debug, Clone)]
 pub struct Pins {
     directory: PathBuf,
+    locks: Arc<Mutex<HashMap<u32, Arc<Mutex<()>>>>>,
 }
 
 impl Pins {
     pub fn new(directory: impl Into<PathBuf>) -> Self {
         Self {
             directory: directory.into(),
+            locks: Arc::default(),
         }
+    }
+
+    fn uid_lock(&self, uid: u32) -> Arc<Mutex<()>> {
+        let mut locks = self.locks.lock().unwrap_or_else(PoisonError::into_inner);
+        Arc::clone(locks.entry(uid).or_default())
     }
 
     fn path(&self, uid: u32) -> PathBuf {
@@ -217,6 +232,58 @@ impl Pins {
         }
     }
 
+    fn check_pin(&self, uid: u32, pin: &str, lock: &Mutex<()>) -> Reply {
+        let _guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(mut kept) = self.read(uid).filter(|kept| kept.left() > 0) else {
+            return Reply::Spent;
+        };
+        let right = kept.matches(pin);
+        let failures = if right { 0 } else { kept.failures + 1 };
+        if failures != kept.failures {
+            kept.failures = failures;
+            if let Err(error) = self.write(uid, &kept) {
+                return Reply::Failed {
+                    text: error.to_string(),
+                };
+            }
+        }
+        match (right, kept.left()) {
+            (true, _) => Reply::Right,
+            (false, 0) => Reply::Spent,
+            (false, left) => Reply::Wrong { left },
+        }
+    }
+
+    fn reset_pin(
+        &self,
+        uid: u32,
+        user: &str,
+        password: &str,
+        password_right: impl Fn(&str, &str) -> bool,
+        lock: &Mutex<()>,
+    ) -> Reply {
+        {
+            let _guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
+            if self.read(uid).is_none() {
+                return Reply::Done;
+            }
+        }
+        if !password_right(user, password) {
+            return Reply::WrongPassword;
+        }
+        let _guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(mut kept) = self.read(uid) else {
+            return Reply::Done;
+        };
+        kept.failures = 0;
+        self.write(uid, &kept).map_or_else(
+            |error| Reply::Failed {
+                text: error.to_string(),
+            },
+            |()| Reply::Done,
+        )
+    }
+
     /// Answers `request` from `uid`, who is `user`; `password_right` checks
     /// a password of theirs.
     pub fn answer(
@@ -229,32 +296,17 @@ impl Pins {
         let failed = |error: io::Error| Reply::Failed {
             text: error.to_string(),
         };
+        let lock = self.uid_lock(uid);
         match request {
             Request::State => {
+                let _guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
                 let kept = self.read(uid);
                 Reply::State {
                     length: kept.as_ref().map(|kept| kept.length),
                     left: kept.as_ref().map_or(0, Kept::left),
                 }
             }
-            Request::Check { pin } => {
-                let Some(mut kept) = self.read(uid).filter(|kept| kept.left() > 0) else {
-                    return Reply::Spent;
-                };
-                let right = kept.matches(&pin);
-                let failures = if right { 0 } else { kept.failures + 1 };
-                if failures != kept.failures {
-                    kept.failures = failures;
-                    if let Err(error) = self.write(uid, &kept) {
-                        return failed(error);
-                    }
-                }
-                match (right, kept.left()) {
-                    (true, _) => Reply::Right,
-                    (false, 0) => Reply::Spent,
-                    (false, left) => Reply::Wrong { left },
-                }
-            }
+            Request::Check { pin } => self.check_pin(uid, &pin, &lock),
             Request::Set { password, pin } => {
                 if !valid(&pin) {
                     return Reply::Invalid;
@@ -267,65 +319,124 @@ impl Pins {
                         text: "the PIN could not be hashed".to_owned(),
                     };
                 };
+                let _guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
                 self.write(uid, &kept).map_or_else(failed, |()| Reply::Done)
             }
             Request::Remove { password } => {
                 if !password_right(user, &password) {
                     return Reply::WrongPassword;
                 }
+                let _guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
                 self.remove(uid).map_or_else(failed, |()| Reply::Done)
             }
             Request::Reset { password } => {
-                let Some(mut kept) = self.read(uid) else {
-                    return Reply::Done;
-                };
-                if !password_right(user, &password) {
-                    return Reply::WrongPassword;
-                }
-                kept.failures = 0;
-                self.write(uid, &kept).map_or_else(failed, |()| Reply::Done)
+                self.reset_pin(uid, user, &password, password_right, &lock)
             }
         }
     }
 }
 
-/// Answers the PIN requests that come to `listener`, one at a time, for as
-/// long as it listens. `person` names the uid of someone who may have a
-/// PIN, none for anyone else.
+#[derive(Default)]
+struct Slots {
+    total: usize,
+    per_uid: HashMap<u32, usize>,
+}
+
+impl Slots {
+    fn acquire(slots: &Arc<Mutex<Self>>, uid: u32) -> Option<SlotGuard> {
+        let mut state = slots.lock().unwrap_or_else(PoisonError::into_inner);
+        let active = state.per_uid.get(&uid).copied().unwrap_or(0);
+        if state.total >= MAX_CONCURRENT_REQUESTS || active >= MAX_REQUESTS_PER_UID {
+            return None;
+        }
+        state.total += 1;
+        *state.per_uid.entry(uid).or_default() += 1;
+        Some(SlotGuard {
+            slots: Arc::clone(slots),
+            uid,
+        })
+    }
+}
+
+struct SlotGuard {
+    slots: Arc<Mutex<Slots>>,
+    uid: u32,
+}
+
+impl Drop for SlotGuard {
+    fn drop(&mut self) {
+        let mut state = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
+        state.total = state.total.saturating_sub(1);
+        if let Some(count) = state.per_uid.get_mut(&self.uid) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                state.per_uid.remove(&self.uid);
+            }
+        }
+    }
+}
+
+fn reject(stream: &UnixStream, text: String) {
+    // Non-blocking write prevents an unreading peer from stalling accept.
+    let _ = stream.set_nonblocking(true);
+    let _ = protocol::send(&mut &*stream, &Reply::Failed { text });
+}
+
+/// Answers the PIN requests that come to `listener` concurrently with per-UID
+/// and total bounds, for as long as it listens. `person` names the uid of
+/// someone who may have a PIN, none for anyone else.
 pub fn serve(
     listener: &UnixListener,
     pins: &Pins,
-    person: impl Fn(u32) -> Option<String>,
-    password_right: impl Fn(&str, &str) -> bool,
+    person: impl Fn(u32) -> Option<String> + Sync,
+    password_right: impl Fn(&str, &str) -> bool + Sync,
 ) {
-    for stream in listener.incoming() {
-        let Ok(stream) = stream else {
-            continue;
-        };
-        if let Err(error) = answer_one(&stream, pins, &person, &password_right) {
-            tracing::debug!("a PIN request went unanswered: {error}");
+    let slots = Arc::new(Mutex::new(Slots::default()));
+    thread::scope(|scope| {
+        for stream in listener.incoming() {
+            let Ok(stream) = stream else {
+                continue;
+            };
+            let Ok(uid) = peer_uid(&stream) else {
+                continue;
+            };
+            let Some(user) = person(uid) else {
+                reject(&stream, format!("{uid} is no one who logs in here"));
+                continue;
+            };
+            let Some(guard) = Slots::acquire(&slots, uid) else {
+                reject(&stream, "too many concurrent PIN requests".to_owned());
+                continue;
+            };
+            let check_password = &password_right;
+            let spawned = thread::Builder::new()
+                .name("pin-request".to_owned())
+                .spawn_scoped(scope, move || {
+                    let _slot = guard;
+                    if let Err(error) = answer_one(&stream, pins, uid, &user, check_password) {
+                        tracing::debug!("a PIN request went unanswered: {error}");
+                    }
+                });
+            if let Err(error) = spawned {
+                tracing::warn!("cannot spawn PIN request worker: {error}");
+            }
         }
-    }
+    });
 }
 
 fn answer_one(
     stream: &UnixStream,
     pins: &Pins,
-    person: impl Fn(u32) -> Option<String>,
+    uid: u32,
+    user: &str,
     password_right: impl Fn(&str, &str) -> bool,
 ) -> io::Result<()> {
     stream.set_read_timeout(Some(PATIENCE))?;
     stream.set_write_timeout(Some(PATIENCE))?;
-    let uid = peer_uid(stream)?;
     let Some(request) = protocol::receive(&mut BufReader::new(stream))? else {
         return Ok(());
     };
-    let reply = match person(uid) {
-        Some(user) => pins.answer(uid, &user, request, password_right),
-        None => Reply::Failed {
-            text: format!("{uid} is no one who logs in here"),
-        },
-    };
+    let reply = pins.answer(uid, user, request, password_right);
     protocol::send(&mut &*stream, &reply)
 }
 
@@ -627,5 +738,113 @@ mod tests {
     fn own_uid() -> u32 {
         // SAFETY: getuid cannot fail.
         unsafe { libc::getuid() }
+    }
+
+    #[test]
+    fn non_login_uid_is_rejected_before_reading() {
+        let directory = tempfile::tempdir().expect("tempdir creates");
+        let socket = directory.path().join("pin");
+        let listener = UnixListener::bind(&socket).expect("listener binds");
+        let pins = Pins::new(directory.path().join("pins"));
+        thread::spawn(move || {
+            serve(&listener, &pins, |_| None, right);
+        });
+
+        let stream = UnixStream::connect(&socket).expect("client connects");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(1)))
+            .expect("read timeout sets");
+        let reply = protocol::receive::<Reply>(&mut BufReader::new(&stream))
+            .expect("non-login caller must receive an immediate refusal without sending bytes");
+        assert!(
+            matches!(reply, Some(Reply::Failed { .. })),
+            "expected Failed refusal, got {reply:?}"
+        );
+    }
+
+    #[test]
+    fn idle_connection_does_not_starve_other_pin_requests() {
+        let directory = tempfile::tempdir().expect("tempdir creates");
+        let socket = directory.path().join("pin");
+        let listener = UnixListener::bind(&socket).expect("listener binds");
+        let pins = Pins::new(directory.path().join("pins"));
+        let me = own_uid();
+        thread::spawn(move || {
+            serve(
+                &listener,
+                &pins,
+                move |uid| (uid == me).then(|| "me".to_owned()),
+                right,
+            );
+        });
+
+        let _idle = UnixStream::connect(&socket).expect("idle client connects");
+        thread::sleep(Duration::from_millis(50));
+
+        let client = UnixStream::connect(&socket).expect("second client connects");
+        client
+            .set_read_timeout(Some(Duration::from_secs(1)))
+            .expect("read timeout sets");
+        protocol::send(&mut &client, &Request::State).expect("State sends");
+        let reply = protocol::receive::<Reply>(&mut BufReader::new(&client))
+            .expect("State must not be starved by an idle connection");
+        assert_eq!(
+            reply,
+            Some(Reply::State {
+                length: None,
+                left: 0,
+            })
+        );
+    }
+
+    #[test]
+    fn per_uid_limit_rejects_excess_connections_and_releases_on_close() {
+        let directory = tempfile::tempdir().expect("tempdir creates");
+        let socket = directory.path().join("pin");
+        let listener = UnixListener::bind(&socket).expect("listener binds");
+        let pins = Pins::new(directory.path().join("pins"));
+        let me = own_uid();
+        thread::spawn(move || {
+            serve(
+                &listener,
+                &pins,
+                move |uid| (uid == me).then(|| "me".to_owned()),
+                right,
+            );
+        });
+
+        let mut held: Vec<UnixStream> = (0..MAX_REQUESTS_PER_UID)
+            .map(|_| UnixStream::connect(&socket).expect("idle client connects"))
+            .collect();
+        thread::sleep(Duration::from_millis(50));
+
+        let extra = UnixStream::connect(&socket).expect("extra client connects");
+        extra
+            .set_read_timeout(Some(Duration::from_secs(1)))
+            .expect("read timeout sets");
+        let refused = protocol::receive::<Reply>(&mut BufReader::new(&extra))
+            .expect("excess connection must be refused promptly");
+        assert!(
+            matches!(refused, Some(Reply::Failed { .. })),
+            "expected concurrency refusal, got {refused:?}"
+        );
+
+        held.pop();
+        thread::sleep(Duration::from_millis(50));
+
+        let client = UnixStream::connect(&socket).expect("client connects after slot freed");
+        client
+            .set_read_timeout(Some(Duration::from_secs(1)))
+            .expect("read timeout sets");
+        protocol::send(&mut &client, &Request::State).expect("State sends");
+        let reply = protocol::receive::<Reply>(&mut BufReader::new(&client))
+            .expect("State succeeds once a slot is released");
+        assert_eq!(
+            reply,
+            Some(Reply::State {
+                length: None,
+                left: 0,
+            })
+        );
     }
 }
