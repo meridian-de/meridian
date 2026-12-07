@@ -1122,3 +1122,35 @@ fn symlink_loop_and_overlong_chain_are_refused() {
         "expected Io error past MAX_LINKS, got {chain_path:?}"
     );
 }
+
+#[test]
+fn the_watcher_tells_a_same_directory_symlink_when_its_target_changes() {
+    use std::os::unix::fs::symlink;
+    let (_root, store) = store();
+    let dock = store.file("dock");
+    let config_dir = dock.parent().expect("config folder");
+    let target = config_dir.join("shared-dock.toml");
+    write(&target, "autohide = true\n");
+    symlink(&target, &dock).expect("same-dir symlink");
+
+    let shelf = store.file("shelf");
+    let non_toml_target = config_dir.join("shared-shelf.conf");
+    write(&non_toml_target, "lit = false\n");
+    symlink(&non_toml_target, &shelf).expect("same-dir non-toml symlink");
+
+    let mut watcher = store.watch().expect("watching");
+
+    write(&target, "autohide = false\n");
+    let changed = watcher.changed();
+    assert!(changed.includes("dock"), "expected dock in {changed:?}");
+
+    write(&non_toml_target, "lit = true\n");
+    let changed = watcher.changed();
+    assert!(changed.includes("shelf"), "expected shelf in {changed:?}");
+
+    fs::remove_file(&dock).expect("remove symlink");
+    let _ = watcher.changed();
+    write(&config_dir.join("panel.toml"), "height = 40\n");
+    let changed = watcher.changed();
+    assert!(changed.includes("panel"), "expected panel in {changed:?}");
+}

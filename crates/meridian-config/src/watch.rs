@@ -126,7 +126,10 @@ impl Watcher {
                 written
                     .names
                     .extend(name.and_then(group_of).map(str::to_owned));
-            } else if let (Some(targets), Some(name)) = (self.linked.get(&watch), name) {
+            }
+            if !flags.intersects(ReadFlags::DELETE_SELF | ReadFlags::MOVE_SELF)
+                && let (Some(targets), Some(name)) = (self.linked.get(&watch), name)
+            {
                 written.names.extend(
                     (targets.iter())
                         .filter(|(target, _)| target == name)
@@ -148,10 +151,11 @@ impl Watcher {
     }
 
     fn watch_again(&mut self, index: usize) {
-        let folder = &self.folders[index];
+        let old_watch = self.folders[index].watch;
         // A folder moved away is still watched where it went.
-        let _ = inotify::remove_watch(&self.fd, folder.watch);
-        let path = folder.path.clone();
+        let _ = inotify::remove_watch(&self.fd, old_watch);
+        self.linked.remove(&old_watch);
+        let path = self.folders[index].path.clone();
         let watched = fs::create_dir_all(&path)
             .and_then(|()| Ok(inotify::add_watch(&self.fd, &path, FOLDER_CHANGES)?));
         match watched {
@@ -177,16 +181,21 @@ impl Watcher {
     /// Watches the folder of what the settings file `file` links to, if it
     /// is a link, so that the target written in place of the file is seen.
     fn follow_link(&mut self, file: &Path) {
-        let is_link = fs::symlink_metadata(file).is_ok_and(|kept| kept.file_type().is_symlink());
-        let group = file.file_name().and_then(group_of);
-        let target = resolved(file);
-        let (Some(group), Some(folder), Some(name)) = (group, target.parent(), target.file_name())
-        else {
+        let Some(group) = file.file_name().and_then(group_of) else {
             return;
         };
+        for targets in self.linked.values_mut() {
+            targets.retain(|(_, kept)| kept != group);
+        }
+        self.linked.retain(|_, targets| !targets.is_empty());
+        let is_link = fs::symlink_metadata(file).is_ok_and(|kept| kept.file_type().is_symlink());
         if !is_link {
             return;
         }
+        let target = resolved(file);
+        let (Some(folder), Some(name)) = (target.parent(), target.file_name()) else {
+            return;
+        };
         let watch = match inotify::add_watch(&self.fd, folder, CHANGES | WatchFlags::MASK_ADD) {
             Ok(watch) => watch,
             Err(error) => {
