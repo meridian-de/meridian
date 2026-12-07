@@ -182,9 +182,10 @@ impl Applets {
         Shown::Applets(self.owner, message)
     }
 
-    fn look(&self) {
+    fn look(&mut self) {
+        self.looks += 1;
         let panel = config::get::<groups::Panel>();
-        let (sender, owner, look) = (self.sender.clone(), self.owner, self.looks + 1);
+        let (sender, owner, look) = (self.sender.clone(), self.owner, self.looks);
         meridian_loop::spawn(async move {
             let (found, unreadable) = program::found(&panel).await;
             let found = Message::Found(look, found.into(), unreadable.into());
@@ -586,8 +587,7 @@ impl Applets {
         };
         match message {
             Message::Found(look, found, unreadable) => {
-                if *look > self.looks {
-                    self.looks = *look;
+                if *look == self.looks {
                     self.found = Rc::clone(found);
                     self.unreadable = Rc::clone(unreadable);
                 }
@@ -1686,7 +1686,99 @@ pub fn launcher_icon_row() -> View<Shown> {
 
 #[cfg(test)]
 mod tests {
-    use super::step;
+    use std::{path::PathBuf, rc::Rc};
+
+    use meridian_applets::{
+        Place,
+        program::{Found, Manifest},
+    };
+    use meridian_toolkit::{App, Body, Context, Page, empty, testing::AppDriver};
+
+    use super::{Applets, Message, Owner, Shown, Ui, step};
+
+    struct ScanHarness {
+        applets: Applets,
+        ui: Ui,
+        captured_looks: Vec<u64>,
+        deliver_found: bool,
+    }
+
+    impl App for ScanHarness {
+        type Message = Shown;
+
+        fn update(&mut self, message: Self::Message) {
+            match message {
+                Shown::Refresh => self.deliver_found = true,
+                Shown::Applets(Owner::Panel, Message::Found(look, ..)) if !self.deliver_found => {
+                    self.captured_looks.push(look);
+                }
+                other => self.applets.update(&self.ui, &other),
+            }
+        }
+
+        fn body(&self, _cx: &Context) -> Body<Self::Message> {
+            Body::page(Page::new(empty()))
+        }
+    }
+
+    fn found_applet(id: &str) -> Found {
+        Found {
+            source: "local".to_owned(),
+            commit: String::new(),
+            manifest: Manifest {
+                id: id.to_owned(),
+                name: id.to_owned(),
+                description: String::new(),
+                icon: String::new(),
+                exec: PathBuf::from("/tmp/applet"),
+                places: vec![Place::Panel],
+                shared: false,
+                protocol: 1,
+                folder: PathBuf::from("/tmp"),
+                settings: Vec::new(),
+            },
+        }
+    }
+
+    fn start_two_overlapping_scans() -> (AppDriver<ScanHarness>, u64, u64) {
+        let mut app = AppDriver::new(|sender| ScanHarness {
+            applets: Applets::new(Owner::Panel, &sender),
+            ui: Ui::default(),
+            captured_looks: Vec::new(),
+            deliver_found: false,
+        });
+        let pick = Shown::Applets(Owner::Panel, Message::Pick(None));
+        app.send(pick.clone());
+        app.run_until("first scan id", |driver| {
+            driver.with(|harness| harness.captured_looks.len() == 1)
+        });
+        app.send(pick);
+        app.run_until("second scan id", |driver| {
+            driver.with(|harness| harness.captured_looks.len() == 2)
+        });
+        let (first, second) =
+            app.with(|harness| (harness.captured_looks[0], harness.captured_looks[1]));
+        app.send(Shown::Refresh);
+        (app, first, second)
+    }
+
+    fn found_message(look: u64, id: &str) -> Shown {
+        Shown::Applets(
+            Owner::Panel,
+            Message::Found(look, Rc::from([found_applet(id)]), Rc::from([])),
+        )
+    }
+
+    fn found_ids(app: &AppDriver<ScanHarness>) -> Vec<String> {
+        app.with(|harness| {
+            harness
+                .applets
+                .found
+                .iter()
+                .map(|found| found.manifest.id.clone())
+                .collect()
+        })
+    }
 
     fn placed(groups: &[(usize, &str)]) -> Vec<(usize, String)> {
         groups
@@ -1712,5 +1804,30 @@ mod tests {
         assert_eq!(lanes, placed(&[(0, "b"), (2, "c"), (2, "a")]));
         step(&mut lanes, 3, "c", true);
         assert_eq!(lanes, placed(&[(0, "b"), (1, "c"), (2, "a")]));
+    }
+
+    #[test]
+    fn overlapping_scans_apply_the_later_result_after_the_earlier_arrives() {
+        let (mut app, first, second) = start_two_overlapping_scans();
+        app.send(found_message(first, "test/stale"));
+        assert!(
+            found_ids(&app).is_empty(),
+            "superseded scan {first} should be ignored while scan {second} is pending"
+        );
+        app.send(found_message(second, "test/latest"));
+        assert_eq!(found_ids(&app), vec!["test/latest"]);
+    }
+
+    #[test]
+    fn an_earlier_scan_arriving_after_a_later_one_is_ignored() {
+        let (mut app, first, second) = start_two_overlapping_scans();
+        assert!(
+            second > first,
+            "second scan id {second} should exceed {first}"
+        );
+        app.send(found_message(second, "test/latest"));
+        assert_eq!(found_ids(&app), vec!["test/latest"]);
+        app.send(found_message(first, "test/stale"));
+        assert_eq!(found_ids(&app), vec!["test/latest"]);
     }
 }
