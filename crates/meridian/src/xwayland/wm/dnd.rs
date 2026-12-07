@@ -6,7 +6,9 @@
 //! Wayland apps, so that over X11 windows the drag goes on between X11
 //! clients as it always did.
 
-use std::os::fd::OwnedFd;
+use std::{collections::VecDeque, os::fd::OwnedFd};
+
+use tracing::debug;
 
 use x11rb::{
     connection::Connection as _,
@@ -26,6 +28,9 @@ const OLDEST: u32 = 2;
 /// The drop window's side: as far as X11 coordinates reach, so it covers
 /// the screen whatever its size.
 const DROP_SIDE: u16 = i16::MAX as u16;
+// Matches the concurrent incoming selection transfer cap so a client cannot
+// accumulate unbounded pipe fds before XdndPosition or XdndDrop.
+const MAX_QUEUED_READS: usize = 64;
 
 /// An action a drag ends in, as XDND names them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,7 +89,7 @@ struct Taking {
     rather: Option<DragAction>,
     dropped: bool,
     wayland: Ending,
-    reads: Vec<(String, OwnedFd)>,
+    reads: VecDeque<(String, OwnedFd)>,
 }
 
 pub struct Dnd {
@@ -330,21 +335,24 @@ impl Dnd {
             return Ok(None);
         }
         offering.waiting = false;
-        let accepted = data[1] & 1 != 0;
         let action = if offering.version >= 2 {
             DragAction::of(data[4], atoms)
         } else {
             Some(DragAction::Copy)
         };
+        let accepted = data[1] & 1 != 0 && action.is_some();
         if let Some(next) = offering.next.take() {
             self.motion(conn, atoms, selections, next)?;
-        } else if offering.drop_waiting {
+        } else if offering.drop_waiting && accepted {
             send_drop(conn, atoms, selections, offering)?;
+        } else if offering.drop_waiting {
+            self.leave(conn, atoms, selections)?;
+            return Ok(Some(WmEvent::DragFinished {
+                accepted: false,
+                action: None,
+            }));
         }
-        Ok(Some(WmEvent::DragStatus {
-            accepted: accepted && action.is_some(),
-            action,
-        }))
+        Ok(Some(WmEvent::DragStatus { accepted, action }))
     }
 
     fn finished(&mut self, atoms: &Atoms, data: [u32; 5]) -> Option<WmEvent> {
@@ -425,7 +433,12 @@ impl Dnd {
         if let Some(time) = taking.time {
             return selections.read_drag(conn, atoms, screen, &mime_type, fd, time);
         }
-        taking.reads.push((mime_type, fd));
+        if taking.reads.len() >= MAX_QUEUED_READS {
+            return Err(Failed::Refused(format!(
+                "a drag read past the {MAX_QUEUED_READS} queued"
+            )));
+        }
+        taking.reads.push_back((mime_type, fd));
         Ok(())
     }
 
@@ -470,7 +483,7 @@ impl Dnd {
                 self.taking = None;
             }
         } else if kind == atoms.XdndDrop {
-            self.dropped(conn, atoms, data)?;
+            self.dropped(conn, atoms, screen, selections, data)?;
         }
         Ok(())
     }
@@ -513,7 +526,7 @@ impl Dnd {
             rather: None,
             dropped: false,
             wayland: Ending::Going,
-            reads: Vec::new(),
+            reads: VecDeque::new(),
         });
         Ok(Some(WmEvent::DragOffered {
             mime_types,
@@ -556,24 +569,51 @@ impl Dnd {
                 DragAction::atom(self.status, atoms),
             ],
         )?;
-        for (mime_type, fd) in std::mem::take(&mut taking.reads) {
-            selections.read_drag(conn, atoms, screen, &mime_type, fd, time)?;
-        }
+        drain_reads(&mut taking.reads, conn, atoms, screen, selections, time)?;
         Ok(heard)
     }
 
-    fn dropped(&mut self, conn: &RustConnection, atoms: &Atoms, data: [u32; 5]) -> Handled {
+    fn dropped(
+        &mut self,
+        conn: &RustConnection,
+        atoms: &Atoms,
+        screen: &Screen,
+        selections: &mut Selections,
+        data: [u32; 5],
+    ) -> Handled {
         let Some(taking) = self.taking.as_mut().filter(|t| t.source == data[0]) else {
             return Ok(());
         };
         taking.dropped = true;
-        taking.time = Some(data[2]);
+        let time = data[2];
+        taking.time = Some(time);
+        drain_reads(&mut taking.reads, conn, atoms, screen, selections, time)?;
         if let Ending::Done(action) = taking.wayland {
             let taking = self.taking.take().expect("the drag taken");
             self.finish(conn, atoms, &taking, action)?;
         }
         Ok(())
     }
+}
+
+fn drain_reads(
+    reads: &mut VecDeque<(String, OwnedFd)>,
+    conn: &RustConnection,
+    atoms: &Atoms,
+    screen: &Screen,
+    selections: &mut Selections,
+    time: u32,
+) -> Handled {
+    while let Some((mime_type, fd)) = reads.pop_front() {
+        match selections.read_drag(conn, atoms, screen, &mime_type, fd, time) {
+            Ok(()) => {}
+            Err(Failed::Refused(error)) => {
+                debug!("a queued drag read was not made: {error}");
+            }
+            Err(error @ Failed::Gone(_)) => return Err(error),
+        }
+    }
+    Ok(())
 }
 
 fn send_drop(

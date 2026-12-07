@@ -1,10 +1,22 @@
 //! Drags between X11 and Wayland apps, over XDND on the X11 side.
 
+use std::{
+    fs::File,
+    io::Read,
+    sync::{
+        atomic::Ordering,
+        mpsc::{self, TryRecvError},
+    },
+    thread,
+    time::Duration,
+};
+
 use crate::support;
 use meridian::control::{PointerAction, Request};
 use support::{
     BLUE, BTN_LEFT, Heard, RED, Session, Solid,
     dnd::{self, Dragged},
+    heard::Listener,
     solid::Running,
     wait_until,
     xdnd::{self, Xdnd},
@@ -93,6 +105,62 @@ fn wayland_window(
     (client, window.id)
 }
 
+fn start_wayland_drag(
+    session: &Session,
+    source: &Running,
+    source_id: meridian::WindowId,
+    target_id: meridian::WindowId,
+    target: &Listener<Xdnd>,
+) -> ((i32, i32), Listener<Dragged>) {
+    let from = center(session, source_id);
+    pointer_to(session, from);
+    let mark = source.heard().mark();
+    pointer(session, PointerAction::Press(BTN_LEFT));
+    let Heard::Pressed { serial } = source.heard().wait_since(mark, "the press", |heard| {
+        matches!(heard, Heard::Pressed { .. })
+    }) else {
+        unreachable!()
+    };
+    let dragging = dnd::drag(&surface(source), serial, "meridian-drag", None);
+    let to = center(session, target_id);
+    drag_along(session, from, to);
+    target.wait_for("the drag over the X11 window", |heard| {
+        matches!(heard, Xdnd::Entered(_))
+    });
+    session.settle();
+    (to, dragging)
+}
+
+fn drag_x11_source_over_wayland(
+    session: &Session,
+    source: &Listener<Xdnd>,
+    source_id: meridian::WindowId,
+    target_id: meridian::WindowId,
+    dropped: &Listener<Dragged>,
+) -> (i32, i32) {
+    let from = center(session, source_id);
+    pointer_to(session, from);
+    pointer(session, PointerAction::Press(BTN_LEFT));
+    source.wait_for("the drag begun", |heard| *heard == Xdnd::Dragging);
+    session.settle();
+    let to = center(session, target_id);
+    drag_along(session, from, to);
+    dropped.wait_for("the drag over the Wayland window", |heard| {
+        *heard == Dragged::Entered
+    });
+    to
+}
+
+fn read_pipe(mut pipe: File) -> mpsc::Receiver<Vec<u8>> {
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = pipe.read_to_end(&mut bytes);
+        let _ = tx.send(bytes);
+    });
+    rx
+}
+
 #[test]
 fn text_dragged_from_a_wayland_window_drops_on_an_x11_window() {
     let (session, _runtime) = x11_session();
@@ -101,21 +169,7 @@ fn text_dragged_from_a_wayland_window_drops_on_an_x11_window() {
     let (source, source_id) = wayland_window(&session, "alpha", RED, 60);
     session.settle();
 
-    let from = center(&session, source_id);
-    pointer_to(&session, from);
-    let mark = source.heard().mark();
-    pointer(&session, PointerAction::Press(BTN_LEFT));
-    let Heard::Pressed { serial } = source.heard().wait_since(mark, "the press", |heard| {
-        matches!(heard, Heard::Pressed { .. })
-    }) else {
-        unreachable!()
-    };
-    let dragging = dnd::drag(&surface(&source), serial, "meridian-drag", None);
-    drag_along(&session, from, center(&session, target_id));
-    target.wait_for("the drag over the X11 window", |heard| {
-        matches!(heard, Xdnd::Entered(_))
-    });
-    session.settle();
+    let (_to, dragging) = start_wayland_drag(&session, &source, source_id, target_id, &target);
     pointer(&session, PointerAction::Release(BTN_LEFT));
     target.wait_for("the drop", |heard| {
         *heard == Xdnd::Dropped("meridian-drag".to_owned())
@@ -136,16 +190,7 @@ fn drag_from_x11_to_wayland(actions_first: bool) {
         dnd::accept(&target_surface)
     };
 
-    let from = center(&session, source_id);
-    pointer_to(&session, from);
-    pointer(&session, PointerAction::Press(BTN_LEFT));
-    source.wait_for("the drag begun", |heard| *heard == Xdnd::Dragging);
-    session.settle();
-    let to = center(&session, target_id);
-    drag_along(&session, from, to);
-    dropped.wait_for("the drag over the Wayland window", |heard| {
-        *heard == Dragged::Entered
-    });
+    let to = drag_x11_source_over_wayland(&session, &source, source_id, target_id, &dropped);
     // Moving on over it, the source hears the window takes the drag.
     for step in 1..=4 {
         pointer_to(&session, (to.0 + step, to.1));
@@ -169,4 +214,80 @@ fn text_dragged_from_an_x11_window_drops_on_a_wayland_window() {
 #[test]
 fn text_dragged_from_an_x11_window_drops_when_actions_precede_accept() {
     drag_from_x11_to_wayland(true);
+}
+
+#[test]
+fn rejected_drop_on_an_x11_window_sends_leave_and_cancels_the_drag() {
+    let (session, _runtime) = x11_session();
+    let (target, arm, reject) = xdnd::rejecting_target(&session, "x11 target");
+    let target_id = x11_window(&session, "x11 target", 500);
+    let (source, source_id) = wayland_window(&session, "alpha", RED, 60);
+    session.settle();
+
+    let (to, dragging) = start_wayland_drag(&session, &source, source_id, target_id, &target);
+    arm.store(true, Ordering::SeqCst);
+    pointer_to(&session, (to.0 + 4, to.1));
+    target.wait_for("the gated position", |heard| *heard == Xdnd::Positioned);
+    pointer(&session, PointerAction::Release(BTN_LEFT));
+    session.settle();
+    reject.send(()).expect("release rejected status");
+
+    let outcome = target.wait_for("leave or drop after rejected status", |heard| {
+        matches!(heard, Xdnd::Left | Xdnd::DropRequested)
+    });
+    assert_eq!(outcome, Xdnd::Left);
+    dragging.wait_for("the drag cancelled", |heard| *heard == Dragged::Cancelled);
+}
+
+#[test]
+fn queued_read_before_position_delivers_data_on_x11_drop() {
+    let (session, _runtime) = x11_session();
+    let source = xdnd::source_without_position(&session, "x11 source", "dragged from X11");
+    let source_id = x11_window(&session, "x11 source", 60);
+    let (target, target_id) = wayland_window(&session, "beta", BLUE, 500);
+    session.settle();
+    let dropped = dnd::accept_reading_on_enter(&surface(&target));
+
+    drag_x11_source_over_wayland(&session, &source, source_id, target_id, &dropped);
+    session.settle();
+
+    pointer(&session, PointerAction::Release(BTN_LEFT));
+    dropped.wait_for("the queued drop read", |heard| {
+        *heard == Dragged::Dropped("dragged from X11".to_owned())
+    });
+    source.wait_for("the drop finished", |heard| {
+        *heard == Xdnd::Finished { accepted: true }
+    });
+}
+
+#[test]
+fn excess_queued_reads_before_position_are_closed() {
+    let (session, _runtime) = x11_session();
+    let source = xdnd::source_without_position(&session, "x11 source", "dragged from X11");
+    let source_id = x11_window(&session, "x11 source", 60);
+    let (target, target_id) = wayland_window(&session, "beta", BLUE, 500);
+    session.settle();
+    let (dropped, pipes_rx) = dnd::accept_collecting_reads_on_enter(&surface(&target), 65);
+
+    drag_x11_source_over_wayland(&session, &source, source_id, target_id, &dropped);
+    let pipes = pipes_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("pipes collected on enter");
+    assert_eq!(pipes.len(), 65);
+    let mut pipes = pipes.into_iter();
+    let first_rx = read_pipe(pipes.next().expect("the first pipe"));
+    let excess_rx = read_pipe(pipes.next_back().expect("the excess pipe"));
+    let _kept: Vec<File> = pipes.collect();
+
+    let excess_bytes = excess_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("the 65th queued read should close immediately");
+    assert!(excess_bytes.is_empty());
+    assert!(matches!(first_rx.try_recv(), Err(TryRecvError::Empty)));
+
+    pointer(&session, PointerAction::Release(BTN_LEFT));
+    let first_bytes = first_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the first queued read should complete on drop");
+    assert_eq!(first_bytes, b"dragged from X11");
 }

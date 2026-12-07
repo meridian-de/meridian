@@ -78,6 +78,7 @@ fn run(
     mut queue: EventQueue<Dragging>,
     text: Option<String>,
     actions_first: bool,
+    enter_read: EnterRead,
 ) -> Listener<Dragged> {
     let (heard, receiver) = mpsc::channel();
     let mut dragging = Dragging {
@@ -86,6 +87,8 @@ fn run(
         text,
         offer: None,
         actions_first,
+        enter_read,
+        pending_read: None,
         done: false,
     };
     {
@@ -107,22 +110,44 @@ pub fn accept(surface: &WlSurface) -> Listener<Dragged> {
 
 /// Takes the text dropped on a window, sending `set_actions` before `accept`.
 pub fn accept_actions_first(surface: &WlSurface) -> Listener<Dragged> {
-    accept_with(surface, 3, true)
+    accept_with(surface, 3, true, EnterRead::None)
+}
+
+/// Takes the text dropped on a window, requesting `receive` on `enter` and
+/// reading that pipe when dropped.
+pub fn accept_reading_on_enter(surface: &WlSurface) -> Listener<Dragged> {
+    accept_with(surface, 3, false, EnterRead::OnDrop)
+}
+
+/// Accepts an offer and calls `receive` `count` times on `enter`, returning
+/// the read ends of those pipes once flushed.
+pub fn accept_collecting_reads_on_enter(
+    surface: &WlSurface,
+    count: usize,
+) -> (Listener<Dragged>, mpsc::Receiver<Vec<File>>) {
+    let (sent, pipes) = mpsc::channel();
+    let listener = accept_with(surface, 3, false, EnterRead::Collect { count, sent });
+    (listener, pipes)
 }
 
 /// Takes the text dropped on a window, as a client of the data device of
 /// `version` does: one older than 3 knows no drag actions.
 pub fn accept_as(surface: &WlSurface, version: u32) -> Listener<Dragged> {
-    accept_with(surface, version, false)
+    accept_with(surface, version, false, EnterRead::None)
 }
 
-fn accept_with(surface: &WlSurface, version: u32, actions_first: bool) -> Listener<Dragged> {
+fn accept_with(
+    surface: &WlSurface,
+    version: u32,
+    actions_first: bool,
+    enter_read: EnterRead,
+) -> Listener<Dragged> {
     let turns = Turns::of(surface).clone();
     let (connection, queue, _, _) = {
         let _turn = turns.hold();
         beside(surface, version)
     };
-    run(turns, connection, queue, None, actions_first)
+    run(turns, connection, queue, None, actions_first, enter_read)
 }
 
 /// Starts dragging text from a window, as the press with this serial asks,
@@ -146,6 +171,8 @@ pub fn drag_and_destroy(surface: &WlSurface, serial: u32) {
         text: None,
         offer: None,
         actions_first: false,
+        enter_read: EnterRead::None,
+        pending_read: None,
         done: false,
     };
     queue.roundtrip(&mut dragging).expect("the requests taken");
@@ -229,7 +256,14 @@ fn start(
         icon.commit();
     }
     drop(turn);
-    run(turns, connection, queue, Some(text.to_owned()), false)
+    run(
+        turns,
+        connection,
+        queue,
+        Some(text.to_owned()),
+        false,
+        EnterRead::None,
+    )
 }
 
 fn square(shm: &WlShm, handle: &QueueHandle<Dragging>, color: u32) -> WlBuffer {
@@ -253,12 +287,23 @@ fn square(shm: &WlShm, handle: &QueueHandle<Dragging>, color: u32) -> WlBuffer {
     buffer
 }
 
+enum EnterRead {
+    None,
+    OnDrop,
+    Collect {
+        count: usize,
+        sent: Sender<Vec<File>>,
+    },
+}
+
 struct Dragging {
     connection: Connection,
     heard: Sender<Dragged>,
     text: Option<String>,
     offer: Option<WlDataOffer>,
     actions_first: bool,
+    enter_read: EnterRead,
+    pending_read: Option<File>,
     done: bool,
 }
 
@@ -267,17 +312,20 @@ impl Dragging {
         let _ = self.heard.send(dragged);
     }
 
-    fn read(&self, offer: &WlDataOffer) -> String {
+    fn request_read(offer: &WlDataOffer) -> File {
         let (read, write): (OwnedFd, OwnedFd) = std::io::pipe()
             .map(|(read, write)| (read.into(), write.into()))
             .expect("a pipe");
         offer.receive(TEXT.to_owned(), write.as_fd());
         drop(write);
+        File::from(read)
+    }
+
+    fn read(&self, offer: &WlDataOffer) -> String {
+        let mut file = Self::request_read(offer);
         self.connection.flush().expect("the receive sent");
         let mut text = String::new();
-        File::from(read)
-            .read_to_string(&mut text)
-            .expect("the text read");
+        file.read_to_string(&mut text).expect("the text read");
         text
     }
 }
@@ -306,6 +354,19 @@ impl Dispatch<WlDataDevice, ()> for Dragging {
                         offer.set_actions(DndAction::Copy, DndAction::Copy);
                     }
                 }
+                match &dragging.enter_read {
+                    EnterRead::None => {}
+                    EnterRead::OnDrop => {
+                        dragging.pending_read = Some(Dragging::request_read(&offer));
+                    }
+                    EnterRead::Collect { count, sent } => {
+                        let pipes: Vec<File> = (0..*count)
+                            .map(|_| Dragging::request_read(&offer))
+                            .collect();
+                        let _ = dragging.connection.flush();
+                        let _ = sent.send(pipes);
+                    }
+                }
                 dragging.offer = Some(offer);
                 let _ = dragging.connection.flush();
                 dragging.hear(Dragged::Entered);
@@ -317,7 +378,15 @@ impl Dispatch<WlDataDevice, ()> for Dragging {
             }
             wl_data_device::Event::Drop => {
                 if let Some(offer) = dragging.offer.take() {
-                    let text = dragging.read(&offer);
+                    let text = if let Some(mut file) = dragging.pending_read.take() {
+                        let mut text = String::new();
+                        file.read_to_string(&mut text).expect("the text read");
+                        text
+                    } else if matches!(dragging.enter_read, EnterRead::Collect { .. }) {
+                        String::new()
+                    } else {
+                        dragging.read(&offer)
+                    };
                     if offer.version() >= 3 {
                         offer.finish();
                     }

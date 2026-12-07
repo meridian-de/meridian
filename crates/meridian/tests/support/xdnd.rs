@@ -2,7 +2,14 @@
 //! one text is dropped on, each on a thread of its own with a connection of
 //! its own, as XDND has its sources and targets.
 
-use std::{sync::mpsc, thread};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    thread,
+};
 
 use x11rb::{
     CURRENT_TIME, NONE,
@@ -33,6 +40,12 @@ pub enum Xdnd {
     Finished { accepted: bool },
     /// A drag came over the target, offering these types.
     Entered(Vec<String>),
+    /// The target received a position message and is waiting to answer.
+    Positioned,
+    /// The target received `XdndLeave`.
+    Left,
+    /// The target received `XdndDrop`.
+    DropRequested,
     /// What the target read of what was dropped on it.
     Dropped(String),
 }
@@ -128,6 +141,15 @@ fn aware_under(connection: &RustConnection, root: Window, atoms: &Atoms) -> Opti
 /// An X11 window titled `title` that drags `text` from where it is
 /// pressed, until the drop is done with.
 pub fn source(session: &Session, title: &str, text: &str) -> Listener<Xdnd> {
+    source_with(session, title, text, true)
+}
+
+/// As [`source`], sending `XdndEnter` and `XdndDrop` without `XdndPosition`.
+pub fn source_without_position(session: &Session, title: &str, text: &str) -> Listener<Xdnd> {
+    source_with(session, title, text, false)
+}
+
+fn source_with(session: &Session, title: &str, text: &str, send_position: bool) -> Listener<Xdnd> {
     let (heard, receiver) = mpsc::channel();
     let (connection, root, window, atoms) = open(
         session,
@@ -167,7 +189,7 @@ pub fn source(session: &Session, title: &str, text: &str) -> Listener<Xdnd> {
                         target = under;
                         accepted = false;
                     }
-                    if let Some(target) = target {
+                    if send_position && let Some(target) = target {
                         let at = (u32::from(motion.root_x.cast_unsigned()) << 16)
                             | u32::from(motion.root_y.cast_unsigned());
                         send(
@@ -188,7 +210,7 @@ pub fn source(session: &Session, title: &str, text: &str) -> Listener<Xdnd> {
                 Event::ButtonRelease(release) if dragging => {
                     dragging = false;
                     match target {
-                        Some(target) if accepted => send(
+                        Some(target) if accepted || !send_position => send(
                             &connection,
                             target,
                             atoms.XdndDrop,
@@ -217,6 +239,56 @@ pub fn source(session: &Session, title: &str, text: &str) -> Listener<Xdnd> {
 
 /// An X11 window titled `title` that takes text dropped on it, copying it.
 pub fn target(session: &Session, title: &str) -> Listener<Xdnd> {
+    target_with(session, title, None)
+}
+
+/// An X11 target that accepts `XdndPosition` until `arm` is set, then pauses
+/// the next `XdndPosition` until `release` fires and rejects it with `accepted = 0`.
+pub fn rejecting_target(
+    session: &Session,
+    title: &str,
+) -> (Listener<Xdnd>, Arc<AtomicBool>, mpsc::Sender<()>) {
+    let arm = Arc::new(AtomicBool::new(false));
+    let (release_tx, release_rx) = mpsc::channel();
+    let listener = target_with(session, title, Some((Arc::clone(&arm), release_rx)));
+    (listener, arm, release_tx)
+}
+
+fn offered_types(connection: &RustConnection, atoms: &Atoms, data: [u32; 5]) -> Vec<String> {
+    let source = data[0];
+    let types: Vec<u32> = if data[1] & 1 == 0 {
+        data[2..5]
+            .iter()
+            .copied()
+            .filter(|&atom| atom != NONE)
+            .collect()
+    } else {
+        connection
+            .get_property(false, source, atoms.XdndTypeList, AtomEnum::ATOM, 0, 64)
+            .expect("type list request")
+            .reply()
+            .expect("type list reply")
+            .value32()
+            .map(Iterator::collect)
+            .unwrap_or_default()
+    };
+    types
+        .into_iter()
+        .filter_map(|atom| {
+            connection
+                .get_atom_name(atom)
+                .ok()
+                .and_then(|cookie| cookie.reply().ok())
+                .map(|reply| String::from_utf8_lossy(&reply.name).into_owned())
+        })
+        .collect()
+}
+
+fn target_with(
+    session: &Session,
+    title: &str,
+    reject_gate: Option<(Arc<AtomicBool>, mpsc::Receiver<()>)>,
+) -> Listener<Xdnd> {
     let (heard, receiver) = mpsc::channel();
     let (connection, _root, window, atoms) = open(session, title, EventMask::PROPERTY_CHANGE);
     connection
@@ -232,55 +304,52 @@ pub fn target(session: &Session, title: &str) -> Listener<Xdnd> {
     connection.flush().unwrap();
     thread::spawn(move || {
         let mut source = NONE;
-        let name = |atom: u32| {
-            connection
-                .get_atom_name(atom)
-                .ok()
-                .and_then(|cookie| cookie.reply().ok())
-                .map(|reply| String::from_utf8_lossy(&reply.name).into_owned())
-        };
         while let Ok(event) = connection.wait_for_event() {
             match event {
                 Event::ClientMessage(message) if message.type_ == atoms.XdndEnter => {
                     let data = message.data.as_data32();
                     source = data[0];
-                    let types: Vec<u32> = if data[1] & 1 == 0 {
-                        data[2..5]
-                            .iter()
-                            .copied()
-                            .filter(|&atom| atom != NONE)
-                            .collect()
-                    } else {
-                        connection
-                            .get_property(false, source, atoms.XdndTypeList, AtomEnum::ATOM, 0, 64)
-                            .unwrap()
-                            .reply()
-                            .unwrap()
-                            .value32()
-                            .map(Iterator::collect)
-                            .unwrap_or_default()
-                    };
-                    let _ = heard.send(Xdnd::Entered(types.into_iter().filter_map(name).collect()));
+                    let _ = heard.send(Xdnd::Entered(offered_types(&connection, &atoms, data)));
                 }
                 Event::ClientMessage(message) if message.type_ == atoms.XdndPosition => {
-                    send(
-                        &connection,
-                        source,
-                        atoms.XdndStatus,
-                        [window, 1 | 2, 0, 0, atoms.XdndActionCopy],
-                    );
+                    if let Some((arm, gate)) = &reject_gate
+                        && arm.swap(false, Ordering::SeqCst)
+                    {
+                        let _ = heard.send(Xdnd::Positioned);
+                        let _ = gate.recv();
+                        send(
+                            &connection,
+                            source,
+                            atoms.XdndStatus,
+                            [window, 0, 0, 0, NONE],
+                        );
+                    } else {
+                        send(
+                            &connection,
+                            source,
+                            atoms.XdndStatus,
+                            [window, 1 | 2, 0, 0, atoms.XdndActionCopy],
+                        );
+                    }
+                }
+                Event::ClientMessage(message) if message.type_ == atoms.XdndLeave => {
+                    let _ = heard.send(Xdnd::Left);
                 }
                 Event::ClientMessage(message) if message.type_ == atoms.XdndDrop => {
-                    let time = message.data.as_data32()[2];
-                    connection
-                        .convert_selection(
-                            window,
-                            atoms.XdndSelection,
-                            atoms.UTF8_STRING,
-                            atoms.DROPPED,
-                            if time == 0 { CURRENT_TIME } else { time },
-                        )
-                        .unwrap();
+                    if reject_gate.is_some() {
+                        let _ = heard.send(Xdnd::DropRequested);
+                    } else {
+                        let time = message.data.as_data32()[2];
+                        connection
+                            .convert_selection(
+                                window,
+                                atoms.XdndSelection,
+                                atoms.UTF8_STRING,
+                                atoms.DROPPED,
+                                if time == 0 { CURRENT_TIME } else { time },
+                            )
+                            .unwrap();
+                    }
                 }
                 Event::SelectionNotify(notify) if notify.property != NONE => {
                     let text = connection
