@@ -237,7 +237,10 @@ impl<M: 'static> Shown<M> {
         let result = if surface.asked() {
             surface.take_copied()?
         } else if self.drawn.root.is_some() && self.drawn.pictures.read(display) {
-            surface.copy().err().map(Err)?
+            match surface.copy() {
+                Ok(()) => surface.take_copied()?,
+                Err(error) => Err(error),
+            }
         } else {
             return None;
         };

@@ -89,7 +89,6 @@ impl CopySurface {
                 .pixels(self.scale, self.size)
                 .map_err(|error| CopyError::Undrawn(error.to_string()));
             self.copying = Some(Copying::Drawn(Some(drawn)));
-            self.painted.display.shared().heard.borrow_mut().changed = true;
             return Ok(());
         }
         let display = &self.painted.display;

@@ -664,4 +664,143 @@ mod tests {
         spin_for(&mut event_loop, Duration::from_millis(40));
         assert_eq!(cleared_fired.get(), 0, "cleared timer must not fire");
     }
+
+    #[cfg(feature = "own-drawing")]
+    fn write_wl_global(
+        stream: &mut std::os::unix::net::UnixStream,
+        registry: u32,
+        name: u32,
+        interface: &str,
+        version: u32,
+    ) -> std::io::Result<()> {
+        use std::io::Write;
+
+        let str_len = interface.len() + 1;
+        let padded = (str_len + 3) & !3;
+        let size = u32::try_from(8 + 4 + 4 + padded + 4).expect("global size");
+        let mut msg = Vec::with_capacity(size as usize);
+        msg.extend_from_slice(&registry.to_ne_bytes());
+        msg.extend_from_slice(&(size << 16).to_ne_bytes());
+        msg.extend_from_slice(&name.to_ne_bytes());
+        msg.extend_from_slice(&u32::try_from(str_len).expect("str len").to_ne_bytes());
+        msg.extend_from_slice(interface.as_bytes());
+        msg.resize(msg.len() + (padded - interface.len()), 0);
+        msg.extend_from_slice(&version.to_ne_bytes());
+        stream.write_all(&msg)
+    }
+
+    #[cfg(feature = "own-drawing")]
+    fn run_idle_own_drawing_server(mut stream: std::os::unix::net::UnixStream) {
+        use std::io::{Read, Write};
+
+        let mut header = [0_u8; 8];
+        let mut payload = Vec::new();
+        while stream.read_exact(&mut header).is_ok() {
+            let object = u32::from_ne_bytes([header[0], header[1], header[2], header[3]]);
+            let word = u32::from_ne_bytes([header[4], header[5], header[6], header[7]]);
+            let size = (word >> 16) as usize;
+            let opcode = word & 0xFFFF;
+            if size < 8 {
+                break;
+            }
+            payload.resize(size - 8, 0);
+            if stream.read_exact(&mut payload).is_err() {
+                break;
+            }
+            if object == 1 && opcode == 1 && payload.len() >= 4 {
+                let reg = u32::from_ne_bytes([payload[0], payload[1], payload[2], payload[3]]);
+                let _ = write_wl_global(&mut stream, reg, 1, "wl_compositor", 4);
+                let _ = write_wl_global(&mut stream, reg, 2, "xdg_wm_base", 3);
+            } else if object == 1 && opcode == 0 && payload.len() >= 4 {
+                let cb = u32::from_ne_bytes([payload[0], payload[1], payload[2], payload[3]]);
+                let mut reply = Vec::with_capacity(24);
+                reply.extend_from_slice(&cb.to_ne_bytes());
+                reply.extend_from_slice(&(12_u32 << 16).to_ne_bytes());
+                reply.extend_from_slice(&0_u32.to_ne_bytes());
+                reply.extend_from_slice(&1_u32.to_ne_bytes());
+                reply.extend_from_slice(&((12_u32 << 16) | 1).to_ne_bytes());
+                reply.extend_from_slice(&cb.to_ne_bytes());
+                let _ = stream.write_all(&reply);
+            }
+        }
+    }
+
+    #[cfg(feature = "own-drawing")]
+    #[test]
+    fn own_drawing_copy_surface_delivers_on_idle_display() {
+        use crate::{WidgetLayout, WidgetLook};
+
+        #[derive(Clone)]
+        enum Msg {
+            Start,
+            Copied(Result<crate::Pixels, crate::CopyError>),
+        }
+
+        struct CopyOnly {
+            want_copy: bool,
+            copied: Option<Result<crate::Pixels, crate::CopyError>>,
+        }
+
+        impl crate::Component for CopyOnly {
+            type Message = Msg;
+
+            fn update(&mut self, message: Self::Message) {
+                match message {
+                    Msg::Start => self.want_copy = true,
+                    Msg::Copied(result) => self.copied = Some(result),
+                }
+            }
+
+            fn view(&self, _: &crate::Context) -> Vec<crate::Surface<Self::Message>> {
+                if !self.want_copy || self.copied.is_some() {
+                    return Vec::new();
+                }
+                vec![crate::copy(
+                    "idle-copy",
+                    (10, 10),
+                    1.0,
+                    crate::empty()
+                        .min_size(10.0, 10.0)
+                        .background([1.0, 0.0, 0.0, 1.0]),
+                    Msg::Copied,
+                )]
+            }
+        }
+
+        let mut event_loop = meridian_loop::Loop::new().expect("event loop");
+        let (client, server) = std::os::unix::net::UnixStream::pair().expect("socket pair");
+        let server_thread = std::thread::spawn(move || run_idle_own_drawing_server(server));
+        let display = crate::Display::from_socket(client).expect("own-drawing display");
+        assert!(display.draws_itself(), "test display must use OwnDrawing");
+
+        let app = crate::Running::new(&display, |_| CopyOnly {
+            want_copy: false,
+            copied: None,
+        });
+        spin_for(&mut event_loop, Duration::from_millis(100));
+        app.sender().send(Msg::Start);
+        event_loop
+            .turn(Some(Duration::ZERO))
+            .expect("copy render turn");
+        let scheduled = app.0.scheduled.get();
+        let after_first_turn = app.with(|state| state.copied.is_some());
+        event_loop
+            .turn(Some(Duration::ZERO))
+            .expect("copy delivery turn");
+        let delivered = app.with(|state| state.copied.clone());
+        drop(app);
+        drop(display);
+        server_thread.join().expect("server thread");
+
+        assert!(
+            scheduled || after_first_turn,
+            "synchronous own-drawing copy must schedule delivery immediately (scheduled={scheduled}, after_first_turn={after_first_turn})"
+        );
+        let pixels = delivered
+            .expect("on_copied must fire on the next idle turn without Wayland events")
+            .expect("own-drawing copy succeeded");
+        assert_eq!((pixels.width, pixels.height), (10, 10));
+        let at = (5 * pixels.stride + 5 * 4) as usize;
+        assert_eq!(&pixels.bytes[at..at + 4], &[0x00, 0x00, 0xFF, 0xFF]);
+    }
 }
