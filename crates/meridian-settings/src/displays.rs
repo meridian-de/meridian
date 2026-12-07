@@ -565,7 +565,7 @@ impl Displays {
                     told(Message::Brightness(name.clone(), !on)),
                 )
                 .subtitle(tr!("sliders-and-keys-set-its-brightness"))
-                .key("brightness")
+                .key(("brightness-control", head.name.clone()))
                 .into(),
             );
         }
@@ -888,5 +888,76 @@ mod tests {
         assert_eq!(named(&monitor), "portrait-right");
         assert_eq!(size_label(2560, 1440, monitor.transform), "1440 × 2560");
         assert_eq!(size_label(2560, 1440, 0), "2560 × 1440");
+    }
+
+    struct RevealHarness {
+        sender: Sender<Shown>,
+        displays: Displays,
+        head: Head,
+        scrolled: Rc<std::cell::Cell<f32>>,
+    }
+
+    impl meridian_toolkit::App for RevealHarness {
+        type Message = Shown;
+
+        fn update(&mut self, message: Self::Message) {
+            if let Shown::Choose(run) = message {
+                run();
+            }
+        }
+
+        fn body(&self, _cx: &meridian_toolkit::Context) -> meridian_toolkit::Body<Self::Message> {
+            use meridian_toolkit::WidgetLayout;
+
+            let scrolled = Rc::clone(&self.scrolled);
+            let content = sections([
+                meridian_toolkit::empty().min_size(0.0, 400.0),
+                self.displays.head_group(&self.head, true),
+                meridian_toolkit::empty().min_size(0.0, 1200.0),
+                brightness_group(),
+            ])
+            .scrolled()
+            .on_scrolled(move |offset| {
+                let scrolled = Rc::clone(&scrolled);
+                Shown::Choose(Rc::new(move || scrolled.set(offset)))
+            });
+            meridian_toolkit::Body::page(meridian_toolkit::Page::new(content))
+        }
+    }
+
+    #[test]
+    fn revealing_brightness_scrolls_to_brightness_section_past_display_controls() {
+        let scrolled = Rc::new(std::cell::Cell::new(0.0));
+        let scrolled_in_harness = Rc::clone(&scrolled);
+        let mut app = meridian_toolkit::testing::AppDriver::new(|sender| {
+            let mut head = panel(1920, 1080, 0);
+            head.name = "DP-1".to_owned();
+            head.enabled = true;
+            RevealHarness {
+                displays: Displays {
+                    sender: sender.clone(),
+                    outputs: None,
+                    arrangement: Arrangement::default(),
+                    can_vary_refresh: HashMap::new(),
+                    keeping: None,
+                    _watch: None,
+                },
+                sender,
+                head,
+                scrolled: scrolled_in_harness,
+            }
+        });
+        // Zero height resets `was_laid` so the reveal applies its scroll offset
+        // immediately on resize instead of starting an unstepped spring glide.
+        app.resize(800.0, 0.0);
+        let sender = app.with(|harness| harness.sender.clone());
+        sender.reveal_centered("brightness");
+        app.send(Shown::Refresh);
+        app.resize(800.0, 600.0);
+        let offset = scrolled.get();
+        assert!(
+            offset > 1400.0,
+            "revealing \"brightness\" scrolled to {offset}, not the Brightness section"
+        );
     }
 }
