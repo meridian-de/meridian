@@ -116,7 +116,7 @@ pub fn clock_us() -> u64 {
 
 enum Pending {
     /// The second message of the handshake, in case it was lost.
-    Greeting(Box<HandshakeState>, Vec<u8>),
+    Greeting(Box<HandshakeState>, Vec<u8>, Instant),
     Talking(Box<Talking>),
     Refusing(Box<Refusing>),
 }
@@ -373,10 +373,11 @@ impl Server<'_> {
     }
 
     fn first_message(&mut self, message: &[u8], from: SocketAddr) -> Result<(), ServeError> {
-        if let Some(Pending::Greeting(_, second)) = self.pending.get(&from) {
+        if let Some(Pending::Greeting(_, second, _)) = self.pending.get(&from) {
             return send_datagram(&self.socket, from, second, Carries::Urgent);
         }
-        if !self.greetings.one_more(Instant::now()) {
+        let now = Instant::now();
+        if !self.greetings.one_more(now) {
             return Ok(());
         }
         // Anyone can greet, and nobody can push out a paired device still authenticating.
@@ -401,7 +402,7 @@ impl Server<'_> {
         second.truncate(2 + written);
         send_datagram(&self.socket, from, &second, Carries::Urgent)?;
         self.pending
-            .insert(from, Pending::Greeting(Box::new(noise), second));
+            .insert(from, Pending::Greeting(Box::new(noise), second, now));
         Ok(())
     }
 
@@ -409,7 +410,7 @@ impl Server<'_> {
         if !matches!(self.pending.get(&from), Some(Pending::Greeting(..))) {
             return Ok(());
         }
-        let Some(Pending::Greeting(mut noise, _)) = self.pending.remove(&from) else {
+        let Some(Pending::Greeting(mut noise, _, _)) = self.pending.remove(&from) else {
             return Ok(());
         };
         let mut read = vec![0; secure::NOISE_MESSAGE];
@@ -827,41 +828,7 @@ impl Server<'_> {
     fn say_what_is_due(&mut self) -> Result<(), ServeError> {
         let now = Instant::now();
         let mut out = Vec::new();
-        let mut gone = Vec::new();
-        for (address, pending) in &mut self.pending {
-            let (channel, control, heard, closing) = match pending {
-                Pending::Greeting(..) => continue,
-                Pending::Talking(talking) => (
-                    &talking.channel,
-                    &mut talking.control,
-                    talking.heard,
-                    talking.tries_left == 0,
-                ),
-                Pending::Refusing(refusing) => (
-                    &refusing.channel,
-                    &mut refusing.control,
-                    refusing.heard,
-                    true,
-                ),
-            };
-            if let Some(word) = control.due(now) {
-                send_sealed(
-                    &self.socket,
-                    *address,
-                    channel,
-                    &word,
-                    &mut out,
-                    Carries::Urgent,
-                )?;
-            }
-            let said_all = closing && control.is_settled();
-            if said_all || now.duration_since(heard) > SILENCE {
-                gone.push(*address);
-            }
-        }
-        for address in gone {
-            self.pending.remove(&address);
-        }
+        prune_and_send_pending(&mut self.pending, &self.socket, now, &mut out)?;
         if let Some(active) = &mut self.active
             && let Some(word) = active.control.due(now)
         {
@@ -1476,6 +1443,48 @@ pub fn run(cli: &ServeArgs) -> Result<(), ServeError> {
     }
 }
 
+fn prune_and_send_pending(
+    pending: &mut HashMap<SocketAddr, Pending>,
+    socket: &UdpSocket,
+    now: Instant,
+    out: &mut Vec<u8>,
+) -> Result<(), ServeError> {
+    let mut gone = Vec::new();
+    for (address, entry) in pending.iter_mut() {
+        let (channel, control, heard, closing) = match entry {
+            Pending::Greeting(_, _, heard) => {
+                if now.duration_since(*heard) > SILENCE {
+                    gone.push(*address);
+                }
+                continue;
+            }
+            Pending::Talking(talking) => (
+                &talking.channel,
+                &mut talking.control,
+                talking.heard,
+                talking.tries_left == 0,
+            ),
+            Pending::Refusing(refusing) => (
+                &refusing.channel,
+                &mut refusing.control,
+                refusing.heard,
+                true,
+            ),
+        };
+        if let Some(word) = control.due(now) {
+            send_sealed(socket, *address, channel, &word, out, Carries::Urgent)?;
+        }
+        let said_all = closing && control.is_settled();
+        if said_all || now.duration_since(heard) > SILENCE {
+            gone.push(*address);
+        }
+    }
+    for address in gone {
+        pending.remove(&address);
+    }
+    Ok(())
+}
+
 fn idle_wait_timeout(
     has_pending: bool,
     knock_in: Option<Duration>,
@@ -1669,5 +1678,38 @@ mod tests {
         });
         assert!(matches!(fatal, Err(ServeError::Socket(_))));
         assert_eq!(fatal_attempts, 1);
+    }
+
+    #[test]
+    fn stale_pending_greeting_expires_and_allows_indefinite_idle_sleep() {
+        let key = secure::new_key().expect("noise key");
+        let noise = secure::handshake(SESSION, &key, None, false).expect("responder handshake");
+        let peer: SocketAddr = "127.0.0.1:9100".parse().expect("valid test address");
+        let socket = UdpSocket::bind("127.0.0.1:0").expect("udp socket");
+        let start = Instant::now();
+        let mut pending = HashMap::new();
+        pending.insert(
+            peer,
+            Pending::Greeting(Box::new(noise), vec![wire::HANDSHAKE, 1], start),
+        );
+
+        let mut out = Vec::new();
+        prune_and_send_pending(&mut pending, &socket, start + SILENCE, &mut out)
+            .expect("greeting within SILENCE stays");
+        assert!(pending.contains_key(&peer));
+
+        prune_and_send_pending(
+            &mut pending,
+            &socket,
+            start + SILENCE + Duration::from_millis(1),
+            &mut out,
+        )
+        .expect("pruning stale pending greetings succeeds");
+
+        assert!(
+            pending.is_empty(),
+            "unanswered Pending::Greeting must expire after SILENCE"
+        );
+        assert_eq!(idle_wait_timeout(!pending.is_empty(), None, None), None);
     }
 }
