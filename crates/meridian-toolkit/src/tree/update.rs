@@ -562,7 +562,7 @@ impl<M> Node<M> {
                 changed |= !shown.lays_out_as(&new);
                 draw_dirty |= !shown.drawn_as(&new);
                 *shown = new;
-                if matches!(self.shown, Shown::LazyGrid(_)) {
+                if matches!(self.shown, Shown::LazyGrid(_) | Shown::LazyList(_)) {
                     gone.append(&mut self.children);
                     draw_dirty = true;
                 }
@@ -572,9 +572,10 @@ impl<M> Node<M> {
             self.sent.drawn_from = None;
             self.sent.subtree_clean = false;
         }
-        // A lazy grid's cells are made as it is laid out.
-        let children =
-            (!matches!(self.shown, Shown::LazyGrid(_)) && !as_it_was).then_some(children);
+        // A lazy grid's cells and a lazy list's rows are made as they are laid out.
+        let children = (!matches!(self.shown, Shown::LazyGrid(_) | Shown::LazyList(_))
+            && !as_it_was)
+            .then_some(children);
         (changed, children)
     }
 
@@ -961,5 +962,106 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
         Kind::Empty => (Shown::Empty, Vec::new()),
         Kind::Kept(making) => (Shown::Overlay, vec![making.make().0]),
         Kind::Styled(_) => unreachable!("a view made in the style is made before it is shown"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use meridian_motion::Spring;
+    use meridian_style::{Choices, Style};
+    use meridian_text::Typesetter;
+
+    use super::Shown;
+    use crate::{
+        Axis, View, WidgetLayout, WidgetMotion, draw::drawn, entry, input::id_of, label, lazy_list,
+        scroll,
+    };
+
+    fn entry_list(count: usize) -> View<()> {
+        scroll(
+            Axis::Down,
+            lazy_list(count, 40.0, |at| {
+                entry(&format!("Row {at}")).min_size(0.0, 40.0)
+            }),
+        )
+        .into()
+    }
+
+    #[test]
+    fn lazy_list_update_reuses_live_rows_and_preserves_state() {
+        let style = Style::new(Choices::default());
+        let mut root = drawn(entry_list(20), 200.0, 120.0);
+        let row_id = id_of(&root.children[0].children[0]).expect("first row is drawn");
+        root.children[0].children[0].touched.focused = true;
+        root.children[0].children[0].touched.hovered = true;
+        if let Shown::Entry(field) = &mut root.children[0].children[0].shown {
+            field.select_all();
+        } else {
+            unreachable!("first row is an entry");
+        }
+
+        let mut gone = Vec::new();
+        root.update(entry_list(21).styled_in(&style), &mut gone);
+        assert!(
+            gone.is_empty(),
+            "updating a lazy list must not move live rows into gone"
+        );
+        assert!(
+            !root.children[0].children.is_empty(),
+            "live rows must remain until layout reconciles them"
+        );
+
+        let mut typesetter = Typesetter::default();
+        root.allocate_root(root.place, &mut typesetter);
+        let row0 = &root.children[0].children[0];
+        assert_eq!(
+            id_of(row0),
+            Some(row_id),
+            "live row node must be reused across update"
+        );
+        assert!(row0.touched.focused, "reused row must keep focus state");
+        assert!(row0.touched.hovered, "reused row must keep hover state");
+        let Shown::Entry(field) = &row0.shown else {
+            unreachable!("first row is an entry");
+        };
+        assert_eq!(
+            field.selection(),
+            0..5,
+            "reused entry row must keep selection"
+        );
+    }
+
+    #[test]
+    fn replacing_container_with_lazy_list_moves_previous_children_to_gone() {
+        let style = Style::new(Choices::default());
+        let old: View<()> = crate::column![
+            label("Old 1").fade_transition(Spring::SMOOTH),
+            label("Old 2"),
+        ]
+        .into();
+        let mut root = drawn(old, 200.0, 120.0);
+        assert_eq!(root.children.len(), 2);
+
+        let replacement: View<()> =
+            lazy_list(4, 40.0, |at| label(format!("Row {at}")).min_size(0.0, 40.0)).into();
+        let mut gone = Vec::new();
+        root.update(replacement.styled_in(&style), &mut gone);
+        assert_eq!(
+            gone.len(),
+            2,
+            "previous container children must move directly to gone"
+        );
+        assert!(
+            root.children.is_empty(),
+            "previous container children must be cleared"
+        );
+        assert!(
+            root.departing.is_empty(),
+            "replaced container children must not linger in departing"
+        );
+        assert!(
+            root.sent.drawn_from.is_none(),
+            "replacing into a lazy list must invalidate draw cache"
+        );
     }
 }
