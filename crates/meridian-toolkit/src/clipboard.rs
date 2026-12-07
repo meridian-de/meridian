@@ -17,6 +17,7 @@ use rustix::{
 };
 use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle, WEnum,
+    backend::ObjectId,
     protocol::{
         wl_data_device::{self, WlDataDevice},
         wl_data_device_manager::{DndAction, WlDataDeviceManager},
@@ -93,6 +94,7 @@ pub(crate) enum Copied {
 pub(crate) struct Clipboard {
     pub(crate) manager: Option<WlDataDeviceManager>,
     pub(crate) device: Option<WlDataDevice>,
+    devices: Vec<(ObjectId, WlDataDevice)>,
     offer: Option<WlDataOffer>,
     source: Option<WlDataSource>,
     own_text: Option<String>,
@@ -100,6 +102,7 @@ pub(crate) struct Clipboard {
     reading: Option<meridian_loop::Source>,
     pub(crate) primary_manager: Option<ZwpPrimarySelectionDeviceManagerV1>,
     primary_device: Option<ZwpPrimarySelectionDeviceV1>,
+    primary_devices: Vec<(ObjectId, ZwpPrimarySelectionDeviceV1)>,
     primary_offer: Option<ZwpPrimarySelectionOfferV1>,
     primary_source: Option<ZwpPrimarySelectionSourceV1>,
     primary_own_text: Option<String>,
@@ -172,14 +175,60 @@ pub(crate) fn action_of(offer: &WlDataOffer) -> DndAction {
         })
 }
 
+fn release_data_device(device: &WlDataDevice) {
+    if device.version() >= 2 {
+        device.release();
+    }
+}
+
 impl Clipboard {
     pub(crate) fn add_seat(&mut self, seat: &WlSeat, handle: &QueueHandle<Heard>) {
+        let seat_id = seat.id();
         if let Some(manager) = &self.manager {
-            self.device = Some(manager.get_data_device(seat, handle, ()));
+            if let Some(index) = self.devices.iter().position(|(id, _)| *id == seat_id) {
+                let (_, previous) = self.devices.remove(index);
+                release_data_device(&previous);
+            }
+            self.devices
+                .push((seat_id.clone(), manager.get_data_device(seat, handle, ())));
+            self.device = self.devices.first().map(|(_, device)| device.clone());
         }
         if let Some(manager) = &self.primary_manager {
-            self.primary_device = Some(manager.get_device(seat, handle, ()));
+            if let Some(index) = self
+                .primary_devices
+                .iter()
+                .position(|(id, _)| *id == seat_id)
+            {
+                let (_, previous) = self.primary_devices.remove(index);
+                previous.destroy();
+            }
+            self.primary_devices
+                .push((seat_id, manager.get_device(seat, handle, ())));
+            self.primary_device = self
+                .primary_devices
+                .first()
+                .map(|(_, device)| device.clone());
         }
+    }
+
+    pub(crate) fn remove_seat(&mut self, seat_id: &ObjectId) {
+        if let Some(index) = self.devices.iter().position(|(id, _)| id == seat_id) {
+            let (_, gone) = self.devices.remove(index);
+            release_data_device(&gone);
+        }
+        self.device = self.devices.first().map(|(_, device)| device.clone());
+        if let Some(index) = self
+            .primary_devices
+            .iter()
+            .position(|(id, _)| id == seat_id)
+        {
+            let (_, gone) = self.primary_devices.remove(index);
+            gone.destroy();
+        }
+        self.primary_device = self
+            .primary_devices
+            .first()
+            .map(|(_, device)| device.clone());
     }
 }
 

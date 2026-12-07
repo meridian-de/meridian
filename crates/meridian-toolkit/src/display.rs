@@ -1083,13 +1083,27 @@ impl Heard {
             name,
             version.min(*seat::VERSIONS.end()),
             handle,
-            Mutex::<seat::Devices>::default(),
+            Mutex::new(seat::Devices::for_global(name)),
         );
         if let Some(manager) = &self.text_inputs {
             seat::add_text_input(&seat, manager, handle);
         }
         self.clipboard.add_seat(&seat, handle);
         self.seats.push(seat);
+    }
+
+    fn remove_seat(&mut self, name: u32) {
+        let Some(index) = self
+            .seats
+            .iter()
+            .position(|seat| seat::global_name(seat) == Some(name))
+        else {
+            return;
+        };
+        let seat = self.seats.remove(index);
+        self.clipboard.remove_seat(&seat.id());
+        seat::release_seat(self, &seat);
+        self.changed = true;
     }
 }
 
@@ -1188,6 +1202,7 @@ impl Dispatch<WlRegistry, GlobalListContents> for Heard {
             }
             wl_registry::Event::GlobalRemove { name } => {
                 heard.outputs_changed |= heard.outputs.remove(name);
+                heard.remove_seat(name);
             }
             _ => {}
         }
