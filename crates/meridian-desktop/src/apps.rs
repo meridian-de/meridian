@@ -35,7 +35,8 @@ pub fn all_in(folders: &[PathBuf]) -> Vec<DesktopEntry> {
     let mut apps = Vec::new();
     for folder in folders {
         let mut files = Vec::new();
-        entry_files(folder, folder, &mut files);
+        let mut visited = HashSet::new();
+        entry_files(folder, folder, 0, &mut visited, &mut files);
         files.sort();
         for (id, path) in files {
             if !seen.insert(id.clone()) {
@@ -93,14 +94,33 @@ fn path_of_id(folder: &Path, id: &str) -> Option<PathBuf> {
     below.is_dir().then(|| path_of_id(&below, rest)).flatten()
 }
 
-fn entry_files(root: &Path, folder: &Path, files: &mut Vec<(String, PathBuf)>) {
+// Caps recursion depth in nested application folders.
+const MAX_DEPTH: usize = 16;
+
+fn entry_files(
+    root: &Path,
+    folder: &Path,
+    depth: usize,
+    visited: &mut HashSet<(u64, u64)>,
+    files: &mut Vec<(String, PathBuf)>,
+) {
+    use std::os::unix::fs::MetadataExt as _;
+    if depth > MAX_DEPTH {
+        return;
+    }
+    let Ok(meta) = std::fs::metadata(folder) else {
+        return;
+    };
+    if !meta.is_dir() || !visited.insert((meta.dev(), meta.ino())) {
+        return;
+    }
     let Ok(read) = std::fs::read_dir(folder) else {
         return;
     };
     for entry in read.flatten() {
         let path = entry.path();
         if path.is_dir() {
-            entry_files(root, &path, files);
+            entry_files(root, &path, depth + 1, visited, files);
         } else if path
             .extension()
             .is_some_and(|extension| extension == "desktop")
@@ -293,5 +313,27 @@ mod tests {
         fs::remove_file(folder.join("sub/org.example.Deep.desktop")).unwrap();
         assert!(watcher.changed());
         assert!(!watcher.changed());
+    }
+
+    #[test]
+    fn directory_symlink_cycles_do_not_recurse_and_valid_symlinks_work() {
+        use std::os::unix::fs::symlink;
+        let root = tempfile::tempdir().expect("temp dir");
+        let apps_dir = root.path().join("applications");
+        let external = root.path().join("external");
+        write(&apps_dir, "org.example.App.desktop", APP);
+        write(&external, "org.example.Ext.desktop", APP);
+        fs::create_dir_all(apps_dir.join("sub")).expect("sub dir");
+        symlink(".", apps_dir.join("loop")).expect("self symlink");
+        symlink(".", apps_dir.join("loop2")).expect("second self symlink");
+        symlink("..", apps_dir.join("sub/back")).expect("parent symlink");
+        symlink(&external, apps_dir.join("ext")).expect("external symlink");
+
+        let apps = all_in(&[apps_dir]);
+        let ids: Vec<&str> = apps.iter().map(DesktopEntry::id).collect();
+        assert_eq!(
+            ids,
+            ["ext-org.example.Ext.desktop", "org.example.App.desktop"]
+        );
     }
 }
