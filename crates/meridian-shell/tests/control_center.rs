@@ -1591,6 +1591,303 @@ fn a_vpn_set_up_is_brought_up_and_down_from_the_network_page() {
     );
 }
 
+const VPN_A: &str = "/org/freedesktop/NetworkManager/Settings/2";
+const VPN_B: &str = "/org/freedesktop/NetworkManager/Settings/3";
+const VPN_C: &str = "/org/freedesktop/NetworkManager/Settings/4";
+const VPN_A_ACTIVE: &str = "/org/freedesktop/NetworkManager/ActiveConnection/20";
+const VPN_B_ACTIVE: &str = "/org/freedesktop/NetworkManager/ActiveConnection/21";
+const VPN_C_ACTIVE: &str = "/org/freedesktop/NetworkManager/ActiveConnection/22";
+
+struct FakeNmManager {
+    wired: zbus::zvariant::OwnedObjectPath,
+    active: zbus::zvariant::OwnedObjectPath,
+    activated_tx: async_channel::Sender<String>,
+    deactivated_tx: async_channel::Sender<String>,
+    release_rx: async_channel::Receiver<()>,
+    read_tx: async_channel::Sender<()>,
+}
+
+#[zbus::interface(name = "org.freedesktop.NetworkManager")]
+impl FakeNmManager {
+    #[zbus(property)]
+    fn devices(&self) -> Vec<zbus::zvariant::OwnedObjectPath> {
+        vec![self.wired.clone()]
+    }
+
+    #[zbus(property)]
+    fn active_connections(&self) -> Vec<zbus::zvariant::OwnedObjectPath> {
+        let _ = self.read_tx.try_send(());
+        vec![self.active.clone()]
+    }
+
+    #[zbus(property)]
+    fn wireless_enabled(&self) -> bool {
+        self.wired.is_empty()
+    }
+
+    #[zbus(property)]
+    fn wwan_enabled(&self) -> bool {
+        self.wired.is_empty()
+    }
+
+    #[zbus(property)]
+    fn primary_connection_type(&self) -> String {
+        if self.wired.is_empty() {
+            String::new()
+        } else {
+            "802-3-ethernet".to_owned()
+        }
+    }
+
+    #[zbus(property)]
+    fn state(&self) -> u32 {
+        if self.wired.is_empty() { 0 } else { 70 }
+    }
+
+    async fn activate_connection(
+        &self,
+        connection: zbus::zvariant::OwnedObjectPath,
+        device: zbus::zvariant::OwnedObjectPath,
+        specific: zbus::zvariant::OwnedObjectPath,
+    ) -> zbus::zvariant::OwnedObjectPath {
+        let _ = (device, specific);
+        let path = connection.to_string();
+        let _ = self.activated_tx.send(path.clone()).await;
+        if path == VPN_A || path == VPN_C {
+            let _ = self.release_rx.recv().await;
+        }
+        let active = match path.as_str() {
+            VPN_A => VPN_A_ACTIVE,
+            VPN_B => VPN_B_ACTIVE,
+            _ => VPN_C_ACTIVE,
+        };
+        zbus::zvariant::OwnedObjectPath::try_from(active).expect("active path")
+    }
+
+    async fn deactivate_connection(&self, active: zbus::zvariant::OwnedObjectPath) {
+        let _ = self.deactivated_tx.send(active.to_string()).await;
+    }
+}
+
+struct FakeNmSettings {
+    paths: Vec<zbus::zvariant::OwnedObjectPath>,
+}
+
+#[zbus::interface(name = "org.freedesktop.NetworkManager.Settings")]
+impl FakeNmSettings {
+    fn list_connections(&self) -> Vec<zbus::zvariant::OwnedObjectPath> {
+        self.paths.clone()
+    }
+}
+
+struct FakeVpnProfile {
+    name: String,
+}
+
+#[zbus::interface(name = "org.freedesktop.NetworkManager.Settings.Connection")]
+impl FakeVpnProfile {
+    fn get_settings(&self) -> HashMap<String, HashMap<String, zbus::zvariant::OwnedValue>> {
+        let mut connection = HashMap::new();
+        connection.insert(
+            "id".to_owned(),
+            zbus::zvariant::Value::from(self.name.clone())
+                .try_into()
+                .expect("id value"),
+        );
+        connection.insert(
+            "type".to_owned(),
+            zbus::zvariant::Value::from("vpn")
+                .try_into()
+                .expect("type value"),
+        );
+        HashMap::from([("connection".to_owned(), connection)])
+    }
+}
+
+struct FakeWiredDevice {
+    active: zbus::zvariant::OwnedObjectPath,
+}
+
+#[zbus::interface(name = "org.freedesktop.NetworkManager.Device")]
+impl FakeWiredDevice {
+    #[zbus(property)]
+    fn device_type(&self) -> u32 {
+        u32::from(!self.active.is_empty())
+    }
+
+    #[zbus(property)]
+    fn state(&self) -> u32 {
+        if self.active.is_empty() { 0 } else { 100 }
+    }
+
+    #[zbus(property)]
+    fn managed(&self) -> bool {
+        !self.active.is_empty()
+    }
+
+    #[zbus(property)]
+    fn active_connection(&self) -> zbus::zvariant::OwnedObjectPath {
+        self.active.clone()
+    }
+
+    #[zbus(property)]
+    fn udi(&self) -> String {
+        if self.active.is_empty() {
+            "missing".to_owned()
+        } else {
+            String::new()
+        }
+    }
+}
+
+struct FakeActiveWired {
+    id: String,
+}
+
+#[zbus::interface(name = "org.freedesktop.NetworkManager.Connection.Active")]
+impl FakeActiveWired {
+    #[zbus(property)]
+    fn id(&self) -> String {
+        self.id.clone()
+    }
+}
+
+struct FakeNm {
+    _connection: zbus::Connection,
+    activated_rx: async_channel::Receiver<String>,
+    deactivated_rx: async_channel::Receiver<String>,
+    release_tx: async_channel::Sender<()>,
+    read_rx: async_channel::Receiver<()>,
+}
+
+fn start_fake_nm(address: &str) -> FakeNm {
+    let (activated_tx, activated_rx) = async_channel::unbounded();
+    let (deactivated_tx, deactivated_rx) = async_channel::unbounded();
+    let (release_tx, release_rx) = async_channel::unbounded();
+    let (read_tx, read_rx) = async_channel::unbounded();
+    let obj = |p: &str| zbus::zvariant::OwnedObjectPath::try_from(p).expect("object path");
+    let connection = zbus::block_on(async {
+        zbus::connection::Builder::address(address)
+            .expect("system bus address")
+            .serve_at(
+                NM,
+                FakeNmManager {
+                    wired: obj(WIRED),
+                    active: obj(ACTIVE),
+                    activated_tx,
+                    deactivated_tx,
+                    release_rx,
+                    read_tx,
+                },
+            )
+            .expect("serve manager")
+            .serve_at(
+                format!("{NM}/Settings"),
+                FakeNmSettings {
+                    paths: vec![obj(VPN_A), obj(VPN_B), obj(VPN_C)],
+                },
+            )
+            .expect("serve settings")
+            .serve_at(
+                VPN_A,
+                FakeVpnProfile {
+                    name: "Alpha".to_owned(),
+                },
+            )
+            .expect("serve alpha")
+            .serve_at(
+                VPN_B,
+                FakeVpnProfile {
+                    name: "Beta".to_owned(),
+                },
+            )
+            .expect("serve beta")
+            .serve_at(
+                VPN_C,
+                FakeVpnProfile {
+                    name: "Gamma".to_owned(),
+                },
+            )
+            .expect("serve gamma")
+            .serve_at(
+                WIRED,
+                FakeWiredDevice {
+                    active: obj(ACTIVE),
+                },
+            )
+            .expect("serve wired")
+            .serve_at(
+                ACTIVE,
+                FakeActiveWired {
+                    id: "Wired".to_owned(),
+                },
+            )
+            .expect("serve active")
+            .name("org.freedesktop.NetworkManager")
+            .expect("nm name")
+            .build()
+            .await
+            .expect("nm connection")
+    });
+    FakeNm {
+        _connection: connection,
+        activated_rx,
+        deactivated_rx,
+        release_tx,
+        read_rx,
+    }
+}
+
+#[test]
+fn toggling_a_second_vpn_while_the_first_is_activating_activates_both() {
+    let center = Center::start_without(&["org.freedesktop.NetworkManager"]);
+    let nm = start_fake_nm(center.session.system_bus().address());
+    recv_within(&nm.read_rx, "NetworkManager initial snapshot");
+    center.session.compositor().settle();
+    center.open_menu();
+    center.click_and_settle(NETWORK_PAGE);
+
+    center.click(choice_under(2, 1));
+    assert_eq!(recv_within(&nm.activated_rx, "Alpha activation"), VPN_A);
+
+    center.click(choice_under(2, 2));
+    center.session.compositor().settle();
+    zbus::block_on(nm.release_tx.send(())).expect("release Alpha");
+
+    let second = zbus::block_on(async {
+        match futures_util::future::select(
+            std::pin::pin!(nm.activated_rx.recv()),
+            std::pin::pin!(async_io::Timer::after(Duration::from_secs(2))),
+        )
+        .await
+        {
+            futures_util::future::Either::Left((Ok(path), _)) => Some(path),
+            _ => None,
+        }
+    });
+    assert_eq!(
+        second.as_deref(),
+        Some(VPN_B),
+        "clicking Beta while Alpha is activating must activate Beta"
+    );
+    center.session.compositor().settle();
+    thread::sleep(Duration::from_millis(150));
+    assert!(
+        nm.deactivated_rx.try_recv().is_err(),
+        "clicking Beta must not cancel Alpha"
+    );
+
+    center.click(choice_under(2, 3));
+    assert_eq!(recv_within(&nm.activated_rx, "Gamma activation"), VPN_C);
+    center.click(choice_under(2, 3));
+    center.session.compositor().settle();
+    zbus::block_on(nm.release_tx.send(())).expect("release Gamma");
+    assert_eq!(
+        recv_within(&nm.deactivated_rx, "Gamma deactivation"),
+        VPN_C_ACTIVE
+    );
+}
+
 fn network_icon_shown(image: &Image) -> bool {
     let end = i32::try_from(image.width).expect("a width");
     (end - 120..end - 98)

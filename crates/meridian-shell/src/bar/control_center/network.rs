@@ -212,7 +212,7 @@ pub(super) struct Network {
     data_switched: Option<bool>,
     set_up: HashSet<String>,
     sim_lock: sim_lock::SimLock,
-    vpn_asked: Option<bool>,
+    vpn_asked: HashMap<String, bool>,
     settling: Option<Timer>,
     reading: Option<meridian_loop::Task>,
     _starting: meridian_loop::Task,
@@ -243,7 +243,7 @@ impl Network {
             data_switched: None,
             set_up: HashSet::new(),
             sim_lock: sim_lock::SimLock::default(),
-            vpn_asked: None,
+            vpn_asked: HashMap::new(),
             settling: None,
             reading: None,
             _starting: starting,
@@ -587,14 +587,14 @@ impl Bars {
             );
             return;
         }
-        if network.vpn_asked.is_some() {
-            network.vpn_asked = Some(true);
+        if let Some(turned_off) = network.vpn_asked.get_mut(path) {
+            *turned_off = true;
             return;
         }
         let Some(connection) = network.connection.clone() else {
             return;
         };
-        network.vpn_asked = Some(false);
+        network.vpn_asked.insert(path.to_owned(), false);
         let (sender, path) = (self.sender.clone(), path.to_owned());
         let body = (object_path(&path), object_path("/"), object_path("/"));
         meridian_loop::spawn(async move {
@@ -621,7 +621,7 @@ impl Bars {
 
     fn vpn_answered(&mut self, path: &str, active: Option<String>) {
         let network = &mut self.center.network;
-        let turned_off = network.vpn_asked.take() == Some(true);
+        let turned_off = network.vpn_asked.remove(path) == Some(true);
         let Some(active) = active else {
             return;
         };
