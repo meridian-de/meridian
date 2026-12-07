@@ -755,13 +755,17 @@ impl Typesetter {
     ) -> (f32, Vec<Prelaid>) {
         let mut prelaid = Vec::new();
         let mut widest_all = 0.0_f32;
-        for paragraph in text.split('\n') {
+        let mut left = lines.unwrap_or(usize::MAX);
+        let mut paragraphs = text.split('\n').peekable();
+        while let Some(paragraph) = paragraphs.next() {
+            let more = paragraphs.peek().is_some();
             let laid =
                 self.lay_out_breaking(paragraph, font, Some(width), breaks, Alignment::Start);
-            let rebalanced = (breaks == Breaks::Anywhere
-                && lines.is_none_or(|limit| laid.len() <= limit))
-            .then(|| self.rebalanced_split(paragraph, &laid, font, width))
-            .flatten();
+            let fits_width = !laid.lines().any(|line| line_overhangs(&line, width));
+            let fits_whole = fits_width && fits_within_lines(laid.len(), left, more);
+            let rebalanced = (breaks == Breaks::Anywhere && fits_whole)
+                .then(|| self.rebalanced_split(paragraph, &laid, font, width))
+                .flatten();
             let para_width = if let Some((ref prev_slice, new_split, last_end)) = rebalanced {
                 self.rebalanced_width(
                     paragraph,
@@ -774,7 +778,15 @@ impl Typesetter {
                 laid.width().min(width)
             };
             widest_all = widest_all.max(para_width);
+            let count = laid.len();
             prelaid.push((laid, rebalanced));
+            if !fits_whole {
+                break;
+            }
+            left -= count;
+            if left == 0 {
+                break;
+            }
         }
         (widest_all, prelaid)
     }
@@ -828,10 +840,7 @@ impl Typesetter {
                 ),
             };
             // A word kept whole that is wider than its line overhangs it.
-            let over = laid.lines().position(|line| {
-                let metrics = line.metrics();
-                metrics.advance - metrics.hanging_advance > width + 0.5
-            });
+            let over = laid.lines().position(|line| line_overhangs(&line, width));
             let Some(over) = over.filter(|&over| over < *left) else {
                 return self.finish_paragraph(
                     set,
@@ -876,7 +885,7 @@ impl Typesetter {
             breaks,
             in_middle,
         } = *wrapping;
-        if fits_width && (laid.len() < *left || (laid.len() == *left && !more)) {
+        if fits_width && fits_within_lines(laid.len(), *left, more) {
             let rebalanced = match rebalance {
                 Rebalance::Cached(cached) => cached,
                 Rebalance::Compute if breaks == Breaks::Anywhere => {
@@ -1474,6 +1483,15 @@ impl Typesetter {
         layout.break_all_lines(width);
         layout
     }
+}
+
+fn line_overhangs(line: &Line<'_, ()>, width: f32) -> bool {
+    let metrics = line.metrics();
+    metrics.advance - metrics.hanging_advance > width + 0.5
+}
+
+fn fits_within_lines(line_count: usize, left: usize, more: bool) -> bool {
+    line_count < left || (line_count == left && !more)
 }
 
 fn line_range(line: &Line<'_, ()>, text: &str) -> Range<usize> {
@@ -2865,5 +2883,83 @@ mod tests {
             (Justify::Start, Breaks::BetweenWords),
         );
         assert!(wrapped.spots.iter().all(|spot| spot.text == (0..0)));
+    }
+
+    #[test]
+    fn centered_wrap_ignores_hidden_paragraphs_past_line_limit() {
+        let mut typesetter = Typesetter::default();
+        let font = sans();
+        let short_hidden = typesetter.wrapped(
+            "hi\nbb\nx",
+            &font,
+            300.0,
+            Some(2),
+            (Justify::Centre, Breaks::BetweenWords),
+        );
+        let wide_hidden = typesetter.wrapped(
+            "hi\nbb\nWWWWWWWWWWWWWWWWWWWWWW",
+            &font,
+            300.0,
+            Some(2),
+            (Justify::Centre, Breaks::BetweenWords),
+        );
+        let first_line_left = |set: &Set| {
+            set.spots
+                .iter()
+                .find(|spot| spot.text.start == 0 && !spot.text.is_empty())
+                .expect("first line spot")
+                .left
+        };
+        assert!(
+            (first_line_left(&wide_hidden) - first_line_left(&short_hidden)).abs() < 0.01,
+            "hidden third paragraph shifted centered first line: {} vs {}",
+            first_line_left(&wide_hidden),
+            first_line_left(&short_hidden),
+        );
+        assert!(
+            (wide_hidden.width - short_hidden.width).abs() < 0.01,
+            "hidden third paragraph inflated width: {} vs {}",
+            wide_hidden.width,
+            short_hidden.width,
+        );
+    }
+
+    #[test]
+    fn centered_anywhere_at_exact_line_limit_with_more_paragraphs_does_not_rewrap() {
+        let mut typesetter = Typesetter::default();
+        let font = sans();
+        let with_dot = typesetter.set("abcdefghijklm.", &font, None).width;
+        let with_r = typesetter.set("abcdefghijklm.r", &font, None).width;
+        let width = f32::midpoint(with_dot, with_r);
+        let text = "abcdefghijklm.rs\nnext";
+
+        let start = typesetter.wrapped(
+            text,
+            &font,
+            width,
+            Some(2),
+            (Justify::Start, Breaks::Anywhere),
+        );
+        let centered = typesetter.wrapped(
+            text,
+            &font,
+            width,
+            Some(2),
+            (Justify::Centre, Breaks::Anywhere),
+        );
+        let first_line_end = |set: &Set| {
+            let first_top = set.spots.first().expect("first spot").top;
+            set.spots
+                .iter()
+                .filter(|spot| (spot.top - first_top).abs() < 0.5)
+                .map(|spot| spot.text.end)
+                .max()
+                .expect("first line end")
+        };
+        assert_eq!(
+            first_line_end(&centered),
+            first_line_end(&start),
+            "centered wrap must not re-break line 0 at a narrower rebalanced width when rebalancing is skipped"
+        );
     }
 }
