@@ -30,6 +30,27 @@ const AUDIO_LEAD_TARGET: Duration = Duration::from_millis(200);
 const LATE_DROP_THRESHOLD: Duration = Duration::from_millis(80);
 const SLEEP_SLICE: Duration = Duration::from_millis(12);
 const NOTIFY_INTERVAL: Duration = Duration::from_millis(200);
+const FEED_FULL_POLL_SLICE: Duration = Duration::from_millis(10);
+// Bounds waiting for an async hardware decoder to emit its next trailing frame after flush.
+const EOF_DRAIN_DEADLINE: Duration = Duration::from_millis(500);
+const EOF_POLL_SLICE: Duration = Duration::from_millis(20);
+// Ends EOF drain when a driver keeps the fd ready while returning EPIPE/Ok(None) at EOS.
+const MAX_EMPTY_EOF_WAKEUPS: u32 = 8;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TakeOutcome {
+    Frame(usize, u64),
+    Pending,
+    Failed,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PollOutcome {
+    NoFd,
+    Ready(PollFlags),
+    Timeout,
+    Failed,
+}
 
 #[derive(Clone, Copy)]
 pub(super) enum Command {
@@ -279,7 +300,8 @@ impl Worker {
             self.push_slot(slot);
             self.shared.set_position(Duration::from_micros(pts_us));
             self.shared.signal();
-        } else if !self.stopped && self.shared.error_message().is_none() {
+        } else if !self.stopped && !self.has_queued_seek() && self.shared.error_message().is_none()
+        {
             self.shared.set_error(VideoError::NoFrames.to_string());
         }
     }
@@ -324,7 +346,7 @@ impl Worker {
                     if let Some(output) = &self.audio_output {
                         output.set_paused(true);
                     }
-                } else {
+                } else if !self.has_queued_seek() {
                     self.finish_playback();
                 }
                 continue;
@@ -517,6 +539,12 @@ impl Worker {
                 break;
             }
         }
+        if self.shared.has_error() {
+            self.playing = false;
+            if let Some(output) = &self.audio_output {
+                output.set_paused(true);
+            }
+        }
         if let Some((slot, pts)) = shown {
             self.push_slot(slot);
             self.shared.set_position(pts);
@@ -578,88 +606,164 @@ impl Worker {
         }
     }
 
-    fn decode_next_frame(&mut self) -> Option<(usize, u64)> {
-        loop {
-            if !self.pull_commands() || !self.pusher.is_connected() {
-                self.stopped = true;
-                return None;
-            }
-            if self
-                .queued_commands
-                .iter()
-                .any(|cmd| matches!(cmd, Command::Stop))
-            {
-                self.stopped = true;
-                return None;
-            }
-            self.reclaim_released();
-            if let Ok(Some(frame)) = self.decoder.take() {
-                return Some(frame);
-            }
-            if self.video_cursor < self.index.video.samples.len() {
-                let sample = self.index.video.samples[self.video_cursor];
-                let include_sets = self.video_cursor == 0 || sample.keyframe;
-                if let Err(error) = self.index.read_video_packet(
-                    &mut self.file,
-                    self.video_cursor,
-                    include_sets,
-                    &mut self.packet_buf,
-                ) {
-                    tracing::warn!("video packet read failed: {error}");
-                    self.shared.set_error(error.to_string());
-                    return None;
-                }
-                let pts_us = u64::try_from(sample.pts.as_micros()).unwrap_or(u64::MAX);
-                match self.decoder.feed(pts_us, &self.packet_buf) {
-                    Ok(Fed::Accepted | Fed::Skipped) => {
-                        self.video_cursor += 1;
-                    }
-                    Ok(Fed::Full) => {
-                        if self.decoder.ready_on().is_some() {
-                            self.poll_decoder(10);
-                        } else if let Ok((gen_id, slot)) =
-                            self.release_rx.recv_timeout(Duration::from_millis(5))
-                            && gen_id == self.decoder_gen
-                        {
-                            let _ = self.decoder.give_back(slot);
-                        }
-                    }
-                    Err(DecodeError::SizeChanged) => {
-                        tracing::warn!("video stream changed dimensions mid-file");
-                        self.shared.set_error(DecodeError::SizeChanged.to_string());
-                        return None;
-                    }
-                    Err(error) => {
-                        tracing::warn!("video decode error: {error}");
-                        self.shared.set_error(error.to_string());
-                        return None;
-                    }
-                }
-            } else if !self.eof_flushed {
-                self.eof_flushed = true;
-                let _ = self.decoder.flush();
-            } else {
-                if !self.poll_decoder(20) {
-                    return None;
-                }
-                if let Ok(Some(frame)) = self.decoder.take() {
-                    return Some(frame);
-                }
-                return None;
+    fn has_queued_seek(&self) -> bool {
+        self.queued_commands
+            .iter()
+            .any(|cmd| matches!(cmd, Command::Seek(_)))
+    }
+
+    fn should_abort_decode(&mut self) -> bool {
+        if !self.pull_commands() || !self.pusher.is_connected() {
+            self.stopped = true;
+            return true;
+        }
+        if self
+            .queued_commands
+            .iter()
+            .any(|cmd| matches!(cmd, Command::Stop))
+        {
+            self.stopped = true;
+            return true;
+        }
+        self.has_queued_seek()
+    }
+
+    fn record_decode_error(&self, error: &DecodeError) {
+        if matches!(error, DecodeError::SizeChanged) {
+            tracing::warn!("video stream changed dimensions mid-file");
+        } else {
+            tracing::warn!("video decode error: {error}");
+        }
+        self.shared.set_error(error.to_string());
+    }
+
+    fn take_decoded_frame(&mut self) -> TakeOutcome {
+        match self.decoder.take() {
+            Ok(Some((slot, pts_us))) => TakeOutcome::Frame(slot, pts_us),
+            Ok(None) => TakeOutcome::Pending,
+            Err(error) => {
+                self.record_decode_error(&error);
+                TakeOutcome::Failed
             }
         }
     }
 
-    fn poll_decoder(&self, timeout_ms: i32) -> bool {
-        let Some(fd) = self.decoder.ready_on() else {
+    fn feed_next_sample(&mut self) -> bool {
+        let sample = self.index.video.samples[self.video_cursor];
+        let include_sets = self.video_cursor == 0 || sample.keyframe;
+        if let Err(error) = self.index.read_video_packet(
+            &mut self.file,
+            self.video_cursor,
+            include_sets,
+            &mut self.packet_buf,
+        ) {
+            tracing::warn!("video packet read failed: {error}");
+            self.shared.set_error(error.to_string());
             return false;
+        }
+        let pts_us = u64::try_from(sample.pts.as_micros()).unwrap_or(u64::MAX);
+        match self.decoder.feed(pts_us, &self.packet_buf) {
+            Ok(Fed::Accepted | Fed::Skipped) => {
+                self.video_cursor += 1;
+                true
+            }
+            Ok(Fed::Full) => {
+                if self.decoder.ready_on().is_some() {
+                    let _ = self.poll_decoder(FEED_FULL_POLL_SLICE);
+                } else if let Ok((gen_id, slot)) =
+                    self.release_rx.recv_timeout(Duration::from_millis(5))
+                    && gen_id == self.decoder_gen
+                {
+                    let _ = self.decoder.give_back(slot);
+                }
+                true
+            }
+            Err(error) => {
+                self.record_decode_error(&error);
+                false
+            }
+        }
+    }
+
+    fn drain_eof_frame(&mut self) -> Option<(usize, u64)> {
+        self.decoder.ready_on()?;
+        let deadline = Instant::now() + EOF_DRAIN_DEADLINE;
+        let mut empty_wakeups = 0u32;
+        loop {
+            if self.should_abort_decode() {
+                return None;
+            }
+            let remaining = deadline.checked_duration_since(Instant::now())?;
+            let revents = match self.poll_decoder(remaining.min(EOF_POLL_SLICE)) {
+                PollOutcome::NoFd | PollOutcome::Failed => return None,
+                PollOutcome::Timeout => {
+                    empty_wakeups = 0;
+                    None
+                }
+                PollOutcome::Ready(flags) => Some(flags),
+            };
+            self.reclaim_released();
+            match self.take_decoded_frame() {
+                TakeOutcome::Frame(slot, pts_us) => return Some((slot, pts_us)),
+                TakeOutcome::Failed => return None,
+                TakeOutcome::Pending => {}
+            }
+            if let Some(flags) = revents {
+                if flags.intersects(PollFlags::ERR | PollFlags::HUP | PollFlags::NVAL) {
+                    return None;
+                }
+                empty_wakeups += 1;
+                if empty_wakeups >= MAX_EMPTY_EOF_WAKEUPS {
+                    return None;
+                }
+            }
+        }
+    }
+
+    fn decode_next_frame(&mut self) -> Option<(usize, u64)> {
+        loop {
+            if self.should_abort_decode() {
+                return None;
+            }
+            self.reclaim_released();
+            match self.take_decoded_frame() {
+                TakeOutcome::Frame(slot, pts_us) => return Some((slot, pts_us)),
+                TakeOutcome::Failed => return None,
+                TakeOutcome::Pending => {}
+            }
+            if self.video_cursor < self.index.video.samples.len() {
+                if !self.feed_next_sample() {
+                    return None;
+                }
+            } else if !self.eof_flushed {
+                self.eof_flushed = true;
+                if let Err(error) = self.decoder.flush() {
+                    self.record_decode_error(&error);
+                    return None;
+                }
+            } else {
+                return self.drain_eof_frame();
+            }
+        }
+    }
+
+    fn poll_decoder(&self, timeout: Duration) -> PollOutcome {
+        let Some(fd) = self.decoder.ready_on() else {
+            return PollOutcome::NoFd;
         };
         let mut pfd = [PollFd::new(&fd, self.decoder.ready_for() | PollFlags::ERR)];
-        let timeout = rustix::time::Timespec {
-            tv_sec: 0,
-            tv_nsec: i64::from(timeout_ms) * 1_000_000,
+        let spec = rustix::time::Timespec {
+            tv_sec: i64::try_from(timeout.as_secs()).unwrap_or(0),
+            tv_nsec: i64::from(timeout.subsec_nanos()),
         };
-        poll(&mut pfd, Some(&timeout)).is_ok_and(|ready| ready > 0)
+        match poll(&mut pfd, Some(&spec)) {
+            Ok(ready) if ready > 0 => PollOutcome::Ready(pfd[0].revents()),
+            Ok(_) | Err(rustix::io::Errno::INTR) => PollOutcome::Timeout,
+            Err(err) => {
+                tracing::debug!(%err, "polling video decoder failed");
+                PollOutcome::Failed
+            }
+        }
     }
 
     fn reclaim_released(&mut self) {
@@ -792,5 +896,352 @@ mod tests {
         let drained = coalesce_commands(&mut stopping);
         assert_eq!(drained.len(), 1);
         assert!(matches!(drained[0], Command::Stop));
+    }
+
+    struct TestHarness {
+        _loop: meridian_loop::Loop,
+        _sink: crate::image::FrameSink,
+        cmd_tx: Sender<Command>,
+        worker: Worker,
+    }
+
+    fn make_test_worker(
+        samples: Vec<meridian_video::mp4::VideoSample>,
+        decoder: Box<dyn Decoder>,
+    ) -> TestHarness {
+        use std::io::Write;
+
+        let event_loop = meridian_loop::Loop::new().expect("event loop");
+        let sink = crate::image::FrameSink::headless();
+        let pusher = sink.pusher();
+        let mut file = tempfile::tempfile().expect("temp video file");
+        file.write_all(&[0u8; 16]).expect("write sample bytes");
+        let index = MediaIndex {
+            video: meridian_video::container::MediaVideoTrack {
+                codec: meridian_video::decode::VideoCodec::H264,
+                width: 16,
+                height: 16,
+                orientation: meridian_video::mp4::Orientation::Normal,
+                nal_length_size: 0,
+                parameter_sets: meridian_video::nal::ParameterSets::default(),
+                parameter_sets_annex_b: Vec::new(),
+                duration: Duration::from_secs(1),
+                samples,
+            },
+            audio: None,
+        };
+        let shared = Arc::new(SharedState {
+            playing: AtomicBool::new(true),
+            ended: AtomicBool::new(false),
+            muted: AtomicBool::new(false),
+            has_audio: AtomicBool::new(false),
+            position_ms: AtomicU64::new(0),
+            scrub_ms: AtomicU64::new(NO_SCRUB),
+            duration_ms: AtomicU64::new(1000),
+            error: Mutex::new(None),
+            notify: None,
+        });
+        let (cmd_tx, cmd_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let now = Instant::now();
+        let worker = Worker {
+            index,
+            file,
+            pusher,
+            shared,
+            commands: cmd_rx,
+            queued_commands: VecDeque::new(),
+            decoder,
+            decoder_gen: 1,
+            release_tx,
+            release_rx,
+            audio_decoder: None,
+            audio_output: None,
+            video_cursor: 0,
+            audio_cursor: 0,
+            pending_frame: None,
+            playing: true,
+            stopped: false,
+            eof_flushed: false,
+            clock_origin: Duration::ZERO,
+            clock_started: now,
+            last_notify: now,
+            packet_buf: Vec::new(),
+            audio_buf: Vec::new(),
+            pcm_buf: Vec::new(),
+            shm_buf: Vec::new(),
+        };
+        TestHarness {
+            _loop: event_loop,
+            _sink: sink,
+            cmd_tx,
+            worker,
+        }
+    }
+
+    #[test]
+    fn decode_next_frame_surfaces_take_error_instead_of_spinning() {
+        use std::{
+            io::Write,
+            os::{
+                fd::{AsFd, BorrowedFd},
+                unix::net::UnixStream,
+            },
+        };
+
+        struct ErroringTakeDecoder {
+            reader: UnixStream,
+            _writer: UnixStream,
+            take_calls: usize,
+        }
+
+        impl Decoder for ErroringTakeDecoder {
+            fn ready_on(&self) -> Option<BorrowedFd<'_>> {
+                Some(self.reader.as_fd())
+            }
+
+            fn ready_for(&self) -> PollFlags {
+                PollFlags::IN | PollFlags::PRI
+            }
+
+            fn feed(&mut self, _: u64, _: &[u8]) -> Result<Fed, DecodeError> {
+                Ok(Fed::Full)
+            }
+
+            fn buffers(&self) -> DecodeBuffers<'_> {
+                DecodeBuffers::Dmabuf(&[])
+            }
+
+            fn take(&mut self) -> Result<Option<(usize, u64)>, DecodeError> {
+                self.take_calls += 1;
+                assert!(
+                    self.take_calls <= 3,
+                    "decode_next_frame spun after decoder.take() returned an error"
+                );
+                Err(DecodeError::SizeChanged)
+            }
+
+            fn give_back(&mut self, _: usize) -> Result<(), DecodeError> {
+                Ok(())
+            }
+        }
+
+        let (reader, mut writer) = UnixStream::pair().expect("socket pair");
+        writer.write_all(&[1]).expect("assert ready event");
+        let sample = meridian_video::mp4::VideoSample {
+            offset: 0,
+            size: 4,
+            dts: Duration::ZERO,
+            pts: Duration::ZERO,
+            duration: Duration::from_millis(33),
+            keyframe: true,
+        };
+        let mut harness = make_test_worker(
+            vec![sample],
+            Box::new(ErroringTakeDecoder {
+                reader,
+                _writer: writer,
+                take_calls: 0,
+            }),
+        );
+
+        assert_eq!(harness.worker.decode_next_frame(), None);
+        assert!(harness.worker.shared.has_error());
+        assert_eq!(
+            harness.worker.shared.error_message().as_deref(),
+            Some(DecodeError::SizeChanged.to_string().as_str())
+        );
+    }
+
+    #[test]
+    fn decode_next_frame_drains_eof_past_single_poll_slice_and_non_frame_wakeup() {
+        use std::{
+            io::{Read, Write},
+            os::{
+                fd::{AsFd, BorrowedFd},
+                unix::net::UnixStream,
+            },
+            thread,
+        };
+
+        struct AsyncDrainDecoder {
+            reader: UnixStream,
+            writer: Option<UnixStream>,
+            signaler: Option<thread::JoinHandle<()>>,
+        }
+
+        impl Drop for AsyncDrainDecoder {
+            fn drop(&mut self) {
+                if let Some(handle) = self.signaler.take() {
+                    let _ = handle.join();
+                }
+            }
+        }
+
+        impl Decoder for AsyncDrainDecoder {
+            fn ready_on(&self) -> Option<BorrowedFd<'_>> {
+                Some(self.reader.as_fd())
+            }
+
+            fn ready_for(&self) -> PollFlags {
+                PollFlags::IN | PollFlags::PRI
+            }
+
+            fn feed(&mut self, _: u64, _: &[u8]) -> Result<Fed, DecodeError> {
+                Ok(Fed::Accepted)
+            }
+
+            fn buffers(&self) -> DecodeBuffers<'_> {
+                DecodeBuffers::Dmabuf(&[])
+            }
+
+            fn take(&mut self) -> Result<Option<(usize, u64)>, DecodeError> {
+                let mut byte = [0u8; 1];
+                match self.reader.read(&mut byte) {
+                    Ok(1) => match byte[0] {
+                        b'f' => Ok(Some((0, 42_000))),
+                        b'x' => Err(DecodeError::Device {
+                            what: "taking a decoded picture",
+                            device: "test".to_owned(),
+                            error: std::io::Error::other("decoder fault"),
+                        }),
+                        _ => Ok(None),
+                    },
+                    Ok(_) => Ok(None),
+                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => Ok(None),
+                    Err(err) => Err(DecodeError::Device {
+                        what: "reading test decoder",
+                        device: "test".to_owned(),
+                        error: err,
+                    }),
+                }
+            }
+
+            fn give_back(&mut self, _: usize) -> Result<(), DecodeError> {
+                Ok(())
+            }
+
+            fn flush(&mut self) -> Result<(), DecodeError> {
+                if let Some(mut writer) = self.writer.take() {
+                    self.signaler = Some(thread::spawn(move || {
+                        let _ = writer.write_all(b"e");
+                        thread::sleep(Duration::from_millis(55));
+                        let _ = writer.write_all(b"f");
+                        thread::sleep(Duration::from_millis(55));
+                        let _ = writer.write_all(b"x");
+                    }));
+                }
+                Ok(())
+            }
+        }
+
+        let (reader, writer) = UnixStream::pair().expect("socket pair");
+        reader.set_nonblocking(true).expect("nonblocking reader");
+        let mut harness = make_test_worker(
+            Vec::new(),
+            Box::new(AsyncDrainDecoder {
+                reader,
+                writer: Some(writer),
+                signaler: None,
+            }),
+        );
+
+        assert_eq!(
+            harness.worker.decode_next_frame(),
+            Some((0, 42_000)),
+            "EOF drain must survive non-frame wakeups and waits longer than one 20 ms poll slice"
+        );
+        assert!(!harness.worker.shared.has_error());
+
+        assert_eq!(harness.worker.decode_next_frame(), None);
+        assert!(
+            harness.worker.shared.has_error(),
+            "EOF drain must surface take() errors instead of reporting clean EOF"
+        );
+        assert!(
+            harness
+                .worker
+                .shared
+                .error_message()
+                .as_deref()
+                .is_some_and(|msg| msg.contains("decoder fault"))
+        );
+    }
+
+    #[test]
+    fn decode_next_frame_eof_drain_exits_on_seek_and_clean_eos() {
+        use std::{
+            os::{
+                fd::{AsFd, BorrowedFd},
+                unix::net::UnixStream,
+            },
+            thread,
+        };
+
+        struct IdleAsyncDecoder {
+            reader: UnixStream,
+            _writer: Option<UnixStream>,
+        }
+
+        impl Decoder for IdleAsyncDecoder {
+            fn ready_on(&self) -> Option<BorrowedFd<'_>> {
+                Some(self.reader.as_fd())
+            }
+
+            fn ready_for(&self) -> PollFlags {
+                PollFlags::IN | PollFlags::PRI
+            }
+
+            fn feed(&mut self, _: u64, _: &[u8]) -> Result<Fed, DecodeError> {
+                Ok(Fed::Accepted)
+            }
+
+            fn buffers(&self) -> DecodeBuffers<'_> {
+                DecodeBuffers::Dmabuf(&[])
+            }
+
+            fn take(&mut self) -> Result<Option<(usize, u64)>, DecodeError> {
+                Ok(None)
+            }
+
+            fn give_back(&mut self, _: usize) -> Result<(), DecodeError> {
+                Ok(())
+            }
+        }
+
+        let (reader, writer) = UnixStream::pair().expect("socket pair");
+        let mut seek_harness = make_test_worker(
+            Vec::new(),
+            Box::new(IdleAsyncDecoder {
+                reader,
+                _writer: Some(writer),
+            }),
+        );
+        let tx = seek_harness.cmd_tx.clone();
+        let sender = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(25));
+            let _ = tx.send(Command::Seek(Duration::ZERO));
+        });
+        let started = Instant::now();
+        assert_eq!(seek_harness.worker.decode_next_frame(), None);
+        sender.join().expect("seek sender");
+        assert!(started.elapsed() < Duration::from_millis(250));
+        assert!(!seek_harness.worker.stopped);
+        assert!(seek_harness.worker.has_queued_seek());
+        assert!(!seek_harness.worker.shared.has_error());
+
+        let (eos_reader, eos_writer) = UnixStream::pair().expect("eos socket pair");
+        drop(eos_writer);
+        let mut eos_harness = make_test_worker(
+            Vec::new(),
+            Box::new(IdleAsyncDecoder {
+                reader: eos_reader,
+                _writer: None,
+            }),
+        );
+        let eos_started = Instant::now();
+        assert_eq!(eos_harness.worker.decode_next_frame(), None);
+        assert!(eos_started.elapsed() < Duration::from_millis(200));
+        assert!(!eos_harness.worker.shared.has_error());
     }
 }
