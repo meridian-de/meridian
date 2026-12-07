@@ -44,6 +44,7 @@ struct Composer {
     unavailable: bool,
     cursor: Option<(i32, i32, i32, i32)>,
     keys: Vec<u32>,
+    modifiers: Vec<u32>,
     grabbed: bool,
 }
 
@@ -171,9 +172,32 @@ impl InputMethod {
     /// Takes every key pressed, for as long as a text field is in use; the
     /// keymap the compositor sends once the grab is in place says it is.
     pub fn grab_keyboard(&mut self) {
+        self.composer.grabbed = false;
+        self.request_keyboard_grab();
+        self.wait(|composer| composer.grabbed, "the keyboard grabbed");
+    }
+
+    /// Asks to grab the keyboard without waiting for a keymap back.
+    pub fn request_keyboard_grab(&mut self) {
         self.method.grab_keyboard(&self.queue.handle(), ());
         self.queue.flush().expect("the grab sent");
-        self.wait(|composer| composer.grabbed, "the keyboard grabbed");
+    }
+
+    /// Processes all events sent by the compositor up to this point.
+    pub fn roundtrip(&mut self) {
+        self.queue
+            .roundtrip(&mut self.composer)
+            .expect("the input method roundtrip");
+    }
+
+    /// Key codes pressed while the keyboard was grabbed.
+    pub fn keys(&self) -> &[u32] {
+        &self.composer.keys
+    }
+
+    /// Depressed modifier masks told to the keyboard grab.
+    pub fn modifiers(&self) -> &[u32] {
+        &self.composer.modifiers
     }
 
     /// Waits for a key to be pressed while the keyboard is grabbed.
@@ -256,6 +280,9 @@ impl Dispatch<ZwpInputMethodKeyboardGrabV2, ()> for Composer {
                 state: WEnum::Value(KeyState::Pressed),
                 ..
             } => composer.keys.push(key),
+            zwp_input_method_keyboard_grab_v2::Event::Modifiers { mods_depressed, .. } => {
+                composer.modifiers.push(mods_depressed);
+            }
             _ => {}
         }
     }

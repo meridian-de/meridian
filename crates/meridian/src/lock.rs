@@ -192,6 +192,7 @@ impl State {
         if self.seat.pointer.is_grabbed() {
             self.unset_pointer_grab(time);
         }
+        self.unset_keyboard_grab();
         self.repoint(time);
         self.update_keyboard_focus();
         self.prioritize(None);

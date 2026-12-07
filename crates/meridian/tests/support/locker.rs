@@ -44,6 +44,8 @@ pub enum Locking {
     Key(u32),
     /// The layout its keyboard was told is in use.
     Layout(u32),
+    /// The depressed modifiers its keyboard was told are in effect.
+    Modifiers(u32),
     /// A pointer button went down on one of its surfaces.
     Button,
     /// It was ended for a protocol error: the interface and the code.
@@ -370,7 +372,14 @@ impl Dispatch<WlKeyboard, ()> for Client {
                 state: WEnum::Value(wl_keyboard::KeyState::Pressed),
                 ..
             } => client.hear(Locking::Key(key)),
-            wl_keyboard::Event::Modifiers { group, .. } => client.hear(Locking::Layout(group)),
+            wl_keyboard::Event::Modifiers {
+                mods_depressed,
+                group,
+                ..
+            } => {
+                client.hear(Locking::Layout(group));
+                client.hear(Locking::Modifiers(mods_depressed));
+            }
             _ => {}
         }
     }

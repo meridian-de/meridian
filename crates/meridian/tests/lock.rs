@@ -11,6 +11,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::{
 
 use support::{
     BACKGROUND, Heard, Session, Solid, close_to,
+    input_method::InputMethod,
     locker::{Locker, Locking, Manner},
     solid::{Layered, Running},
     wait_until,
@@ -442,4 +443,95 @@ fn under_the_lock_only_the_media_keys_and_the_power_button_reach_the_shell() {
         "the power button told the shell",
     );
     assert_eq!(told(), ["volume-mute", "power-button"]);
+}
+
+fn assert_locked_input_skips_method(
+    session: &Session,
+    locker: &Locker,
+    method: &mut InputMethod,
+    keys_before: usize,
+    mods_before: usize,
+    text: &str,
+    expected_key: u32,
+) {
+    session.type_text(text);
+    session.settle();
+    method.roundtrip();
+    assert!(
+        method.keys()[keys_before..].is_empty(),
+        "the input method heard keys while locked: {:?}",
+        &method.keys()[keys_before..]
+    );
+    assert!(
+        method.modifiers()[mods_before..].is_empty(),
+        "the input method heard modifiers while locked: {:?}",
+        &method.modifiers()[mods_before..]
+    );
+    locker.heard().wait_for("the locker key", |heard| {
+        *heard == Locking::Key(expected_key)
+    });
+    locker.heard().wait_for(
+        "the locker shift modifier",
+        |heard| matches!(heard, Locking::Modifiers(depressed) if *depressed != 0),
+    );
+}
+
+#[test]
+fn a_lock_releases_an_input_method_grab() {
+    let session = Session::start();
+    let mut method = InputMethod::new(session.connect());
+    let (_editor, editor) = session.open_window(Solid::new("editor", 0xFFFFFF).with_text_field());
+    session.focus(editor.id);
+    method.wait_active();
+    method.grab_keyboard();
+    session.key("a", KeyAction::Tap);
+    method.wait_key(30);
+
+    let locker = Locker::lock(session.connect(), AMBER);
+    locker.wait_locked();
+    method.wait_inactive();
+    session.settle();
+    method.roundtrip();
+
+    let keys_before = method.keys().len();
+    let mods_before = method.modifiers().len();
+    assert_locked_input_skips_method(
+        &session,
+        &locker,
+        &mut method,
+        keys_before,
+        mods_before,
+        "B",
+        48,
+    );
+
+    locker.unlock();
+    method.wait_active();
+    method.grab_keyboard();
+    session.key("d", KeyAction::Tap);
+    method.wait_key(32);
+}
+
+#[test]
+fn an_input_method_grab_is_ignored_while_locked() {
+    let session = Session::start();
+    let mut method = InputMethod::new(session.connect());
+    let locker = Locker::lock(session.connect(), AMBER);
+    locker.wait_locked();
+    session.settle();
+    method.roundtrip();
+
+    let keys_before = method.keys().len();
+    let mods_before = method.modifiers().len();
+    method.request_keyboard_grab();
+    method.roundtrip();
+    assert_locked_input_skips_method(
+        &session,
+        &locker,
+        &mut method,
+        keys_before,
+        mods_before,
+        "C",
+        46,
+    );
 }

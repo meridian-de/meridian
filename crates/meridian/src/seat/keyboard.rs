@@ -531,8 +531,8 @@ impl Keyboard {
             .inspect(move |keyboard| file.ready(keyboard))
     }
 
-    fn send_modifiers(&self, serial: Serial) {
-        match &self.grab {
+    fn send_modifiers(&self, serial: Serial, locked: bool) {
+        match self.grab.as_ref().filter(|_| !locked) {
             Some(Grab::Method(grab)) => {
                 let modifiers = self.modifiers.serialized;
                 grab.modifiers(
@@ -677,6 +677,7 @@ impl State {
         time: InputTime,
         changed: Changed,
     ) {
+        let locked = self.locked();
         let keyboard = &mut self.seat.keyboard;
         match state {
             KeyState::Pressed => keyboard.forwarded.push(code),
@@ -686,7 +687,7 @@ impl State {
             KeyState::Pressed => wl_keyboard::KeyState::Pressed,
             KeyState::Released => wl_keyboard::KeyState::Released,
         };
-        match &keyboard.grab {
+        match keyboard.grab.as_ref().filter(|_| !locked) {
             Some(Grab::Method(grab)) => {
                 grab.key(serial.into(), time.millis(), code.raw() - 8, wayland_state);
             }
@@ -713,14 +714,16 @@ impl State {
             }
         }
         if changed.modifiers {
-            keyboard.send_modifiers(serial);
+            keyboard.send_modifiers(serial, locked);
         }
     }
 
     pub(crate) fn tell_modifiers(&self, changed: Changed) {
+        let locked = self.locked();
         let keyboard = &self.seat.keyboard;
-        if changed.modifiers && (keyboard.grab.is_some() || keyboard.typed_by.is_none()) {
-            keyboard.send_modifiers(Serial::next());
+        let grabbed = !locked && keyboard.grab.is_some();
+        if changed.modifiers && (grabbed || keyboard.typed_by.is_none()) {
+            keyboard.send_modifiers(Serial::next(), locked);
         }
     }
 
@@ -752,6 +755,9 @@ impl State {
     }
 
     pub(crate) fn grab_keyboard_for(&mut self, grab: ZwpInputMethodKeyboardGrabV2) {
+        if self.locked() {
+            return;
+        }
         let keyboard = &mut self.seat.keyboard;
         grab.keymap(
             KeymapFormat::XkbV1,
@@ -778,11 +784,16 @@ impl State {
         }
     }
 
+    pub(crate) fn unset_keyboard_grab(&mut self) {
+        self.seat.keyboard.grab = None;
+    }
+
     pub(crate) fn set_xkb_config(&mut self, config: XkbConfig<'_>) -> io::Result<()> {
+        let locked = self.locked();
         let keyboard = &mut self.seat.keyboard;
         let keymap = config.compile(&keyboard.context)?;
         keyboard.set_keymap(keymap)?;
-        if let Some(Grab::Method(grab)) = &keyboard.grab {
+        if !locked && let Some(Grab::Method(grab)) = &keyboard.grab {
             grab.keymap(
                 KeymapFormat::XkbV1,
                 keyboard.file.fd(),
@@ -800,6 +811,7 @@ impl State {
     }
 
     pub(crate) fn set_repeat(&mut self, rate: i32, delay: i32) {
+        let locked = self.locked();
         let keyboard = &mut self.seat.keyboard;
         keyboard.repeat = (rate, delay);
         for wl_keyboard in &keyboard.resources {
@@ -807,7 +819,7 @@ impl State {
                 wl_keyboard.repeat_info(rate, delay);
             }
         }
-        if let Some(Grab::Method(grab)) = &keyboard.grab {
+        if !locked && let Some(Grab::Method(grab)) = &keyboard.grab {
             grab.repeat_info(rate, delay);
         }
     }
@@ -880,6 +892,7 @@ impl State {
         object: &ZwpVirtualKeyboardV1,
         keymap: &xkb::Keymap,
     ) -> io::Result<()> {
+        let locked = self.locked();
         let file = KeymapFile::new(keymap)?;
         let keyboard = &mut self.seat.keyboard;
         let Some(entry) = keyboard
@@ -901,7 +914,7 @@ impl State {
             state,
             held,
         });
-        if keyboard.typed_by.as_ref() == Some(object) && keyboard.grab.is_none() {
+        if keyboard.typed_by.as_ref() == Some(object) && (locked || keyboard.grab.is_none()) {
             keyboard.send_focus_modifiers(Serial::next());
         }
         Ok(())
