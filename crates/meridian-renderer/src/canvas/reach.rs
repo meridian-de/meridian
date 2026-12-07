@@ -130,12 +130,61 @@ impl<'a> Reach<'a> {
         }
         let (x, width) = scaled(reach.x, reach.width, group.translation.x, group.scale.x);
         let (y, height) = scaled(reach.y, reach.height, group.translation.y, group.scale.y);
-        sized(Rect {
+        let rect = Rect {
             x,
             y,
             width,
             height,
-        })
+        };
+        let rect = if group.turn == 0.0 {
+            rect
+        } else {
+            let pivot = (
+                group.translation.x + group.pivot.x * group.scale.x,
+                group.translation.y + group.pivot.y * group.scale.y,
+            );
+            turned(rect, group.turn, pivot)
+        };
+        sized(rect)
+    }
+}
+
+fn turned(rect: Rect, degrees: f32, (px, py): (f32, f32)) -> Rect {
+    let (sin, cos) = f64::from(degrees).to_radians().sin_cos();
+    let (px, py) = (f64::from(px), f64::from(py));
+    let (left, top) = (f64::from(rect.x), f64::from(rect.y));
+    let (right, bottom) = (left + f64::from(rect.width), top + f64::from(rect.height));
+    let rotate = |x: f64, y: f64| {
+        let (dx, dy) = (x - px, y - py);
+        (px + dx * cos - dy * sin, py + dx * sin + dy * cos)
+    };
+    let corners = [
+        rotate(left, top),
+        rotate(right, top),
+        rotate(right, bottom),
+        rotate(left, bottom),
+    ];
+    let x0 = corners
+        .iter()
+        .map(|&(x, _)| x)
+        .fold(f64::INFINITY, f64::min);
+    let y0 = corners
+        .iter()
+        .map(|&(_, y)| y)
+        .fold(f64::INFINITY, f64::min);
+    let x1 = corners
+        .iter()
+        .map(|&(x, _)| x)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let y1 = corners
+        .iter()
+        .map(|&(_, y)| y)
+        .fold(f64::NEG_INFINITY, f64::max);
+    Rect {
+        x: x0 as f32,
+        y: y0 as f32,
+        width: (x1 - x0) as f32,
+        height: (y1 - y0) as f32,
     }
 }
 
@@ -224,5 +273,92 @@ fn merged(a: Rect, b: Rect) -> Rect {
         y: top,
         width: right - left,
         height: bottom - top,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::num::NonZeroU32;
+
+    use meridian_canvas::{Edit, Point as At, Rectangle as Filled};
+
+    use super::*;
+
+    fn id(number: u32) -> NodeId {
+        NodeId(NonZeroU32::new(number).expect("non-zero node id"))
+    }
+
+    fn model_with(group: Group, rect: Rect) -> Model {
+        let mut model = Model::default();
+        let mut effects = Vec::new();
+        for edit in [
+            Edit::Node {
+                id: id(1),
+                node: NodeData::Group(group),
+            },
+            Edit::Node {
+                id: id(2),
+                node: NodeData::Rectangle(Filled {
+                    rect,
+                    radii: [0.0; 4],
+                    color: [1.0, 0.0, 0.0, 1.0],
+                    bottom: None,
+                    border: None,
+                }),
+            },
+            Edit::Children {
+                group: id(1),
+                children: vec![id(2)],
+            },
+            Edit::Root(Some(id(1))),
+        ] {
+            model.tree.apply(edit, &mut effects).expect("edit applied");
+        }
+        model
+    }
+
+    #[test]
+    fn turned_group_reach_covers_rotated_corners() {
+        let group = Group {
+            translation: At { x: 160.0, y: 120.0 },
+            pivot: At { x: 0.0, y: 0.0 },
+            turn: 90.0,
+            ..Group::default()
+        };
+        let rect = Rect {
+            x: -40.0,
+            y: -100.0,
+            width: 40.0,
+            height: 40.0,
+        };
+        let model = model_with(group, rect);
+        let reach = Reach::new(&model, Instant::now())
+            .of(id(1))
+            .expect("turned group reach");
+        assert!((reach.x - 219.0).abs() <= 1.5, "got {reach:?}");
+        assert!((reach.y - 79.0).abs() <= 1.5, "got {reach:?}");
+        assert!((reach.width - 42.0).abs() <= 1.5, "got {reach:?}");
+        assert!((reach.height - 42.0).abs() <= 1.5, "got {reach:?}");
+
+        let stretched = Group {
+            scale: At { x: 2.0, y: 1.0 },
+            pivot: At { x: 0.0, y: 0.0 },
+            turn: 90.0,
+            ..Group::default()
+        };
+        let square = Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 10.0,
+            height: 10.0,
+        };
+        let stretched_model = model_with(stretched, square);
+        let stretched_reach = Reach::new(&stretched_model, Instant::now())
+            .of(id(1))
+            .expect("stretched turned group reach");
+        assert!(
+            stretched_reach.height >= 20.0,
+            "non-uniform scale must apply before rotation: {stretched_reach:?}"
+        );
     }
 }

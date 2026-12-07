@@ -3822,4 +3822,82 @@ mod tests {
         );
         assert!(!drawn.is_empty());
     }
+
+    #[test]
+    fn a_turned_group_entering_a_clipped_parent_is_not_culled() {
+        let mut gpu = Gpu::any().expect("a GPU");
+        let drawing = (Glyphs::default(), Icons::default(), RefCell::default());
+        let clipped = Group {
+            clip: Some(meridian_canvas::Clip {
+                rect: Rect {
+                    x: 160.0,
+                    y: 0.0,
+                    width: 160.0,
+                    height: 240.0,
+                },
+                radii: [0.0; 4],
+                fade: At { x: 0.0, y: 0.0 },
+            }),
+            ..Group::default()
+        };
+        let turned = Group {
+            translation: At { x: 160.0, y: 120.0 },
+            pivot: At { x: 0.0, y: 0.0 },
+            turn: 90.0,
+            ..Group::default()
+        };
+        let rect = Filled {
+            rect: Rect {
+                x: -60.0,
+                y: -100.0,
+                width: 40.0,
+                height: 40.0,
+            },
+            radii: [0.0; 4],
+            color: [1.0, 0.0, 0.0, 1.0],
+            bottom: None,
+            border: None,
+        };
+        let mut model = tree(
+            vec![
+                meridian_canvas::Edit::Node {
+                    id: node_id(2),
+                    node: NodeData::Group(clipped),
+                },
+                meridian_canvas::Edit::Node {
+                    id: node_id(3),
+                    node: NodeData::Group(turned),
+                },
+                meridian_canvas::Edit::Node {
+                    id: node_id(4),
+                    node: NodeData::Rectangle(rect),
+                },
+                meridian_canvas::Edit::Children {
+                    group: node_id(3),
+                    children: vec![node_id(4)],
+                },
+                meridian_canvas::Edit::Children {
+                    group: node_id(2),
+                    children: vec![node_id(3)],
+                },
+            ],
+            vec![node_id(2)],
+        );
+        let mut painting = painting_at(Instant::now(), &drawing);
+        painting.area = Some(Rectangle::new((160, 0).into(), (160, 240).into()));
+        let drawn = elements(
+            &mut model,
+            &Resources::default(),
+            &mut gpu.renderer,
+            at_one(),
+            painting,
+        );
+        let pixels = shown(&mut gpu, drawn);
+        let at = ((80 * DISPLAY.0 + 240) * 4) as usize;
+        assert_eq!(
+            &pixels[at..at + 4],
+            &[255, 0, 0, 255],
+            "rotated group inside clipped parent was culled"
+        );
+    }
 }
