@@ -313,6 +313,22 @@ pub struct User {
 
 impl User {
     pub fn answering(home: &Home, script: &[(&str, Option<&str>)]) -> Self {
+        Self::answering_with_gate(home, script, None)
+    }
+
+    pub fn answering_when(
+        home: &Home,
+        script: &[(&str, Option<&str>)],
+        release: std::sync::mpsc::Receiver<()>,
+    ) -> Self {
+        Self::answering_with_gate(home, script, Some(Arc::new(Mutex::new(release))))
+    }
+
+    fn answering_with_gate(
+        home: &Home,
+        script: &[(&str, Option<&str>)],
+        release: Option<Arc<Mutex<std::sync::mpsc::Receiver<()>>>>,
+    ) -> Self {
         let script: VecDeque<(String, Option<String>)> = script
             .iter()
             .map(|(reply, password)| ((*reply).to_owned(), password.map(str::to_owned)))
@@ -356,8 +372,16 @@ impl User {
                 if reply.as_ref().is_some_and(|(reply, _)| reply == "wait") {
                     return Ok(None);
                 }
+                let gate = if call.method == "PerformPrompt" {
+                    release.clone()
+                } else {
+                    None
+                };
                 let calling = Arc::clone(&calling);
                 thread::spawn(move || {
+                    if let Some(gate) = gate {
+                        let _ = gate.lock().expect("prompt release lock").recv();
+                    }
                     wait_until("the prompter's connection", || calling.get().is_some());
                     let connection = calling.get().unwrap();
                     let (method, arguments) = match &reply {

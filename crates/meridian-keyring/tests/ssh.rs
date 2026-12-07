@@ -304,3 +304,128 @@ fn a_key_locked_from_settings_is_asked_for_again() {
     assert!(sign(&home, "locked"));
     assert_eq!(user.asked().len(), 2);
 }
+
+fn spawn_sign(home: &Home, name: &str) -> std::process::Child {
+    let data = home.path("data").join("signed");
+    fs::write(&data, "to sign").expect("sign payload writes");
+    let _ = fs::remove_file(data.with_extension("sig"));
+    home.command("ssh-keygen")
+        .args(["-Y", "sign", "-n", "test", "-f"])
+        .arg(key(home, name).with_extension("pub"))
+        .arg(&data)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("ssh-keygen spawns")
+}
+
+fn ping_daemon(connection: &gio::DBusConnection) -> std::time::Duration {
+    let started = std::time::Instant::now();
+    call(connection, ROOT, "org.freedesktop.DBus.Peer", "Ping", None).expect("daemon answers Ping");
+    started.elapsed()
+}
+
+fn assert_unblocked_during_confirmation<T: Send + 'static>(
+    home: &Home,
+    user: &User,
+    ping_bus: &gio::DBusConnection,
+    release: &std::sync::mpsc::Sender<()>,
+    label: &str,
+    in_flight: impl FnOnce() -> T + Send + 'static,
+) -> T {
+    let expected = user.asked().len() + 1;
+    let mut signing = spawn_sign(home, "open");
+    wait_until("confirmation asked", || user.asked().len() == expected);
+    let call_thread = std::thread::spawn(in_flight);
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    let ping_elapsed = ping_daemon(ping_bus);
+    let answer_started = std::time::Instant::now();
+    release.send(()).expect("release confirmation");
+    assert!(
+        signing.wait().expect("confirmed sign exits").success(),
+        "{label}: confirmed sign failed"
+    );
+    let answer_elapsed = answer_started.elapsed();
+    let outcome = call_thread.join().expect("D-Bus call thread joins");
+    assert!(
+        ping_elapsed < std::time::Duration::from_millis(500),
+        "{label} stalled the main loop for {ping_elapsed:?}"
+    );
+    assert!(
+        answer_elapsed < std::time::Duration::from_millis(500),
+        "{label} stalled confirmation completion for {answer_elapsed:?}"
+    );
+    outcome
+}
+
+#[test]
+fn ssh_key_calls_do_not_stall_a_pending_confirmation() {
+    let home = ssh_home();
+    let open_path = key(&home, "open")
+        .to_str()
+        .expect("open key path is UTF-8")
+        .to_owned();
+    let added = ssh_add(&home, &["-c", &open_path]);
+    assert!(added.status.success(), "{added:?}");
+
+    let (release, gate) = std::sync::mpsc::channel();
+    let user = User::answering_when(&home, &[("yes", None), ("yes", None)], gate);
+    let ping_bus = home.bus.connect();
+    let list_bus = home.bus.connect();
+    let lock_bus = home.bus.connect();
+    // Warm caller identity lookup on test connections before measuring latency.
+    let _ = ping_daemon(&ping_bus);
+    let _ = ping_daemon(&list_bus);
+    let _ = ping_daemon(&lock_bus);
+
+    let listed = assert_unblocked_during_confirmation(
+        &home,
+        &user,
+        &ping_bus,
+        &release,
+        "SshKeys",
+        move || {
+            let reply = call(
+                &list_bus,
+                meridian_keyring::ssh::KEYRING_PATH,
+                meridian_keyring::ssh::KEYRING,
+                "SshKeys",
+                None,
+            )
+            .expect("SshKeys succeeds");
+            reply
+                .child_value(0)
+                .get::<Vec<(String, String, bool)>>()
+                .expect("SshKeys returns key tuples")
+        },
+    );
+    assert!(
+        listed
+            .iter()
+            .any(|(path, _, is_loaded)| path == &open_path && *is_loaded),
+        "SshKeys missed the loaded key: {listed:?}"
+    );
+
+    let lock_path = open_path;
+    let lock_outcome = assert_unblocked_during_confirmation(
+        &home,
+        &user,
+        &ping_bus,
+        &release,
+        "LockSshKey",
+        move || {
+            call(
+                &lock_bus,
+                meridian_keyring::ssh::KEYRING_PATH,
+                meridian_keyring::ssh::KEYRING,
+                "LockSshKey",
+                Some(&glib::prelude::ToVariant::to_variant(&(lock_path,))),
+            )
+        },
+    );
+    assert!(
+        lock_outcome.is_ok(),
+        "LockSshKey failed during confirmation: {lock_outcome:?}"
+    );
+    assert_eq!(loaded(&home), 0);
+}

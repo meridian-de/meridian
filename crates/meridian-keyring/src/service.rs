@@ -668,22 +668,7 @@ impl Daemon {
                 format!("{interface}.{member} failed in the keyring"),
             ))
         });
-        if header
-            .primary()
-            .flags()
-            .contains(message::Flags::NoReplyExpected)
-        {
-            return;
-        }
-        let reply = match answer {
-            Ok(reply) => Message::method_return(&header).and_then(|builder| (reply.0)(builder)),
-            Err(refusal) => Message::error(&header, refusal.name)
-                .and_then(|builder| builder.build(&(refusal.message,))),
-        };
-        match reply {
-            Ok(reply) => self.outbox.send(reply),
-            Err(error) => tracing::warn!("cannot answer {interface}.{member}: {error}"),
-        }
+        reply_to(&self.outbox, message, answer);
     }
 
     fn answer(self: &Rc<Self>, interface: &str, call: &Call<'_>) -> Answer {
@@ -1638,8 +1623,13 @@ impl std::fmt::Display for Refusal {
 
 pub type Answer = Result<Return, Refusal>;
 
+enum ReturnKind {
+    Ready(Box<dyn FnOnce(message::Builder<'_>) -> zbus::Result<Message>>),
+    Deferred,
+}
+
 /// What a call is answered with, made into the reply once it is sent.
-pub struct Return(Box<dyn FnOnce(message::Builder<'_>) -> zbus::Result<Message>>);
+pub struct Return(ReturnKind);
 
 impl Return {
     pub fn empty() -> Self {
@@ -1647,7 +1637,39 @@ impl Return {
     }
 
     pub fn with<B: Serialize + DynamicType + 'static>(body: B) -> Self {
-        Self(Box::new(move |builder| builder.build(&body)))
+        Self(ReturnKind::Ready(Box::new(move |builder| {
+            builder.build(&body)
+        })))
+    }
+
+    pub fn deferred() -> Self {
+        Self(ReturnKind::Deferred)
+    }
+}
+
+/// Sends `answer` as the D-Bus reply to `message` unless it is deferred or expects no reply.
+pub fn reply_to(outbox: &Outbox, message: &Message, answer: Answer) {
+    let header = message.header();
+    if header
+        .primary()
+        .flags()
+        .contains(message::Flags::NoReplyExpected)
+    {
+        return;
+    }
+    let reply = match answer {
+        Ok(Return(ReturnKind::Ready(build))) => Message::method_return(&header).and_then(build),
+        Ok(Return(ReturnKind::Deferred)) => return,
+        Err(refusal) => Message::error(&header, refusal.name)
+            .and_then(|builder| builder.build(&(refusal.message,))),
+    };
+    match reply {
+        Ok(reply) => outbox.send(reply),
+        Err(error) => tracing::warn!(
+            "cannot answer {}.{}: {error}",
+            header.interface().map_or("", |name| name.as_str()),
+            header.member().map_or("", |name| name.as_str()),
+        ),
     }
 }
 

@@ -43,7 +43,7 @@ use crate::{
     crypto::Sealed,
     keyring::{Attributes, Draft, Keyring},
     prompter::{Prompter, Reply, Stopper, Text},
-    service::{Answer, Call, Daemon, LOGIN_ID, Other, Refusal, Return},
+    service::{Answer, Call, Daemon, LOGIN_ID, Other, Refusal, Return, reply_to},
     sys::Locked,
 };
 
@@ -413,12 +413,13 @@ impl Ssh {
 
     async fn load(self: &Rc<Self>, blob: &[u8]) {
         let _turn = self.loading.lock().await;
-        if held(&self.agent_socket).is_some_and(|held| held.iter().any(|key| key.blob == blob)) {
-            return;
-        }
-        let Some(key) = keys(&self.keys)
-            .into_iter()
-            .find(|key| key.identity.blob == blob)
+        let (agent_socket, keys_dir, blob) =
+            (self.agent_socket.clone(), self.keys.clone(), blob.to_vec());
+        let Some(key) =
+            meridian_loop::off_thread(move || key_to_load(&agent_socket, &keys_dir, &blob))
+                .await
+                .ok()
+                .flatten()
         else {
             return;
         };
@@ -636,6 +637,73 @@ fn end(child: &mut Child) {
     let _ = child.wait();
 }
 
+fn key_to_load(agent_socket: &Path, keys_dir: &Path, blob: &[u8]) -> Option<Key> {
+    if held(agent_socket).is_some_and(|held| held.iter().any(|key| key.blob == blob)) {
+        return None;
+    }
+    keys(keys_dir)
+        .into_iter()
+        .find(|key| key.identity.blob == blob)
+}
+
+fn list_keys(keys_dir: &Path, agent: &Path) -> Vec<(String, String, bool)> {
+    let held = held(agent).unwrap_or_default();
+    keys(keys_dir)
+        .into_iter()
+        .map(|key| {
+            let loaded = held
+                .iter()
+                .any(|identity| identity.blob == key.identity.blob);
+            (key.path.to_string_lossy().into_owned(), key.name(), loaded)
+        })
+        .collect()
+}
+
+fn spawn_lock_ssh_key(
+    keys: PathBuf,
+    agent: PathBuf,
+    outbox: meridian_loop::bus::Outbox,
+    message: zbus::Message,
+    path: String,
+) {
+    meridian_loop::spawn(async move {
+        let answer =
+            match meridian_loop::off_thread(move || lock_key(&keys, &agent, Some(&path))).await {
+                Ok(Ok(())) => {
+                    outbox.signal(KEYRING_PATH, KEYRING, "SshKeysChanged", &());
+                    Ok(Return::empty())
+                }
+                Ok(Err(error)) => Err(Refusal::new(
+                    "org.freedesktop.DBus.Error.Failed",
+                    error.to_string(),
+                )),
+                Err(_) => Err(Refusal::new(
+                    "org.freedesktop.DBus.Error.Failed",
+                    "could not lock ssh key".to_owned(),
+                )),
+            };
+        reply_to(&outbox, &message, answer);
+    });
+}
+
+fn spawn_list_ssh_keys(
+    keys: PathBuf,
+    agent: PathBuf,
+    outbox: meridian_loop::bus::Outbox,
+    message: zbus::Message,
+) {
+    meridian_loop::spawn(async move {
+        let answer = match meridian_loop::off_thread(move || list_keys(&keys, &agent)).await {
+            Ok(listed) => Ok(Return::with((listed,))),
+            Err(_) => Err(Refusal::new(
+                "org.freedesktop.DBus.Error.Failed",
+                "could not list ssh keys".to_owned(),
+            )),
+        };
+        reply_to(&outbox, &message, answer);
+    });
+}
+
 fn export_keys(daemon: &Daemon, keys: &Path, agent: &Path) {
     let (keys, agent, outbox) = (keys.to_owned(), agent.to_owned(), daemon.outbox.clone());
     let answer = move |call: &Call<'_>| -> Answer {
@@ -648,24 +716,23 @@ fn export_keys(daemon: &Daemon, keys: &Path, agent: &Path) {
         match call.member {
             "LockSshKey" => {
                 let (path,) = call.args::<(String,)>()?;
-                lock_key(&keys, &agent, Some(&path)).map_err(|error| {
-                    Refusal::new("org.freedesktop.DBus.Error.Failed", error.to_string())
-                })?;
-                outbox.signal(KEYRING_PATH, KEYRING, "SshKeysChanged", &());
-                Ok(Return::empty())
+                spawn_lock_ssh_key(
+                    keys.clone(),
+                    agent.clone(),
+                    outbox.clone(),
+                    call.message.clone(),
+                    path,
+                );
+                Ok(Return::deferred())
             }
             "SshKeys" => {
-                let held = held(&agent).unwrap_or_default();
-                let listed: Vec<(String, String, bool)> = self::keys(&keys)
-                    .into_iter()
-                    .map(|key| {
-                        let loaded = held
-                            .iter()
-                            .any(|identity| identity.blob == key.identity.blob);
-                        (key.path.to_string_lossy().into_owned(), key.name(), loaded)
-                    })
-                    .collect();
-                Ok(Return::with((listed,)))
+                spawn_list_ssh_keys(
+                    keys.clone(),
+                    agent.clone(),
+                    outbox.clone(),
+                    call.message.clone(),
+                );
+                Ok(Return::deferred())
             }
             member => Err(Refusal::new(
                 "org.freedesktop.DBus.Error.UnknownMethod",
