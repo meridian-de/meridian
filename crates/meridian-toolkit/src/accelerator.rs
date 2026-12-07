@@ -165,14 +165,22 @@ pub fn listed(accelerators: &[String]) -> Vec<Vec<String>> {
         .collect()
 }
 
-/// The accelerator `keystroke` makes, written the one way they are kept:
-/// its modifiers and its key as it is with none held, so Shift+Super+Q is
-/// `<Shift><Super>q`; none for a modifier pressed alone.
-pub fn of(keystroke: &Keystroke) -> Option<String> {
-    if keystroke.keysym.is_modifier_key() || keystroke.plain.is_modifier_key() {
+fn is_latin(keysym: Keysym) -> bool {
+    let raw = keysym.raw();
+    (0x0020..=0x007e).contains(&raw) || (0x00a0..=0x00ff).contains(&raw)
+}
+
+pub(crate) fn latin_fallback(keystroke: &Keystroke) -> Option<Keysym> {
+    let held = keystroke.modifiers;
+    if !(held.control || held.alt || held.logo) || is_latin(keystroke.plain) {
         return None;
     }
-    let held = &keystroke.modifiers;
+    keystroke
+        .latin_keysym
+        .filter(|&sym| is_latin(sym) && !sym.is_modifier_key())
+}
+
+fn format_accelerator(held: Modifiers, keysym: Keysym) -> String {
     let mut written = String::new();
     for (on, name) in [
         (held.shift, "<Shift>"),
@@ -184,32 +192,49 @@ pub fn of(keystroke: &Keystroke) -> Option<String> {
             written.push_str(name);
         }
     }
-    written.push_str(&xkb::keysym_get_name(lower(keystroke.plain)));
-    Some(written)
+    written.push_str(&xkb::keysym_get_name(lower(keysym)));
+    written
+}
+
+/// The accelerator `keystroke` makes, written the one way they are kept:
+/// its modifiers and its key as it is with none held, so Shift+Super+Q is
+/// `<Shift><Super>q`; none for a modifier pressed alone.
+pub fn of(keystroke: &Keystroke) -> Option<String> {
+    if keystroke.keysym.is_modifier_key() || keystroke.plain.is_modifier_key() {
+        return None;
+    }
+    let sym = latin_fallback(keystroke).unwrap_or(keystroke.plain);
+    Some(format_accelerator(keystroke.modifiers, sym))
 }
 
 /// Whether `keystroke` strikes `accelerator`: by its key as it is with no
 /// modifier held, Shift written out, or by the symbol Shift made of it, so
 /// that `<Control>question` is struck where Shift and the key give `?`.
 pub(crate) fn struck(keystroke: &Keystroke, accelerator: &str) -> bool {
-    [of(keystroke), shifted(keystroke)]
-        .into_iter()
-        .flatten()
-        .any(|struck| same(&struck, accelerator))
+    if keystroke.keysym.is_modifier_key() || keystroke.plain.is_modifier_key() {
+        return false;
+    }
+    [
+        Some(format_accelerator(keystroke.modifiers, keystroke.plain)),
+        latin_fallback(keystroke).map(|sym| format_accelerator(keystroke.modifiers, sym)),
+        shifted(keystroke),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|struck| same(&struck, accelerator))
 }
 
 fn shifted(keystroke: &Keystroke) -> Option<String> {
     if !keystroke.modifiers.shift || lower(keystroke.keysym) == lower(keystroke.plain) {
         return None;
     }
-    of(&Keystroke {
-        plain: keystroke.keysym,
-        modifiers: Modifiers {
+    Some(format_accelerator(
+        Modifiers {
             shift: false,
             ..keystroke.modifiers
         },
-        ..keystroke.clone()
-    })
+        keystroke.keysym,
+    ))
 }
 
 #[cfg(test)]
@@ -310,5 +335,91 @@ mod tests {
         assert!(!same("nonsense key", "nonsense key"));
         assert!(on_keypad("<Control>KP_Add"));
         assert!(!on_keypad("<Control>plus"));
+    }
+
+    #[test]
+    fn non_latin_layout_shortcuts_fall_back_to_latin_keysym() {
+        let with_latin =
+            |keysym: Keysym, plain: Keysym, latin: Keysym, modifiers: Modifiers| Keystroke {
+                keysym,
+                plain,
+                text: String::new(),
+                modifiers,
+                pressed: true,
+                repeat: false,
+                keycode: 0,
+                latin_keysym: Some(latin),
+            };
+        let ctrl = Modifiers {
+            control: true,
+            ..Modifiers::default()
+        };
+        let ctrl_shift = Modifiers {
+            shift: true,
+            ..ctrl
+        };
+        let alt = Modifiers {
+            alt: true,
+            ..Modifiers::default()
+        };
+        let super_mod = Modifiers {
+            logo: true,
+            ..Modifiers::default()
+        };
+        let shift_only = Modifiers {
+            shift: true,
+            ..Modifiers::default()
+        };
+
+        let ctrl_w = with_latin(Keysym::Cyrillic_tse, Keysym::Cyrillic_tse, Keysym::w, ctrl);
+        assert_eq!(of(&ctrl_w).as_deref(), Some("<Control>w"));
+        assert!(struck(&ctrl_w, "<Control>w"));
+        assert!(struck(&ctrl_w, "<Primary>w"));
+
+        let ctrl_shift_n = with_latin(
+            Keysym::Cyrillic_TE,
+            Keysym::Cyrillic_te,
+            Keysym::n,
+            ctrl_shift,
+        );
+        assert_eq!(of(&ctrl_shift_n).as_deref(), Some("<Shift><Control>n"));
+        assert!(struck(&ctrl_shift_n, "<Shift><Control>n"));
+        assert!(!struck(&ctrl_shift_n, "<Control>n"));
+
+        let ctrl_shift_z = with_latin(
+            Keysym::Cyrillic_YA,
+            Keysym::Cyrillic_ya,
+            Keysym::z,
+            ctrl_shift,
+        );
+        assert_eq!(of(&ctrl_shift_z).as_deref(), Some("<Shift><Control>z"));
+        assert!(struck(&ctrl_shift_z, "<Shift><Control>z"));
+        assert!(!struck(&ctrl_shift_z, "<Control>z"));
+
+        let alt_s = with_latin(Keysym::Ukrainian_i, Keysym::Ukrainian_i, Keysym::s, alt);
+        assert_eq!(of(&alt_s).as_deref(), Some("<Alt>s"));
+        assert!(struck(&alt_s, "<Alt>s"));
+
+        let super_q = with_latin(
+            Keysym::Cyrillic_shorti,
+            Keysym::Cyrillic_shorti,
+            Keysym::q,
+            super_mod,
+        );
+        assert_eq!(of(&super_q).as_deref(), Some("<Super>q"));
+        assert!(struck(&super_q, "<Super>q"));
+
+        let shift_n = with_latin(
+            Keysym::Cyrillic_TE,
+            Keysym::Cyrillic_te,
+            Keysym::n,
+            shift_only,
+        );
+        assert!(!struck(&shift_n, "<Shift>n"));
+
+        let latin_ctrl_q = with_latin(Keysym::q, Keysym::q, Keysym::a, ctrl);
+        assert_eq!(of(&latin_ctrl_q).as_deref(), Some("<Control>q"));
+        assert!(struck(&latin_ctrl_q, "<Control>q"));
+        assert!(!struck(&latin_ctrl_q, "<Control>a"));
     }
 }

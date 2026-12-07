@@ -636,9 +636,12 @@ impl Field {
             return Struck::Changed;
         }
         if !self.read_only && held.control && !held.alt {
-            match (keystroke.plain, held.shift) {
-                (Keysym::z, false) => return self.undo(),
-                (Keysym::z, true) | (Keysym::y, false) => return self.redo(),
+            let sym = crate::accelerator::latin_fallback(keystroke).unwrap_or(keystroke.plain);
+            match (sym, held.shift) {
+                (Keysym::z | Keysym::Z, false) => return self.undo(),
+                (Keysym::z | Keysym::Z, true) | (Keysym::y | Keysym::Y, false) => {
+                    return self.redo();
+                }
                 _ => {}
             }
         }
@@ -711,7 +714,8 @@ impl Field {
     fn struck(&mut self, keystroke: &Keystroke, typesetter: &mut Typesetter) -> Struck {
         let held = keystroke.modifiers;
         let words = held.control;
-        match keystroke.keysym {
+        let keysym = crate::accelerator::latin_fallback(keystroke).unwrap_or(keystroke.keysym);
+        match keysym {
             Keysym::Return | Keysym::KP_Enter | Keysym::ISO_Enter
                 if self.lines
                     && !self.read_only
@@ -1526,5 +1530,83 @@ mod tests {
         assert!(!preedited.completes());
         assert_eq!(preedited.text.as_str(), "/ho");
         assert_eq!(preedited.shown(), "/hom");
+    }
+
+    #[test]
+    fn non_latin_layout_editing_shortcuts_use_latin_keysym() {
+        let mut typesetter = Typesetter::default();
+        let mut entry = field("one two", false);
+        let with_latin =
+            |keysym: Keysym, plain: Keysym, latin: Keysym, modifiers: Modifiers| Keystroke {
+                keysym,
+                plain,
+                text: String::new(),
+                modifiers,
+                pressed: true,
+                repeat: false,
+                keycode: 0,
+                latin_keysym: Some(latin),
+            };
+        let ctrl_shift = Modifiers {
+            shift: true,
+            ..CONTROL
+        };
+
+        entry.key(&press(Keysym::exclam, "!", NONE), &mut typesetter);
+        assert_eq!(entry.text.as_str(), "one two!");
+
+        let ctrl_a = with_latin(Keysym::Cyrillic_ef, Keysym::Cyrillic_ef, Keysym::a, CONTROL);
+        assert_eq!(entry.key(&ctrl_a, &mut typesetter), Struck::Moved);
+        assert_eq!(entry.selection(), 0..8);
+
+        let ctrl_c = with_latin(Keysym::Cyrillic_es, Keysym::Cyrillic_es, Keysym::c, CONTROL);
+        assert_eq!(
+            entry.key(&ctrl_c, &mut typesetter),
+            Struck::Copy {
+                text: "one two!".to_owned(),
+                cut: false,
+            }
+        );
+
+        let ctrl_x = with_latin(
+            Keysym::Cyrillic_che,
+            Keysym::Cyrillic_che,
+            Keysym::x,
+            CONTROL,
+        );
+        assert_eq!(
+            entry.key(&ctrl_x, &mut typesetter),
+            Struck::Copy {
+                text: "one two!".to_owned(),
+                cut: true,
+            }
+        );
+        assert_eq!(entry.text.as_str(), "");
+
+        let ctrl_v = with_latin(Keysym::Cyrillic_em, Keysym::Cyrillic_em, Keysym::v, CONTROL);
+        assert_eq!(entry.key(&ctrl_v, &mut typesetter), Struck::Paste);
+
+        let ctrl_z = with_latin(Keysym::Cyrillic_ya, Keysym::Cyrillic_ya, Keysym::z, CONTROL);
+        assert_eq!(entry.key(&ctrl_z, &mut typesetter), Struck::Changed);
+        assert_eq!(entry.text.as_str(), "one two!");
+
+        let ctrl_shift_z = with_latin(
+            Keysym::Cyrillic_YA,
+            Keysym::Cyrillic_ya,
+            Keysym::z,
+            ctrl_shift,
+        );
+        assert_eq!(entry.key(&ctrl_shift_z, &mut typesetter), Struck::Changed);
+        assert_eq!(entry.text.as_str(), "");
+
+        assert_eq!(entry.key(&ctrl_z, &mut typesetter), Struck::Changed);
+        assert_eq!(entry.text.as_str(), "one two!");
+
+        let ctrl_y = with_latin(Keysym::Cyrillic_en, Keysym::Cyrillic_en, Keysym::y, CONTROL);
+        assert_eq!(entry.key(&ctrl_y, &mut typesetter), Struck::Changed);
+        assert_eq!(entry.text.as_str(), "");
+
+        let latin_ctrl_q = with_latin(Keysym::q, Keysym::q, Keysym::a, CONTROL);
+        assert_eq!(entry.key(&latin_ctrl_q, &mut typesetter), Struck::Passed);
     }
 }
