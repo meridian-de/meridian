@@ -5,6 +5,7 @@
 
 use std::{
     cell::RefCell,
+    collections::VecDeque,
     os::{fd::OwnedFd, unix::fs::FileExt},
     rc::Rc,
 };
@@ -467,7 +468,7 @@ impl Heard {
 struct Edited {
     /// The text last told since the field was taken up.
     told: Option<String>,
-    edits: Vec<(Edit, u32)>,
+    edits: VecDeque<(Edit, u32)>,
     tells: u32,
     /// The text last told fits none of the edits, as after a change of the
     /// app's own, so the next may have taken in some made before it.
@@ -484,7 +485,8 @@ struct Edit {
     typed: String,
 }
 
-const UNTOLD_EDITS: usize = 16;
+// Sixteen unacknowledged edits cover normal typing bursts while bounding O(n^3) replay in taken_in.
+const MAX_EDITS: usize = 16;
 
 impl Edit {
     fn made(&self, before: &str) -> Option<String> {
@@ -499,9 +501,13 @@ impl Edited {
             deleted,
             typed: typed.to_owned(),
         };
-        self.edits.push((edit, self.tells));
-        if self.told.is_none() && self.edits.len() > UNTOLD_EDITS {
-            self.edits.remove(0);
+        self.edits.push_back((edit, self.tells));
+        if self.edits.len() > MAX_EDITS
+            && let Some((oldest, _)) = self.edits.pop_front()
+            && let Some(told) = &mut self.told
+            && let Some(made) = oldest.made(told)
+        {
+            *told = made;
         }
     }
 
@@ -524,7 +530,7 @@ impl Edited {
         // in; else it is taken to have taken in none of them.
         let lagging = self
             .edits
-            .last()
+            .back()
             .is_some_and(|(edit, _)| !edit.typed.is_empty() && !text.ends_with(&edit.typed));
         let Some(before) = self.told.replace(text) else {
             if lagging {
@@ -562,8 +568,8 @@ impl Edited {
         [true, false].into_iter().find_map(|exactly| {
             (0..=count).rev().find(|&end| {
                 (0..=firsts.min(end)).any(|first| {
-                    self.edits[first..end]
-                        .iter()
+                    self.edits
+                        .range(first..end)
                         .try_fold(before.to_owned(), |text, (edit, _)| edit.made(&text))
                         .is_some_and(|made| fits(exactly, &made))
                 })
@@ -632,5 +638,40 @@ mod tests {
         edited.edit(0, "s");
         assert_eq!(told(&mut edited, "line of texts"), "line of texts");
         assert!(edited.edits.is_empty());
+    }
+
+    #[test]
+    fn pending_edits_stay_bounded_and_preserve_text_when_field_lags() {
+        let mut edited = Edited::default();
+        assert_eq!(told(&mut edited, "start "), "start ");
+        for _ in 0..100 {
+            edited.edit(0, "a");
+        }
+        assert!(edited.edits.len() <= 16);
+        let typed = format!("start {}", "a".repeat(100));
+        assert_eq!(edited.before().as_deref(), Some(typed.as_str()));
+
+        edited.edit(1, "b");
+        assert!(edited.edits.len() <= 16);
+        let expected = format!("start {}b", "a".repeat(99));
+        assert_eq!(edited.before().as_deref(), Some(expected.as_str()));
+        assert_eq!(told(&mut edited, &expected), expected);
+        assert!(edited.edits.is_empty());
+    }
+
+    #[test]
+    fn partial_catchup_after_overflow_drains_acknowledged_edits() {
+        let mut edited = Edited::default();
+        assert_eq!(told(&mut edited, "p:"), "p:");
+        for i in 0..24 {
+            let digit = (i % 10).to_string();
+            edited.edit(0, &digit);
+        }
+        assert!(edited.edits.len() <= 16);
+        assert_eq!(
+            told(&mut edited, "p:012345678901"),
+            "p:012345678901234567890123"
+        );
+        assert_eq!(edited.edits.len(), 12);
     }
 }
