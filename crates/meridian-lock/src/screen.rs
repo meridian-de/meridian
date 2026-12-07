@@ -70,7 +70,8 @@ pub enum Message {
     /// What mdm made of the PIN typed for the lock of this count, none when
     /// it could not be asked.
     PinChecked(u32, Option<pin::Reply>),
-    Fingers(Fingers),
+    /// Events from the fingerprint reader for the lock of this count.
+    Fingers(u32, Fingers),
     Media(media::MediaEvent),
     Waiting(Vec<App>),
 }
@@ -212,8 +213,8 @@ impl Screen {
             &self.sender,
             Message::LockEvent,
         ));
-        let sender = self.sender.clone();
-        let told = move |fingers| sender.send(Message::Fingers(fingers));
+        let (sender, generation) = (self.sender.clone(), self.generation);
+        let told = move |fingers| sender.send(Message::Fingers(generation, fingers));
         let (ready, said, matched, done) = (told.clone(), told.clone(), told.clone(), told);
         self.reader = Some(Reader::start(
             &self.user,
@@ -502,7 +503,10 @@ impl Screen {
         }
     }
 
-    fn fingers(&mut self, fingers: Fingers) {
+    fn fingers(&mut self, generation: u32, fingers: Fingers) {
+        if generation != self.generation || !self.active {
+            return;
+        }
         if matches!(fingers, Fingers::Matched) {
             self.unlock();
             return;
@@ -555,7 +559,7 @@ impl Component for Screen {
             Message::Checked(generation, verdict) => self.checked(generation, &verdict),
             Message::Pin(generation, length, left) => self.pin_known(generation, length, left),
             Message::PinChecked(generation, reply) => self.pin_checked(generation, reply.as_ref()),
-            Message::Fingers(fingers) => self.fingers(fingers),
+            Message::Fingers(generation, fingers) => self.fingers(generation, fingers),
             Message::Media(told) => {
                 if let Some(media) = &mut self.media {
                     media.update(told);

@@ -84,8 +84,14 @@ impl Reader {
 
     async fn claim(self: &Rc<Self>, user: &str) -> zbus::Result<()> {
         let bus = bus::system().await?;
+        if self.stopped.get() {
+            return Ok(());
+        }
         let device: OwnedObjectPath =
             call(&bus, MANAGER_PATH, MANAGER, "GetDefaultDevice", &()).await?;
+        if self.stopped.get() {
+            return Ok(());
+        }
         let device = device.as_str().to_owned();
         let fingers: Vec<String> =
             call(&bus, &device, DEVICE, "ListEnrolledFingers", &(user,)).await?;
@@ -95,6 +101,9 @@ impl Reader {
         // Only fprintd itself is heard: a match said by anyone else is
         // not one.
         let signals = bus::signals_of(&bus, SERVICE).await?;
+        if self.stopped.get() {
+            return Ok(());
+        }
         call::<()>(&bus, &device, DEVICE, "Claim", &(user,)).await?;
         let listening =
             meridian_loop::Task::start(listen(Rc::downgrade(self), device.clone(), signals));
@@ -109,6 +118,10 @@ impl Reader {
             return Ok(());
         }
         let scan = scan_type(&bus, &device).await;
+        if self.stopped.get() {
+            self.release();
+            return Ok(());
+        }
         if let Err(error) = verify(&bus, &device).await {
             self.give_up();
             return Err(error);

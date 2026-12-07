@@ -1961,3 +1961,153 @@ fn screensaver_inhibit_holds_off_idle_until_uninhibit_or_caller_exit() {
     drop(transient);
     daemon.locking.wait_screen(Screen::Off);
 }
+
+struct GatedFprintd {
+    in_scan_type: std::sync::mpsc::Receiver<()>,
+    released: std::sync::mpsc::Receiver<()>,
+    verify_starts: Arc<std::sync::atomic::AtomicUsize>,
+    _thread: thread::JoinHandle<()>,
+}
+
+fn serve_gated_fprintd(
+    address: &str,
+    ready_tx: &std::sync::mpsc::Sender<()>,
+    scan_tx: &std::sync::mpsc::Sender<()>,
+    rel_tx: &std::sync::mpsc::Sender<()>,
+    starts: &std::sync::atomic::AtomicUsize,
+) {
+    let connection = zbus::blocking::connection::Builder::address(address)
+        .expect("valid bus address")
+        .build()
+        .expect("gated fprintd connects");
+    let messages = zbus::blocking::MessageIterator::from(&connection);
+    connection
+        .request_name(FPRINT)
+        .expect("gated fprintd takes name");
+    let _ = ready_tx.send(());
+    let mut pending_scan_type: Option<zbus::Message> = None;
+    for message in messages {
+        let Ok(message) = message else {
+            break;
+        };
+        if message.message_type() != zbus::message::Type::MethodCall {
+            continue;
+        }
+        let member = message
+            .header()
+            .member()
+            .map(|name| name.as_str().to_owned())
+            .unwrap_or_default();
+        match member.as_str() {
+            "GetDefaultDevice" => {
+                let path = zbus::zvariant::ObjectPath::from_static_str_unchecked(READER_PATH);
+                let _ = connection.reply(&message.header(), &(path,));
+            }
+            "ListEnrolledFingers" => {
+                let _ = connection.reply(&message.header(), &(vec!["right-index-finger"],));
+            }
+            "Get" => {
+                pending_scan_type = Some(message);
+                let _ = scan_tx.send(());
+            }
+            "Release" => {
+                let _ = connection.reply(&message.header(), &());
+                if let Some(pending) = pending_scan_type.take() {
+                    let value = zbus::zvariant::Value::from("press");
+                    let _ = connection.reply(&pending.header(), &(value,));
+                }
+                let _ = rel_tx.send(());
+            }
+            "VerifyStart" => {
+                starts.fetch_add(1, Ordering::SeqCst);
+                let _ = connection.reply(&message.header(), &());
+            }
+            _ => {
+                let _ = connection.reply(&message.header(), &());
+            }
+        }
+    }
+}
+
+fn spawn_gated_fprintd(address: &str) -> GatedFprintd {
+    let address = address.to_owned();
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+    let (scan_tx, scan_rx) = std::sync::mpsc::channel();
+    let (rel_tx, rel_rx) = std::sync::mpsc::channel();
+    let verify_starts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let starts = Arc::clone(&verify_starts);
+    let handle = thread::spawn(move || {
+        serve_gated_fprintd(&address, &ready_tx, &scan_tx, &rel_tx, &starts);
+    });
+    ready_rx
+        .recv_timeout(PATIENCE)
+        .expect("gated fprintd ready");
+    GatedFprintd {
+        in_scan_type: scan_rx,
+        released: rel_rx,
+        verify_starts,
+        _thread: handle,
+    }
+}
+
+#[test]
+fn stopping_reader_during_scan_type_does_not_call_verify_start() {
+    let Some(daemon) = Daemon::start(0, 0) else {
+        return;
+    };
+    let fprintd = spawn_gated_fprintd(daemon.locking.session.system_bus().address());
+
+    daemon.emit_to_session("Lock");
+    daemon.locking.wait_screen(Screen::Locked);
+    fprintd
+        .in_scan_type
+        .recv_timeout(PATIENCE)
+        .expect("reader asked for scan-type");
+
+    daemon.emit_to_session("Unlock");
+    daemon.locking.wait_screen(Screen::Desktop);
+    fprintd
+        .released
+        .recv_timeout(PATIENCE)
+        .expect("reader released");
+
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(
+        fprintd.verify_starts.load(Ordering::SeqCst),
+        0,
+        "VerifyStart must not run after stop/Release"
+    );
+}
+
+#[test]
+fn stale_fingerprint_match_does_not_unlock_next_lock() {
+    let Some(daemon) = Daemon::start(0, 0) else {
+        return;
+    };
+    let fprintd = fprintd(&daemon.locking, &["right-index-finger"]);
+
+    for round in 0..8 {
+        let starts_before = fprintd.calls_to("VerifyStart").len();
+        daemon.emit_to_session("Lock");
+        daemon.locking.wait_screen(Screen::Locked);
+        wait_verifying(&fprintd, starts_before + 1);
+
+        // Emit Unlock, Lock, and VerifyStatus back-to-back so a stale match
+        // from the ended lock can arrive after the next lock has started.
+        daemon.emit_to_session("Unlock");
+        daemon.emit_to_session("Lock");
+        for _ in 0..4 {
+            verified(&fprintd, "verify-match");
+        }
+
+        thread::sleep(Duration::from_millis(300));
+        assert_eq!(
+            daemon.locking.screen(),
+            Screen::Locked,
+            "stale fingerprint match from round {round} unlocked the following lock"
+        );
+
+        daemon.emit_to_session("Unlock");
+        daemon.locking.wait_screen(Screen::Desktop);
+    }
+}
