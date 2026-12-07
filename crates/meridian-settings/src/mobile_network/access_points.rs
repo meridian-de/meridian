@@ -210,8 +210,7 @@ impl AccessPoints {
             Message::Username(username) => self.typed(|form| form.username.clone_from(username)),
             Message::Password(password) => self.typed(|form| form.password = password.clone()),
             Message::Save => {
-                let ready = matches!(&self.open, Some(Open::Form(form)) if form.ready());
-                if let (true, Some(Open::Form(form))) = (ready, self.open.replace(Open::List)) {
+                if let Some(form) = take_ready_form(&mut self.open) {
                     let point = form.point();
                     let before =
                         (form.editing).and_then(|place| Self::own(code).into_iter().nth(place));
@@ -340,6 +339,16 @@ impl AccessPoints {
     }
 }
 
+fn take_ready_form(open: &mut Option<Open>) -> Option<Form> {
+    if !matches!(open, Some(Open::Form(form)) if form.ready()) {
+        return None;
+    }
+    match open.replace(Open::List) {
+        Some(Open::Form(form)) => Some(form),
+        _ => None,
+    }
+}
+
 fn same(a: &AccessPoint, b: &AccessPoint) -> bool {
     a.apn == b.apn && a.username == b.username
 }
@@ -373,4 +382,44 @@ fn point_row(point: &AccessPoint, ticked: bool, place: Option<usize>) -> View<Sh
         .suffix(row(suffixes).spacing(SUFFIX_SPACING))
         .on_press_maybe((!ticked).then(|| told(Message::Use(Rc::new(point.clone())))))
         .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saving_with_empty_apn_keeps_the_form_and_its_fields_open() {
+        let mut open = Some(Open::Form(Form {
+            editing: Some(1),
+            name: "Carrier".to_owned(),
+            apn: "   ".to_owned(),
+            username: "user".to_owned(),
+            password: Secret::from("secret"),
+        }));
+        assert!(take_ready_form(&mut open).is_none());
+        assert!(
+            matches!(
+                &open,
+                Some(Open::Form(kept))
+                    if kept.editing == Some(1)
+                        && kept.name == "Carrier"
+                        && kept.username == "user"
+                        && kept.password.as_str() == "secret"
+            ),
+            "saving with an empty APN closed the form and discarded typed fields"
+        );
+
+        let mut closed = None;
+        assert!(take_ready_form(&mut closed).is_none());
+        assert!(closed.is_none(), "saving while closed opened the list");
+
+        if let Some(Open::Form(form)) = &mut open {
+            form.apn = "internet".to_owned();
+        }
+        let saved = take_ready_form(&mut open).expect("ready form saves");
+        assert_eq!(saved.name, "Carrier");
+        assert_eq!(saved.apn, "internet");
+        assert!(matches!(open, Some(Open::List)));
+    }
 }
