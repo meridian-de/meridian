@@ -28,7 +28,7 @@ use crate::{
         events::{
             Axis, AxisFrame, AxisRelativeDirection, AxisSource, ButtonState, InputTime, KeyState,
         },
-        tablet::Tablet,
+        tablet::{Tablet, UsbId},
     },
     shell::output_area,
     state::State,
@@ -226,7 +226,10 @@ pub(crate) fn tablet_of(device: &Device) -> Tablet {
     let udev = unsafe { device.udev_device() };
     Tablet {
         name: device.name().into_owned(),
-        usb_id: Some((device.id_product(), device.id_vendor())),
+        usb_id: Some(UsbId {
+            vendor: device.id_vendor(),
+            product: device.id_product(),
+        }),
         syspath: udev.map(|udev| udev.syspath().to_owned()),
     }
 }
