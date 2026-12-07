@@ -3,13 +3,14 @@
 //! or a direct PipeWire connection.
 
 use std::{
-    cell::Cell,
-    io,
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    fmt, io,
     os::fd::{AsFd, BorrowedFd, OwnedFd, RawFd},
-    ptr,
+    ptr::{self, NonNull},
     rc::Rc,
     sync::{
-        Arc,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -168,6 +169,40 @@ pub struct CameraPixels {
     pub bytes: Vec<u8>,
 }
 
+/// Drop guard keeping an underlying PipeWire camera buffer pinned until the
+/// consumer finishes reading or presenting it.
+pub struct CameraFrameRelease {
+    on_drop: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+}
+
+impl CameraFrameRelease {
+    /// Creates a release guard invoking `on_drop` once when dropped.
+    pub fn new(on_drop: impl FnOnce() + Send + 'static) -> Self {
+        Self {
+            on_drop: Mutex::new(Some(Box::new(on_drop))),
+        }
+    }
+}
+
+impl fmt::Debug for CameraFrameRelease {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("CameraFrameRelease")
+    }
+}
+
+impl Drop for CameraFrameRelease {
+    fn drop(&mut self) {
+        let callback = self
+            .on_drop
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(release) = callback {
+            release();
+        }
+    }
+}
+
 /// One frame captured from a PipeWire camera node.
 #[derive(Debug)]
 pub struct CameraFrame {
@@ -175,6 +210,8 @@ pub struct CameraFrame {
     pub height: u32,
     pub pts_ns: u64,
     pub data: CameraFrameData,
+    /// Optional release guard keeping the PipeWire DMABUF buffer held until dropped.
+    pub release: Option<CameraFrameRelease>,
 }
 
 impl CameraFrame {
@@ -262,6 +299,59 @@ impl Default for CameraConfig {
 
 enum CameraControl {
     Stop,
+    ReleaseBuffer(u64),
+}
+
+struct HeldBuffers<B> {
+    next_token: u64,
+    live: HashMap<u64, B>,
+}
+
+impl<B: PartialEq> HeldBuffers<B> {
+    fn new() -> Self {
+        Self {
+            next_token: 0,
+            live: HashMap::new(),
+        }
+    }
+
+    fn insert(&mut self, buffer: B) -> u64 {
+        let token = self.next_token;
+        self.next_token = self.next_token.wrapping_add(1);
+        self.live.insert(token, buffer);
+        token
+    }
+
+    fn take(&mut self, token: u64) -> Option<B> {
+        self.live.remove(&token)
+    }
+
+    fn remove_matching(&mut self, target: &B) {
+        self.live.retain(|_, value| value != target);
+    }
+
+    fn clear(&mut self) {
+        self.live.clear();
+    }
+}
+
+struct DmabufReleaser {
+    held: Rc<RefCell<HeldBuffers<NonNull<pw_sys::pw_buffer>>>>,
+    control: pipewire::channel::Sender<CameraControl>,
+    alive: Arc<AtomicBool>,
+}
+
+impl DmabufReleaser {
+    fn hold(&self, buffer: NonNull<pw_sys::pw_buffer>) -> CameraFrameRelease {
+        let token = self.held.borrow_mut().insert(buffer);
+        let control = self.control.clone();
+        let alive = Arc::clone(&self.alive);
+        CameraFrameRelease::new(move || {
+            if alive.load(Ordering::Acquire) {
+                let _ = control.send(CameraControl::ReleaseBuffer(token));
+            }
+        })
+    }
 }
 
 /// Active PipeWire camera capture stream.
@@ -286,10 +376,18 @@ impl CameraStream {
         let (ready_tx, ready_rx) = mpsc::channel::<Result<(), PipeWireError>>();
 
         let worker_alive = Arc::clone(&alive);
+        let worker_control = control_tx.clone();
         let thread = thread::Builder::new()
             .name("meridian-camera".to_owned())
             .spawn(move || {
-                run_camera_thread(config, &worker_alive, control_rx, &ready_tx, on_frame);
+                run_camera_thread(
+                    config,
+                    &worker_alive,
+                    worker_control,
+                    control_rx,
+                    &ready_tx,
+                    on_frame,
+                );
             })?;
 
         ready_rx.recv().map_err(|_| PipeWireError::ThreadEnded)??;
@@ -340,11 +438,14 @@ struct CameraSetup {
     _core_listener: CoreListener,
     stream: StreamRc,
     listener: StreamListener<()>,
+    held: Rc<RefCell<HeldBuffers<NonNull<pw_sys::pw_buffer>>>>,
 }
 
 fn setup_camera_stream(
     config: CameraConfig,
     started: Instant,
+    control_tx: pipewire::channel::Sender<CameraControl>,
+    alive: Arc<AtomicBool>,
     mut on_frame: impl FnMut(CameraFrame) + Send + 'static,
 ) -> Result<CameraSetup, PipeWireError> {
     pipewire::init();
@@ -378,6 +479,14 @@ fn setup_camera_stream(
     let negotiated: Rc<Cell<Option<NegotiatedVideo>>> = Rc::new(Cell::new(None));
     let neg_param = Rc::clone(&negotiated);
     let neg_proc = Rc::clone(&negotiated);
+    let held: Rc<RefCell<HeldBuffers<NonNull<pw_sys::pw_buffer>>>> =
+        Rc::new(RefCell::new(HeldBuffers::new()));
+    let held_remove = Rc::clone(&held);
+    let releaser = DmabufReleaser {
+        held: Rc::clone(&held),
+        control: control_tx,
+        alive,
+    };
     let quit_stream = main_loop.clone();
 
     let listener = stream
@@ -391,17 +500,13 @@ fn setup_camera_stream(
         .param_changed(move |stream, (), id, param| {
             handle_camera_param_changed(stream, id, param, &neg_param);
         })
-        .process(move |stream, ()| {
-            let Some(mut buffer) = stream.dequeue_buffer() else {
-                return;
-            };
-            let Some(info) = neg_proc.get() else {
-                return;
-            };
-            let pts_ns = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
-            if let Some(frame) = extract_frame(buffer.datas_mut(), info, pts_ns) {
-                on_frame(frame);
+        .remove_buffer(move |_stream, (), raw_buf| {
+            if let Some(ptr) = NonNull::new(raw_buf) {
+                held_remove.borrow_mut().remove_matching(&ptr);
             }
+        })
+        .process(move |stream, ()| {
+            handle_camera_process(stream, &neg_proc, started, &releaser, &mut on_frame);
         })
         .register()?;
 
@@ -430,7 +535,69 @@ fn setup_camera_stream(
         _core_listener: core_listener,
         stream,
         listener,
+        held,
     })
+}
+
+#[expect(
+    unsafe_code,
+    reason = "reads spa_buffer plane descriptors from a dequeued PipeWire pw_buffer"
+)]
+unsafe fn buffer_datas_mut<'a>(
+    raw: NonNull<pw_sys::pw_buffer>,
+) -> &'a mut [pipewire::spa::buffer::Data] {
+    // SAFETY: caller dequeued `raw` from the active stream on the PipeWire thread.
+    let spa_buf: *mut spa_sys::spa_buffer = unsafe { raw.as_ref().buffer };
+    if spa_buf.is_null() {
+        return &mut [];
+    }
+    // SAFETY: `spa_buf` is non-null and owned by the dequeued PipeWire buffer.
+    let (n_datas, datas) = unsafe { ((*spa_buf).n_datas, (*spa_buf).datas) };
+    let Ok(len) = usize::try_from(n_datas) else {
+        return &mut [];
+    };
+    if len == 0 || datas.is_null() {
+        return &mut [];
+    }
+    // SAFETY: `spa_buf` exposes `len` initialized `spa_data` entries.
+    unsafe { std::slice::from_raw_parts_mut(datas.cast::<pipewire::spa::buffer::Data>(), len) }
+}
+
+#[expect(
+    unsafe_code,
+    reason = "dequeues and defers requeuing raw PipeWire buffers across DMABUF consumer lifetimes"
+)]
+fn handle_camera_process(
+    stream: &pipewire::stream::Stream,
+    negotiated: &Cell<Option<NegotiatedVideo>>,
+    started: Instant,
+    releaser: &DmabufReleaser,
+    on_frame: &mut impl FnMut(CameraFrame),
+) {
+    // SAFETY: invoked on the PipeWire stream's process callback thread.
+    let Some(raw_ptr) = NonNull::new(unsafe { stream.dequeue_raw_buffer() }) else {
+        return;
+    };
+    let Some(info) = negotiated.get() else {
+        // SAFETY: returning buffer immediately before format negotiation completes.
+        unsafe { stream.queue_raw_buffer(raw_ptr.as_ptr()) };
+        return;
+    };
+    // SAFETY: `raw_ptr` is exclusively dequeued until re-queued below or via `ReleaseBuffer`.
+    let datas = unsafe { buffer_datas_mut(raw_ptr) };
+    let pts_ns = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+    let Some(mut frame) = extract_frame(datas, info, pts_ns) else {
+        // SAFETY: frame extraction failed; return the unused buffer immediately.
+        unsafe { stream.queue_raw_buffer(raw_ptr.as_ptr()) };
+        return;
+    };
+    if matches!(frame.data, CameraFrameData::Dmabuf { .. }) {
+        frame.release = Some(releaser.hold(raw_ptr));
+    } else {
+        // SAFETY: CPU pixels were copied synchronously out of the buffer.
+        unsafe { stream.queue_raw_buffer(raw_ptr.as_ptr()) };
+    }
+    on_frame(frame);
 }
 
 fn handle_camera_param_changed(
@@ -504,6 +671,7 @@ fn handle_camera_param_changed(
 fn run_camera_thread(
     config: CameraConfig,
     alive: &Arc<AtomicBool>,
+    control_tx: pipewire::channel::Sender<CameraControl>,
     control_rx: pipewire::channel::Receiver<CameraControl>,
     ready_tx: &mpsc::Sender<Result<(), PipeWireError>>,
     on_frame: impl FnMut(CameraFrame) + Send + 'static,
@@ -515,7 +683,14 @@ fn run_camera_thread(
         _core_listener,
         stream,
         listener,
-    } = match setup_camera_stream(config, Instant::now(), on_frame) {
+        held,
+    } = match setup_camera_stream(
+        config,
+        Instant::now(),
+        control_tx,
+        Arc::clone(alive),
+        on_frame,
+    ) {
         Ok(parts) => parts,
         Err(err) => {
             alive.store(false, Ordering::Release);
@@ -525,13 +700,30 @@ fn run_camera_thread(
     };
     let _ = ready_tx.send(Ok(()));
     let quit_loop = main_loop.clone();
-    let _ctrl = control_rx.attach(main_loop.loop_(), move |cmd| match cmd {
+    let release_stream = stream.clone();
+    let release_held = Rc::clone(&held);
+    let ctrl = control_rx.attach(main_loop.loop_(), move |cmd| match cmd {
         CameraControl::Stop => quit_loop.quit(),
+        CameraControl::ReleaseBuffer(token) => {
+            if let Some(ptr) = release_held.borrow_mut().take(token) {
+                #[expect(
+                    unsafe_code,
+                    reason = "requeues a held PipeWire buffer on the stream main-loop thread"
+                )]
+                // SAFETY: `ptr` was dequeued from `release_stream` and has not been
+                // invalidated by `remove_buffer`.
+                unsafe {
+                    release_stream.queue_raw_buffer(ptr.as_ptr());
+                }
+            }
+        }
     });
     main_loop.run();
+    alive.store(false, Ordering::Release);
+    drop(ctrl);
+    held.borrow_mut().clear();
     drop(listener);
     drop(stream);
-    alive.store(false, Ordering::Release);
 }
 
 fn extract_frame(
@@ -577,6 +769,7 @@ fn extract_frame(
                 color_matrix: info.color_matrix,
                 full_range: info.full_range,
             },
+            release: None,
         });
     }
 
@@ -604,6 +797,7 @@ fn extract_frame(
             full_range: info.full_range,
             bytes,
         },
+        release: None,
     })
 }
 
@@ -1132,6 +1326,7 @@ mod tests {
                 color_matrix: CameraColorMatrix::Bt709,
                 full_range: false,
             },
+            release: None,
         };
         let pixels = frame
             .read_linear_pixels()
@@ -1160,6 +1355,7 @@ mod tests {
                 color_matrix: CameraColorMatrix::Bt601,
                 full_range: true,
             },
+            release: None,
         };
         assert!(tiled.read_linear_pixels().expect("tiled ok").is_none());
 
@@ -1180,6 +1376,7 @@ mod tests {
                 color_matrix: CameraColorMatrix::Bt601,
                 full_range: true,
             },
+            release: None,
         };
         assert!(
             invalid_mod
@@ -1187,5 +1384,26 @@ mod tests {
                 .expect("invalid modifier ok")
                 .is_none()
         );
+    }
+
+    #[test]
+    fn held_buffers_defer_release_and_ignore_removed_entries() {
+        let mut held = HeldBuffers::new();
+        let token_a = held.insert(101usize);
+        let token_b = held.insert(202usize);
+
+        let (tx, rx) = mpsc::channel();
+        let guard_a = CameraFrameRelease::new(move || {
+            let _ = tx.send(token_a);
+        });
+        assert!(rx.try_recv().is_err());
+
+        drop(guard_a);
+        let released_token = rx.try_recv().expect("drop sends release token");
+        assert_eq!(held.take(released_token), Some(101usize));
+        assert_eq!(held.take(released_token), None);
+
+        held.remove_matching(&202usize);
+        assert_eq!(held.take(token_b), None);
     }
 }

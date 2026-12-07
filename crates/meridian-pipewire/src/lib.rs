@@ -28,8 +28,8 @@ pub use call_audio::{
     CallAudioConfig,
 };
 pub use camera::{
-    CameraColorMatrix, CameraConfig, CameraFrame, CameraFrameData, CameraPixelFormat, CameraPixels,
-    CameraPlane, CameraStream, video_enum_format_pod,
+    CameraColorMatrix, CameraConfig, CameraFrame, CameraFrameData, CameraFrameRelease,
+    CameraPixelFormat, CameraPixels, CameraPlane, CameraStream, video_enum_format_pod,
 };
 pub use devices::{AudioDevice, AudioDeviceKind, CameraDevice, list_audio_devices, list_cameras};
 

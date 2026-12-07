@@ -7,8 +7,8 @@ use meridian_video::live::{EncodedFrame, LiveCodecError, LiveVideoEncoder};
 use zbus::zvariant::{OwnedFd as ZbusOwnedFd, Value};
 
 pub use meridian_pipewire::{
-    CameraColorMatrix, CameraConfig, CameraDevice, CameraFrame, CameraFrameData, CameraPixelFormat,
-    CameraPixels, CameraPlane, CameraStream, PipeWireError,
+    CameraColorMatrix, CameraConfig, CameraDevice, CameraFrame, CameraFrameData,
+    CameraFrameRelease, CameraPixelFormat, CameraPixels, CameraPlane, CameraStream, PipeWireError,
 };
 
 use crate::{
@@ -141,6 +141,7 @@ pub async fn open_camera(
 ///
 /// Returns `false` if the sink has been dropped or the frame could not be converted.
 pub fn push_camera_frame(pusher: &FramePusher, frame: CameraFrame) -> bool {
+    let release = frame.release;
     match frame.data {
         CameraFrameData::Dmabuf {
             fourcc,
@@ -170,7 +171,7 @@ pub fn push_camera_frame(pusher: &FramePusher, frame: CameraFrame) -> bool {
                 planes: owned_planes,
                 encoding: ColorEncoding { matrix, full_range },
             };
-            pusher.push_dmabuf(dmabuf, None, || {})
+            pusher.push_dmabuf(dmabuf, None, move || drop(release))
         }
         CameraFrameData::Pixels {
             format,
@@ -644,6 +645,7 @@ mod tests {
                 full_range: true,
                 bytes: vec![128u8; 128 * 48],
             },
+            release: None,
         };
         let encoded_yuy2 = encode_camera_frame(&mut encoder, &yuy2_frame).expect("encode yuy2");
         assert!(!encoded_yuy2.data.is_empty());
@@ -669,6 +671,7 @@ mod tests {
                 color_matrix: CameraColorMatrix::Bt709,
                 full_range: false,
             },
+            release: None,
         };
         let encoded_dmabuf =
             encode_camera_frame(&mut encoder, &dmabuf_frame).expect("encode linear dmabuf");
@@ -686,6 +689,7 @@ mod tests {
                 full_range: true,
                 bytes: vec![0u8; 128 * 24],
             },
+            release: None,
         };
         assert!(matches!(
             encode_camera_frame(&mut encoder, &wrong_size),
@@ -722,6 +726,7 @@ mod tests {
                 full_range: true,
                 bytes,
             },
+            release: None,
         };
 
         // I420, RGBA, and BGRA pixel paths all encode cleanly.
@@ -788,10 +793,74 @@ mod tests {
                 color_matrix: CameraColorMatrix::Bt601,
                 full_range: true,
             },
+            release: None,
         };
         assert!(matches!(
             encode_camera_frame(&mut encoder, &tiled_dmabuf),
             Err(LiveCodecError::Io(ref e)) if e.kind() == io::ErrorKind::Unsupported
         ));
+    }
+
+    #[test]
+    fn push_camera_frame_holds_dmabuf_release_until_frame_pusher_releases() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+
+        struct Preview {
+            sink: crate::image::FrameSink,
+        }
+        impl crate::App for Preview {
+            type Message = ();
+            fn update(&mut self, (): ()) {}
+            fn body(&self, _: &crate::Context) -> crate::Body<()> {
+                crate::Body::page(crate::Page::new(crate::frame_sink_contain(&self.sink)))
+            }
+        }
+
+        let mut driver = crate::testing::AppDriver::new(|sender| Preview {
+            sink: sender.frame_sink(),
+        });
+        let pusher = driver.with(|app| app.sink.pusher());
+        let released = Arc::new(AtomicBool::new(false));
+        let mark_released = Arc::clone(&released);
+        let fd = rustix::fs::memfd_create("cam-release-test", rustix::fs::MemfdFlags::CLOEXEC)
+            .expect("memfd");
+        let frame = CameraFrame {
+            width: 320,
+            height: 240,
+            pts_ns: 0,
+            data: CameraFrameData::Dmabuf {
+                fourcc: CameraPixelFormat::Rgba.drm_fourcc(),
+                modifier: 0,
+                planes: vec![CameraPlane {
+                    fd,
+                    offset: 0,
+                    stride: 320 * 4,
+                }],
+                color_matrix: CameraColorMatrix::Bt709,
+                full_range: true,
+            },
+            release: Some(CameraFrameRelease::new(move || {
+                mark_released.store(true, Ordering::Release);
+            })),
+        };
+
+        assert!(push_camera_frame(&pusher, frame));
+        assert!(
+            !released.load(Ordering::Acquire),
+            "DMABUF release must stay held while FramePusher still owns the frame"
+        );
+
+        driver.run_until("pushed camera dmabuf reaches sink", |d| {
+            d.with(|app| app.sink.size()) == Some((320, 240))
+        });
+        drop(driver);
+        drop(pusher);
+        assert!(
+            released.load(Ordering::Acquire),
+            "DMABUF release must run once FramePusher releases the frame"
+        );
     }
 }

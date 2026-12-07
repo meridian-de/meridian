@@ -371,6 +371,7 @@ fn read_dmabuf_poster(
             },
             full_range: false,
         },
+        release: None,
     };
     let Some(pixels) = frame.read_linear_pixels()? else {
         return Err(VideoError::NoFrames);
