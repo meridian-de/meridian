@@ -110,6 +110,48 @@ struct Shared {
     events: async_channel::Sender<Event>,
 }
 
+impl Shared {
+    fn add(&self, sender: String) -> fdo::Result<u32> {
+        let mut state = self.state.lock().expect("screen saver state");
+        let (cookie, started) = state.add(sender)?;
+        if started {
+            let _ = self.events.try_send(Event::Inhibited(true));
+        }
+        Ok(cookie)
+    }
+
+    fn remove(&self, cookie: u32, sender: &str) -> fdo::Result<()> {
+        let mut state = self.state.lock().expect("screen saver state");
+        if state.remove(cookie, sender)? {
+            let _ = self.events.try_send(Event::Inhibited(false));
+        }
+        Ok(())
+    }
+
+    fn remove_sender(&self, sender: &str) {
+        let mut state = self.state.lock().expect("screen saver state");
+        if state.remove_sender(sender) {
+            let _ = self.events.try_send(Event::Inhibited(false));
+        }
+    }
+
+    fn prune_senders(&self, gone: &[String]) {
+        let mut state = self.state.lock().expect("screen saver state");
+        if state.prune_senders(gone) {
+            let _ = self.events.try_send(Event::Inhibited(false));
+        }
+    }
+
+    fn is_inhibited(&self) -> bool {
+        !self
+            .state
+            .lock()
+            .expect("screen saver state")
+            .entries
+            .is_empty()
+    }
+}
+
 #[derive(Clone)]
 struct ScreenSaverIface(Arc<Shared>);
 
@@ -135,16 +177,7 @@ impl ScreenSaverIface {
             reason = reason_for_inhibit,
             "screen saver inhibited"
         );
-        let (cookie, started) = self
-            .0
-            .state
-            .lock()
-            .expect("screen saver state")
-            .add(sender)?;
-        if started {
-            let _ = self.0.events.try_send(Event::Inhibited(true));
-        }
-        Ok(cookie)
+        self.0.add(sender)
     }
 
     #[zbus(name = "UnInhibit")]
@@ -157,16 +190,7 @@ impl ScreenSaverIface {
             .sender()
             .map(zbus::names::UniqueName::as_str)
             .ok_or_else(|| fdo::Error::Failed("missing bus sender".to_owned()))?;
-        let ended = self
-            .0
-            .state
-            .lock()
-            .expect("screen saver state")
-            .remove(cookie, sender)?;
-        if ended {
-            let _ = self.0.events.try_send(Event::Inhibited(false));
-        }
-        Ok(())
+        self.0.remove(cookie, sender)
     }
 
     fn get_active(&self) -> bool {
@@ -210,6 +234,10 @@ impl ScreenSaver {
         let watch = meridian_loop::Task::start(serve_and_watch(bus.clone(), Arc::clone(&shared)));
         let dispatch = meridian_loop::Task::start(async move {
             while let Ok(event) = events_rx.recv().await {
+                let event = match event {
+                    Event::Inhibited(_) => Event::Inhibited(shared.is_inhibited()),
+                    Event::Lock => Event::Lock,
+                };
                 on_event(event);
             }
         });
@@ -285,14 +313,7 @@ async fn reconcile_senders(bus: &Connection, shared: &Arc<Shared>) {
     if gone.is_empty() {
         return;
     }
-    let ended = shared
-        .state
-        .lock()
-        .expect("screen saver state")
-        .prune_senders(&gone);
-    if ended {
-        let _ = shared.events.try_send(Event::Inhibited(false));
-    }
+    shared.prune_senders(&gone);
 }
 
 async fn serve_and_watch(bus: Connection, shared: Arc<Shared>) {
@@ -342,14 +363,7 @@ async fn serve_and_watch(bus: Connection, shared: Arc<Shared>) {
                     continue;
                 };
                 if let Some(departed) = disconnected_sender(&name, &old, &new) {
-                    let ended = shared
-                        .state
-                        .lock()
-                        .expect("screen saver state")
-                        .remove_sender(departed);
-                    if ended {
-                        let _ = shared.events.try_send(Event::Inhibited(false));
-                    }
+                    shared.remove_sender(departed);
                 }
             }
         }
@@ -408,5 +422,66 @@ mod tests {
 
         assert!(state.prune_senders(&[":1.20".to_owned()]));
         assert!(state.tracked_senders().is_empty());
+    }
+
+    fn test_message(member: &str, sender: &str) -> zbus::Message {
+        zbus::Message::method_call(super::PRIMARY_PATH, member)
+            .expect("method call builder")
+            .sender(sender)
+            .expect("sender")
+            .build(&())
+            .expect("message")
+    }
+
+    #[test]
+    fn concurrent_inhibit_and_un_inhibit_keep_event_order() {
+        use std::sync::{Arc, Barrier, Mutex, atomic::AtomicBool};
+
+        const ROUNDS: u32 = 5_000;
+        let (events_tx, events_rx) = async_channel::unbounded();
+        let shared = Arc::new(super::Shared {
+            state: Mutex::default(),
+            locked: Arc::new(AtomicBool::new(false)),
+            events: events_tx,
+        });
+        let iface_inhibit = super::ScreenSaverIface(Arc::clone(&shared));
+        let iface_release = super::ScreenSaverIface(Arc::clone(&shared));
+        let start = Arc::new(Barrier::new(2));
+        let finish = Arc::new(Barrier::new(2));
+        let (peer_start, peer_finish) = (Arc::clone(&start), Arc::clone(&finish));
+
+        let uninhibitor = std::thread::spawn(move || {
+            let msg = test_message("UnInhibit", ":1.10");
+            for round in 1..=ROUNDS {
+                peer_start.wait();
+                while iface_release.un_inhibit(msg.header(), round).is_err() {
+                    std::hint::spin_loop();
+                }
+                peer_finish.wait();
+            }
+        });
+
+        let msg = test_message("Inhibit", ":1.10");
+        for round in 1..=ROUNDS {
+            start.wait();
+            let cookie = iface_inhibit
+                .inhibit(msg.header(), "video", "playback")
+                .expect("inhibit succeeds");
+            assert_eq!(cookie, round);
+            finish.wait();
+
+            let mut last = None;
+            while let Ok(event) = events_rx.try_recv() {
+                if let super::Event::Inhibited(on) = event {
+                    last = Some(on);
+                }
+            }
+            assert_eq!(
+                last,
+                Some(false),
+                "round {round} left final event {last:?} while entries are empty"
+            );
+        }
+        uninhibitor.join().expect("uninhibitor thread exits");
     }
 }
