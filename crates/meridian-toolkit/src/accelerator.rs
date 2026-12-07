@@ -66,8 +66,8 @@ pub fn parts(text: &str) -> Vec<String> {
         return Vec::new();
     };
     let mut parts: Vec<String> = [
-        (held.shift, "Shift"),
         (held.control, "Ctrl"),
+        (held.shift, "Shift"),
         (held.alt, "Alt"),
         (held.super_key, "Super"),
     ]
@@ -421,5 +421,19 @@ mod tests {
         assert_eq!(of(&latin_ctrl_q).as_deref(), Some("<Control>q"));
         assert!(struck(&latin_ctrl_q, "<Control>q"));
         assert!(!struck(&latin_ctrl_q, "<Control>a"));
+    }
+
+    #[test]
+    fn modifier_parts_order_ctrl_before_shift() {
+        assert_eq!(parts("<Shift><Control>n"), ["Ctrl", "Shift", "N"]);
+        assert_eq!(label("<Control><Shift>n"), "Ctrl+Shift+N");
+        assert_eq!(
+            parts("<Super><Alt><Shift><Control>k"),
+            ["Ctrl", "Shift", "Alt", "Super", "K"]
+        );
+        assert_eq!(
+            label("<Super><Alt><Shift><Control>k"),
+            "Ctrl+Shift+Alt+Super+K"
+        );
     }
 }
