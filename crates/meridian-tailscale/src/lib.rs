@@ -277,8 +277,19 @@ fn split(answer: &[u8]) -> (u16, &[u8]) {
 /// and whatever it says changed while it runs.
 pub struct Changes {
     socket: PathBuf,
-    made: Option<Async<OwnedFd>>,
+    made: Option<SocketWatch>,
     stage: Stage,
+}
+
+const WATCH_MASK: inotify::WatchFlags = inotify::WatchFlags::CREATE
+    .union(inotify::WatchFlags::MOVED_TO)
+    .union(inotify::WatchFlags::DELETE_SELF)
+    .union(inotify::WatchFlags::MOVE_SELF);
+
+struct SocketWatch {
+    fd: Async<OwnedFd>,
+    wd: Option<i32>,
+    watched: Option<PathBuf>,
 }
 
 enum Stage {
@@ -297,7 +308,7 @@ pub fn follow() -> Changes {
 }
 
 fn follow_at(socket: PathBuf) -> Changes {
-    let made = watch_made(&socket)
+    let made = SocketWatch::new(&socket)
         .inspect_err(|error| tracing::debug!("tailscaled's socket is not followed: {error}"))
         .ok();
     Changes {
@@ -307,15 +318,126 @@ fn follow_at(socket: PathBuf) -> Changes {
     }
 }
 
-fn watch_made(socket: &Path) -> io::Result<Async<OwnedFd>> {
-    let folder = socket.parent().unwrap_or(Path::new("/"));
-    let made = inotify::init(inotify::CreateFlags::CLOEXEC | inotify::CreateFlags::NONBLOCK)?;
-    inotify::add_watch(
-        &made,
-        folder,
-        inotify::WatchFlags::CREATE | inotify::WatchFlags::MOVED_TO,
-    )?;
-    Async::new(made)
+fn socket_folder(socket: &Path) -> &Path {
+    match socket.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ if socket.is_absolute() => Path::new("/"),
+        _ => Path::new("."),
+    }
+}
+
+fn watch_target(folder: &Path) -> &Path {
+    folder
+        .ancestors()
+        .find(|above| !above.as_os_str().is_empty() && above.is_dir())
+        .unwrap_or_else(|| {
+            if folder.is_absolute() {
+                Path::new("/")
+            } else {
+                Path::new(".")
+            }
+        })
+}
+
+impl SocketWatch {
+    fn new(socket: &Path) -> io::Result<Self> {
+        let fd = inotify::init(inotify::CreateFlags::CLOEXEC | inotify::CreateFlags::NONBLOCK)?;
+        let mut watch = Self {
+            fd: Async::new(fd)?,
+            wd: None,
+            watched: None,
+        };
+        watch.arm(socket, true, true);
+        Ok(watch)
+    }
+
+    fn remove_watch(&self, wd: i32) {
+        if let Err(error) = inotify::remove_watch(self.fd.get_ref(), wd)
+            && error != rustix::io::Errno::INVAL
+        {
+            tracing::debug!("removing old tailscale watch failed: {error}");
+        }
+    }
+
+    fn arm(&mut self, socket: &Path, force: bool, old_ignored: bool) -> bool {
+        let folder = socket_folder(socket);
+        let desired = watch_target(folder);
+        if !force && self.watched.as_deref() == Some(desired) && self.wd.is_some() {
+            return false;
+        }
+        let old_wd = self.wd.take();
+        self.watched = None;
+        let mut attached_folder = false;
+        for above in folder.ancestors() {
+            let candidate = if above.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                above
+            };
+            match inotify::add_watch(self.fd.get_ref(), candidate, WATCH_MASK) {
+                Ok(wd) => {
+                    self.wd = Some(wd);
+                    self.watched = Some(candidate.to_owned());
+                    attached_folder = candidate == folder;
+                    break;
+                }
+                Err(rustix::io::Errno::NOENT | rustix::io::Errno::NOTDIR) => {}
+                Err(error) => {
+                    tracing::debug!(
+                        "tailscaled's folder {} is not watched: {error}",
+                        candidate.display()
+                    );
+                    break;
+                }
+            }
+        }
+        if let Some(old) = old_wd
+            && !old_ignored
+            && self.wd != Some(old)
+        {
+            self.remove_watch(old);
+        }
+        attached_folder
+    }
+
+    fn poll_socket(&mut self, socket: &Path) -> bool {
+        let folder = socket_folder(socket);
+        let watching_folder = self.watched.as_deref() == Some(folder);
+        let name = socket.file_name();
+        let mut room = [std::mem::MaybeUninit::uninit(); 4096];
+        let mut events = inotify::Reader::new(self.fd.get_ref(), &mut room);
+        let mut seen_socket = false;
+        let mut watch_lost = false;
+        let mut old_ignored = false;
+        let mut overflowed = false;
+        loop {
+            let event = match events.next() {
+                Ok(event) => event,
+                Err(rustix::io::Errno::INTR) => continue,
+                Err(_) => break,
+            };
+            let flags = event.events();
+            if flags.contains(inotify::ReadFlags::IGNORED) && Some(event.wd()) == self.wd {
+                watch_lost = true;
+                old_ignored = true;
+            }
+            if flags.intersects(inotify::ReadFlags::DELETE_SELF | inotify::ReadFlags::MOVE_SELF) {
+                watch_lost = true;
+            }
+            if flags.contains(inotify::ReadFlags::QUEUE_OVERFLOW) {
+                overflowed = true;
+            }
+            if watching_folder
+                && event
+                    .file_name()
+                    .is_some_and(|made| Some(OsStr::from_bytes(made.to_bytes())) == name)
+            {
+                seen_socket = true;
+            }
+        }
+        let rearmed_folder = self.arm(socket, watch_lost || overflowed, old_ignored);
+        seen_socket || overflowed || (rearmed_folder && socket.symlink_metadata().is_ok())
+    }
 }
 
 impl Changes {
@@ -330,7 +452,9 @@ impl Changes {
                 }
                 Stage::Listen => {
                     // What was made before is behind this connection.
-                    self.socket_made();
+                    if let Some(watch) = &mut self.made {
+                        watch.poll_socket(&self.socket);
+                    }
                     self.stage = match listen(&self.socket).await {
                         Ok(lines) => Stage::Notices {
                             lines,
@@ -352,33 +476,21 @@ impl Changes {
                     }
                 }
                 Stage::Gone => {
-                    let made = self.made.as_ref()?;
-                    if made.readable().await.is_err() {
+                    let made = self.made.as_ref().filter(|watch| watch.wd.is_some())?;
+                    if made.fd.readable().await.is_err() {
                         self.made = None;
                         return None;
                     }
-                    if self.socket_made() {
+                    if self
+                        .made
+                        .as_mut()
+                        .is_some_and(|watch| watch.poll_socket(&self.socket))
+                    {
                         self.stage = Stage::Tell;
                     }
                 }
             }
         }
-    }
-
-    fn socket_made(&self) -> bool {
-        let Some(made) = &self.made else {
-            return false;
-        };
-        let name = self.socket.file_name();
-        let mut room = [std::mem::MaybeUninit::uninit(); 4096];
-        let mut events = inotify::Reader::new(made.get_ref(), &mut room);
-        let mut seen = false;
-        while let Ok(event) = events.next() {
-            seen |= event
-                .file_name()
-                .is_some_and(|made| Some(OsStr::from_bytes(made.to_bytes())) == name);
-        }
-        seen
     }
 }
 
@@ -513,5 +625,127 @@ mod tests {
         let (status, body) = split(b"HTTP/1.0 403 Forbidden\r\nX: y\r\n\r\naccess denied\n");
         assert_eq!(status, 403);
         assert_eq!(body, b"access denied\n");
+    }
+
+    fn serve_one_notice(
+        listening: std::os::unix::net::UnixListener,
+    ) -> std::thread::JoinHandle<()> {
+        use std::io::{BufRead, Write};
+
+        std::thread::spawn(move || {
+            let (mut connection, _) = listening.accept().expect("accept");
+            let mut asked = String::new();
+            std::io::BufReader::new(&connection)
+                .read_line(&mut asked)
+                .expect("read request");
+            assert!(asked.starts_with("GET /localapi/v0/watch-ipn-bus"));
+            connection
+                .write_all(b"HTTP/1.0 200 OK\r\n\r\n{}\n")
+                .expect("write notice");
+        })
+    }
+
+    fn wait_within<F: std::future::Future + Unpin>(
+        future: F,
+        timeout: std::time::Duration,
+    ) -> Result<F::Output, ()> {
+        use futures_util::future::{Either, select};
+
+        async_io::block_on(async {
+            match select(future, async_io::Timer::after(timeout)).await {
+                Either::Left((value, _)) => Ok(value),
+                Either::Right(_) => Err(()),
+            }
+        })
+    }
+
+    #[test]
+    fn changes_follows_socket_when_runtime_folder_is_created_later() {
+        use std::{
+            future::Future,
+            os::unix::net::UnixListener,
+            task::{Context, Waker},
+            time::Duration,
+        };
+
+        let folder = tempfile::tempdir().expect("temp dir");
+        let runtime = folder.path().join("tailscale");
+        let socket = runtime.join("tailscaled.sock");
+        let mut changes = follow_at(socket.clone());
+        assert_eq!(async_io::block_on(changes.next()), Some(()));
+
+        let listening = {
+            let mut waiting = std::pin::pin!(changes.next());
+            let polled = waiting
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop()));
+            assert!(polled.is_pending());
+
+            std::fs::create_dir(&runtime).expect("create runtime dir");
+            let listening = UnixListener::bind(&socket).expect("bind socket");
+            assert_eq!(wait_within(waiting, Duration::from_secs(1)), Ok(Some(())));
+            listening
+        };
+
+        let server = serve_one_notice(listening);
+        assert_eq!(
+            wait_within(std::pin::pin!(changes.next()), Duration::from_secs(1)),
+            Ok(Some(()))
+        );
+        server.join().expect("server thread");
+    }
+
+    #[test]
+    fn changes_recovers_after_runtime_folder_is_removed_and_recreated() {
+        use std::{
+            future::Future,
+            os::unix::net::UnixListener,
+            task::{Context, Waker},
+            time::Duration,
+        };
+
+        let folder = tempfile::tempdir().expect("temp dir");
+        let runtime = folder.path().join("tailscale");
+        std::fs::create_dir(&runtime).expect("create runtime dir");
+        let socket = runtime.join("tailscaled.sock");
+
+        let first = serve_one_notice(UnixListener::bind(&socket).expect("bind first"));
+        let mut changes = follow_at(socket.clone());
+        assert_eq!(async_io::block_on(changes.next()), Some(()));
+        assert_eq!(
+            wait_within(std::pin::pin!(changes.next()), Duration::from_secs(1)),
+            Ok(Some(()))
+        );
+        assert_eq!(
+            wait_within(std::pin::pin!(changes.next()), Duration::from_secs(1)),
+            Ok(Some(()))
+        );
+        first.join().expect("first server");
+        assert_eq!(
+            wait_within(std::pin::pin!(changes.next()), Duration::from_secs(1)),
+            Ok(Some(()))
+        );
+
+        std::fs::remove_dir_all(&runtime).expect("remove runtime dir");
+
+        let second_listener = {
+            let mut waiting = std::pin::pin!(changes.next());
+            let polled = waiting
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop()));
+            assert!(polled.is_pending());
+
+            std::fs::create_dir(&runtime).expect("recreate runtime dir");
+            let second_listener = UnixListener::bind(&socket).expect("bind second");
+            assert_eq!(wait_within(waiting, Duration::from_secs(1)), Ok(Some(())));
+            second_listener
+        };
+
+        let second = serve_one_notice(second_listener);
+        assert_eq!(
+            wait_within(std::pin::pin!(changes.next()), Duration::from_secs(1)),
+            Ok(Some(()))
+        );
+        second.join().expect("second server");
     }
 }
