@@ -642,20 +642,8 @@ impl V4l2 {
         buffer_call(&self.file, QBUF, &mut buffer, &mut planes)
             .map_err(self.failed("giving a buffer to decode into"))
     }
-}
-
-impl Decoder for V4l2 {
-    fn ready_on(&self) -> Option<BorrowedFd<'_>> {
-        Some(self.file.as_fd())
-    }
-
-    fn ready_for(&self) -> PollFlags {
-        PollFlags::IN | PollFlags::PRI
-    }
-
-    fn feed(&mut self, number: u64, picture: &[u8]) -> Result<Fed, DecodeError> {
-        self.reclaim_output()?;
-        let Some(index) = self.output_free.pop() else {
+    fn feed_picture(&mut self, number: u64, picture: &[u8]) -> Result<Fed, DecodeError> {
+        let Some(&index) = self.output_free.last() else {
             return Ok(Fed::Full);
         };
         let target = &self.output[index as usize];
@@ -676,14 +664,30 @@ impl Decoder for V4l2 {
             microseconds: i64::try_from(number % 1_000_000).unwrap_or(0),
             ..zeroed()
         };
-        self.fed += 1;
         let file = &self.file;
         buffer.planes = planes.as_mut_ptr();
         buffer.length = 1;
         // SAFETY: QBUF takes a buffer whose planes point at as many as its
         // length, alive through the call.
         unsafe { ioctl(file, QBUF, &mut buffer) }.map_err(self.failed("feeding a picture"))?;
+        self.output_free.pop();
+        self.fed += 1;
         Ok(Fed::Accepted)
+    }
+}
+
+impl Decoder for V4l2 {
+    fn ready_on(&self) -> Option<BorrowedFd<'_>> {
+        Some(self.file.as_fd())
+    }
+
+    fn ready_for(&self) -> PollFlags {
+        PollFlags::IN | PollFlags::PRI
+    }
+
+    fn feed(&mut self, number: u64, picture: &[u8]) -> Result<Fed, DecodeError> {
+        self.reclaim_output()?;
+        self.feed_picture(number, picture)
     }
 
     fn buffers(&self) -> DecodeBuffers<'_> {
@@ -746,5 +750,78 @@ impl Drop for V4l2 {
             let mut kind = kind.cast_signed();
             let _ = stream_off(&self.file, &mut kind);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_decoder(buffer_len: usize) -> V4l2 {
+        let fd = rustix::fs::memfd_create("v4l2-feed-test", rustix::fs::MemfdFlags::CLOEXEC)
+            .expect("memfd");
+        let mut output = Vec::with_capacity(OUTPUT_BUFFERS as usize);
+        let mut output_free = Vec::with_capacity(OUTPUT_BUFFERS as usize);
+        for index in 0..OUTPUT_BUFFERS {
+            // SAFETY: anonymous private mapping unmapped by `Mapped::drop`.
+            let at = unsafe {
+                libc::mmap(
+                    ptr::null_mut(),
+                    buffer_len,
+                    libc::PROT_READ | libc::PROT_WRITE,
+                    libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+                    -1,
+                    0,
+                )
+            };
+            assert_ne!(at, libc::MAP_FAILED, "anonymous mmap");
+            output.push(Mapped {
+                at: at.cast(),
+                length: buffer_len,
+            });
+            output_free.push(index);
+        }
+        V4l2 {
+            file: File::from(fd),
+            path: PathBuf::from("/dev/video-test"),
+            output,
+            output_free,
+            capture: Vec::new(),
+            capture_on: false,
+            fed: 0,
+        }
+    }
+
+    #[test]
+    fn oversized_pictures_do_not_exhaust_output_buffers() {
+        let mut decoder = test_decoder(64);
+        for index in 0..=u64::from(OUTPUT_BUFFERS) {
+            let err = decoder.feed_picture(index, &[0u8; 128]);
+            assert!(
+                matches!(err, Err(DecodeError::TooLarge(128, 64))),
+                "attempt {index} returned {err:?}"
+            );
+        }
+        assert_eq!(decoder.output_free.len(), OUTPUT_BUFFERS as usize);
+    }
+
+    #[test]
+    fn failed_qbuf_does_not_exhaust_output_buffers() {
+        let mut decoder = test_decoder(64);
+        for index in 0..=u64::from(OUTPUT_BUFFERS) {
+            let err = decoder.feed_picture(index, &[1u8; 16]);
+            assert!(
+                matches!(
+                    err,
+                    Err(DecodeError::Device {
+                        what: "feeding a picture",
+                        ..
+                    })
+                ),
+                "attempt {index} returned {err:?}"
+            );
+        }
+        assert_eq!(decoder.output_free.len(), OUTPUT_BUFFERS as usize);
+        assert_eq!(decoder.fed, 0);
     }
 }
