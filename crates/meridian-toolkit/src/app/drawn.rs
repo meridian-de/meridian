@@ -826,6 +826,11 @@ impl Drawn {
                 held: false,
                 hover_revealed: false,
                 afresh: self.style.replace(*style) != Some(*style),
+                leaving: if scheme_changed {
+                    crate::draw::Leaving::Canceled
+                } else {
+                    crate::draw::Leaving::Allowed
+                },
                 scale: on.surface.scale(),
                 now: Instant::now(),
                 blinks_until: None,

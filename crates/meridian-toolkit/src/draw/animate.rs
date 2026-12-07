@@ -263,7 +263,7 @@ impl Drawing<'_> {
         } else {
             node.sent.transition = None;
         }
-        if self.transition.is_none() {
+        if self.allows_leaving() && self.transition.is_none() {
             let now = self.now;
             let active = if let Some(spring) = starting_fold_spring(node, drawn) {
                 Some((spring, now))

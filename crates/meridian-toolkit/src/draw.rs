@@ -619,6 +619,12 @@ const PULSE_SECONDS: f32 = 1.4;
 
 const INSENSITIVE: f32 = 0.5;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Leaving {
+    Allowed,
+    Canceled,
+}
+
 pub(crate) struct Drawing<'a> {
     pub(crate) typesetter: &'a mut Typesetter,
     pub(crate) fonts: &'a mut dyn Fonts,
@@ -637,6 +643,7 @@ pub(crate) struct Drawing<'a> {
     pub(crate) held: bool,
     pub(crate) hover_revealed: bool,
     pub(crate) afresh: bool,
+    pub(crate) leaving: Leaving,
     pub(crate) scale: f32,
     pub(crate) now: Instant,
     pub(crate) blinks_until: Option<Instant>,
@@ -724,7 +731,12 @@ impl Drawing<'_> {
     /// already when something it is drawn from changed fails there.
     /// Drops active fade-out and crossfade children so a scheme switch does
     /// not leave old-scheme text fading behind the new scheme.
+    pub(super) fn allows_leaving(&self) -> bool {
+        self.leaving == Leaving::Allowed
+    }
+
     pub(crate) fn cancel_transitions<M>(&mut self, node: &mut Node<M>) {
+        self.leaving = Leaving::Canceled;
         node.sent.fold_transition = None;
         node.sent.attention_cookie = None;
         if let Some((id, _)) = node.sent.attention_node.take() {
@@ -733,16 +745,11 @@ impl Drawing<'_> {
         for departing in node.departing.drain(..) {
             self.forget(departing.node);
         }
-        let is_stack = matches!(node.shown, Shown::Stack { .. });
         for child in &mut node.children {
-            if is_stack && !node.shown.shows(child) {
+            if !node.shown.shows(child) {
                 child.leaving = None;
-                if let Some((id, _)) = child.sent.group {
-                    node.sent.children.retain(|&c| c != id);
-                }
-            } else {
-                self.cancel_transitions(child);
             }
+            self.cancel_transitions(child);
         }
     }
 
@@ -764,10 +771,9 @@ impl Drawing<'_> {
     }
 
     fn passed_over<M>(&mut self, node: &mut Node<M>, fade: Option<Fade>) -> Option<NodeId> {
-        let from = node
-            .sent
-            .drawn_from
-            .filter(|_| !self.afresh && fade.is_none() && self.parent_fade.is_none())?;
+        let from = node.sent.drawn_from.filter(|_| {
+            !self.afresh && self.allows_leaving() && fade.is_none() && self.parent_fade.is_none()
+        })?;
         let (group, _) = node.sent.group.as_ref()?;
         if node.sent.subtree_clean
             && self.transition.is_none()
@@ -1689,7 +1695,8 @@ impl Drawing<'_> {
                 child.leaving = None;
                 ids.push(self.node(child, fade).0);
                 child.sent.listed = true;
-            } else if attached
+            } else if self.allows_leaving()
+                && attached
                 && let Some(spring) = child.look.folds.then_some(child.look.spring).flatten()
             {
                 let starting = child.leaving.is_none();
@@ -1702,7 +1709,9 @@ impl Drawing<'_> {
                     ids.push(id);
                     child.sent.listed = true;
                 }
-            } else if let Some((spring, leave_offset)) = stack_out.filter(|_| attached) {
+            } else if self.allows_leaving()
+                && let Some((spring, leave_offset)) = stack_out.filter(|_| attached)
+            {
                 let starting = child.leaving.is_none();
                 let cookie = *child.leaving.get_or_insert_with(|| self.ids.cookie());
                 let (id, faded) =
@@ -2002,6 +2011,7 @@ pub(crate) fn drawn_with<M>(
         held: false,
         hover_revealed: false,
         afresh: false,
+        leaving: Leaving::Allowed,
         scale: 1.0,
         now: Instant::now(),
         blinks_until: None,
@@ -2047,7 +2057,7 @@ mod tests {
     use meridian_style::{Choices, Style};
     use meridian_text::{FontData, Typesetter};
 
-    use super::{Drawing, Fonts, Ids};
+    use super::{Drawing, Fonts, Ids, Leaving};
     use crate::{
         Widget, WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion,
         entry::Secret,
@@ -2154,6 +2164,7 @@ mod tests {
                 held: false,
                 hover_revealed: false,
                 afresh: false,
+                leaving: Leaving::Allowed,
                 scale: 1.0,
                 now: self.now,
                 blinks_until: None,
@@ -5139,6 +5150,7 @@ mod tests {
                 held: false,
                 hover_revealed: false,
                 afresh: false,
+                leaving: Leaving::Allowed,
                 scale: 1.0,
                 now: Instant::now(),
                 blinks_until: None,
@@ -5985,5 +5997,120 @@ mod tests {
             1,
             "only the empty root group should remain in canvas tree"
         );
+    }
+
+    fn draw_scheme_switch(canvas: &mut Canvas) -> Vec<Edit> {
+        let mut pictures = super::Framed;
+        let mut edits = Vec::new();
+        let mut drawing = Drawing {
+            typesetter: &mut canvas.typesetter,
+            fonts: &mut canvas.fonts,
+            pictures: &mut pictures,
+            ids: &mut canvas.ids,
+            edits: &mut edits,
+            signals: SIGNALS,
+            foreground: [1.0, 1.0, 1.0, 1.0],
+            focus_ring: ([0.0, 0.0, 1.0, 0.5], 2.0),
+            selection: [0.0, 0.0, 1.0, 0.3],
+            link: [0.0, 0.0, 1.0, 1.0],
+            default_link: [0.0, 0.0, 1.0, 1.0],
+            transition: None,
+            recolor: None,
+            parent_fade: None,
+            held: false,
+            hover_revealed: false,
+            afresh: true,
+            leaving: Leaving::Allowed,
+            scale: 1.0,
+            now: canvas.now,
+            blinks_until: None,
+            surface: None,
+        };
+        drawing.cancel_transitions(&mut canvas.root);
+        drawing.root(&mut canvas.root, None);
+        canvas.ids.sent();
+        edits
+    }
+
+    #[test]
+    fn cancel_transitions_detaches_leaving_stack_child_with_edit_children() {
+        let view = |shown: usize| -> View<()> {
+            crate::stack(
+                shown,
+                [
+                    empty().min_size(80.0, 40.0).key(0_usize),
+                    empty().min_size(80.0, 40.0).key(1_usize),
+                ],
+            )
+            .crossfade(Spring::SWIFT)
+            .into()
+        };
+        let mut canvas = Canvas::new(view(0));
+        let _ = canvas.draw(None);
+        let _ = canvas.draw(Some(view(1)));
+
+        let root_group = group_of(&canvas.root);
+        let leaving_id = group_of(&canvas.root.children[0]);
+        let active_id = group_of(&canvas.root.children[1]);
+        assert_eq!(canvas.root.sent.children, [leaving_id, active_id]);
+        assert!(canvas.root.children[0].leaving.is_some());
+
+        let edits = draw_scheme_switch(&mut canvas);
+        let sent_children = edits.iter().rev().find_map(|edit| match edit {
+            Edit::Children { group, children } if *group == root_group => Some(children.clone()),
+            _ => None,
+        });
+        assert_eq!(
+            sent_children,
+            Some(vec![active_id]),
+            "scheme switch must emit Edit::Children detaching the leaving stack child: {edits:?}"
+        );
+        assert_eq!(canvas.root.sent.children, [active_id]);
+        assert!(canvas.root.children[0].leaving.is_none());
+    }
+
+    #[test]
+    fn cancel_transitions_detaches_leaving_child_of_clipped_stack() {
+        let view = |shown: usize| -> View<()> {
+            crate::stack(
+                shown,
+                [
+                    empty().min_size(80.0, 40.0).key(0_usize),
+                    empty().min_size(80.0, 40.0).key(1_usize),
+                ],
+            )
+            .clip()
+            .box_shadow(BoxShadow {
+                offset: Point { x: 0.0, y: 2.0 },
+                blur: 8.0,
+                spread: 0.0,
+                color: [0.0, 0.0, 0.0, 0.3],
+                inset: false,
+            })
+            .slide(Spring::SWIFT, crate::Axis::Across)
+            .into()
+        };
+        let mut canvas = Canvas::new(view(0));
+        let _ = canvas.draw(None);
+        let _ = canvas.draw(Some(view(1)));
+
+        let cut_group = canvas.root.sent.cut.as_ref().expect("clipped cut group").0;
+        let leaving_id = group_of(&canvas.root.children[0]);
+        let active_id = group_of(&canvas.root.children[1]);
+        assert_eq!(canvas.root.sent.cut_children, [leaving_id, active_id]);
+        assert!(canvas.root.children[0].leaving.is_some());
+
+        let edits = draw_scheme_switch(&mut canvas);
+        let sent_children = edits.iter().rev().find_map(|edit| match edit {
+            Edit::Children { group, children } if *group == cut_group => Some(children.clone()),
+            _ => None,
+        });
+        assert_eq!(
+            sent_children,
+            Some(vec![active_id]),
+            "scheme switch must emit Edit::Children on the clipped cut group: {edits:?}"
+        );
+        assert_eq!(canvas.root.sent.cut_children, [active_id]);
+        assert!(canvas.root.children[0].leaving.is_none());
     }
 }
