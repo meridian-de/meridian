@@ -8,6 +8,7 @@ use std::{
     collections::{HashMap, VecDeque},
     num::NonZeroU32,
     rc::{Rc, Weak},
+    time::Duration,
 };
 
 use futures_util::StreamExt;
@@ -29,6 +30,7 @@ use crate::{
 
 pub const NAME: &str = "org.gnome.keyring.SystemPrompter";
 const PATH: &str = "/org/gnome/keyring/Prompter";
+const INTERFACE: &str = "org.gnome.keyring.internal.Prompter";
 const CALLBACK: &str = "org.gnome.keyring.internal.Prompter.Callback";
 const FAILED: &str = bus::error::FAILED;
 const INVALID_ARGS: &str = bus::error::INVALID_ARGS;
@@ -44,6 +46,11 @@ const INTROSPECTION: &str = r#"<node>
 </node>"#;
 
 const MAX_WAITING: usize = 32;
+// A caller holding the screen after BeginPrompting has no dialog on screen
+// for the user to dismiss, so reclaim the lock if PerformPrompt does not arrive.
+const PERFORM_WITHIN: Duration = Duration::from_secs(5);
+// After an answer is delivered, allow time for key derivation before reclaiming.
+const FOLLOW_UP_WITHIN: Duration = Duration::from_secs(30);
 
 #[derive(Debug, thiserror::Error)]
 pub enum StartError {
@@ -66,6 +73,7 @@ struct Active {
     ready: bool,
     properties: Properties,
     dialog: Option<Rc<Dialog>>,
+    idle_timeout: Option<meridian_loop::Task>,
 }
 
 pub struct Prompter {
@@ -195,33 +203,55 @@ impl Shared {
             return;
         }
         let header = call.header();
+        let path = header.path().map(zbus::zvariant::ObjectPath::as_str);
+        let interface = header.interface().map(zbus::names::InterfaceName::as_str);
         let sender = header.sender().map_or("", |sender| sender.as_str());
         let method = header.member().map_or("", |member| member.as_str());
-        let answer = if method == "PerformPrompt" {
-            bus::args::<(OwnedObjectPath, String, bus::Properties, String)>(call).and_then(
-                |(path, kind, changed, text)| {
-                    let callback = Callback {
-                        name: sender.to_owned(),
-                        path: path.as_str().to_owned(),
-                    };
-                    self.perform(&callback, &kind, changed, &text)
-                },
-            )
-        } else {
-            bus::args::<(OwnedObjectPath,)>(call).and_then(|(path,)| {
-                let callback = Callback {
-                    name: sender.to_owned(),
-                    path: path.as_str().to_owned(),
-                };
-                if method == "BeginPrompting" {
-                    self.begin(callback)
-                } else {
-                    self.stop(&callback, true);
-                    Ok(())
-                }
-            })
-        };
+        let answer = self.dispatch(path, interface, sender, method, call);
         self.outbox.reply(call, answer.map(|()| Return::empty()));
+    }
+
+    fn dispatch(
+        self: &Rc<Self>,
+        path: Option<&str>,
+        interface: Option<&str>,
+        sender: &str,
+        method: &str,
+        call: &Message,
+    ) -> Result<(), (&'static str, String)> {
+        if path != Some(PATH) {
+            return Err((
+                bus::error::UNKNOWN_OBJECT,
+                format!("no object {}", path.unwrap_or("")),
+            ));
+        }
+        if interface != Some(INTERFACE) {
+            return Err((
+                bus::error::UNKNOWN_INTERFACE,
+                format!("no interface {}", interface.unwrap_or("")),
+            ));
+        }
+        let callback_of = |object_path: OwnedObjectPath| Callback {
+            name: sender.to_owned(),
+            path: object_path.as_str().to_owned(),
+        };
+        match method {
+            "BeginPrompting" => {
+                let (object_path,) = bus::args::<(OwnedObjectPath,)>(call)?;
+                self.begin(callback_of(object_path))
+            }
+            "PerformPrompt" => {
+                let (object_path, kind, changed, text) =
+                    bus::args::<(OwnedObjectPath, String, bus::Properties, String)>(call)?;
+                self.perform(&callback_of(object_path), &kind, changed, &text)
+            }
+            "StopPrompting" => {
+                let (object_path,) = bus::args::<(OwnedObjectPath,)>(call)?;
+                self.stop(&callback_of(object_path), true);
+                Ok(())
+            }
+            other => Err((bus::error::UNKNOWN_METHOD, format!("no method {other}"))),
+        }
     }
 
     fn replied(self: &Rc<Self>, reply: &Message) {
@@ -316,6 +346,7 @@ impl Shared {
             .map_err(|error| (INVALID_ARGS, format!("invalid secret exchange: {error}")))?;
         active.received = true;
         active.ready = false;
+        active.idle_timeout = None;
         active.properties.update(changed);
         let dialog = active.dialog.get_or_insert_with(|| {
             let (weak, given_up) = (Rc::downgrade(self), Rc::downgrade(self));
@@ -371,12 +402,13 @@ impl Shared {
             else {
                 return;
             };
-            let text = if active.received {
-                active.exchange.send(secret)
+            let (text, within) = if active.received {
+                (active.exchange.send(secret), FOLLOW_UP_WITHIN)
             } else {
-                Ok(active.exchange.begin())
+                (Ok(active.exchange.begin()), PERFORM_WITHIN)
             };
             active.ready = true;
+            active.idle_timeout = Some(self.arm_idle_timeout(callback.clone(), within));
             text
         };
         let Ok(text) = text else {
@@ -445,7 +477,34 @@ impl Shared {
             ready: false,
             properties: Properties::default(),
             dialog: None,
+            idle_timeout: None,
         }));
         self.send_ready(&callback, "", None, &bus::Properties::new());
+    }
+
+    fn arm_idle_timeout(
+        self: &Rc<Self>,
+        callback: Callback,
+        within: Duration,
+    ) -> meridian_loop::Task {
+        let weak = Rc::downgrade(self);
+        meridian_loop::Task::start(async move {
+            meridian_loop::sleep(within).await;
+            let Some(shared) = weak.upgrade() else {
+                return;
+            };
+            let still_idle = shared
+                .active
+                .borrow()
+                .as_ref()
+                .is_some_and(|active| active.callback == callback && active.ready);
+            if still_idle {
+                tracing::debug!(
+                    "{} did not follow PromptReady within {within:?}",
+                    callback.name
+                );
+                shared.stop(&callback, true);
+            }
+        })
     }
 }

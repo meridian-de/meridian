@@ -263,3 +263,51 @@ fn pinentry_asks_through_it() {
     let _ = pinentry.kill();
     let _ = pinentry.wait();
 }
+
+#[test]
+fn an_idle_caller_times_out_and_yields_to_the_next_client() {
+    let setup = Setup::start();
+    let mut idle = setup.asker("org.example.Idle");
+    let mut second = setup.asker("org.example.Second");
+    idle.begin();
+    idle.wait_ready();
+    second.begin();
+    second.wait_ready();
+    wait_until("the idle client told it is done", || {
+        !idle.service.calls_to("PromptDone").is_empty()
+    });
+}
+
+#[test]
+fn an_unknown_method_returns_unknown_method_without_stopping_prompt() {
+    let setup = Setup::start();
+    let mut asker = setup.asker("org.example.Asker");
+    asker.begin();
+    asker.wait_ready();
+    let callback =
+        glib::variant::ObjectPath::try_from(crate::support::CALLBACK_PATH).expect("callback path");
+    let error = asker
+        .service
+        .connection()
+        .call_sync(
+            Some(PROMPTER),
+            "/org/gnome/keyring/Prompter",
+            "org.gnome.keyring.internal.Prompter",
+            "UnknownAction",
+            Some(&(callback,).to_variant()),
+            None,
+            gio::DBusCallFlags::NONE,
+            -1,
+            gio::Cancellable::NONE,
+        )
+        .expect_err("unknown method must be refused");
+    assert_eq!(
+        gio::DBusError::remote_error(&error).as_deref(),
+        Some("org.freedesktop.DBus.Error.UnknownMethod"),
+        "{error}"
+    );
+    assert!(asker.service.calls_to("PromptDone").is_empty());
+    asker.perform("password", &[message("Still active")]);
+    setup.wait_card();
+    asker.stop();
+}
