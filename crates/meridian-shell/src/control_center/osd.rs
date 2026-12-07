@@ -353,6 +353,7 @@ struct Pill {
 
 impl Pill {
     fn present(&mut self, shows: Shows, msec: u32) {
+        self.held = false;
         self.shows = Some(shows);
         self.shown += 1;
         self.hide_after(msec);
@@ -370,10 +371,10 @@ impl Pill {
             && *shown == sets
         {
             *level = value;
+            self.held = held;
+            self.shown += 1;
+            self.hide_after(SHOWN_MSEC);
         }
-        self.held = held;
-        self.shown += 1;
-        self.hide_after(SHOWN_MSEC);
         (self.slid)(sets, f64::from(value), held);
     }
 }
@@ -396,7 +397,6 @@ impl Component for Pill {
                     *shown_icon = icon;
                     return;
                 }
-                self.held = false;
                 self.present(Shows::Setting(icon, level), SHOWN_MSEC);
             }
             Message::Icon(sets, icon) => {
@@ -514,4 +514,68 @@ fn song(title: &str, artist: &str, cover: &Cover) -> View<Message> {
     ]
     .spacing(SPACING)
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use meridian_toolkit::testing::Driver;
+
+    use super::{Cover, Message, Pill, Sets};
+
+    fn osd_driver() -> Driver<Pill> {
+        Driver::new(|sender| Pill {
+            sender,
+            shows: None,
+            shown: 0,
+            timer: None,
+            held: false,
+            slid: Box::new(|_, _, _| {}),
+            bottom: 0,
+        })
+    }
+
+    #[test]
+    fn a_song_replacing_a_held_slider_clears_held_and_arms_the_hide_timer() {
+        let mut driver = osd_driver();
+        driver.send(Message::Setting(
+            "audio-volume-medium-symbolic".to_owned(),
+            Some((0.5, 1.0, Sets::Volume)),
+        ));
+        driver.send(Message::Slid(Sets::Volume, 0.6, true));
+        assert!(driver.with(|pill| pill.held && pill.timer.is_none()));
+
+        driver.send(Message::Song(
+            "Track".to_owned(),
+            "Artist".to_owned(),
+            Cover::None,
+        ));
+        assert!(
+            driver.with(|pill| !pill.held),
+            "song OSD must clear held state from the replaced slider"
+        );
+        assert!(
+            driver.with(|pill| pill.timer.is_some()),
+            "song OSD must arm a hide timer so it does not stay stuck visible"
+        );
+        let shown = driver.with(|pill| pill.shown);
+        driver.send(Message::Hide(shown));
+        assert!(driver.with(|pill| pill.shows.is_none()));
+    }
+
+    #[test]
+    fn a_late_slide_event_does_not_hold_a_song_osd_open() {
+        let mut driver = osd_driver();
+        driver.send(Message::Song(
+            "Track".to_owned(),
+            "Artist".to_owned(),
+            Cover::None,
+        ));
+        assert!(driver.with(|pill| !pill.held && pill.timer.is_some()));
+
+        driver.send(Message::Slid(Sets::Volume, 0.6, true));
+        assert!(
+            driver.with(|pill| !pill.held && pill.timer.is_some()),
+            "late slider event must not set held or disarm the song OSD hide timer"
+        );
+    }
 }
