@@ -4,6 +4,7 @@
 #![expect(unsafe_code, reason = "Vulkan is called through raw function pointers")]
 
 use std::{
+    collections::VecDeque,
     ops::Range,
     os::fd::{AsRawFd, BorrowedFd, FromRawFd, IntoRawFd, OwnedFd},
     sync::{
@@ -296,7 +297,7 @@ impl Spare for Mapped {
 /// Buffers let go of, kept a while so that one made and dropped frame after
 /// frame, as the staging for a surface's every commit is, is not made anew
 /// each time. Each comes back once the last run using it ended.
-pub(crate) struct Spares<T>(Mutex<Vec<(T, Instant)>>);
+pub(crate) struct Spares<T>(Mutex<VecDeque<(T, Instant)>>);
 
 impl<T> Default for Spares<T> {
     fn default() -> Self {
@@ -307,9 +308,13 @@ impl<T> Default for Spares<T> {
 impl<T: Spare> Spares<T> {
     fn keep(&self, spare: T) {
         let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        kept.push((spare, Instant::now()));
-        while kept.iter().map(|(spare, _)| spare.bytes()).sum::<usize>() > MAX_SPARE_BYTES {
-            kept.remove(0);
+        kept.push_back((spare, Instant::now()));
+        let mut total: usize = kept.iter().map(|(spare, _)| spare.bytes()).sum();
+        while total > MAX_SPARE_BYTES {
+            let Some((dropped, _)) = kept.pop_front() else {
+                break;
+            };
+            total -= dropped.bytes();
         }
     }
 
@@ -321,7 +326,7 @@ impl<T: Spare> Spares<T> {
             .rev()
             .filter(|(_, (spare, _))| fits(spare))
             .min_by_key(|(_, (spare, _))| spare.bytes())?;
-        Some(kept.remove(at).0)
+        kept.remove(at).map(|(spare, _)| spare)
     }
 
     pub(crate) fn until(&self) -> Option<Instant> {
@@ -1486,6 +1491,25 @@ mod tests {
         assert!(spares.take(|kept| kept.0 > 30).is_none());
         spares.let_go_of_all();
         assert_eq!(spares.until(), None);
+    }
+
+    #[test]
+    fn spares_evict_oldest_entries_first_past_the_byte_cap() {
+        let spares = Spares::default();
+        spares.keep(Kept(30 << 20));
+        spares.keep(Kept(20 << 20));
+        spares.keep(Kept(10 << 20));
+        spares.keep(Kept(20 << 20));
+        assert_eq!(spares.bytes(), 50 << 20);
+        assert!(spares.take(|kept| kept.0 == (30 << 20)).is_none());
+        assert_eq!(
+            spares
+                .take(|kept| kept.0 == (10 << 20))
+                .expect("10 MiB kept")
+                .0,
+            10 << 20
+        );
+        assert_eq!(spares.bytes(), 40 << 20);
     }
 
     #[test]
