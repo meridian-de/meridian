@@ -76,14 +76,15 @@ struct Placing {
 
 impl Placing {
     fn within(&self, group: &Group) -> Self {
+        let max_scale = f64::from(meridian_canvas::limits::SCALE);
         Self {
             offset: (
                 self.offset.0 + f64::from(group.translation.x) * self.scale.0,
                 self.offset.1 + f64::from(group.translation.y) * self.scale.1,
             ),
             scale: (
-                self.scale.0 * f64::from(group.scale.x),
-                self.scale.1 * f64::from(group.scale.y),
+                (self.scale.0 * f64::from(group.scale.x)).min(max_scale),
+                (self.scale.1 * f64::from(group.scale.y)).min(max_scale),
             ),
         }
     }
@@ -1063,8 +1064,8 @@ impl Building<'_, '_> {
             return true;
         }
         self.reach.of(id).is_some_and(|reach| {
-            let shown = self.spot.exact(placing.rect(reach)).to_i32_up();
-            crate::glass::grown(shown, 1).overlaps(self.bounds)
+            let shown = self.spot.exact(placing.rect(reach));
+            shown.overlaps(crate::glass::grown(self.bounds, 1).to_f64())
         })
     }
 
@@ -1749,6 +1750,10 @@ fn look(
     fade: [f32; 4],
 ) -> Look {
     let pixels = (placed.scale.0 * spot.scale.x, placed.scale.1 * spot.scale.y);
+    let output_scale = spot.scale.x.max(spot.scale.y);
+    let max_blur =
+        (f64::from(meridian_canvas::limits::BLUR) * output_scale).min(layer::MAX_BLUR_DEVIATION);
+    let max_offset = f64::from(meridian_canvas::limits::COORDINATE) * output_scale;
     let filter = group.filter.unwrap_or(Filter {
         blur: 0.0,
         brightness: 1.0,
@@ -1768,8 +1773,8 @@ fn look(
                 )
             }),
         blur: (
-            f64::from(filter.blur) * pixels.0,
-            f64::from(filter.blur) * pixels.1,
+            (f64::from(filter.blur) * pixels.0).min(max_blur),
+            (f64::from(filter.blur) * pixels.1).min(max_blur),
         ),
         brightness: filter.brightness,
         saturation: filter.saturation,
@@ -1779,13 +1784,13 @@ fn look(
             .filter(|shadow| shadow.color[3] > 0.0)
             .map(|shadow| Cast {
                 offset: (
-                    f64::from(shadow.offset.x) * pixels.0,
-                    f64::from(shadow.offset.y) * pixels.1,
+                    (f64::from(shadow.offset.x) * pixels.0).clamp(-max_offset, max_offset),
+                    (f64::from(shadow.offset.y) * pixels.1).clamp(-max_offset, max_offset),
                 ),
                 // A drop shadow's blur is twice its deviation, as CSS's.
                 deviation: (
-                    f64::from(shadow.blur) / 2.0 * pixels.0,
-                    f64::from(shadow.blur) / 2.0 * pixels.1,
+                    (f64::from(shadow.blur) / 2.0 * pixels.0).min(max_blur),
+                    (f64::from(shadow.blur) / 2.0 * pixels.1).min(max_blur),
                 ),
                 color: premultiplied(shadow.color, painting),
             })
@@ -3710,5 +3715,111 @@ mod tests {
             model.pictures.layers.until(PICTURES_KEPT_FOR).is_none(),
             "expected no offscreen group picture for disjoint elements or single faded text"
         );
+    }
+
+    #[test]
+    fn nested_scaled_groups_bound_cumulative_scale_and_blur() {
+        let scaled = Group {
+            scale: At {
+                x: meridian_canvas::limits::SCALE,
+                y: meridian_canvas::limits::SCALE,
+            },
+            ..Group::default()
+        };
+        let blurred = Group {
+            filter: Some(Filter {
+                blur: 100.0,
+                brightness: 1.0,
+                saturation: 1.0,
+            }),
+            ..scaled.clone()
+        };
+        let placed = Placing {
+            offset: (0.0, 0.0),
+            scale: (1.0, 1.0),
+        }
+        .within(&scaled)
+        .within(&scaled)
+        .within(&blurred);
+        let max_scale = f64::from(meridian_canvas::limits::SCALE);
+        assert!(
+            placed.scale.0 <= max_scale && placed.scale.1 <= max_scale,
+            "cumulative scale {:?} exceeded {max_scale}",
+            placed.scale
+        );
+        let drawing = (Glyphs::default(), Icons::default(), RefCell::default());
+        let group_look = look(
+            &blurred,
+            placed,
+            at_one(),
+            painting_at(Instant::now(), &drawing),
+            [0.0; 4],
+        );
+        let max_blur = f64::from(meridian_canvas::limits::BLUR);
+        assert!(
+            group_look.blur.0 <= max_blur && group_look.blur.1 <= max_blur,
+            "blur {:?} exceeded {max_blur}",
+            group_look.blur
+        );
+    }
+
+    #[test]
+    fn nested_scaled_groups_with_blur_draw_without_overflow() {
+        let mut gpu = Gpu::any().expect("a GPU");
+        let drawing = (Glyphs::default(), Icons::default(), RefCell::default());
+        let scaled = Group {
+            scale: At {
+                x: meridian_canvas::limits::SCALE,
+                y: meridian_canvas::limits::SCALE,
+            },
+            ..Group::default()
+        };
+        let blurred = Group {
+            filter: Some(Filter {
+                blur: 0.01,
+                brightness: 1.0,
+                saturation: 1.0,
+            }),
+            ..scaled.clone()
+        };
+        let rect = Filled {
+            rect: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 1.0,
+                height: 1.0,
+            },
+            radii: [0.0; 4],
+            color: [1.0, 0.0, 0.0, 1.0],
+            bottom: None,
+            border: None,
+        };
+        let mut edits: Vec<_> = (2..=5)
+            .map(|id| meridian_canvas::Edit::Node {
+                id: node_id(id),
+                node: NodeData::Group(scaled.clone()),
+            })
+            .collect();
+        edits.push(meridian_canvas::Edit::Node {
+            id: node_id(6),
+            node: NodeData::Group(blurred),
+        });
+        edits.push(meridian_canvas::Edit::Node {
+            id: node_id(7),
+            node: NodeData::Rectangle(rect),
+        });
+        edits.extend((2..=6).map(|id| meridian_canvas::Edit::Children {
+            group: node_id(id),
+            children: vec![node_id(id + 1)],
+        }));
+        let mut model = tree(edits, vec![node_id(2)]);
+        let drawn = elements(
+            &mut model,
+            &Resources::default(),
+            &mut gpu.renderer,
+            at_one(),
+            painting_at(Instant::now(), &drawing),
+        );
+        assert!(!drawn.is_empty());
     }
 }

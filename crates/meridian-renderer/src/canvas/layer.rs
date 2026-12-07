@@ -33,6 +33,14 @@ use crate::{
 
 const MAX_DEVIATION: f64 = 8.0;
 
+// Caps blur downsampling levels so `1_i32 << halvings` and blur pyramid
+// dimensions stay bounded under scaled deviations.
+const MAX_HALVINGS: u32 = 10;
+
+// Largest physical blur deviation handled by the pyramid without exceeding
+// `MAX_DEVIATION` texels at `MAX_HALVINGS`.
+pub(super) const MAX_BLUR_DEVIATION: f64 = MAX_DEVIATION * (1_u32 << MAX_HALVINGS) as f64;
+
 /// Deviations past which a blur leaves less than a byte of alpha.
 const REACH: f64 = 4.0;
 const TILE: i32 = 512;
@@ -81,7 +89,9 @@ impl Look {
     /// How far past what is drawn its blur and shadows may show, in whole
     /// pixels.
     pub fn spill(&self) -> i32 {
-        self.reach().ceil() as i32 + self.moved().ceil() as i32
+        (self.reach().ceil() as i32)
+            .saturating_add(self.moved().ceil() as i32)
+            .min(i32::MAX / 4)
     }
 
     fn reach(&self) -> f64 {
@@ -89,9 +99,12 @@ impl Look {
             .iter()
             .map(|shadow| {
                 let (x, y) = shadow.through(self.blur);
-                REACH * x.max(y)
+                REACH * clamped_deviation(x.max(y))
             })
-            .fold(REACH * self.blur.0.max(self.blur.1), f64::max)
+            .fold(
+                REACH * clamped_deviation(self.blur.0.max(self.blur.1)),
+                f64::max,
+            )
     }
 
     fn moved(&self) -> f64 {
@@ -307,16 +320,25 @@ struct Blur {
     done: Texture,
 }
 
+fn clamped_deviation(deviation: f64) -> f64 {
+    if deviation.is_nan() || deviation <= 0.0 {
+        0.0
+    } else {
+        deviation.min(MAX_BLUR_DEVIATION)
+    }
+}
+
 fn halvings(deviation: f64) -> u32 {
+    let deviation = clamped_deviation(deviation);
     let mut halvings = 0;
-    while deviation / f64::from(1_u32 << halvings) > MAX_DEVIATION {
+    while halvings < MAX_HALVINGS && deviation / f64::from(1_u32 << halvings) > MAX_DEVIATION {
         halvings += 1;
     }
     halvings
 }
 
 fn left(deviation: f64, halvings: u32) -> f64 {
-    let texel = f64::from(1_u32 << halvings);
+    let texel = f64::from(1_u32 << halvings.min(MAX_HALVINGS));
     let halved = (texel * texel - 1.0) / 12.0;
     let doubled = if halvings > 0 {
         texel * texel / 6.0
@@ -373,8 +395,8 @@ impl Blur {
         let (width, height) = from.size();
         let texel = [1.0 / width as f32, 1.0 / height as f32];
         // A deviation of nothing is a pass that takes each texel as it is.
-        let across = left(deviation.0, halvings).max(1e-3) as f32;
-        let down = left(deviation.1, halvings).max(1e-3) as f32;
+        let across = left(clamped_deviation(deviation.0), halvings).max(1e-3) as f32;
+        let down = left(clamped_deviation(deviation.1), halvings).max(1e-3) as f32;
         if halvings == 0 {
             scene::pass(
                 renderer,
@@ -902,13 +924,10 @@ fn area(
     }
     let texel = 1_i32 << look.halvings();
     let room = grown(extent, reach);
+    let align = |side: i32| side.saturating_add(texel - 1) / texel * texel;
     Some(Rectangle::new(
         room.loc,
-        (
-            (room.size.w + texel - 1) / texel * texel,
-            (room.size.h + texel - 1) / texel * texel,
-        )
-            .into(),
+        (align(room.size.w), align(room.size.h)).into(),
     ))
 }
 
@@ -1363,5 +1382,39 @@ mod tests {
             drawn_again <= 1,
             "{drawn_again} pictures drawn again in 11 steps"
         );
+    }
+
+    #[test]
+    fn extreme_blur_deviation_caps_halvings_and_bounds_area() {
+        for deviation in [1.0e11, f64::INFINITY] {
+            let level = halvings(deviation);
+            assert!(
+                1_i32.checked_shl(level).is_some_and(|texel| texel > 0),
+                "halvings({deviation}) = {level} overflows i32 texel"
+            );
+        }
+        assert_eq!(halvings(f64::NAN), 0);
+
+        let square = Element::new(
+            Id::new(),
+            Rectangle::new((100, 80).into(), (40, 40).into()),
+            Draw::Solid([1.0; 4]),
+        );
+        let look = Look {
+            clip: None,
+            blur: (1.0e11, 1.0e11),
+            brightness: 1.0,
+            saturation: 1.0,
+            fade: [0.0; 4],
+            shadows: Vec::new(),
+            opacity: 1.0,
+        };
+        let bounds = Rectangle::from_size(Size::from(SIZE));
+        let sized = area(&[square], &look, bounds).expect("visible blurred area");
+        let texel = 1_i32 << look.halvings();
+        assert!(texel > 0);
+        assert!(sized.size.w > 0 && sized.size.h > 0);
+        assert_eq!(sized.size.w % texel, 0);
+        assert_eq!(sized.size.h % texel, 0);
     }
 }
