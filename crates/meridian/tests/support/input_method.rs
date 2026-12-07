@@ -126,6 +126,33 @@ impl InputMethod {
         self.commit();
     }
 
+    /// Last `done` serial received from the compositor.
+    pub fn done_serial(&self) -> u32 {
+        self.composer.done
+    }
+
+    /// Sends a commit with an explicit `done` serial.
+    pub fn commit_with_serial(
+        &mut self,
+        serial: u32,
+        delete: Option<(u32, u32)>,
+        text: Option<&str>,
+        preedit: Option<&str>,
+    ) {
+        if let Some((before, after)) = delete {
+            self.method.delete_surrounding_text(before, after);
+        }
+        if let Some(text) = text {
+            self.method.commit_string(text.to_owned());
+        }
+        if let Some(preedit) = preedit {
+            let end = i32::try_from(preedit.len()).expect("preedit fits i32");
+            self.method.set_preedit_string(preedit.to_owned(), end, end);
+        }
+        self.method.commit(serial);
+        self.queue.flush().expect("the commit sent");
+    }
+
     fn commit(&mut self) {
         self.method.commit(self.composer.done);
         self.queue.flush().expect("the commit sent");

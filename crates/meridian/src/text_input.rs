@@ -375,6 +375,9 @@ impl Field {
                 object.done(if current { self.serial } else { 0 });
             }
             Object::V1(object) => {
+                if !current {
+                    return;
+                }
                 let serial = self.serial;
                 if let Some((before, after)) = composed.delete {
                     let index = i32::try_from(before).unwrap_or(i32::MAX);

@@ -77,6 +77,38 @@ fn an_input_method_types_into_an_old_text_field() {
 }
 
 #[test]
+fn stale_commit_is_not_delivered_to_an_old_text_field() {
+    let session = Session::start();
+    let (_first, _, mut method) =
+        field_in_use(&session, Solid::new("first", 0xFFFFFF).with_text_field());
+    let stale_serial = method.done_serial();
+
+    let (second, second_window) =
+        session.open_window(Solid::new("browser", 0xFFFFFF).with_old_text_field());
+    session.focus(second_window.id);
+    method.wait_activated(2);
+    assert!(method.done_serial() > stale_serial);
+
+    let mark = second.heard().mark();
+    method.commit_with_serial(stale_serial, Some((2, 1)), Some("stale"), Some("old"));
+    method.roundtrip();
+    session.settle();
+
+    method.type_text("fresh");
+    second.heard().wait_since(mark, "fresh text", |heard| {
+        *heard == Heard::Typed("fresh".to_owned())
+    });
+    let delivered: Vec<Heard> = second.heard().heard().split_off(mark);
+    assert!(
+        !delivered.iter().any(
+            |heard| matches!(heard, Heard::Deleted { .. } | Heard::Composing(_))
+                || *heard == Heard::Typed("stale".to_owned())
+        ),
+        "stale commit must not reach the newly focused v1 text field: {delivered:?}"
+    );
+}
+
+#[test]
 fn the_input_method_lets_go_as_the_keyboard_leaves_the_field() {
     let session = Session::start();
     let (_field, _, mut method) =
