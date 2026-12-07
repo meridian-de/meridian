@@ -447,11 +447,10 @@ pub fn texel_margin(stretch: (f64, f64)) -> (f64, f64) {
     )
 }
 
-/// Where a rectangle of a texture's pixels lands in output pixels, drawn
-/// over `geometry`: through the inverse of the very matrix the texture is
-/// sampled with, so damage and drawing cannot disagree; grown by a texel
-/// where the drawing scales it, as the linear filter textures are drawn
-/// with reads the texels around each.
+// Maps top-left-origin buffer damage to output pixels via the inverse of
+// `texture_matrix` (omitting `y_inverted` V-flip because damage rects stay
+// top-left even for bottom-first storage), grown by a texel when scaled for
+// linear filtering.
 fn buffer_to_output<T: Image>(
     sampled: &Sampled<T>,
     geometry: Rectangle<i32, Physical>,
@@ -474,7 +473,12 @@ fn buffer_to_output<T: Image>(
     )
     .to_f64()
     .intersection(bounds)?;
-    let to_texture = draw::sampling_matrix(sampled, geometry.size);
+    let to_texture = draw::texture_matrix(
+        sampled.src,
+        Rectangle::from_size(geometry.size),
+        sampled.image.size(),
+        sampled.transform,
+    );
     let to_local = to_texture.inverse();
     let corners = [
         (rect.loc.x, rect.loc.y),
@@ -569,6 +573,57 @@ pub mod tests {
             buffer_to_output(&sampled, rect(5, 5, 100, 50), changed, 0),
             Some(rect(15, 15, 10, 10))
         );
+    }
+
+    #[derive(Debug, Clone, PartialEq)]
+    struct InvertedPicture((i32, i32));
+
+    impl Image for InvertedPicture {
+        fn same(&self, other: &Self) -> bool {
+            self == other
+        }
+
+        fn size(&self) -> Size<i32, Buffer> {
+            Size::from(self.0)
+        }
+
+        fn y_inverted(&self) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn y_inverted_buffer_damage_maps_to_top_left_output() {
+        let history = Rc::new(History::default());
+        let sampled = Sampled {
+            image: InvertedPicture((100, 50)),
+            src: Rectangle::from_size(Size::from((100.0, 50.0))),
+            transform: Transform::Normal,
+            content: Some(Content::of(&history)),
+        };
+        let top_rows = Rectangle::<i32, Buffer>::new(Point::from((0, 0)), Size::from((100, 10)));
+        assert_eq!(
+            buffer_to_output(&sampled, rect(5, 5, 100, 50), top_rows, 0),
+            Some(rect(5, 5, 100, 10))
+        );
+
+        let id = Id::new();
+        let make = |content| {
+            Element::new(
+                id,
+                rect(5, 5, 100, 50),
+                Draw::Texture(Sampled {
+                    content: Some(content),
+                    ..sampled.clone()
+                }),
+            )
+        };
+        let mut tracker = Tracker::default();
+        let output = Size::from((200, 100));
+        let _ = tracker.frame(vec![make(Content::of(&history))], output, 0, [0.0; 4]);
+        history.changed(vec![top_rows]);
+        let drawn = tracker.frame(vec![make(Content::of(&history))], output, 1, [0.0; 4]);
+        assert_eq!(drawn.damage, vec![rect(5, 5, 100, 10)]);
     }
 
     #[test]
