@@ -5,7 +5,7 @@ use std::{
     io::{self, BufReader},
     os::unix::net::UnixStream,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, PoisonError,
         mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
     thread::{self, JoinHandle},
@@ -52,6 +52,8 @@ pub trait Conversation {
     fn ask(&mut self, text: &str, secret: bool) -> Option<Zeroizing<String>>;
     /// Shows `text`, as an error or not.
     fn tell(&mut self, text: &str, error: bool);
+    /// Registers a hook that interrupts authentication when canceled outside `ask`.
+    fn on_cancel(&mut self, _cancel: Box<dyn FnOnce() + Send>) {}
 }
 
 /// One person's login: who they are, checked, then their session.
@@ -85,9 +87,51 @@ pub struct Offer {
 
 type Writer = Arc<Mutex<UnixStream>>;
 
+#[derive(Default)]
+struct CancelState {
+    canceled: bool,
+    hook: Option<Box<dyn FnOnce() + Send>>,
+}
+
+#[derive(Clone, Default)]
+struct Canceller(Arc<Mutex<CancelState>>);
+
+impl Canceller {
+    fn register(&self, hook: Box<dyn FnOnce() + Send>) {
+        let run_now = {
+            let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            if state.canceled {
+                Some(hook)
+            } else {
+                state.hook = Some(hook);
+                None
+            }
+        };
+        if let Some(hook) = run_now {
+            hook();
+        }
+    }
+
+    fn clear(&self) {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).hook = None;
+    }
+
+    fn trigger(&self) {
+        let hook = {
+            let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            state.canceled = true;
+            state.hook.take()
+        };
+        if let Some(hook) = hook {
+            hook();
+        }
+    }
+}
+
 struct Authenticating<L> {
     answers: Sender<Option<Zeroizing<String>>>,
     done: Receiver<(L, bool)>,
+    canceller: Canceller,
     thread: JoinHandle<()>,
 }
 
@@ -186,6 +230,7 @@ fn send(writer: &Writer, reply: &Reply) -> io::Result<()> {
 struct Asking {
     writer: Writer,
     answers: Receiver<Option<Zeroizing<String>>>,
+    canceller: Canceller,
 }
 
 impl Conversation for Asking {
@@ -205,17 +250,25 @@ impl Conversation for Asking {
         };
         let _ = send(&self.writer, &message);
     }
+
+    fn on_cancel(&mut self, cancel: Box<dyn FnOnce() + Send>) {
+        self.canceller.register(cancel);
+    }
 }
 
 fn authenticate<L: Login>(mut login: L, user: String, writer: Writer) -> Authenticating<L> {
     let (answers, asked) = mpsc::channel();
     let (finished, done) = mpsc::channel();
+    let canceller = Canceller::default();
+    let worker_canceller = canceller.clone();
     let thread = thread::spawn(move || {
         let mut asking = Asking {
             writer: Arc::clone(&writer),
             answers: asked,
+            canceller: worker_canceller.clone(),
         };
         let verdict = login.authenticate(&user, &mut asking);
+        worker_canceller.clear();
         let reply = match &verdict {
             Ok(()) => Reply::Authenticated,
             Err(error) => Reply::Refused {
@@ -230,6 +283,7 @@ fn authenticate<L: Login>(mut login: L, user: String, writer: Writer) -> Authent
     Authenticating {
         answers,
         done,
+        canceller,
         thread,
     }
 }
@@ -249,6 +303,7 @@ fn cancel<L>(state: &mut State<L>) {
     if let State::Authenticating(going) = std::mem::replace(state, State::Idle) {
         drop(going.done);
         let _ = going.answers.send(None);
+        going.canceller.trigger();
         let _ = going.thread.join();
     }
 }

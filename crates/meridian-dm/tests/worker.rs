@@ -222,3 +222,129 @@ fn a_login_given_up_is_refused() {
     assert!(setup.login().authenticate("ada", &mut typist).is_err());
     assert_eq!(typist.asked.len(), 1);
 }
+
+struct KillOnDrop(Option<i32>);
+
+impl Drop for KillOnDrop {
+    fn drop(&mut self) {
+        if let Some(raw) = self.0.take()
+            && let Some(pid) = rustix::process::Pid::from_raw(raw)
+        {
+            let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
+        }
+    }
+}
+
+fn write_blocked_worker(root: &Path, pid_file: &Path) -> std::path::PathBuf {
+    let stub = root.join("blocked-worker");
+    fs::write(
+        &stub,
+        format!(
+            "#!/bin/sh\n\
+             printf '%s\\n' \"$$\" > '{}'\n\
+             printf '{{\"message\":{{\"text\":\"Place your finger on the reader\",\"error\":false}}}}\\n'\n\
+             exec sleep 30\n",
+            pid_file.display()
+        ),
+    )
+    .expect("stub worker script writes");
+    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755))
+        .expect("stub worker made executable");
+    stub
+}
+
+fn blocked_offer() -> meridian_dm::greeter::Offer {
+    meridian_dm::greeter::Offer {
+        users: vec![meridian_dm::protocol::User {
+            name: "ada".to_owned(),
+            real_name: None,
+            icon: None,
+            last_session: None,
+        }],
+        desktops: vec![meridian("true")],
+    }
+}
+
+#[test]
+fn canceling_a_blocked_worker_terminates_it_and_unblocks_greeter() {
+    use std::{
+        io::BufReader,
+        os::unix::net::UnixStream,
+        sync::mpsc,
+        thread,
+        time::{Duration, Instant},
+    };
+
+    use meridian_dm::{
+        greeter::serve,
+        protocol::{self, Reply, Request},
+    };
+
+    let directory = tempfile::tempdir().expect("tempdir creates");
+    let pid_file = directory.path().join("worker.pid");
+    let stub = write_blocked_worker(directory.path(), &pid_file);
+    let seat = Seat {
+        service: "meridian-login".to_owned(),
+        class: "user".to_owned(),
+        vt: None,
+    };
+    let offer = blocked_offer();
+    let (mut screen, mdm_stream) = UnixStream::pair().expect("socket pair creates");
+    let mut reader = BufReader::new(screen.try_clone().expect("stream clones"));
+    let mdm = thread::spawn(move || {
+        serve(&mdm_stream, &offer, || {
+            WorkerLogin::new(&stub, seat.clone())
+        })
+    });
+
+    protocol::send(
+        &mut screen,
+        &Request::LogIn {
+            user: "ada".to_owned(),
+        },
+    )
+    .expect("LogIn sends");
+    assert_eq!(
+        protocol::receive::<Reply>(&mut reader).expect("reply reads"),
+        Some(Reply::Message {
+            text: "Place your finger on the reader".to_owned(),
+            error: false,
+        })
+    );
+    let worker_pid: i32 = fs::read_to_string(&pid_file)
+        .expect("worker pid written")
+        .trim()
+        .parse()
+        .expect("numeric worker pid");
+    let mut cleanup = KillOnDrop(Some(worker_pid));
+
+    let started = Instant::now();
+    protocol::send(&mut screen, &Request::Cancel).expect("Cancel sends");
+    protocol::send(&mut screen, &Request::Users).expect("Users sends");
+    let (reply_tx, reply_rx) = mpsc::channel();
+    let reader_thread = thread::spawn(move || {
+        let _ = reply_tx.send(protocol::receive::<Reply>(&mut reader));
+    });
+    let reply = reply_rx.recv_timeout(Duration::from_secs(3));
+    assert!(
+        matches!(reply, Ok(Ok(Some(Reply::Users { .. })))),
+        "greeter did not answer Users promptly after Cancel: {reply:?} ({:?})",
+        started.elapsed()
+    );
+    cleanup.0 = None;
+    assert!(
+        !Path::new(&format!("/proc/{worker_pid}")).exists(),
+        "canceled worker pid {worker_pid} still exists"
+    );
+
+    screen
+        .shutdown(std::net::Shutdown::Both)
+        .expect("screen shuts down");
+    reader_thread.join().expect("reader thread joins");
+    assert!(
+        mdm.join()
+            .expect("mdm thread joins")
+            .expect("serve ok")
+            .is_none()
+    );
+}

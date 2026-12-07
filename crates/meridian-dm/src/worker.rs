@@ -14,8 +14,12 @@ use std::{
     },
     path::Path,
     process::{Child, ChildStdin, ChildStdout, Command, ExitCode, ExitStatus, Stdio},
+    sync::{Arc, Mutex, PoisonError},
+    thread,
+    time::{Duration, Instant},
 };
 
+use rustix::process::{Pid, Signal, kill_process};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
@@ -30,6 +34,8 @@ use crate::{
 /// Where a session's programs are looked for, before its login shell's
 /// profile says otherwise.
 const PATH: &str = "/usr/local/bin:/usr/bin";
+// Grace period for PAM modules to release hardware on SIGTERM before SIGKILL.
+const CANCEL_GRACE: Duration = Duration::from_millis(200);
 
 #[derive(Debug, thiserror::Error)]
 enum WorkError {
@@ -372,7 +378,7 @@ fn order() -> Option<Order> {
 }
 
 struct Worker {
-    child: Child,
+    child: Arc<Mutex<Child>>,
     input: ChildStdin,
     output: BufReader<ChildStdout>,
 }
@@ -389,7 +395,7 @@ impl Worker {
             return Err(LoginError::Pipes);
         };
         Ok(Self {
-            child,
+            child: Arc::new(Mutex::new(child)),
             input,
             output: BufReader::new(output),
         })
@@ -410,11 +416,29 @@ impl Worker {
     }
 }
 
+fn terminate_child(child: &Mutex<Child>) {
+    let mut child = child.lock().unwrap_or_else(PoisonError::into_inner);
+    if !matches!(child.try_wait(), Ok(None)) {
+        return;
+    }
+    let _ = kill_process(Pid::from_child(&child), Signal::TERM);
+    let deadline = Instant::now() + CANCEL_GRACE;
+    while Instant::now() < deadline {
+        if !matches!(child.try_wait(), Ok(None)) {
+            return;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
 impl Drop for Worker {
     fn drop(&mut self) {
-        if matches!(self.child.try_wait(), Ok(None)) {
-            let _ = self.child.kill();
-            let _ = self.child.wait();
+        let mut child = self.child.lock().unwrap_or_else(PoisonError::into_inner);
+        if matches!(child.try_wait(), Ok(None)) {
+            let _ = child.kill();
+            let _ = child.wait();
         }
     }
 }
@@ -479,6 +503,8 @@ impl Login for WorkerLogin {
         conversation: &mut dyn Conversation,
     ) -> Result<(), LoginError> {
         let mut worker = Worker::spawn(&self.program, &self.seat, user)?;
+        let cancel_child = Arc::clone(&worker.child);
+        conversation.on_cancel(Box::new(move || terminate_child(&cancel_child)));
         loop {
             match worker.hear()? {
                 Reply::Prompt { text, secret } => {
@@ -542,15 +568,26 @@ impl Session {
 
     /// Whether the session has ended.
     pub fn ended(&mut self) -> bool {
-        !matches!(self.worker.child.try_wait(), Ok(None))
+        !matches!(
+            self.worker
+                .child
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .try_wait(),
+            Ok(None)
+        )
     }
 
     /// Waits for the session to end, which closes it.
     ///
     /// # Errors
     /// When the worker cannot be waited for.
-    pub fn wait(mut self) -> io::Result<ExitStatus> {
-        self.worker.child.wait()
+    pub fn wait(self) -> io::Result<ExitStatus> {
+        self.worker
+            .child
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .wait()
     }
 }
 
