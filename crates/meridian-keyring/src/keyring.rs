@@ -81,6 +81,13 @@ pub struct Opened {
     pub contents: Contents,
 }
 
+/// Mutable state of an unlocked keyring, saved before a disk write so a failed
+/// save can roll back in memory without duplicating the locked master key.
+pub struct Snapshot {
+    header: Header,
+    contents: Contents,
+}
+
 pub struct Keyring {
     id: String,
     file: Option<PathBuf>,
@@ -445,6 +452,20 @@ impl Keyring {
     /// The header and master key, to check a file written from `encode`.
     pub fn master(&self) -> Option<&Locked> {
         self.opened().map(|opened| &opened.master)
+    }
+
+    pub fn snapshot(&self) -> Option<Snapshot> {
+        self.opened().map(|opened| Snapshot {
+            header: opened.header.clone(),
+            contents: opened.contents.clone(),
+        })
+    }
+
+    pub fn restore(&mut self, snapshot: Snapshot) {
+        if let State::Open(opened) = &mut self.state {
+            opened.header = snapshot.header;
+            opened.contents = snapshot.contents;
+        }
     }
 }
 

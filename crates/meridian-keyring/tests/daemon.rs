@@ -626,3 +626,188 @@ print('ok')
         "ok"
     );
 }
+
+struct ReadOnlyDir(std::path::PathBuf);
+
+impl ReadOnlyDir {
+    fn lock(path: std::path::PathBuf) -> Self {
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o500))
+            .expect("set directory read-only");
+        Self(path)
+    }
+}
+
+impl Drop for ReadOnlyDir {
+    fn drop(&mut self) {
+        let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o700));
+    }
+}
+
+fn read_secret(connection: &gio::DBusConnection, item: &str, session: &str) -> Vec<u8> {
+    let reply = call(
+        connection,
+        item,
+        ITEM,
+        "GetSecret",
+        Some(&(object(session),).to_variant()),
+    )
+    .expect("GetSecret succeeds");
+    reply
+        .child_value(0)
+        .child_value(2)
+        .fixed_array::<u8>()
+        .expect("secret bytes")
+        .to_vec()
+}
+
+fn set_dbus_property(
+    connection: &gio::DBusConnection,
+    path: &str,
+    interface: &str,
+    name: &str,
+    value: &Variant,
+) -> Result<Variant, glib::Error> {
+    call(
+        connection,
+        path,
+        "org.freedesktop.DBus.Properties",
+        "Set",
+        Some(&(interface, name, value.clone()).to_variant()),
+    )
+}
+
+fn attempt_mutations_while_read_only(
+    home: &Home,
+    connection: &gio::DBusConnection,
+    session: &str,
+    existing: &str,
+) {
+    let _ro = ReadOnlyDir::lock(home.keyrings());
+    assert!(
+        create_item(
+            connection,
+            LOGIN,
+            session,
+            "Lost",
+            &[("kind", "lost")],
+            b"x"
+        )
+        .is_err()
+    );
+    assert!(
+        call(
+            connection,
+            existing,
+            ITEM,
+            "SetSecret",
+            Some(&Variant::tuple_from_iter([secret(
+                session,
+                b"second-secret"
+            )])),
+        )
+        .is_err()
+    );
+    assert!(
+        set_dbus_property(connection, existing, ITEM, "Label", &"Renamed".to_variant()).is_err()
+    );
+    let changed = std::collections::HashMap::from([("kind".to_owned(), "changed".to_owned())]);
+    assert!(
+        set_dbus_property(
+            connection,
+            existing,
+            ITEM,
+            "Attributes",
+            &changed.to_variant(),
+        )
+        .is_err()
+    );
+    assert!(
+        set_dbus_property(
+            connection,
+            LOGIN,
+            COLLECTION,
+            "Label",
+            &"Renamed".to_variant()
+        )
+        .is_err()
+    );
+    assert!(call(connection, existing, ITEM, "Delete", None).is_err());
+    assert!(
+        call(
+            connection,
+            ROOT,
+            SERVICE,
+            "SetAlias",
+            Some(&("work", object(LOGIN)).to_variant()),
+        )
+        .is_err()
+    );
+    assert_eq!(
+        home.control(control::CHANGE, &[b"correct horse", b"other"]),
+        control::FAILED
+    );
+}
+
+#[test]
+fn failed_save_rolls_back_in_memory_state() {
+    let mut home = Home::new();
+    assert_eq!(home.login("correct horse"), control::DONE);
+    let connection = home.bus.connect();
+    let session = plain_session(&connection);
+    let existing = create_item(
+        &connection,
+        LOGIN,
+        &session,
+        "Original",
+        &[("kind", "original")],
+        b"first-secret",
+    )
+    .expect("seed item creates");
+
+    attempt_mutations_while_read_only(&home, &connection, &session, &existing);
+
+    assert_eq!(search(&connection, &[("kind", "lost")]), (vec![], vec![]));
+    assert_eq!(
+        search(&connection, &[("kind", "original")]),
+        (vec![existing.clone()], vec![])
+    );
+    assert_eq!(
+        search(&connection, &[("kind", "changed")]),
+        (vec![], vec![])
+    );
+    assert_eq!(
+        read_secret(&connection, &existing, &session),
+        b"first-secret"
+    );
+    assert_eq!(
+        property(&connection, &existing, ITEM, "Label").str(),
+        Some("Original")
+    );
+    assert_eq!(
+        property(&connection, LOGIN, COLLECTION, "Label").str(),
+        Some("Login")
+    );
+    let alias_reply = call(
+        &connection,
+        ROOT,
+        SERVICE,
+        "ReadAlias",
+        Some(&("work",).to_variant()),
+    )
+    .expect("ReadAlias succeeds");
+    assert_eq!(alias_reply.child_value(0).str(), Some("/"));
+
+    assert!(
+        create_item(
+            &connection,
+            LOGIN,
+            &session,
+            "After",
+            &[("kind", "after")],
+            b"ok"
+        )
+        .is_ok()
+    );
+    home.restart();
+    assert_eq!(home.login("correct horse"), control::DONE);
+}

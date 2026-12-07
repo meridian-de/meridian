@@ -417,13 +417,15 @@ impl Daemon {
         }
         {
             let mut aliases = self.aliases.borrow_mut();
-            aliases.retain(|(alias, _)| alias != name);
+            let mut updated = aliases.clone();
+            updated.retain(|(alias, _)| alias != name);
             if let Some(id) = id {
-                aliases.push((name.to_owned(), id.to_owned()));
+                updated.push((name.to_owned(), id.to_owned()));
             }
             self.store
-                .save_aliases(&aliases)
+                .save_aliases(&updated)
                 .map_err(ChangeError::Aliases)?;
+            *aliases = updated;
         }
         self.sync_objects();
         Ok(())
@@ -491,6 +493,29 @@ impl Daemon {
             tracing::warn!("cannot save the keyring {id}: {error}");
             ChangeError::Save(error)
         })
+    }
+
+    /// Mutates keyring `id` and saves it, restoring its previous state if saving fails.
+    pub fn mutate_and_save<T>(
+        &self,
+        id: &str,
+        change: impl FnOnce(&mut Keyring) -> Result<T, KeyringError>,
+    ) -> Result<T, ChangeError> {
+        let mut keyrings = self.keyrings.borrow_mut();
+        let keyring = keyrings
+            .iter_mut()
+            .find(|keyring| keyring.id() == id)
+            .ok_or_else(|| ChangeError::Gone(id.to_owned()))?;
+        let before = keyring.file().and_then(|_| keyring.snapshot());
+        let outcome = change(keyring)?;
+        if let Err(error) = self.store.save(keyring) {
+            tracing::warn!("cannot save the keyring {id}: {error}");
+            if let Some(before) = before {
+                keyring.restore(before);
+            }
+            return Err(ChangeError::Save(error));
+        }
+        Ok(outcome)
     }
 
     pub fn emit<B: Serialize + DynamicType>(
@@ -755,14 +780,8 @@ impl Daemon {
                 if app_id.is_some() && interface == COLLECTION {
                     return Err(access_denied());
                 }
-                if self.set_property(call.path, &interface, &name, &value, app_id) {
-                    Ok(Return::empty())
-                } else {
-                    Err(Refusal::new(
-                        INVALID_ARGS,
-                        format!("{name} cannot be set so"),
-                    ))
-                }
+                self.set_property(call.path, &interface, &name, &value, app_id)?;
+                Ok(Return::empty())
             }
             member => Err(Refusal::new(UNKNOWN_METHOD, format!("no method {member}"))),
         }
@@ -1245,11 +1264,8 @@ impl Daemon {
         replace: bool,
     ) -> Result<String, Refusal> {
         let (number, new) = self
-            .with_keyring_mut(id, |keyring| keyring.create_item(draft, replace))
-            .ok_or_else(|| no_such_object(&collection_path(id)))?
-            .map_err(|error| keyring_refusal(&error))?;
-        self.save(id)
-            .map_err(|error| Refusal::new(FAILED, error.to_string()))?;
+            .mutate_and_save(id, |keyring| keyring.create_item(draft, replace))
+            .map_err(|error| change_refusal(&error, &collection_path(id)))?;
         let path = item_path(id, number);
         self.sync_objects();
         for collection in self.collection_paths(id) {
@@ -1276,11 +1292,8 @@ impl Daemon {
         }
         match call.member {
             "Delete" => {
-                self.with_keyring_mut(&id, |keyring| keyring.delete_item(number))
-                    .ok_or_else(|| no_such_object(path))?
-                    .map_err(|error| keyring_refusal(&error))?;
-                self.save(&id)
-                    .map_err(|error| Refusal::new(FAILED, error.to_string()))?;
+                self.mutate_and_save(&id, |keyring| keyring.delete_item(number))
+                    .map_err(|error| change_refusal(&error, path))?;
                 self.sync_objects();
                 for collection in self.collection_paths(&id) {
                     self.emit(
@@ -1339,11 +1352,8 @@ impl Daemon {
         number: u32,
         change: impl FnOnce(&mut crate::format::Item),
     ) -> Result<(), Refusal> {
-        self.with_keyring_mut(id, |keyring| keyring.change_item(number, change))
-            .ok_or_else(|| no_such_object(&item_path(id, number)))?
-            .map_err(|error| keyring_refusal(&error))?;
-        self.save(id)
-            .map_err(|error| Refusal::new(FAILED, error.to_string()))?;
+        self.mutate_and_save(id, |keyring| keyring.change_item(number, change))
+            .map_err(|error| change_refusal(&error, &item_path(id, number)))?;
         let path = item_path(id, number);
         for collection in self.collection_paths(id) {
             self.emit(
@@ -1494,46 +1504,33 @@ impl Daemon {
         property: &str,
         value: &OwnedValue,
         app_id: Option<&str>,
-    ) -> bool {
+    ) -> Result<(), Refusal> {
+        let invalid = || Refusal::new(INVALID_ARGS, format!("{property} cannot be set so"));
         let text = || <&str>::try_from(value).ok().map(str::to_owned);
         match (self.resolve(path), interface, property) {
             (Some(Target::Collection(id)), COLLECTION, "Label") => {
-                let Some(label) = text() else {
-                    return false;
-                };
-                let set = self
-                    .with_keyring_mut(&id, |keyring| keyring.set_label(label))
-                    .is_some_and(|result| result.is_ok());
-                if set && self.save(&id).is_ok() {
-                    self.collection_changed(&id);
-                    return true;
-                }
-                false
+                let label = text().ok_or_else(invalid)?;
+                self.mutate_and_save(&id, |keyring| keyring.set_label(label))
+                    .map_err(|error| change_refusal(&error, path))?;
+                self.collection_changed(&id);
+                Ok(())
             }
             (Some(Target::Item(id, number)), ITEM, "Label") => {
-                let Some(label) = text() else {
-                    return false;
-                };
-                keyring::check_label(&label).is_ok()
-                    && self
-                        .change_item(&id, number, |item| item.label = label)
-                        .is_ok()
+                let label = text().ok_or_else(invalid)?;
+                keyring::check_label(&label).map_err(|_| invalid())?;
+                self.change_item(&id, number, |item| item.label = label)
             }
             (Some(Target::Item(id, number)), ITEM, "Attributes") => {
-                let Some(mut attributes) = attributes_of(value) else {
-                    return false;
-                };
+                let mut attributes = attributes_of(value).ok_or_else(invalid)?;
                 if let Some(app_id) = app_id {
                     attributes.insert(APP_ATTRIBUTE.to_owned(), app_id.to_owned());
                 }
-                keyring::check_attributes(&attributes).is_ok()
-                    && self
-                        .change_item(&id, number, |item| item.attributes = attributes)
-                        .is_ok()
+                keyring::check_attributes(&attributes).map_err(|_| invalid())?;
+                self.change_item(&id, number, |item| item.attributes = attributes)
             }
             // Kept as the xdg:schema attribute, which clients set along.
-            (Some(Target::Item(..)), ITEM, "Type") => true,
-            _ => false,
+            (Some(Target::Item(..)), ITEM, "Type") => Ok(()),
+            _ => Err(invalid()),
         }
     }
 
@@ -1755,6 +1752,14 @@ async fn identify_caller(bus: &Connection, sender: &str) -> Caller {
         Ok(pid) if !meridian_desktop::access::sandboxed(pid) => Caller::Session,
         Ok(pid) => Caller::App(meridian_desktop::access::app_id(pid)),
         Err(_) => Caller::App(None),
+    }
+}
+
+fn change_refusal(error: &ChangeError, path: &str) -> Refusal {
+    match error {
+        ChangeError::Gone(_) => no_such_object(path),
+        ChangeError::Keyring(error) => keyring_refusal(error),
+        _ => Refusal::new(FAILED, error.to_string()),
     }
 }
 

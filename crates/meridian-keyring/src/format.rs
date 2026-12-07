@@ -98,7 +98,7 @@ pub struct Item {
 }
 
 /// What the body holds.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Contents {
     pub next_id: u32,
     pub items: Vec<Item>,

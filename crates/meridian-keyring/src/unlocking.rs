@@ -201,11 +201,9 @@ impl Daemon {
             meridian_loop::off_thread(move || format::wrap(&master, &password, Kdf::DEFAULT))
                 .await
                 .map_err(|_| ChangeError::Derivation)??;
-        self.with_keyring_mut(id, |keyring| {
+        self.mutate_and_save(id, |keyring| {
             keyring.set_wrapping(Kdf::DEFAULT, salt, wrapped)
         })
-        .ok_or_else(|| ChangeError::Gone(id.to_owned()))??;
-        self.save(id)
     }
 
     /// How long to wait before trying keyring `id` again after wrong
