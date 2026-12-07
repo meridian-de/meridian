@@ -528,7 +528,8 @@ impl<M: 'static> From<Table<M>> for View<M> {
             header.leave_out_overflow()
         } else {
             header
-        };
+        }
+        .margin(Insets::x(crate::preferences::SIDEBAR_SIDES));
         let tree_for_keys = tree.clone();
         let rows = lazy_grid(1, row_count, (0.0, height), move |at| {
             let row_cells = cells.iter().enumerate().map(|(column, spec)| {
@@ -600,6 +601,7 @@ impl<M: 'static> From<Table<M>> for View<M> {
                 }
             });
         }
+        let rows = rows.margin(Insets::x(crate::preferences::SIDEBAR_SIDES));
         let scroller = if scroll_insets == (0.0, 0.0) {
             scroll(Axis::Down, rows)
         } else {
@@ -732,12 +734,12 @@ mod tests {
             ended,
         };
         assert_eq!(
-            drag(224.0, 194.0),
+            drag(218.0, 188.0),
             [resize(30.0, false), resize(30.0, true)],
             "by its start, after the column taking what is left"
         );
         assert_eq!(drag(250.0, 220.0), [], "only by the edge");
-        assert_eq!(drag(216.0, 186.0), [], "only of a resizable column");
+        assert_eq!(drag(210.0, 180.0), [], "only of a resizable column");
     }
 
     #[test]
@@ -752,11 +754,11 @@ mod tests {
             shown(&drawn(view, width, 300.0))
         };
         let all = vec![true, true, true];
-        assert_eq!(laid(400.0), (all.clone(), all));
+        assert_eq!(laid(412.0), (all.clone(), all));
         let two = vec![true, true, false];
-        assert_eq!(laid(399.0), (two.clone(), two), "the last first");
+        assert_eq!(laid(411.0), (two.clone(), two), "the last first");
         let one = vec![true, false, false];
-        assert_eq!(laid(299.0), (one.clone(), one));
+        assert_eq!(laid(311.0), (one.clone(), one));
     }
 
     #[test]
@@ -989,7 +991,7 @@ mod tests {
             assert!((chevron.layout.least[0] - super::TREE_CHEVRON_TOUCH).abs() < 0.01);
             assert!((chevron.layout.least[1] - super::TREE_CHEVRON_TOUCH).abs() < 0.01);
 
-            // Touch resize edge is 16 px wide around x = 220.0 (start of column 1).
+            // Touch resize edge is 16 px wide from x = 214.0 (start of column 1).
             let mut fingers = Fingers::default();
             let now = Instant::now();
             let mut told = Vec::new();
@@ -998,7 +1000,7 @@ mod tests {
             for input in [
                 Input::Down {
                     by,
-                    x: 232.0,
+                    x: 226.0,
                     y: 20.0,
                     keys,
                 },
@@ -1016,5 +1018,49 @@ mod tests {
                 "touch drag inside the 16 px resize edge should resize column 1"
             );
         });
+    }
+
+    #[test]
+    fn table_rows_and_header_keep_horizontal_clearance_and_stay_aligned() {
+        let columns = [
+            TableColumn::new("Name"),
+            TableColumn::new("Size").width(80.0).align(Align::End),
+            TableColumn::new("Kind").width(100.0),
+        ];
+        let view = table(columns, 2, |_, _| empty::<()>());
+        let width = 360.0;
+        let root = drawn(view, width, 200.0);
+        let inset = crate::preferences::SIDEBAR_SIDES;
+
+        let header = &root.children[0];
+        let scroller = &root.children[1];
+        let rows = &scroller.children[0];
+        let first_row = &rows.children[0];
+        let row_cells = &first_row.children[0];
+
+        assert!((scroller.place.x).abs() < 0.01);
+        assert!((scroller.place.width - width).abs() < 0.01);
+
+        let row_x = scroller.place.x + rows.place.x + first_row.place.x;
+        assert!(
+            (row_x - inset).abs() < 0.01,
+            "row must start at horizontal inset {inset}, got {row_x}"
+        );
+        assert!(
+            (first_row.place.width - (width - 2.0 * inset)).abs() < 0.01,
+            "row width must leave {inset} px clearance on both sides, got {}",
+            first_row.place.width
+        );
+        assert!((header.place.x - row_x).abs() < 0.01);
+        assert!((header.place.width - first_row.place.width).abs() < 0.01);
+
+        for col in 0..3 {
+            let header_col = &header.children[col];
+            let cell_col = &row_cells.children[col];
+            let header_x = header.place.x + header_col.place.x;
+            let cell_x = row_x + row_cells.place.x + cell_col.place.x;
+            assert!((header_x - cell_x).abs() < 0.01);
+            assert!((header_col.place.width - cell_col.place.width).abs() < 0.01);
+        }
     }
 }
