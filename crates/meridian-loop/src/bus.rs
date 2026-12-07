@@ -196,9 +196,12 @@ pub fn when_gone(connection: &Connection, name: String, gone: impl FnOnce() + 's
 }
 
 async fn until_gone(connection: &Connection, name: &str) -> zbus::Result<()> {
-    let mut there = pin!(presence(connection, name).await?);
-    while let Some(owned) = there.next().await {
-        if !owned {
+    let mut owners = pin!(owners(connection, name).await?);
+    let Some(Some(initial)) = owners.next().await else {
+        return Ok(());
+    };
+    while let Some(owner) = owners.next().await {
+        if owner.as_deref() != Some(initial.as_str()) {
             break;
         }
     }
@@ -516,23 +519,32 @@ where
     }
 }
 
-struct LatestState<T> {
-    value: Option<T>,
+type OwnerChange = (message::Sequence, Option<String>);
+
+struct OwnerState {
+    lost: Option<message::Sequence>,
+    latest: Option<OwnerChange>,
     closed: bool,
     waker: Option<Waker>,
 }
 
-struct LatestStream<T> {
-    shared: Arc<Mutex<LatestState<T>>>,
+struct OwnerStream {
+    shared: Arc<Mutex<OwnerState>>,
     _task: zbus::Task<()>,
 }
 
-impl<T> Stream for LatestStream<T> {
-    type Item = T;
+impl Stream for OwnerStream {
+    type Item = OwnerChange;
 
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         let mut state = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(value) = state.value.take() {
+        if let Some(lost_seq) = state.lost.take()
+            && let Some((latest_seq, Some(_))) = &state.latest
+            && lost_seq < *latest_seq
+        {
+            return Poll::Ready(Some((lost_seq, None)));
+        }
+        if let Some(value) = state.latest.take() {
             return Poll::Ready(Some(value));
         }
         if state.closed {
@@ -543,13 +555,13 @@ impl<T> Stream for LatestStream<T> {
     }
 }
 
-fn drain_latest<T, S>(bus: &Connection, name: &'static str, stream: S) -> LatestStream<T>
+fn drain_owners<S>(bus: &Connection, name: &'static str, stream: S) -> OwnerStream
 where
-    T: Send + 'static,
-    S: Stream<Item = T> + Send + 'static,
+    S: Stream<Item = OwnerChange> + Send + 'static,
 {
-    let shared = Arc::new(Mutex::new(LatestState {
-        value: None,
+    let shared = Arc::new(Mutex::new(OwnerState {
+        lost: None,
+        latest: None,
         closed: false,
         waker: None,
     }));
@@ -557,9 +569,12 @@ where
     let task = bus.executor().spawn(
         async move {
             let mut stream = pin!(stream);
-            while let Some(item) = stream.next().await {
+            while let Some((seq, owner)) = stream.next().await {
                 let mut state = sink.lock().unwrap_or_else(PoisonError::into_inner);
-                state.value = Some(item);
+                if owner.is_none() {
+                    state.lost = Some(seq);
+                }
+                state.latest = Some((seq, owner));
                 if let Some(waker) = state.waker.take() {
                     waker.wake();
                 }
@@ -572,7 +587,7 @@ where
         },
         name,
     );
-    LatestStream {
+    OwnerStream {
         shared,
         _task: task,
     }
@@ -1568,7 +1583,7 @@ async fn owners_sequenced(
                 .map(|args| (seq, args.new_owner().as_ref().map(ToString::to_string)));
             std::future::ready(next)
         });
-    let changes = drain_latest(bus, "bus-owners", raw);
+    let changes = drain_owners(bus, "bus-owners", raw);
     let asked = (name,);
     let answer = bus
         .call_method(

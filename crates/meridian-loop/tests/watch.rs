@@ -441,7 +441,8 @@ fn unpolled_signals_and_owners_never_stall_the_shared_connection() {
     });
     assert!(answered, "shared zbus connection stalled on unread streams");
 
-    // Owners coalesces to the latest owner without stalling.
+    // Owners preserves the loss transition and converges to the latest owner without stalling.
+    assert_eq!(zbus::block_on(owners.next()), Some(None));
     assert_eq!(
         zbus::block_on(owners.next()),
         Some(sender.unique_name().map(ToString::to_string))
@@ -527,4 +528,62 @@ fn watch_properties_rereads_after_unread_signal_overflow() {
         level
     });
     assert_eq!(latest, Some(400));
+}
+
+#[test]
+fn owners_and_presence_preserve_loss_before_reacquire() {
+    let folder = tempfile::tempdir().unwrap();
+    let (_daemon, address) = start_bus(folder.path());
+    let (first, second, watcher) = (connect(&address), connect(&address), connect(&address));
+    owned(&first);
+
+    let (mut owners, mut presence) = zbus::block_on(async {
+        let owners = Box::pin(bus::owners(&watcher, NAME).await.unwrap());
+        let presence = Box::pin(bus::presence(&watcher, NAME).await.unwrap());
+        (owners, presence)
+    });
+    assert_eq!(
+        zbus::block_on(owners.next()),
+        Some(first.unique_name().map(ToString::to_string))
+    );
+    assert_eq!(zbus::block_on(presence.next()), Some(true));
+
+    zbus::block_on(first.release_name(NAME)).unwrap();
+    owned(&second);
+    sent(&second);
+    sent(&watcher);
+    std::thread::sleep(Duration::from_millis(50));
+
+    assert_eq!(zbus::block_on(owners.next()), Some(None));
+    assert_eq!(
+        zbus::block_on(owners.next()),
+        Some(second.unique_name().map(ToString::to_string))
+    );
+    assert_eq!(zbus::block_on(presence.next()), Some(false));
+    assert_eq!(zbus::block_on(presence.next()), Some(true));
+}
+
+#[test]
+fn when_gone_fires_when_name_is_released_and_reacquired_before_poll() {
+    let folder = tempfile::tempdir().unwrap();
+    let (_daemon, address) = start_bus(folder.path());
+    let (first, second, watcher) = (connect(&address), connect(&address), connect(&address));
+    owned(&first);
+
+    let mut running = Loop::new().unwrap();
+    let gone = Rc::new(std::cell::Cell::new(false));
+    let marked = Rc::clone(&gone);
+    let _watch = bus::when_gone(&watcher, NAME.to_owned(), move || marked.set(true));
+    for _ in 0..10 {
+        running.turn(Some(Duration::from_millis(10))).unwrap();
+    }
+    assert!(!gone.get());
+
+    zbus::block_on(first.release_name(NAME)).unwrap();
+    owned(&second);
+    sent(&second);
+    sent(&watcher);
+    std::thread::sleep(Duration::from_millis(50));
+
+    wait(&mut running, "when_gone fired", || gone.get());
 }
