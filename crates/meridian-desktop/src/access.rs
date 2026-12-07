@@ -24,14 +24,18 @@ fn app_id_at(process: &Path) -> Option<String> {
     }
     // As in sandboxed_at: the scope is app-flatpak-<app id>-<number>.scope.
     let cgroup = std::fs::read_to_string(process.join("cgroup")).ok()?;
-    let scope = cgroup.lines().find_map(|line| {
-        line.rsplit('/')
-            .next()?
-            .strip_prefix("app-flatpak-")?
-            .strip_suffix(".scope")
-    })?;
-    let (id, number) = scope.rsplit_once('-')?;
-    (!id.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())).then(|| id.to_owned())
+    cgroup.lines().find_map(|line| {
+        line.rsplit('/').find_map(|segment| {
+            let scope = segment
+                .strip_prefix("app-flatpak-")?
+                .strip_suffix(".scope")?;
+            let (id, number) = scope.rsplit_once('-')?;
+            (!id.is_empty()
+                && !number.is_empty()
+                && number.bytes().all(|byte| byte.is_ascii_digit()))
+            .then(|| id.to_owned())
+        })
+    })
 }
 
 fn sandboxed_at(process: &Path) -> bool {
@@ -169,6 +173,41 @@ mod tests {
         );
         assert!(sandboxed_at(&process.path().join("gone")));
         assert_eq!(app_id_at(&process.path().join("gone")), None);
+    }
+
+    #[test]
+    fn nested_flatpak_cgroup_segments_resolve_app_id() {
+        let process = tempfile::tempdir().expect("temp dir");
+        let cgroup = process.path().join("cgroup");
+        std::fs::write(
+            &cgroup,
+            "0::/user.slice/user-1000.slice/user@1000.service/app.slice/\
+             app-flatpak-org.example.App-3625.scope/app\n",
+        )
+        .expect("write cgroup");
+        assert!(sandboxed_at(process.path()));
+        assert_eq!(
+            app_id_at(process.path()).as_deref(),
+            Some("org.example.App")
+        );
+
+        std::fs::write(
+            &cgroup,
+            "0::/user.slice/user-1000.slice/user@1000.service/app.slice/\
+             app-flatpak-org.example.Deep-42.scope/app/child\n",
+        )
+        .expect("write deep cgroup");
+        assert_eq!(
+            app_id_at(process.path()).as_deref(),
+            Some("org.example.Deep")
+        );
+
+        std::fs::write(
+            &cgroup,
+            "0::/user.slice/app-flatpak-org.example.Bad-.scope/app\n",
+        )
+        .expect("write invalid cgroup");
+        assert_eq!(app_id_at(process.path()), None);
     }
 
     #[test]
