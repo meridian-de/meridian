@@ -4,7 +4,10 @@
 //! started the pairing. Only `BlueZ` itself is answered.
 
 use meridian_i18n::tr;
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use futures_util::StreamExt;
 use meridian_loop::bus::{self, Outbox, Return};
@@ -42,10 +45,16 @@ enum Request {
     Service,
 }
 
+enum Asking {
+    Pending(Option<Message>),
+    Shown(Asked, Option<Message>),
+}
+
 pub struct Pairing {
     shell: Rc<Shell>,
     bluez: RefCell<Option<String>>,
-    asking: RefCell<Option<(Asked, Option<Message>)>>,
+    asking: RefCell<Option<(u64, Asking)>>,
+    generation: Cell<u64>,
     served: RefCell<Option<(Connection, Outbox)>>,
     tasks: RefCell<Vec<meridian_loop::Task>>,
 }
@@ -56,6 +65,7 @@ impl Pairing {
             shell: Rc::clone(shell),
             bluez: RefCell::default(),
             asking: RefCell::default(),
+            generation: Cell::new(0),
             served: RefCell::default(),
             tasks: RefCell::default(),
         });
@@ -137,13 +147,28 @@ impl Pairing {
     }
 
     fn ask(self: &Rc<Self>, request: Request, device: String, call: Message) {
+        self.dismiss();
+        let generation = self.generation.get().wrapping_add(1);
+        self.generation.set(generation);
+        self.asking
+            .replace(Some((generation, Asking::Pending(Some(call)))));
         let weak = Rc::downgrade(self);
         meridian_loop::spawn(async move {
             let Some(pairing) = weak.upgrade() else {
                 return;
             };
+            if pairing.generation.get() != generation {
+                return;
+            }
             let name = pairing.name(&device).await;
-            pairing.show(&request, &name, call);
+            let call = match pairing.asking.borrow_mut().as_mut() {
+                Some((current, Asking::Pending(call))) if *current == generation => call.take(),
+                _ => None,
+            };
+            let Some(call) = call else {
+                return;
+            };
+            pairing.show(generation, &request, &name, call);
         });
     }
 
@@ -177,14 +202,15 @@ impl Pairing {
             .unwrap_or_else(fallback)
     }
 
-    fn show(self: &Rc<Self>, request: &Request, name: &str, call: Message) {
-        self.dismiss();
+    fn show(self: &Rc<Self>, generation: u64, request: &Request, name: &str, call: Message) {
         let question = question(request, name);
         if let Request::Show(_) = request {
             // Shown, not asked: BlueZ goes on at once.
             self.reply(&call, Ok(Return::empty()));
-            self.asking
-                .replace(Some((question.ask(&self.shell.questions, |_| ()), None)));
+            self.asking.replace(Some((
+                generation,
+                Asking::Shown(question.ask(&self.shell.questions, |_| ()), None),
+            )));
             return;
         }
         let is_passkey = matches!(request, Request::Passkey);
@@ -196,7 +222,7 @@ impl Pairing {
                 let Some(pairing) = answered.upgrade() else {
                     return;
                 };
-                let Some(call) = pairing.waiting() else {
+                let Some(call) = pairing.waiting(generation) else {
                     return;
                 };
                 let text = typed.then(|| entered.as_str().to_owned());
@@ -214,7 +240,7 @@ impl Pairing {
                 let Some(pairing) = left.upgrade() else {
                     return;
                 };
-                if let Some(call) = pairing.waiting() {
+                if let Some(call) = pairing.waiting(generation) {
                     pairing.reply(
                         &call,
                         Err(("org.bluez.Error.Rejected", "left unanswered".to_owned())),
@@ -222,19 +248,25 @@ impl Pairing {
                 }
             },
         );
-        self.asking.replace(Some((asked, Some(call))));
+        self.asking
+            .replace(Some((generation, Asking::Shown(asked, Some(call)))));
     }
 
-    fn waiting(&self) -> Option<Message> {
-        self.asking
-            .borrow_mut()
-            .as_mut()
-            .and_then(|(_, call)| call.take())
+    fn waiting(&self, generation: u64) -> Option<Message> {
+        match self.asking.borrow_mut().as_mut() {
+            Some((current, Asking::Shown(_, call))) if *current == generation => call.take(),
+            _ => None,
+        }
     }
 
     fn dismiss(&self) {
-        let Some((asked, call)) = self.asking.take() else {
+        self.generation.set(self.generation.get().wrapping_add(1));
+        let Some((_, asking)) = self.asking.take() else {
             return;
+        };
+        let (asked, call) = match asking {
+            Asking::Pending(call) => (None, call),
+            Asking::Shown(asked, call) => (Some(asked), call),
         };
         if let Some(call) = call {
             self.reply(
@@ -242,7 +274,9 @@ impl Pairing {
                 Err(("org.bluez.Error.Canceled", "canceled".to_owned())),
             );
         }
-        asked.dismiss();
+        if let Some(asked) = asked {
+            asked.dismiss();
+        }
     }
 }
 

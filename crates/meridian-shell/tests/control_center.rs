@@ -2912,6 +2912,181 @@ fn only_bluez_asks_the_pairing_agent() {
     );
 }
 
+struct SlowAgentManager {
+    registered: async_channel::Sender<(String, String)>,
+}
+
+#[zbus::interface(name = "org.bluez.AgentManager1")]
+impl SlowAgentManager {
+    fn register_agent(&self, agent: zbus::zvariant::OwnedObjectPath, capability: &str) {
+        let _ = (self.registered.is_closed(), agent, capability);
+    }
+
+    async fn request_default_agent(
+        &self,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+        agent: zbus::zvariant::OwnedObjectPath,
+    ) {
+        let sender = header.sender().expect("agent sender").as_str().to_owned();
+        let _ = self.registered.send((sender, agent.to_string())).await;
+    }
+}
+
+struct SlowDevice {
+    started: async_channel::Sender<()>,
+    release: async_channel::Receiver<()>,
+}
+
+#[zbus::interface(name = "org.bluez.Device1")]
+impl SlowDevice {
+    #[zbus(property)]
+    async fn alias(&self) -> String {
+        let _ = self.started.send(()).await;
+        let _ = self.release.recv().await;
+        "Headphones".to_owned()
+    }
+}
+
+fn call_agent_with_timeout<B: serde::Serialize + zbus::zvariant::DynamicType + Send + 'static>(
+    bluez: zbus::Connection,
+    shell: String,
+    agent: String,
+    method: &'static str,
+    body: B,
+) -> thread::JoinHandle<Result<zbus::Message, String>> {
+    thread::spawn(move || {
+        zbus::block_on(async {
+            let call = bluez.call_method(
+                Some(shell.as_str()),
+                agent.as_str(),
+                Some("org.bluez.Agent1"),
+                method,
+                &body,
+            );
+            let timeout = async_io::Timer::after(Duration::from_secs(2));
+            match futures_util::future::select(std::pin::pin!(call), std::pin::pin!(timeout)).await
+            {
+                futures_util::future::Either::Left((Ok(reply), _)) => Ok(reply),
+                futures_util::future::Either::Left((
+                    Err(zbus::Error::MethodError(name, ..)),
+                    _,
+                )) => Err(name.as_str().to_owned()),
+                futures_util::future::Either::Left((Err(error), _)) => Err(error.to_string()),
+                futures_util::future::Either::Right(_) => Err("timeout".to_owned()),
+            }
+        })
+    })
+}
+
+fn recv_within<T>(rx: &async_channel::Receiver<T>, label: &str) -> T {
+    zbus::block_on(async {
+        match futures_util::future::select(
+            std::pin::pin!(rx.recv()),
+            std::pin::pin!(async_io::Timer::after(Duration::from_secs(5))),
+        )
+        .await
+        {
+            futures_util::future::Either::Left((Ok(value), _)) => value,
+            _ => panic!("timed out waiting for {label}"),
+        }
+    })
+}
+
+struct SlowBluez {
+    connection: zbus::Connection,
+    shell: String,
+    agent: String,
+    started_rx: async_channel::Receiver<()>,
+    release_tx: async_channel::Sender<()>,
+    before: [u8; 3],
+}
+
+impl SlowBluez {
+    fn cancel_while_resolving_alias<
+        B: serde::Serialize + zbus::zvariant::DynamicType + Send + 'static,
+    >(
+        &self,
+        center: &Center,
+        method: &'static str,
+        body: B,
+    ) {
+        let pending = call_agent_with_timeout(
+            self.connection.clone(),
+            self.shell.clone(),
+            self.agent.clone(),
+            method,
+            body,
+        );
+        recv_within(&self.started_rx, method);
+        zbus::block_on(async {
+            self.connection
+                .call_method(
+                    Some(self.shell.as_str()),
+                    self.agent.as_str(),
+                    Some("org.bluez.Agent1"),
+                    "Cancel",
+                    &(),
+                )
+                .await
+                .expect("Cancel call");
+            self.release_tx.send(()).await.expect("release Alias");
+        });
+        let outcome = pending.join().expect("agent call thread");
+        assert_eq!(outcome.err().as_deref(), Some("org.bluez.Error.Canceled"));
+        center.session.compositor().settle();
+        thread::sleep(Duration::from_millis(250));
+        assert_eq!(
+            center.screenshot().pixel(20, 300),
+            self.before,
+            "canceled {method} opened a stale pairing prompt"
+        );
+    }
+}
+
+#[test]
+fn canceling_pairing_while_resolving_device_name_shows_no_stale_prompt() {
+    let center = Center::start_without(&["org.bluez"]);
+    let (reg_tx, reg_rx) = async_channel::unbounded();
+    let (started_tx, started_rx) = async_channel::unbounded();
+    let (release_tx, release_rx) = async_channel::unbounded();
+    let connection = zbus::block_on(async {
+        zbus::connection::Builder::address(center.session.system_bus().address())
+            .expect("system bus address")
+            .serve_at("/org/bluez", SlowAgentManager { registered: reg_tx })
+            .expect("serve agent manager")
+            .serve_at(
+                HEADPHONES,
+                SlowDevice {
+                    started: started_tx,
+                    release: release_rx,
+                },
+            )
+            .expect("serve device")
+            .name("org.bluez")
+            .expect("org.bluez name")
+            .build()
+            .await
+            .expect("bluez connection")
+    });
+    let (shell, agent) = recv_within(&reg_rx, "Bluetooth agent registration");
+    let device = zbus::zvariant::OwnedObjectPath::try_from(HEADPHONES).expect("device path");
+    let bluez = SlowBluez {
+        connection,
+        shell,
+        agent,
+        started_rx,
+        release_tx,
+        before: center.screenshot().pixel(20, 300),
+    };
+
+    bluez.cancel_while_resolving_alias(
+        &center,
+        "RequestConfirmation",
+        (device.clone(), 123_456u32),
+    );
+    bluez.cancel_while_resolving_alias(&center, "DisplayPasskey", (device, 654_321u32, 0u16));
+}
+
 #[test]
 fn a_connected_device_shows_its_battery() {
     let center = Center::start();
