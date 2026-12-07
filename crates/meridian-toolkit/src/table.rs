@@ -482,7 +482,7 @@ impl<M: 'static> From<Table<M>> for View<M> {
         let Table {
             site,
             columns,
-            rows,
+            rows: row_count,
             sorted,
             pressed,
             chosen,
@@ -530,7 +530,7 @@ impl<M: 'static> From<Table<M>> for View<M> {
             header
         };
         let tree_for_keys = tree.clone();
-        let rows = lazy_grid(1, rows, (0.0, height), move |at| {
+        let rows = lazy_grid(1, row_count, (0.0, height), move |at| {
             let row_cells = cells.iter().enumerate().map(|(column, spec)| {
                 let (align_x, align_y) = if spec.full_bleed {
                     (Align::Fill, Align::Fill)
@@ -578,7 +578,7 @@ impl<M: 'static> From<Table<M>> for View<M> {
         })
         .fit_columns(1, 1);
         let mut rows = body.into_iter().fold(rows, |rows, change| change(rows));
-        if let (Some(at), Some(tree)) = (step_at, tree_for_keys) {
+        if let (Some(at), Some(tree)) = (step_at.filter(|&at| at < row_count), tree_for_keys) {
             rows = rows.on_key(move |keystroke| {
                 if !keystroke.pressed
                     || keystroke.modifiers.control
@@ -906,6 +906,63 @@ mod tests {
             press_key(&mut open_focus, &mut open_root, Keysym::Left),
             [Msg::Toggle(0)]
         );
+    }
+
+    fn send_key<M: Clone>(focus: &mut Focus, root: &mut Node<M>, keysym: Keysym) -> Vec<M> {
+        let mut typesetter = Typesetter::default();
+        let mut out = Vec::new();
+        focus.key(
+            root,
+            &Keystroke {
+                keysym,
+                plain: keysym,
+                text: String::new(),
+                modifiers: Modifiers::default(),
+                pressed: true,
+                repeat: false,
+                keycode: 0,
+                latin_keysym: None,
+            },
+            &mut typesetter,
+            &mut out,
+        );
+        out
+    }
+
+    #[test]
+    fn stale_step_index_does_not_call_tree_callback_on_arrow_keys() {
+        #[derive(Debug, Clone, PartialEq, Eq)]
+        enum Msg {
+            Step(usize),
+            Toggle(usize),
+        }
+        let check = |count: usize, step_at: usize| {
+            let items: Vec<&str> = vec!["row"; count];
+            let items_for_tree = items.clone();
+            let view = table([TableColumn::new("Process")], count, move |row, _| {
+                label(items[row]).into()
+            })
+            .on_step(Some(step_at), |row, _| Msg::Step(row))
+            .tree(move |row| {
+                let len = items_for_tree[row].len();
+                TreeRow::branch(0, false, Msg::Toggle(len))
+            })
+            .autofocus();
+            let mut root = drawn(view, 300.0, 200.0);
+            let mut focus = Focus::default();
+            root.arrived();
+            for keysym in [
+                Keysym::Right,
+                Keysym::Left,
+                Keysym::KP_Right,
+                Keysym::KP_Left,
+            ] {
+                assert_eq!(send_key(&mut focus, &mut root, keysym), []);
+            }
+        };
+
+        check(1, 3);
+        check(0, 0);
     }
 
     #[test]
