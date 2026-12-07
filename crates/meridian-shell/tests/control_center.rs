@@ -6440,3 +6440,93 @@ notify({"sound-name": GLib.Variant("s", "device-added")})
         "invalid sound names reached daemon: {names:?}"
     );
 }
+
+fn notify_call(session: &Session, replaces: u32, ringing: bool) -> u32 {
+    let connection = session.session_bus().connect();
+    let mut hints = HashMap::from([
+        ("urgency", (u8::from(ringing) + 1).to_variant()),
+        ("suppress-sound", true.to_variant()),
+    ]);
+    if ringing {
+        hints.insert("category", "call.incoming".to_variant());
+    }
+    connection
+        .call_sync(
+            Some("org.freedesktop.Notifications"),
+            "/org/freedesktop/Notifications",
+            "org.freedesktop.Notifications",
+            "Notify",
+            Some(
+                &(
+                    "Phone",
+                    replaces,
+                    "",
+                    if ringing {
+                        "Incoming call"
+                    } else {
+                        "Missed call"
+                    },
+                    "",
+                    Vec::<String>::new(),
+                    hints,
+                    -1i32,
+                )
+                    .to_variant(),
+            ),
+            Some(glib::VariantTy::new("(u)").expect("a type")),
+            gio::DBusCallFlags::NONE,
+            -1,
+            gio::Cancellable::NONE,
+        )
+        .expect("the call notification sent")
+        .get::<(u32,)>()
+        .expect("its id")
+        .0
+}
+
+#[test]
+fn replacing_a_ringing_call_with_a_missed_call_stops_vibration() {
+    let center = Center::start();
+    center.session.compositor().fake(Fake::Motor(true));
+    let id = notify_call(&center.session, 0, true);
+    let mut felt = Vec::new();
+    wait_felt(&center, &mut felt, |felt| !felt.is_empty());
+    assert_eq!(felt[0], "urgent");
+
+    let replaced = notify_call(&center.session, id, false);
+    assert_eq!(replaced, id);
+    thread::sleep(Duration::from_millis(100));
+    let _ = center.session.compositor().felt();
+
+    thread::sleep(Duration::from_millis(3500));
+    let after = center.session.compositor().felt();
+    assert!(
+        !after.iter().any(|feel| feel == "urgent"),
+        "replaced call kept vibrating urgently: {after:?}"
+    );
+}
+
+#[test]
+fn replacing_a_ringing_call_repeatedly_keeps_one_ring_loop() {
+    let center = Center::start();
+    center.session.compositor().fake(Fake::Motor(true));
+    let id = notify_call(&center.session, 0, true);
+    let mut felt = Vec::new();
+    wait_felt(&center, &mut felt, |felt| !felt.is_empty());
+    for _ in 0..6 {
+        thread::sleep(Duration::from_millis(100));
+        assert_eq!(notify_call(&center.session, id, true), id);
+    }
+    // Wait past the last replacement's 3-pulse burst (1400 ms) and before the
+    // first loop's 3000 ms repeat arrives.
+    thread::sleep(Duration::from_millis(1700));
+    let _ = center.session.compositor().felt();
+
+    thread::sleep(Duration::from_millis(2400));
+    let after = center.session.compositor().felt();
+    let urgent = after.iter().filter(|feel| *feel == "urgent").count();
+    assert!(
+        (1..=3).contains(&urgent),
+        "expected one active ring burst (1..=3 urgent pulses), got {urgent}: {after:?}"
+    );
+}

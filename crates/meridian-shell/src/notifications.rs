@@ -418,7 +418,8 @@ type BannerFollowers = RefCell<Vec<Box<dyn Fn(Banner)>>>;
 
 pub struct Notifications {
     display: meridian_toolkit::Display,
-    urgent: Cell<Option<u32>>,
+    urgent: Cell<Option<(u32, u64)>>,
+    urgent_generation: Cell<u64>,
     _quiet_hours: (Rc<Schedule>, config::Following),
     following: RefCell<Option<config::Following>>,
     outbox: RefCell<Option<Outbox>>,
@@ -443,6 +444,7 @@ impl Notifications {
             _quiet_hours: quiet_hours(),
             display: display.clone(),
             urgent: Cell::new(None),
+            urgent_generation: Cell::new(0),
             following: RefCell::default(),
             outbox: RefCell::default(),
             serving: RefCell::default(),
@@ -717,6 +719,7 @@ impl Notifications {
         };
         notification.picture = picture_of(notification);
         if replacing {
+            self.calm(replaces);
             self.tell(Banner::Went(replaces));
             if let Some(kept) = self
                 .notifications_mut()
@@ -862,7 +865,9 @@ impl Notifications {
         }
         if notification.critical {
             let id = notification.id;
-            self.urgent.set(Some(id));
+            let generation = self.urgent_generation.get().wrapping_add(1);
+            self.urgent_generation.set(generation);
+            self.urgent.set(Some((id, generation)));
             self.display.feel(Haptic::Urgent);
             if rings {
                 let weak = Rc::downgrade(self);
@@ -872,7 +877,7 @@ impl Notifications {
                         let Some(notifications) = weak.upgrade() else {
                             return;
                         };
-                        if notifications.urgent.get() != Some(id) {
+                        if notifications.urgent.get() != Some((id, generation)) {
                             return;
                         }
                         notifications.display.feel(Haptic::Urgent);
@@ -885,7 +890,7 @@ impl Notifications {
     }
 
     fn calm(&self, id: u32) {
-        if self.urgent.get() == Some(id) {
+        if self.urgent.get().is_some_and(|(active, _)| active == id) {
             self.urgent.set(None);
             self.display.stop_feeling();
         }
