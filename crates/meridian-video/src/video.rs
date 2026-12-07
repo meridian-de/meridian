@@ -758,7 +758,7 @@ impl VideoEncoder {
             slots as u32,
             false,
         )?;
-        let mut slot_views = Vec::with_capacity(slots);
+        let mut slot_views = OwnedImageViews::new(gpu, slots);
         for layer in 0..slots as u32 {
             let view = vk::ImageViewCreateInfo::default()
                 .image(references.image)
@@ -838,7 +838,7 @@ impl VideoEncoder {
             memory: Vec::new(),
             parameters: vk::VideoSessionParametersKHR::null(),
             references,
-            slot_views,
+            slot_views: slot_views.into_vec(),
             flights,
             next: 0,
             feedback: vk::QueryPool::null(),
@@ -1930,6 +1930,37 @@ fn video_image(
     })
 }
 
+struct OwnedImageViews {
+    gpu: Rc<Gpu>,
+    views: Vec<vk::ImageView>,
+}
+
+impl OwnedImageViews {
+    fn new(gpu: &Rc<Gpu>, capacity: usize) -> Self {
+        Self {
+            gpu: Rc::clone(gpu),
+            views: Vec::with_capacity(capacity),
+        }
+    }
+
+    fn push(&mut self, view: vk::ImageView) {
+        self.views.push(view);
+    }
+
+    fn into_vec(mut self) -> Vec<vk::ImageView> {
+        std::mem::take(&mut self.views)
+    }
+}
+
+impl Drop for OwnedImageViews {
+    fn drop(&mut self) {
+        for view in self.views.drain(..) {
+            // SAFETY: views were created on `self.gpu` before ownership moved to `VideoEncoder`.
+            unsafe { self.gpu.device.destroy_image_view(view, None) };
+        }
+    }
+}
+
 impl Drop for VideoEncoder {
     fn drop(&mut self) {
         let Some(encoding) = self.gpu.encoding.as_ref() else {
@@ -1944,7 +1975,9 @@ impl Drop for VideoEncoder {
             for view in self.slot_views.drain(..) {
                 device.destroy_image_view(view, None);
             }
-            device.destroy_query_pool(self.feedback, None);
+            if self.feedback != vk::QueryPool::null() {
+                device.destroy_query_pool(self.feedback, None);
+            }
             if self.parameters != vk::VideoSessionParametersKHR::null() {
                 (encoding.video.fp().destroy_video_session_parameters_khr)(
                     device.handle(),
