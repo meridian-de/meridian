@@ -1066,6 +1066,9 @@ impl Steps {
     }
 
     fn within(self, value: f64) -> f64 {
+        if value.is_nan() {
+            return self.lower;
+        }
         if self.wraps && value > self.upper {
             self.lower
         } else if self.wraps && value < self.lower {
@@ -1121,7 +1124,8 @@ impl<M: 'static> Number<M> {
     fn field(&self, field: crate::widgets::Entry<M>) -> View<M> {
         let (value, steps, set) = (self.value, self.steps, Rc::clone(&self.set));
         View::from(field.numeric()).on_read(move |typed| {
-            let typed = steps.within(typed.trim().parse::<f64>().ok()?);
+            let parsed = typed.trim().parse::<f64>().ok().filter(|n| n.is_finite())?;
+            let typed = steps.within(parsed);
             #[expect(
                 clippy::float_cmp,
                 reason = "the number shown, read back unchanged, is the same number"
@@ -2553,5 +2557,96 @@ mod tests {
 
         let nan_row = super::progress_row::<()>("Unknown", f32::NAN);
         assert!(nan_row.fraction.is_finite() && nan_row.fraction == 0.0);
+    }
+
+    fn spin_submit(
+        focus: &mut crate::focus::Focus,
+        node: &mut Node<f64>,
+        text: &str,
+        blur: bool,
+    ) -> Vec<f64> {
+        let mut typesetter = meridian_text::Typesetter::default();
+        let mut send = |keysym: crate::Keysym, modifiers: crate::Modifiers, chars: &str| {
+            let mut told = Vec::new();
+            focus.key(
+                node,
+                &crate::Keystroke {
+                    keysym,
+                    plain: keysym,
+                    latin_keysym: Some(keysym),
+                    keycode: 0,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                    text: chars.to_owned(),
+                },
+                &mut typesetter,
+                &mut told,
+            );
+            told
+        };
+        let ctrl = crate::Modifiers {
+            control: true,
+            ..crate::Modifiers::default()
+        };
+        send(crate::Keysym::a, ctrl, "");
+        for ch in text.chars() {
+            let sym = crate::Keysym::new(u32::from(ch));
+            send(sym, crate::Modifiers::default(), &ch.to_string());
+        }
+        let finish = if blur {
+            crate::Keysym::Tab
+        } else {
+            crate::Keysym::Return
+        };
+        send(finish, crate::Modifiers::default(), "")
+    }
+
+    #[test]
+    #[expect(clippy::float_cmp, reason = "exact finite values")]
+    fn spin_controls_reject_non_finite_input_and_guard_steps_within() {
+        let steps = Steps::new(1.0, 10.0, 1.0);
+        assert_eq!(steps.within(f64::NAN), 1.0);
+        assert_eq!(steps.within(f64::INFINITY), 10.0);
+        assert_eq!(steps.within(f64::NEG_INFINITY), 1.0);
+        let wrapped = steps.wrapping();
+        assert_eq!(wrapped.within(f64::NAN), 1.0);
+        assert_eq!(wrapped.within(f64::INFINITY), 1.0);
+        assert_eq!(wrapped.within(f64::NEG_INFINITY), 10.0);
+
+        for view in [
+            crate::View::from(spin_row("Count", 5.0, steps, |n| n)),
+            crate::View::from(super::spin_button(5.0, steps, |n| n)),
+        ] {
+            let mut node = drawn(view, 400.0, 80.0);
+            let mut focus = crate::focus::Focus::default();
+            let mut typesetter = meridian_text::Typesetter::default();
+            focus.keyboard(true);
+            focus.key(
+                &mut node,
+                &crate::Keystroke {
+                    keysym: crate::Keysym::Tab,
+                    plain: crate::Keysym::Tab,
+                    latin_keysym: Some(crate::Keysym::Tab),
+                    keycode: 0,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: crate::Modifiers::default(),
+                    text: String::new(),
+                },
+                &mut typesetter,
+                &mut Vec::new(),
+            );
+            for bad in ["NaN", "nan", "inf", "-inf", "Infinity"] {
+                let got = spin_submit(&mut focus, &mut node, bad, false);
+                assert!(got.is_empty(), "{bad} must be rejected, got {got:?}");
+            }
+            assert_eq!(spin_submit(&mut focus, &mut node, "8", false), [8.0]);
+            let blurred = spin_submit(&mut focus, &mut node, "NaN", true);
+            assert!(
+                blurred.is_empty(),
+                "blurring NaN must be rejected, got {blurred:?}"
+            );
+        }
     }
 }
