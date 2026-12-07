@@ -10,7 +10,7 @@
 use std::{
     fs,
     io::{Read, Write},
-    os::unix::net::UnixListener,
+    os::unix::{fs::PermissionsExt, net::UnixListener},
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
     sync::mpsc,
@@ -61,8 +61,11 @@ impl Stack {
                 .replace("pam_meridian_keyring.so", &module);
             fs::write(services.join(service), stack).unwrap();
         }
-        let socket = control::socket_path(&directory.path().join("runtime"));
+        let runtime = directory.path().join("runtime");
+        let socket = control::socket_path(&runtime);
         fs::create_dir_all(socket.parent().unwrap()).unwrap();
+        fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700))
+            .expect("runtime permissions set to 0700");
         let listener = UnixListener::bind(&socket).unwrap();
         let (tell, heard) = mpsc::channel();
         thread::spawn(move || {
@@ -340,4 +343,21 @@ fn without_a_keyring_the_login_goes_on() {
         PASSWORD,
     );
     assert!(succeeded(&output), "{output:?}");
+}
+
+#[test]
+fn insecure_runtime_dir_is_never_given_the_password() {
+    let stack = Stack::new();
+    fs::set_permissions(
+        stack.directory.path().join("runtime"),
+        fs::Permissions::from_mode(0o755),
+    )
+    .expect("runtime permissions set to 0755");
+    let output = stack.run("meridian-lock", &["authenticate", "setcred"], PASSWORD);
+    assert!(succeeded(&output), "{output:?}");
+    assert_eq!(
+        stack.heard(),
+        None,
+        "password was handed over through a mode 0755 XDG_RUNTIME_DIR"
+    );
 }

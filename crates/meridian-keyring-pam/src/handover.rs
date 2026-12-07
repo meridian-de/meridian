@@ -4,7 +4,10 @@
 //! user controls). It waits a bounded time and gives up silently.
 
 use std::{
-    os::{fd::OwnedFd, unix::ffi::OsStrExt},
+    os::{
+        fd::OwnedFd,
+        unix::{ffi::OsStrExt, fs::MetadataExt},
+    },
     path::{Path, PathBuf},
     thread,
     time::{Duration, Instant},
@@ -38,14 +41,28 @@ pub struct User {
     pub runtime: PathBuf,
 }
 
+/// Whether `path` is a real directory owned by `uid` with mode `0700`.
+pub fn valid_runtime_dir(path: &Path, uid: u32) -> bool {
+    if !path.is_absolute() {
+        return false;
+    }
+    let Ok(metadata) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    metadata.file_type().is_dir() && metadata.uid() == uid && (metadata.mode() & 0o777) == 0o700
+}
+
 /// Sends `operation` with `fields` to `user`'s keyring; the daemon's
 /// one-byte answer, if it gave one in time.
 pub fn hand_over(user: &User, operation: u8, fields: &[&[u8]]) -> Option<u8> {
+    if !valid_runtime_dir(&user.runtime, user.uid) {
+        return None;
+    }
     let request = encode(operation, fields);
     let socket = socket_path(&user.runtime);
     let (uid, gid) = (Uid::from_raw(user.uid), Gid::from_raw(user.gid));
     if rustix::process::geteuid() == uid && rustix::process::getegid() == gid {
-        return exchange(&socket, &request);
+        return exchange(&socket, uid, &request);
     }
     // Dropping root with setresuid is irreversible for the calling thread, so
     // isolate the credential change on a dedicated thread and join it before
@@ -54,7 +71,7 @@ pub fn hand_over(user: &User, operation: u8, fields: &[&[u8]]) -> Option<u8> {
         .name("keyring hand-over".to_owned())
         .spawn(move || {
             become_user(uid, gid)
-                .then(|| exchange(&socket, &request))
+                .then(|| exchange(&socket, uid, &request))
                 .flatten()
         })
         .ok()?
@@ -161,8 +178,12 @@ fn recv_byte_within(fd: &OwnedFd, deadline: Instant) -> Option<u8> {
     }
 }
 
-fn exchange(socket: &Path, request: &[u8]) -> Option<u8> {
+fn exchange(socket: &Path, expected_uid: Uid, request: &[u8]) -> Option<u8> {
     let fd = connect_within(socket, Instant::now() + CONNECT_WITHIN)?;
+    let peer = sockopt::socket_peercred(&fd).ok()?;
+    if peer.uid != expected_uid {
+        return None;
+    }
     let deadline = Instant::now() + ANSWER_WITHIN;
     send_all_within(&fd, request, deadline)
         .then(|| recv_byte_within(&fd, deadline))
@@ -189,6 +210,8 @@ fn encode(operation: u8, fields: &[&[u8]]) -> Zeroizing<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::PermissionsExt as _;
+
     use meridian_keyring::control;
 
     #[test]
@@ -219,7 +242,9 @@ mod tests {
 
     #[test]
     fn no_socket_gives_up_in_time() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = tempfile::tempdir().expect("tempdir creates");
+        std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700))
+            .expect("runtime permissions set");
         let started = std::time::Instant::now();
         let user = super::User {
             uid: rustix::process::geteuid().as_raw(),
@@ -227,7 +252,29 @@ mod tests {
             runtime: directory.path().to_owned(),
         };
         assert_eq!(super::hand_over(&user, super::START, &[]), None);
-        assert!(started.elapsed() < std::time::Duration::from_secs(3));
+        let elapsed = started.elapsed();
+        assert!(elapsed >= super::CONNECT_WITHIN);
+        assert!(elapsed < std::time::Duration::from_secs(3));
+    }
+
+    fn accept_until_returned(
+        listener: &std::os::unix::net::UnixListener,
+        returned: &std::sync::mpsc::Receiver<()>,
+    ) -> Option<std::os::unix::net::UnixStream> {
+        loop {
+            match listener.accept() {
+                Ok((stream, _)) => return Some(stream),
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    match returned.recv_timeout(std::time::Duration::from_millis(10)) {
+                        Ok(()) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                            return None;
+                        }
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                    }
+                }
+                Err(_) => return None,
+            }
+        }
     }
 
     fn trickle_peer(
@@ -235,8 +282,11 @@ mod tests {
         returned: std::sync::mpsc::Receiver<()>,
         expected_len: usize,
     ) -> std::thread::JoinHandle<usize> {
+        listener
+            .set_nonblocking(true)
+            .expect("listener non-blocking");
         std::thread::spawn(move || {
-            let Ok((mut stream, _)) = listener.accept() else {
+            let Some(mut stream) = accept_until_returned(&listener, &returned) else {
                 return 0;
             };
             let mut buffer = [0u8; 16 * 1024];
@@ -269,6 +319,8 @@ mod tests {
     fn slow_peer_gives_up_without_leaving_a_thread() {
         const PAYLOAD_LEN: usize = 2 * 1024 * 1024;
         let directory = tempfile::tempdir().expect("tempdir creates");
+        std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700))
+            .expect("runtime permissions set");
         let socket = super::socket_path(directory.path());
         std::fs::create_dir_all(socket.parent().expect("socket has parent"))
             .expect("socket directory creates");
@@ -291,6 +343,7 @@ mod tests {
         let total_read = peer.join().expect("peer thread exits");
 
         assert_eq!(reply, None);
+        assert!(total_read > 0, "hand_over never connected to the slow peer");
         assert!(
             total_read < expected_len,
             "hand_over left a live thread that finished sending all {total_read} bytes after returning"
@@ -298,6 +351,107 @@ mod tests {
         assert!(
             elapsed < std::time::Duration::from_secs(6),
             "hand_over exceeded the answer deadline: {elapsed:?}"
+        );
+    }
+
+    fn spawn_one_shot_listener(
+        socket: &std::path::Path,
+    ) -> (
+        std::sync::Arc<std::sync::atomic::AtomicBool>,
+        std::thread::JoinHandle<()>,
+    ) {
+        let listener = std::os::unix::net::UnixListener::bind(socket).expect("listener binds");
+        listener
+            .set_nonblocking(true)
+            .expect("listener non-blocking");
+        let received = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = std::sync::Arc::clone(&received);
+        let handle = std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_millis(400);
+            while std::time::Instant::now() < deadline {
+                if let Ok((mut stream, _)) = listener.accept() {
+                    let mut buf = [0u8; 16];
+                    if std::io::Read::read(&mut stream, &mut buf).is_ok_and(|n| n > 0) {
+                        flag.store(true, std::sync::atomic::Ordering::Release);
+                    }
+                    let _ = std::io::Write::write_all(&mut stream, &[0]);
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        });
+        (received, handle)
+    }
+
+    fn assert_runtime_rejected(
+        runtime: std::path::PathBuf,
+        socket: &std::path::Path,
+        uid: u32,
+        gid: u32,
+        message: &str,
+    ) {
+        let (heard, thread) = spawn_one_shot_listener(socket);
+        let user = super::User { uid, gid, runtime };
+        assert_eq!(super::hand_over(&user, super::UNLOCK, &[b"secret"]), None);
+        thread.join().expect("listener joins");
+        assert!(
+            !heard.load(std::sync::atomic::Ordering::Acquire),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn hand_over_rejects_insecure_and_symlinked_runtime_dir() {
+        let directory = tempfile::tempdir().expect("tempdir creates");
+        let uid = rustix::process::geteuid().as_raw();
+        let gid = rustix::process::getegid().as_raw();
+
+        let wide_runtime = directory.path().join("wide");
+        let wide_socket = super::socket_path(&wide_runtime);
+        std::fs::create_dir_all(wide_socket.parent().expect("socket parent"))
+            .expect("wide socket dir creates");
+        std::fs::set_permissions(&wide_runtime, std::fs::Permissions::from_mode(0o755))
+            .expect("wide permissions set");
+        assert_runtime_rejected(
+            wide_runtime,
+            &wide_socket,
+            uid,
+            gid,
+            "secret was sent through a mode 0755 runtime directory",
+        );
+
+        let target_runtime = directory.path().join("target");
+        let target_socket = super::socket_path(&target_runtime);
+        std::fs::create_dir_all(target_socket.parent().expect("socket parent"))
+            .expect("target socket dir creates");
+        std::fs::set_permissions(&target_runtime, std::fs::Permissions::from_mode(0o700))
+            .expect("target permissions set");
+        let link_runtime = directory.path().join("link");
+        std::os::unix::fs::symlink(&target_runtime, &link_runtime).expect("symlink creates");
+        assert_runtime_rejected(
+            link_runtime,
+            &target_socket,
+            uid,
+            gid,
+            "secret was sent through a symlinked runtime directory",
+        );
+    }
+
+    #[test]
+    fn exchange_refuses_peer_with_mismatched_uid() {
+        let directory = tempfile::tempdir().expect("tempdir creates");
+        let socket = super::socket_path(directory.path());
+        std::fs::create_dir_all(socket.parent().expect("socket parent"))
+            .expect("socket dir creates");
+        let (heard, listener_thread) = spawn_one_shot_listener(&socket);
+        let request = super::encode(super::UNLOCK, &[b"secret"]);
+        let other_uid =
+            rustix::process::Uid::from_raw(rustix::process::geteuid().as_raw().wrapping_add(1));
+        assert_eq!(super::exchange(&socket, other_uid, &request), None);
+        listener_thread.join().expect("listener joins");
+        assert!(
+            !heard.load(std::sync::atomic::Ordering::Acquire),
+            "secret bytes were written to a peer with mismatched UID"
         );
     }
 }

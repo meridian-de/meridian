@@ -77,6 +77,7 @@ impl Handle {
                     .then(|| std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from))
                     .flatten()
             })
+            .filter(|path| handover::valid_runtime_dir(path, uid))
             .unwrap_or_else(|| PathBuf::from(format!("/run/user/{uid}")));
         Some(User { uid, gid, runtime })
     }
