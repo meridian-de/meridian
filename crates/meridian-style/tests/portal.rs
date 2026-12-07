@@ -56,4 +56,14 @@ fn the_look_is_read_and_followed_through_the_portal() {
     );
     running.turn_until(|| told.get() > 0);
     assert_eq!(session.choices().scheme, Scheme::Light);
+
+    let before = told.get();
+    portal.emit(
+        PORTAL_PATH,
+        SETTINGS,
+        "SettingChanged",
+        Some(&("org.meridian.glass", "enabled", false.to_variant()).to_variant()),
+    );
+    running.turn_until(|| told.get() > before);
+    assert!(!session.choices().glass);
 }

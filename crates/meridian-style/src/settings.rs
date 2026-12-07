@@ -30,11 +30,7 @@ pub fn choices(
         accent: meridian_accent::of(appearance, wallpaper),
         glass: glass.enabled,
         app: false,
-        glass_tint: if glass.tint {
-            meridian_accent::glass_tint(glass.tint_strength)
-        } else {
-            0.0
-        },
+        glass_tint: glass_tint(glass.tint, glass.tint_strength),
         surface_tint: surface_tint(surfaces.tint, surfaces.tint_strength),
         glass_clarity: glass.clarity as f32,
         glass_refraction: glass.refraction as f32,
@@ -43,6 +39,14 @@ pub fn choices(
         corner_scale: appearance.corners.scale(),
         simple_corners: appearance.simple_corners,
         shadows: surfaces.shadows,
+    }
+}
+
+fn glass_tint(tint: bool, strength: f64) -> f32 {
+    if tint {
+        meridian_accent::glass_tint(strength)
+    } else {
+        0.0
     }
 }
 
@@ -84,9 +88,10 @@ pub struct Rendering {
 const INTERFACE: &str = "org.gnome.desktop.interface";
 const APPEARANCE: &str = "org.freedesktop.appearance";
 const MERIDIAN_APPEARANCE: &str = "org.meridian.appearance";
+const MERIDIAN_GLASS: &str = "org.meridian.glass";
 const MERIDIAN_MOTION: &str = "org.meridian.motion";
 const MERIDIAN_SURFACES: &str = "org.meridian.surfaces";
-const LOOK_KEYS: [&str; 15] = [
+const LOOK_KEYS: [&str; 19] = [
     "color-scheme",
     "accent-color",
     "font-name",
@@ -99,6 +104,10 @@ const LOOK_KEYS: [&str; 15] = [
     "contrast",
     "corners",
     "simple-corners",
+    "enabled",
+    "clarity",
+    "refraction",
+    "refraction-outward",
     "tint",
     "tint-strength",
     "shadows",
@@ -284,6 +293,7 @@ impl Portal {
             APPEARANCE,
             INTERFACE,
             MERIDIAN_APPEARANCE,
+            MERIDIAN_GLASS,
             MERIDIAN_MOTION,
             MERIDIAN_SURFACES,
         ];
@@ -329,6 +339,10 @@ impl Portal {
     }
 
     fn choices(&self) -> Choices {
+        self.choices_with(&desktop_settings())
+    }
+
+    fn choices_with(&self, fallback: &Store) -> Choices {
         let defaults = Choices::default();
         let scheme = match self
             .value(APPEARANCE, "color-scheme")
@@ -349,23 +363,18 @@ impl Portal {
                 let byte = |channel: f64| (channel * 255.0).round() as u32;
                 byte(red) << 16 | byte(green) << 8 | byte(blue)
             });
-        let (corner_scale, simple_corners) = self.corners();
-        let tint = self
-            .value(MERIDIAN_SURFACES, "tint")
-            .and_then(|value| bool::try_from(value).ok())
-            .unwrap_or(false);
-        let strength = self
-            .value(MERIDIAN_SURFACES, "tint-strength")
-            .and_then(|value| f64::try_from(value).ok())
-            .unwrap_or(0.5);
-        let shadows = self
-            .value(MERIDIAN_SURFACES, "shadows")
-            .and_then(|value| bool::try_from(value).ok())
-            .unwrap_or(true);
+        let (corner_scale, simple_corners) = self.corners(fallback);
+        let (surface_tint, shadows) = self.surfaces(fallback);
+        let glass = self.glass(fallback);
         Choices {
             scheme,
             accent,
-            surface_tint: surface_tint(tint, strength),
+            glass: glass.enabled,
+            glass_tint: glass_tint(glass.tint, glass.tint_strength),
+            surface_tint,
+            glass_clarity: glass.clarity as f32,
+            glass_refraction: glass.refraction as f32,
+            glass_refraction_outward: glass.refraction_outward,
             corner_scale,
             simple_corners,
             shadows,
@@ -373,12 +382,12 @@ impl Portal {
         }
     }
 
-    fn corners(&self) -> (f32, bool) {
+    fn corners(&self, fallback: &Store) -> (f32, bool) {
         let told = self
             .value(MERIDIAN_APPEARANCE, "corners")
             .and_then(|value| String::try_from(value).ok());
         let Some(told) = told else {
-            let appearance = desktop_settings().get::<Appearance>();
+            let appearance = fallback.get::<Appearance>();
             return (appearance.corners.scale(), appearance.simple_corners);
         };
         let corners = Corners::ALL
@@ -390,6 +399,72 @@ impl Portal {
             .and_then(|value| bool::try_from(value).ok())
             .unwrap_or(false);
         (corners.scale(), simple)
+    }
+
+    fn surfaces(&self, fallback: &Store) -> (f32, bool) {
+        let tint = self
+            .value(MERIDIAN_SURFACES, "tint")
+            .and_then(|value| bool::try_from(value).ok());
+        let strength = self
+            .value(MERIDIAN_SURFACES, "tint-strength")
+            .and_then(|value| f64::try_from(value).ok());
+        let shadows = self
+            .value(MERIDIAN_SURFACES, "shadows")
+            .and_then(|value| bool::try_from(value).ok());
+        if tint.is_none() && strength.is_none() && shadows.is_none() {
+            let surfaces = fallback.get::<Surfaces>();
+            return (
+                surface_tint(surfaces.tint, surfaces.tint_strength),
+                surfaces.shadows,
+            );
+        }
+        (
+            surface_tint(tint.unwrap_or(false), strength.unwrap_or(0.5)),
+            shadows.unwrap_or(true),
+        )
+    }
+
+    fn glass(&self, fallback: &Store) -> Glass {
+        let enabled = self
+            .value(MERIDIAN_GLASS, "enabled")
+            .and_then(|value| bool::try_from(value).ok());
+        let clarity = self
+            .value(MERIDIAN_GLASS, "clarity")
+            .and_then(|value| f64::try_from(value).ok())
+            .filter(|value| value.is_finite())
+            .map(|value| value.clamp(0.0, 1.0));
+        let refraction = self
+            .value(MERIDIAN_GLASS, "refraction")
+            .and_then(|value| f64::try_from(value).ok())
+            .filter(|value| value.is_finite())
+            .map(|value| value.clamp(0.0, 1.0));
+        let refraction_outward = self
+            .value(MERIDIAN_GLASS, "refraction-outward")
+            .and_then(|value| bool::try_from(value).ok());
+        let tint = self
+            .value(MERIDIAN_GLASS, "tint")
+            .and_then(|value| bool::try_from(value).ok());
+        let tint_strength = self
+            .value(MERIDIAN_GLASS, "tint-strength")
+            .and_then(|value| f64::try_from(value).ok());
+        if enabled.is_none()
+            && clarity.is_none()
+            && refraction.is_none()
+            && refraction_outward.is_none()
+            && tint.is_none()
+            && tint_strength.is_none()
+        {
+            return fallback.get::<Glass>();
+        }
+        let defaults = Glass::default();
+        Glass {
+            enabled: enabled.unwrap_or(defaults.enabled),
+            clarity: clarity.unwrap_or(defaults.clarity),
+            refraction: refraction.unwrap_or(defaults.refraction),
+            refraction_outward: refraction_outward.unwrap_or(defaults.refraction_outward),
+            tint: tint.unwrap_or(defaults.tint),
+            tint_strength: tint_strength.unwrap_or(defaults.tint_strength),
+        }
     }
 }
 
@@ -419,6 +494,7 @@ async fn follow(portal: std::rc::Weak<Portal>, mut changes: impl Stream<Item = M
             APPEARANCE,
             INTERFACE,
             MERIDIAN_APPEARANCE,
+            MERIDIAN_GLASS,
             MERIDIAN_MOTION,
             MERIDIAN_SURFACES,
         ]
@@ -614,5 +690,85 @@ mod tests {
         );
         assert_eq!(session.choices().scheme, Scheme::Dark);
         assert_eq!(cached.get().map(|c| c.scheme), Some(Scheme::Dark));
+    }
+
+    #[test]
+    fn the_portal_reads_glass_settings() {
+        use std::collections::HashMap;
+
+        use zbus::zvariant::{OwnedValue, Value};
+
+        use super::Portal;
+
+        let values = |entries: Vec<(&str, Value<'static>)>| -> HashMap<String, OwnedValue> {
+            entries
+                .into_iter()
+                .map(|(key, value)| {
+                    (
+                        key.to_owned(),
+                        OwnedValue::try_from(value).expect("zvariant"),
+                    )
+                })
+                .collect()
+        };
+        let glass = values(vec![
+            ("enabled", false.into()),
+            ("clarity", 0.25_f64.into()),
+            ("refraction", 0.75_f64.into()),
+            ("refraction-outward", true.into()),
+            ("tint", true.into()),
+            ("tint-strength", 1.0_f64.into()),
+        ]);
+        let reply = HashMap::from([("org.meridian.glass".to_owned(), glass)]);
+        let chosen = Portal::of(reply).choices();
+        assert!(
+            !chosen.glass,
+            "portal org.meridian.glass enabled must apply"
+        );
+        assert!((chosen.glass_clarity - 0.25).abs() < 1e-6);
+        assert!((chosen.glass_refraction - 0.75).abs() < 1e-6);
+        assert!(chosen.glass_refraction_outward);
+        assert!((chosen.glass_tint - 0.16).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_portal_falls_back_to_local_surface_and_glass_settings_when_absent() {
+        use std::collections::HashMap;
+
+        use meridian_config::{
+            Store,
+            groups::{Glass, Surfaces},
+        };
+
+        use super::Portal;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = Store::at(dir.path());
+        store
+            .update::<Surfaces>(|surfaces| {
+                surfaces.tint = true;
+                surfaces.tint_strength = 1.0;
+                surfaces.shadows = false;
+            })
+            .expect("write surfaces");
+        store
+            .update::<Glass>(|glass| {
+                glass.enabled = false;
+                glass.clarity = 0.2;
+                glass.refraction = 0.8;
+                glass.refraction_outward = true;
+                glass.tint = true;
+                glass.tint_strength = 1.0;
+            })
+            .expect("write glass");
+
+        let chosen = Portal::of(HashMap::new()).choices_with(&store);
+        assert!((chosen.surface_tint - 0.08).abs() < 1e-6);
+        assert!(!chosen.shadows);
+        assert!(!chosen.glass);
+        assert!((chosen.glass_clarity - 0.2).abs() < 1e-6);
+        assert!((chosen.glass_refraction - 0.8).abs() < 1e-6);
+        assert!(chosen.glass_refraction_outward);
+        assert!((chosen.glass_tint - 0.16).abs() < 1e-6);
     }
 }
