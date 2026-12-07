@@ -1612,3 +1612,82 @@ fn a_window_s_edge_behind_the_keys_does_not_read_through_them() {
     };
     wait_until("the edge frosted away", || across() < 40);
 }
+
+fn hold_until_repeating(keyboard: &Keyboard, window: &Window, (x, y): (i32, i32)) {
+    let before = window.keys().len();
+    let compositor = keyboard.session.compositor();
+    compositor.touch(TouchAction::Down {
+        finger: 0,
+        x: f64::from(x),
+        y: f64::from(y),
+    });
+    compositor.settle();
+    wait_until("backspace started repeating", || {
+        window.keys().len() >= before + 3
+    });
+}
+
+fn tap_second_finger(keyboard: &Keyboard, (x, y): (i32, i32)) {
+    let compositor = keyboard.session.compositor();
+    compositor.touch(TouchAction::Down {
+        finger: 1,
+        x: f64::from(x),
+        y: f64::from(y),
+    });
+    compositor.settle();
+    compositor.touch(TouchAction::Up { finger: 1 });
+    compositor.settle();
+}
+
+fn assert_repeat_stopped(window: &Window, context: &str) {
+    std::thread::sleep(Duration::from_millis(120));
+    let after = window.keys().len();
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(
+        window.keys().len(),
+        after,
+        "backspace kept repeating after {context}"
+    );
+}
+
+#[test]
+fn backspace_repeat_stops_on_resize_and_page_switch() {
+    let keyboard = Keyboard::start();
+    let editor = Window::open_with_text_field(keyboard.session.compositor(), "editor");
+    keyboard.bring_up();
+
+    hold_until_repeating(&keyboard, &editor, keyboard.at(BACKSPACE));
+    tap_second_finger(&keyboard, keyboard.tool(RESIZE));
+    keyboard.finger_up(0);
+    assert_repeat_stopped(&editor, "entering resize");
+    keyboard.tap_at(keyboard.last_tool());
+    std::thread::sleep(Duration::from_millis(300));
+
+    keyboard.tap_at(keyboard.tool(EMOJI));
+    std::thread::sleep(Duration::from_millis(300));
+    hold_until_repeating(&keyboard, &editor, keyboard.at((3, 37.0)));
+    tap_second_finger(&keyboard, keyboard.at((3, 3.0)));
+    keyboard.finger_up(0);
+    assert_repeat_stopped(&editor, "tapping ABC from emoji page");
+    std::thread::sleep(Duration::from_millis(300));
+
+    keyboard.tap_at(keyboard.tool(EMOJI));
+    std::thread::sleep(Duration::from_millis(300));
+    hold_until_repeating(&keyboard, &editor, keyboard.at((3, 37.0)));
+    tap_second_finger(&keyboard, keyboard.tool(EMOJI));
+    keyboard.finger_up(0);
+    assert_repeat_stopped(&editor, "toggling emoji toolbar button");
+}
+
+#[test]
+fn backspace_repeat_stops_when_text_field_loses_focus() {
+    let keyboard = Keyboard::start();
+    let editor = Window::open_with_text_field(keyboard.session.compositor(), "editor");
+    keyboard.bring_up();
+
+    hold_until_repeating(&keyboard, &editor, keyboard.at(BACKSPACE));
+    let other = Window::open(keyboard.session.compositor(), "other");
+    keyboard.session.compositor().settle();
+    assert_repeat_stopped(&other, "text field deactivation");
+    keyboard.finger_up(0);
+}

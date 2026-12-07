@@ -267,14 +267,15 @@ impl Keys {
     fn follow_field(&mut self) {
         let field = self.seat.field();
         if field.active && !self.active {
+            self.let_go_of_presses();
             self.page = match field.purpose {
                 Purpose::Digits => Page::Numbers,
                 Purpose::Text | Purpose::Terminal => Page::Letters,
             };
             self.shown = Shown::Keys;
         }
-        if !field.active && self.active {
-            self.put_accents_away();
+        if !field.active {
+            self.let_go_of_presses();
         }
         if field.active != self.active || field.taken_up != self.taken_up {
             self.typed_other();
@@ -325,7 +326,6 @@ impl Keys {
     }
 
     fn build(&mut self, (rows, _, split): &Built) {
-        self.repeating = None;
         self.let_go_of_presses();
         let widest = rows.iter().map(|row| layout::width(row)).max().unwrap_or(0);
         let middle = widest / 2;
@@ -397,6 +397,7 @@ impl Keys {
             }
             Action::Shift => self.tap_shift(),
             Action::Page(page) => {
+                self.let_go_of_presses();
                 self.page = *page;
                 self.shown = Shown::Keys;
                 self.show_page();
@@ -500,6 +501,7 @@ impl Keys {
     }
 
     fn turn_to(&mut self, shown: Shown) {
+        self.let_go_of_presses();
         if self.shown == shown {
             self.shown = Shown::Keys;
             return;
@@ -526,10 +528,16 @@ impl Component for Keys {
             Message::Finger(touch) => self.finger(touch),
             Message::Held(press) => self.held_long(press),
             Message::Repeating => {
-                self.backspace();
-                self.repeating = Some(self.sender.every(REPEAT, Message::Repeat));
+                if self.repeating.is_some() {
+                    self.backspace();
+                    self.repeating = Some(self.sender.every(REPEAT, Message::Repeat));
+                }
             }
-            Message::Repeat => self.backspace(),
+            Message::Repeat => {
+                if self.repeating.is_some() {
+                    self.backspace();
+                }
+            }
             Message::Act(action) => self.act(&action),
             Message::Delete(down) => {
                 if down {
@@ -544,7 +552,12 @@ impl Component for Keys {
                     offered.placed = Some(placed);
                 }
             }
-            Message::Tool(tool) => self.use_tool(tool),
+            Message::Tool(tool) => {
+                if tool == Tool::Hide {
+                    self.let_go_of_presses();
+                }
+                self.use_tool(tool);
+            }
             Message::ModesDismissed => self.modes_open = false,
             Message::Mode(mode) => {
                 self.modes_open = false;

@@ -139,6 +139,9 @@ impl Keys {
     }
 
     fn apply_mode(&mut self, mode: Mode) {
+        if self.mode != mode {
+            self.let_go_of_presses();
+        }
         self.mode = mode;
         self.put_accents_away();
         self.show_page();
@@ -353,6 +356,7 @@ impl Keys {
                 if self.dragging.is_some() {
                     return;
                 }
+                self.let_go_of_presses();
                 let edges = match grip {
                     Grip::Handle => None,
                     Grip::Frame => self.edges_at((touch.x, touch.y), (touch.width, touch.height)),
