@@ -238,6 +238,7 @@ impl Overlay {
     }
 
     pub fn forget_queued(&mut self) {
+        self.committed = Committed::Unknown;
         self.queued = false;
     }
 
@@ -446,5 +447,33 @@ mod tests {
             choose_zpos(mutable_zero, immutable_zero, Some(immutable_one), 0),
             None
         );
+    }
+
+    #[test]
+    fn forget_queued_resets_committed_state_so_retry_reemits_overlay_properties() {
+        use meridian_kms::{
+            Props,
+            drm::control::{PlaneType, from_u32},
+        };
+
+        let plane = Plane {
+            handle: from_u32(1).expect("plane handle"),
+            kind: PlaneType::Overlay,
+            possible_crtcs: 1,
+            crtc: None,
+            framebuffer: None,
+            formats: Vec::new(),
+            async_formats: None,
+            props: Props::default(),
+        };
+        let mut overlay = Overlay::new(plane, AssignedZpos::Inherited);
+        overlay.wanted = None;
+        overlay.queued_now();
+        assert!(!overlay.changed());
+        assert!(overlay.is_off());
+
+        overlay.forget_queued();
+        assert!(overlay.changed());
+        assert!(!overlay.is_off());
     }
 }

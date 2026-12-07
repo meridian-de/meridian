@@ -106,9 +106,32 @@ pub(super) struct Pending {
     fences: Vec<(&'static str, OwnedFd)>,
     /// The commit's number, which its failure names.
     pub serial: u64,
+    primary_only: bool,
+    immediate: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FailureAction {
+    Transient,
+    RefuseAsync,
+    RefuseDirect,
+    RetryLayout,
 }
 
 impl Pending {
+    fn failure_action(&self, error: &KmsError) -> FailureAction {
+        if is_transient_kms_error(error) {
+            return FailureAction::Transient;
+        }
+        if self.immediate {
+            FailureAction::RefuseAsync
+        } else if self.primary_only {
+            FailureAction::RefuseDirect
+        } else {
+            FailureAction::RetryLayout
+        }
+    }
+
     /// When the last of the fences it waits on signaled, if all did.
     pub fn fenced(&self) -> Option<Instant> {
         self.fences
@@ -579,6 +602,44 @@ impl Screen {
         if let Some(swapchain) = &mut self.swapchain {
             swapchain.forget_queued();
         }
+        if let Some(cursor) = &mut self.cursor {
+            cursor.swapchain.forget_queued();
+        }
+    }
+
+    pub fn commit_failed(&mut self, error: &KmsError) {
+        let action = self
+            .pending
+            .as_ref()
+            .map_or(FailureAction::RetryLayout, |pending| {
+                pending.failure_action(error)
+            });
+        match action {
+            FailureAction::Transient => {}
+            FailureAction::RefuseAsync => self.async_refused = true,
+            FailureAction::RefuseDirect => {
+                if let Queued::Client(scanned) = &self.primary_queued {
+                    self.unscannable.retain(|weak| !weak.is_gone());
+                    self.unscannable.push(scanned.held.dmabuf.weak());
+                }
+            }
+            FailureAction::RetryLayout => {
+                for overlay in &self.overlays {
+                    if let Some(on) = &overlay.wanted {
+                        self.promotions.refused(on.id);
+                    }
+                }
+            }
+        }
+        self.committed = None;
+        self.committed_cursor = CursorShown::Unknown;
+        self.checked_immediate = false;
+        self.torn = false;
+        self.failing = true;
+        for entry in &mut self.scanned {
+            entry.checked = [false; 2];
+        }
+        self.forget_queued();
     }
 
     /// Drops every GPU texture, fence, and cached backdrop held for this
@@ -1656,20 +1717,14 @@ impl Screen {
             self.cursor_off(device)?;
         }
         let cursor_changed = self.cursor.is_some() && self.committed_cursor != self.wanted_cursor;
-        let mut fences = Vec::new();
-        if let Some(fence) = fence.and_then(|fd| fd.try_clone_to_owned().ok()) {
-            fences.push(("frame", fence));
-        }
-        if cursor_changed
-            && let Some(fence) = self
-                .cursor
-                .as_ref()
-                .and_then(|cursor| cursor.fence.as_ref())
-                .and_then(vulkan::Ended::sync_file)
-                .and_then(|fd| fd.try_clone_to_owned().ok())
-        {
-            fences.push(("cursor", fence));
-        }
+        let signal_changed = self.committed.as_ref() != Some(&self.wanted);
+        let overlays_changed = self.overlays.iter().any(Overlay::changed);
+        let primary_only = matches!(primary, Primary::Client(_))
+            && !modeset
+            && !signal_changed
+            && !cursor_changed
+            && !overlays_changed;
+        let fences = self.commit_fences(fence, cursor_changed);
         let what = self.describe_commit(primary, cursor_changed, modeset, immediate);
         let mut request = Request::new();
         let before = self.committed.as_ref().filter(|_| !modeset);
@@ -1718,28 +1773,64 @@ impl Screen {
         let serial = self
             .commits
             .commit(request, how, (blobs, fence, cursor_fence), hold)?;
-        self.record_cursor_commit(unheld, cursor_changed, committed_at);
+        let pending = Pending {
+            at: committed_at,
+            what,
+            fences,
+            serial,
+            primary_only,
+            immediate,
+        };
+        self.record_queued(primary, how, unheld, cursor_changed, pending);
+        Ok(())
+    }
+
+    fn commit_fences(
+        &self,
+        fence: Option<BorrowedFd<'_>>,
+        cursor_changed: bool,
+    ) -> Vec<(&'static str, OwnedFd)> {
+        let mut fences = Vec::new();
+        if let Some(fence) = fence.and_then(|fd| fd.try_clone_to_owned().ok()) {
+            fences.push(("frame", fence));
+        }
+        if cursor_changed
+            && let Some(fence) = self
+                .cursor
+                .as_ref()
+                .and_then(|cursor| cursor.fence.as_ref())
+                .and_then(vulkan::Ended::sync_file)
+                .and_then(|fd| fd.try_clone_to_owned().ok())
+        {
+            fences.push(("cursor", fence));
+        }
+        fences
+    }
+
+    fn record_queued(
+        &mut self,
+        primary: &Primary,
+        how: Commit,
+        unheld: bool,
+        cursor_changed: bool,
+        pending: Pending,
+    ) {
+        self.record_cursor_commit(unheld, cursor_changed, pending.at);
         self.cursor_queued();
         for overlay in &mut self.overlays {
             overlay.queued_now();
         }
         self.record_checked(primary, how);
-        self.async_refused &= !(modeset || self.resets_async_refusal());
+        self.async_refused &= !self.resets_async_refusal();
         self.committed = Some(self.wanted.clone());
         self.queued = true;
-        self.pending = Some(Pending {
-            at: committed_at,
-            what,
-            fences,
-            serial,
-        });
+        self.pending = Some(pending);
         self.failing = false;
         self.primary_queued = match primary {
             Primary::Kept => Queued::Kept,
             Primary::Slot(_) => Queued::Swapchain,
             Primary::Client(scanned) => Queued::Client(scanned.clone()),
         };
-        Ok(())
     }
 
     fn describe_commit(
@@ -2969,5 +3060,40 @@ mod tests {
         assert_eq!(unheld_cursor_moved(false, true, true, at), None);
         assert_eq!(unheld_cursor_moved(true, false, true, at), None);
         assert_eq!(unheld_cursor_moved(true, true, false, at), None);
+    }
+
+    #[test]
+    fn pending_failure_action_classifies_transient_async_direct_and_layout_errors() {
+        let make = |primary_only, immediate| Pending {
+            at: Instant::now(),
+            what: String::new(),
+            fences: Vec::new(),
+            serial: 1,
+            primary_only,
+            immediate,
+        };
+        let busy = KmsError::Call("commit", std::io::Error::from_raw_os_error(libc::EBUSY));
+        let invalid = KmsError::Call("commit", std::io::Error::from_raw_os_error(libc::EINVAL));
+
+        assert_eq!(
+            make(true, true).failure_action(&busy),
+            FailureAction::Transient
+        );
+        assert_eq!(
+            make(true, false).failure_action(&busy),
+            FailureAction::Transient
+        );
+        assert_eq!(
+            make(true, true).failure_action(&invalid),
+            FailureAction::RefuseAsync
+        );
+        assert_eq!(
+            make(true, false).failure_action(&invalid),
+            FailureAction::RefuseDirect
+        );
+        assert_eq!(
+            make(false, false).failure_action(&invalid),
+            FailureAction::RetryLayout
+        );
     }
 }

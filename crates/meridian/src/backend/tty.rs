@@ -2241,7 +2241,7 @@ impl State {
                 .map_or("", |pending| pending.what.as_str()),
             failed.error,
         );
-        screen.forget_queued();
+        screen.commit_failed(&failed.error);
         self.queue_frame();
     }
 
