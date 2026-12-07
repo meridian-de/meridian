@@ -226,15 +226,17 @@ fn stream(
             let Some(mut buffer) = stream.dequeue_buffer() else {
                 return;
             };
-            let data = &mut buffer.datas_mut()[0];
-            let size = data.chunk().size() as usize;
+            let Some(data) = buffer.datas_mut().first_mut() else {
+                return;
+            };
+            let offset = data.chunk().offset();
+            let size = data.chunk().size();
             let Some(bytes) = data.data() else {
                 return;
             };
-            let samples = bytes[..size.min(bytes.len())]
-                .chunks_exact(size_of::<f32>())
-                .map(|sample| f32::from_le_bytes(sample.try_into().unwrap_or_default()));
-            mixer.borrow_mut().heard(index, samples);
+            mixer
+                .borrow_mut()
+                .heard(index, meridian_pipewire::f32_samples(bytes, offset, size));
         })
         .register()?;
     let format = meridian_pipewire::f32_format(

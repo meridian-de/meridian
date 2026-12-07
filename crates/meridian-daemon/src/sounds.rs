@@ -411,12 +411,13 @@ fn stream(
             if let Some(mut buffer) = stream.dequeue_buffer() {
                 let requested = usize::try_from(buffer.requested()).unwrap_or_default();
                 let stride = BYTES_PER_SAMPLE * place.clip.channels;
-                let data = &mut buffer.datas_mut()[0];
-                let frames = data.data().map_or(0, |bytes| place.fill(bytes, requested));
-                let chunk = data.chunk_mut();
-                *chunk.offset_mut() = 0;
-                *chunk.stride_mut() = i32::try_from(stride).unwrap_or_default();
-                *chunk.size_mut() = (frames * stride) as u32;
+                if let Some(data) = buffer.datas_mut().first_mut() {
+                    let frames = data.data().map_or(0, |bytes| place.fill(bytes, requested));
+                    let chunk = data.chunk_mut();
+                    *chunk.offset_mut() = 0;
+                    *chunk.stride_mut() = i32::try_from(stride).unwrap_or_default();
+                    *chunk.size_mut() = (frames * stride) as u32;
+                }
             }
             if place.at >= place.end && !place.draining {
                 place.draining = true;

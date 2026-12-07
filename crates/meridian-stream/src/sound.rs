@@ -615,6 +615,11 @@ fn round_trip(main_loop: &MainLoopRc, core: &CoreRc) -> Result<(), pipewire::Err
     Ok(())
 }
 
+fn pcm_chunk(bytes: &[u8], offset: u32, size: u32) -> &[u8] {
+    let start = (offset as usize).min(bytes.len());
+    &bytes[start..start.saturating_add(size as usize).min(bytes.len())]
+}
+
 fn sink_stream(
     core: &CoreRc,
     heard: Arc<Heard>,
@@ -649,12 +654,15 @@ fn sink_stream(
             let Some(mut buffer) = stream.dequeue_buffer() else {
                 return;
             };
-            let data = &mut buffer.datas_mut()[0];
-            let size = data.chunk().size() as usize;
+            let Some(data) = buffer.datas_mut().first_mut() else {
+                return;
+            };
+            let offset = data.chunk().offset();
+            let size = data.chunk().size();
             let Some(bytes) = data.data() else {
                 return;
             };
-            let samples = bytes[..size.min(bytes.len())]
+            let samples = pcm_chunk(bytes, offset, size)
                 .chunks_exact(size_of::<f32>())
                 .map(|sample| f32::from_le_bytes(sample.try_into().unwrap_or_default()));
             if let Ok(mut held) = heard.samples.try_lock() {
@@ -811,7 +819,9 @@ fn run_speakers(
                 0 => PACKET,
                 requested => usize::try_from(requested).unwrap_or(PACKET),
             };
-            let data = &mut buffer.datas_mut()[0];
+            let Some(data) = buffer.datas_mut().first_mut() else {
+                return;
+            };
             let Some(bytes) = data.data() else {
                 return;
             };
@@ -1024,5 +1034,14 @@ mod tests {
         .expect("pipeline starts");
         drop(worker);
         assert_eq!(Arc::strong_count(&heard), 1);
+    }
+
+    #[test]
+    fn pcm_chunk_slices_from_offset_and_clamps_to_buffer() {
+        let bytes: [u8; 16] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+        assert_eq!(pcm_chunk(&bytes, 8, 4), &[8, 9, 10, 11]);
+        assert_eq!(pcm_chunk(&bytes, 12, 64), &[12, 13, 14, 15]);
+        assert!(pcm_chunk(&bytes, 64, 8).is_empty());
+        assert!(pcm_chunk(&bytes, u32::MAX, 16).is_empty());
     }
 }

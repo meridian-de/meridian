@@ -193,6 +193,16 @@ pub fn capture_properties(
     properties
 }
 
+/// Decodes little-endian `f32` PCM samples from a PipeWire buffer chunk,
+/// clamping `offset` and `size` to `bytes`.
+pub fn f32_samples(bytes: &[u8], offset: u32, size: u32) -> impl Iterator<Item = f32> + '_ {
+    let start = (offset as usize).min(bytes.len());
+    let end = start.saturating_add(size as usize).min(bytes.len());
+    bytes[start..end]
+        .chunks_exact(size_of::<f32>())
+        .map(|sample| f32::from_le_bytes(sample.try_into().unwrap_or_default()))
+}
+
 #[cfg(test)]
 mod tests {
     use pipewire::spa::utils::Id;
@@ -256,5 +266,19 @@ mod tests {
 
         let input = capture_properties("node", "media", "960/48000", false);
         assert_eq!(input.get(*keys::STREAM_CAPTURE_SINK), None);
+    }
+
+    #[test]
+    fn f32_samples_respects_offset_and_clamps_bounds() {
+        let mut bytes = Vec::new();
+        for sample in [0.1f32, 0.2, 0.75, -0.5] {
+            bytes.extend_from_slice(&sample.to_le_bytes());
+        }
+        let mid: Vec<f32> = f32_samples(&bytes, 8, 8).collect();
+        assert_eq!(mid, [0.75, -0.5]);
+        assert!(f32_samples(&bytes, 64, 8).next().is_none());
+        assert!(f32_samples(&bytes, u32::MAX, 16).next().is_none());
+        let tail: Vec<f32> = f32_samples(&bytes, 12, 64).collect();
+        assert_eq!(tail, [-0.5]);
     }
 }
