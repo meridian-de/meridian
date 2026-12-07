@@ -3,7 +3,7 @@
 //! revealed, are never copied out or told to input methods, and wipe what
 //! they held from memory as it goes.
 
-use std::{borrow::Cow, fmt, ops::Range};
+use std::{borrow::Cow, collections::VecDeque, fmt, ops::Range};
 
 use meridian_text::{Editable, Font, Typesetter};
 use zeroize::Zeroizing;
@@ -125,7 +125,7 @@ pub(crate) struct Field {
     pub(crate) scroll: f32,
     pub(crate) scroll_down: f32,
     column: Option<f32>,
-    undos: Vec<Before>,
+    undos: VecDeque<Before>,
     redos: Vec<Before>,
     typing: bool,
     preedit: Option<Preedit>,
@@ -167,7 +167,7 @@ impl Field {
             scroll: 0.0,
             scroll_down: 0.0,
             column: None,
-            undos: Vec::new(),
+            undos: VecDeque::new(),
             redos: Vec::new(),
             typing: false,
             preedit: None,
@@ -251,6 +251,10 @@ impl Field {
     }
 
     pub(crate) fn revert(&mut self) {
+        if self.preedit.take().is_some() {
+            self.line_dirty = true;
+            self.reflowed = true;
+        }
         if self.text == self.described {
             return;
         }
@@ -675,13 +679,13 @@ impl Field {
         }
         self.redos.clear();
         if self.undos.len() == UNDOS {
-            self.undos.remove(0);
+            self.undos.pop_front();
         }
-        self.undos.push(before);
+        self.undos.push_back(before);
     }
 
     fn undo(&mut self) -> Struck {
-        let Some(before) = self.undos.pop() else {
+        let Some(before) = self.undos.pop_back() else {
             return Struck::Passed;
         };
         let now = self.before();
@@ -695,13 +699,14 @@ impl Field {
             return Struck::Passed;
         };
         let now = self.before();
-        self.undos.push(now);
+        self.undos.push_back(now);
         self.restore(after);
         Struck::Changed
     }
 
     fn restore(&mut self, to: Before) {
         self.completing = None;
+        self.preedit = None;
         self.text = to.text;
         self.anchor = to.anchor;
         self.caret = to.caret;
@@ -803,7 +808,8 @@ impl Field {
         if composed.delete != (0, 0) || composed.commit.is_some() || preedit.is_some() {
             self.strip_completion();
         }
-        if composed.commit.is_some() || composed.delete != (0, 0) {
+        let clears_selection = preedit.is_some() && !self.selection().is_empty();
+        if composed.commit.is_some() || composed.delete != (0, 0) || clears_selection {
             self.keep();
         }
         self.preedit = None;
@@ -1608,5 +1614,107 @@ mod tests {
 
         let latin_ctrl_q = with_latin(Keysym::q, Keysym::q, Keysym::a, CONTROL);
         assert_eq!(entry.key(&latin_ctrl_q, &mut typesetter), Struck::Passed);
+    }
+
+    #[test]
+    fn preedit_over_selection_keeps_undo_snapshot_and_clears_preedit_on_undo() {
+        let mut typesetter = Typesetter::default();
+        let mut entry = field("hello world", false);
+        let word_select = Modifiers {
+            control: true,
+            shift: true,
+            ..NONE
+        };
+        entry.key(&press(Keysym::Left, "", word_select), &mut typesetter);
+        assert_eq!(entry.selection(), 6..11);
+
+        assert!(entry.compose(Composed {
+            preedit: Some(preedit("ka", None)),
+            ..Composed::default()
+        }));
+        assert_eq!(entry.text.as_str(), "hello ");
+        assert_eq!(entry.shown(), "hello ka");
+
+        assert_eq!(
+            entry.key(&press(Keysym::z, "", CONTROL), &mut typesetter),
+            Struck::Changed
+        );
+        assert_eq!(entry.text.as_str(), "hello world");
+        assert_eq!(entry.selection(), 6..11);
+        assert!(entry.preedit.is_none());
+        assert_eq!(entry.shown(), "hello world");
+
+        entry.key(&press(Keysym::Right, "", NONE), &mut typesetter);
+        entry.compose(Composed {
+            preedit: Some(preedit("ni", None)),
+            ..Composed::default()
+        });
+        assert_eq!(entry.shown(), "hello worldni");
+        assert_eq!(
+            entry.key(&press(Keysym::y, "", CONTROL), &mut typesetter),
+            Struck::Changed
+        );
+        assert!(entry.preedit.is_none());
+        assert_eq!(entry.shown(), "hello ");
+
+        let mut both = field("abc", false);
+        both.select_all();
+        assert!(both.compose(Composed {
+            commit: Some(Secret::from("X")),
+            preedit: Some(preedit("y", None)),
+            ..Composed::default()
+        }));
+        assert_eq!(both.undos.len(), 1);
+        assert_eq!(
+            both.key(&press(Keysym::z, "", CONTROL), &mut typesetter),
+            Struck::Changed
+        );
+        assert!(both.preedit.is_none());
+        assert_eq!(both.shown(), "abc");
+    }
+
+    #[test]
+    fn external_revert_clears_active_preedit() {
+        let mut entry = field("alpha", false);
+        entry.compose(Composed {
+            preedit: Some(preedit("ka", None)),
+            ..Composed::default()
+        });
+        assert_eq!(entry.shown(), "alphaka");
+
+        entry.describe(Secret::from("beta"), false, false, Font::BODY);
+        assert_eq!(entry.text.as_str(), "beta");
+        assert!(entry.preedit.is_none());
+        assert_eq!(entry.shown(), "beta");
+
+        entry.compose(Composed {
+            preedit: Some(preedit("ni", None)),
+            ..Composed::default()
+        });
+        assert_eq!(entry.shown(), "betani");
+        entry.revert();
+        assert!(entry.preedit.is_none());
+        assert_eq!(entry.shown(), "beta");
+    }
+
+    #[test]
+    fn undo_history_evicts_oldest_snapshot_at_cap() {
+        let mut typesetter = Typesetter::default();
+        let mut entry = field("", false);
+        for _ in 0..(super::UNDOS + 5) {
+            assert!(entry.paste(&Secret::from("a")));
+        }
+        assert_eq!(entry.undos.len(), super::UNDOS);
+        for _ in 0..super::UNDOS {
+            assert_eq!(
+                entry.key(&press(Keysym::z, "", CONTROL), &mut typesetter),
+                Struck::Changed
+            );
+        }
+        assert_eq!(entry.text.as_str(), "aaaaa");
+        assert_eq!(
+            entry.key(&press(Keysym::z, "", CONTROL), &mut typesetter),
+            Struck::Passed
+        );
     }
 }
