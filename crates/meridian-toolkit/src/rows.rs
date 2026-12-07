@@ -2174,7 +2174,11 @@ fn toggle_track<M: Clone>(count: usize, chosen: Option<usize>, raised: Paint) ->
             empty().key(("gap", slot))
         }
     });
-    row(slots).homogeneous().key("track").into()
+    row(slots)
+        .homogeneous()
+        .spacing(TOGGLE_PADDING)
+        .key("track")
+        .into()
 }
 
 /// A toggle group: a few `toggles` side by side in a faint pill, the
@@ -2239,9 +2243,10 @@ pub fn toggle_group<M: Clone>(
         },
     ))
     .homogeneous()
+    .spacing(TOGGLE_PADDING)
     .key("buttons");
     crate::overlay![track, buttons]
-        .margin(Insets::all(TOGGLE_PADDING))
+        .padding(Insets::all(TOGGLE_PADDING))
         .radius(TOGGLE_RADIUS)
         .background(Paint::Foreground(0.1))
         .align(Align::Center, Align::Center)
@@ -2647,6 +2652,57 @@ mod tests {
                 blurred.is_empty(),
                 "blurring NaN must be rejected, got {blurred:?}"
             );
+        }
+    }
+
+    #[test]
+    fn toggle_group_uses_inner_padding_segment_spacing_and_aligned_thumb() {
+        let pad = super::TOGGLE_PADDING;
+        for chosen in 0..3 {
+            let group = super::toggle_group(
+                [
+                    super::Toggle::text("Day", 0),
+                    super::Toggle::text("Week", 1),
+                    super::Toggle::text("Month", 2),
+                ],
+                Some(chosen),
+            );
+            let root = drawn(group, 400.0, 80.0);
+            let track = keyed(&root, Key::of("track")).expect("track");
+            let buttons = keyed(&root, Key::of("buttons")).expect("buttons");
+            let thumb = keyed(&root, Key::of("thumb")).expect("thumb");
+
+            assert!((track.place.x - pad).abs() < 0.01, "left padding");
+            assert!((track.place.y - pad).abs() < 0.01, "top padding");
+            assert!((buttons.place.x - pad).abs() < 0.01, "buttons left padding");
+            assert!((buttons.place.y - pad).abs() < 0.01, "buttons top padding");
+            assert!(
+                ((root.place.width - (buttons.place.x + buttons.place.width)) - pad).abs() < 0.01,
+                "right padding"
+            );
+            assert!(
+                ((root.place.height - (buttons.place.y + buttons.place.height)) - pad).abs() < 0.01,
+                "bottom padding"
+            );
+            assert!((root.place.height - super::TOGGLE).abs() < 0.01);
+
+            for pair in buttons.children.windows(2) {
+                let gap = pair[1].place.x - (pair[0].place.x + pair[0].place.width);
+                assert!(
+                    (gap - pad).abs() < 0.01,
+                    "inter-segment clearance must be {pad}, got {gap}"
+                );
+            }
+
+            let active = &buttons.children[chosen];
+            assert!(
+                ((track.place.x + thumb.place.x) - (buttons.place.x + active.place.x)).abs() < 0.01
+            );
+            assert!(
+                ((track.place.y + thumb.place.y) - (buttons.place.y + active.place.y)).abs() < 0.01
+            );
+            assert!((thumb.place.width - active.place.width).abs() < 0.01);
+            assert!((thumb.place.height - active.place.height).abs() < 0.01);
         }
     }
 }
