@@ -56,34 +56,83 @@ impl TextKeys {
     /// What types `text`, in as many keymaps as its characters take.
     pub fn stretches(&mut self, text: &str) -> Vec<Stretch> {
         let mut stretches = Vec::new();
+        let Ok(()) = self.step_text::<std::convert::Infallible>(text, |keymap, codes| {
+            stretches.push(Stretch {
+                keymap,
+                codes: codes.to_vec(),
+            });
+            Ok(())
+        });
+        stretches
+    }
+
+    fn step_text<E>(
+        &mut self,
+        text: &str,
+        mut emit: impl FnMut(Option<String>, &[u32]) -> Result<(), E>,
+    ) -> Result<(), E> {
         let mut codes = Vec::new();
         for character in text.chars() {
-            let code = if let Some(named) = named_for(character) {
-                named.code()
-            } else {
-                let at = self.characters.iter().position(|&had| had == character);
-                if at.is_none() && self.characters.len() == MAX_CHARACTERS {
-                    stretches.push(Stretch {
-                        keymap: (!self.given).then(|| keymap(&self.characters)),
-                        codes: std::mem::take(&mut codes),
-                    });
-                    self.characters.clear();
+            if let Some(named) = named_for(character) {
+                codes.push(named.code() - 8);
+                continue;
+            }
+            let at = self.characters.iter().position(|&had| had == character);
+            if at.is_none() && self.characters.len() == MAX_CHARACTERS {
+                if !codes.is_empty() {
+                    let map = (!self.given).then(|| keymap(&self.characters));
+                    emit(map, &codes)?;
+                    self.given = true;
+                    codes.clear();
                 }
-                let index = at.unwrap_or_else(|| {
-                    self.characters.push(character);
-                    self.given = false;
-                    self.characters.len() - 1
-                });
-                FIRST_CHARACTER + index as u32
-            };
-            codes.push(code - 8);
+                self.given = false;
+                self.characters.clear();
+            }
+            let index = at.unwrap_or_else(|| {
+                self.given = false;
+                self.characters.push(character);
+                self.characters.len() - 1
+            });
+            codes.push(FIRST_CHARACTER + index as u32 - 8);
         }
-        stretches.push(Stretch {
-            keymap: (!self.given).then(|| keymap(&self.characters)),
-            codes,
-        });
+        let map = (!self.given).then(|| keymap(&self.characters));
+        emit(map, &codes)?;
         self.given = true;
-        stretches
+        Ok(())
+    }
+
+    fn step_press<E>(
+        &mut self,
+        key: Key,
+        emit: impl FnOnce(Option<String>, u32) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let code = match key {
+            Key::Named(named) => named.code(),
+            Key::Character(character) => {
+                if let Some(named) = named_for(character) {
+                    named.code()
+                } else {
+                    self.ensure_character(character)
+                }
+            }
+        };
+        let map = (!self.given).then(|| keymap(&self.characters));
+        emit(map, code - 8)?;
+        self.given = true;
+        Ok(())
+    }
+
+    fn ensure_character(&mut self, character: char) -> u32 {
+        if let Some(index) = self.characters.iter().position(|&had| had == character) {
+            return FIRST_CHARACTER + index as u32;
+        }
+        if self.characters.len() == MAX_CHARACTERS {
+            self.given = false;
+            self.characters.clear();
+        }
+        self.given = false;
+        self.characters.push(character);
+        FIRST_CHARACTER + (self.characters.len() - 1) as u32
     }
 }
 
@@ -239,16 +288,14 @@ pub enum Key {
 
 pub struct Typist {
     keyboard: ZwpVirtualKeyboardV1,
-    characters: Vec<char>,
-    given: bool,
+    keys: TextKeys,
 }
 
 impl Typist {
     pub fn new(keyboard: ZwpVirtualKeyboardV1) -> Self {
         Self {
             keyboard,
-            characters: Vec::new(),
-            given: false,
+            keys: TextKeys::default(),
         }
     }
 
@@ -257,12 +304,16 @@ impl Typist {
     /// # Errors
     /// When the keymap with its characters cannot be written.
     pub fn type_text(&mut self, text: &str) -> std::io::Result<()> {
-        let characters: Vec<char> = text.chars().collect();
-        self.have(&characters)?;
-        for character in characters {
-            self.tap(self.code_of(character), Modifiers::NONE);
-        }
-        Ok(())
+        let keyboard = &self.keyboard;
+        self.keys.step_text(text, |map, codes| {
+            if let Some(map) = map {
+                give_keymap(keyboard, &map)?;
+            }
+            for &code in codes {
+                tap(keyboard, code, Modifiers::NONE);
+            }
+            Ok(())
+        })
     }
 
     /// Presses `key` and lets go of it, `modifiers` held meanwhile.
@@ -270,79 +321,40 @@ impl Typist {
     /// # Errors
     /// When a keymap with its key cannot be written.
     pub fn press(&mut self, key: Key, modifiers: Modifiers) -> std::io::Result<()> {
-        let code = match key {
-            Key::Named(named) => {
-                self.have(&[])?;
-                named.code()
+        let keyboard = &self.keyboard;
+        self.keys.step_press(key, |map, code| {
+            if let Some(map) = map {
+                give_keymap(keyboard, &map)?;
             }
-            Key::Character(character) => {
-                self.have(&[character])?;
-                self.code_of(character)
-            }
-        };
-        self.tap(code, modifiers);
-        Ok(())
+            tap(keyboard, code, modifiers);
+            Ok(())
+        })
     }
+}
 
-    fn code_of(&self, character: char) -> u32 {
-        let index = self
-            .characters
-            .iter()
-            .position(|&had| had == character)
-            .unwrap_or(0);
-        FIRST_CHARACTER + index as u32
+fn give_keymap(keyboard: &ZwpVirtualKeyboardV1, keymap: &str) -> std::io::Result<()> {
+    let file = rustix::fs::memfd_create("keymap", rustix::fs::MemfdFlags::CLOEXEC)?;
+    let mut file = std::fs::File::from(file);
+    file.write_all(keymap.as_bytes())?;
+    keyboard.keymap(
+        wl_keyboard::KeymapFormat::XkbV1.into(),
+        file.as_fd(),
+        u32::try_from(keymap.len()).unwrap_or(u32::MAX),
+    );
+    Ok(())
+}
+
+fn tap(keyboard: &ZwpVirtualKeyboardV1, keycode: u32, modifiers: Modifiers) {
+    let time = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis() as u32);
+    if modifiers != Modifiers::NONE {
+        keyboard.modifiers(modifiers.0, 0, 0, 0);
     }
-
-    fn have(&mut self, characters: &[char]) -> std::io::Result<()> {
-        let mut missing: Vec<char> = characters
-            .iter()
-            .copied()
-            .filter(|character| !self.characters.contains(character))
-            .collect();
-        missing.dedup();
-        if self.given && missing.is_empty() {
-            return Ok(());
-        }
-        if self.characters.len() + missing.len() > MAX_CHARACTERS {
-            self.characters.clear();
-        }
-        for character in characters {
-            if !self.characters.contains(character) {
-                self.characters.push(*character);
-            }
-        }
-        self.give_keymap()?;
-        self.given = true;
-        Ok(())
-    }
-
-    fn give_keymap(&self) -> std::io::Result<()> {
-        let keymap = keymap(&self.characters);
-        let file = rustix::fs::memfd_create("keymap", rustix::fs::MemfdFlags::CLOEXEC)?;
-        let mut file = std::fs::File::from(file);
-        file.write_all(keymap.as_bytes())?;
-        self.keyboard.keymap(
-            wl_keyboard::KeymapFormat::XkbV1.into(),
-            file.as_fd(),
-            u32::try_from(keymap.len()).unwrap_or(u32::MAX),
-        );
-        Ok(())
-    }
-
-    fn tap(&self, code: u32, modifiers: Modifiers) {
-        let time = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |since| since.as_millis() as u32);
-        if modifiers != Modifiers::NONE {
-            self.keyboard.modifiers(modifiers.0, 0, 0, 0);
-        }
-        self.keyboard
-            .key(time, code - 8, wl_keyboard::KeyState::Pressed.into());
-        self.keyboard
-            .key(time, code - 8, wl_keyboard::KeyState::Released.into());
-        if modifiers != Modifiers::NONE {
-            self.keyboard.modifiers(0, 0, 0, 0);
-        }
+    keyboard.key(time, keycode, wl_keyboard::KeyState::Pressed.into());
+    keyboard.key(time, keycode, wl_keyboard::KeyState::Released.into());
+    if modifiers != Modifiers::NONE {
+        keyboard.modifiers(0, 0, 0, 0);
     }
 }
 
@@ -438,5 +450,132 @@ mod tests {
         let more = keys.stretches("✓ö").remove(0);
         assert!(more.keymap.is_some());
         assert_eq!(more.codes[1], first.codes[0]);
+    }
+
+    #[test]
+    fn typist_uses_named_keys_chunks_past_limit_and_deduplicates_non_adjacent() {
+        use wayland_client::{Connection, Proxy};
+
+        let (client, _server) = std::os::unix::net::UnixStream::pair().expect("socket pair");
+        let connection = Connection::from_socket(client).expect("connection");
+        let keyboard = ZwpVirtualKeyboardV1::inert(connection.backend().downgrade());
+        let mut typist = Typist::new(keyboard);
+
+        typist.type_text("a\nb\tc").expect("type named whitespace");
+        assert!(
+            !typist.keys.characters.contains(&'\n') && !typist.keys.characters.contains(&'\t'),
+            "newlines and tabs must use Named keys instead of Unicode character slots"
+        );
+
+        let over_limit: String = (0..MAX_CHARACTERS as u32 + 30)
+            .filter_map(|at| char::from_u32(0x4e00 + at))
+            .collect();
+        typist.type_text(&over_limit).expect("type over limit");
+        assert!(
+            typist.keys.characters.len() <= MAX_CHARACTERS,
+            "character slots {} must never exceed {MAX_CHARACTERS}",
+            typist.keys.characters.len()
+        );
+
+        let (client2, _server2) = std::os::unix::net::UnixStream::pair().expect("socket pair");
+        let connection2 = Connection::from_socket(client2).expect("connection");
+        let keyboard2 = ZwpVirtualKeyboardV1::inert(connection2.backend().downgrade());
+        let mut dedup = Typist::new(keyboard2);
+        let base: String = (0..MAX_CHARACTERS as u32 - 2)
+            .filter_map(|at| char::from_u32(0x4e00 + at))
+            .collect();
+        dedup.type_text(&base).expect("fill 198 slots");
+        dedup.type_text("XYX").expect("type non-adjacent duplicate");
+        assert_eq!(
+            dedup.keys.characters.len(),
+            MAX_CHARACTERS,
+            "non-adjacent duplicate XYX must fit in the 2 remaining slots without resetting"
+        );
+    }
+
+    #[test]
+    fn stretches_do_not_emit_empty_prefix_when_full() {
+        let mut keys = TextKeys::default();
+        let full: String = (0..MAX_CHARACTERS as u32)
+            .filter_map(|at| char::from_u32(0x4e00 + at))
+            .collect();
+        let _ = keys.stretches(&full);
+        let next = keys.stretches("a");
+        assert_eq!(next.len(), 1);
+        assert!(next[0].keymap.is_some());
+        assert_eq!(next[0].codes.len(), 1);
+    }
+
+    fn compile_keymap(context: &xkb::Context, map: String) -> xkb::State {
+        let compiled = xkb::Keymap::new_from_string(
+            context,
+            map,
+            xkb::KEYMAP_FORMAT_TEXT_V1,
+            xkb::KEYMAP_COMPILE_NO_FLAGS,
+        )
+        .expect("keymap compiles");
+        xkb::State::new(&compiled)
+    }
+
+    #[test]
+    fn failed_keymap_delivery_keeps_given_false_until_next_success() {
+        let context = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
+        let mut keys = TextKeys::default();
+        let mut keymaps = Vec::new();
+        let mut tapped = Vec::new();
+
+        keys.step_text::<std::io::Error>("a", |map, codes| {
+            keymaps.extend(map);
+            tapped.extend_from_slice(codes);
+            Ok(())
+        })
+        .expect("first keymap succeeds");
+        assert!(keys.given);
+
+        let failed = keys.step_text("b", |map, _| {
+            assert!(map.is_some());
+            Err(std::io::Error::other("memfd failed"))
+        });
+        assert!(failed.is_err());
+        assert!(!keys.given);
+
+        keys.step_text::<std::io::Error>("b\n\t", |map, codes| {
+            keymaps.push(map.expect("must resend keymap after earlier failure"));
+            tapped.extend_from_slice(codes);
+            Ok(())
+        })
+        .expect("retry succeeds");
+        assert!(keys.given);
+
+        let state = compile_keymap(&context, keymaps.pop().expect("compiled keymap"));
+        assert_eq!(state.key_get_utf8(xkb::Keycode::new(tapped[1] + 8)), "b");
+        assert_eq!(
+            state.key_get_one_sym(xkb::Keycode::new(tapped[2] + 8)),
+            xkb::Keysym::Return
+        );
+        assert_eq!(
+            state.key_get_one_sym(xkb::Keycode::new(tapped[3] + 8)),
+            xkb::Keysym::Tab
+        );
+
+        let press_failed = keys.step_press(Key::Character('c'), |map, _| {
+            assert!(map.is_some());
+            Err(std::io::Error::other("memfd failed"))
+        });
+        assert!(press_failed.is_err());
+        assert!(!keys.given);
+
+        let mut press_result = None;
+        keys.step_press::<std::io::Error>(Key::Character('c'), |map, code| {
+            press_result = Some((map.expect("press retry must resend keymap"), code));
+            Ok(())
+        })
+        .expect("press retry succeeds");
+        let (press_map, press_code) = press_result.expect("press emitted");
+        let press_state = compile_keymap(&context, press_map);
+        assert_eq!(
+            press_state.key_get_utf8(xkb::Keycode::new(press_code + 8)),
+            "c"
+        );
     }
 }
