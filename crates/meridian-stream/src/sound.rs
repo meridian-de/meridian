@@ -351,7 +351,7 @@ struct Encoding {
 
 impl Encoding {
     fn run(mut self, heard: &Heard) {
-        while !heard.over.load(Ordering::Relaxed) {
+        while !heard.over.load(Ordering::Acquire) {
             thread::park();
             self.waiting.extend(
                 heard
@@ -504,19 +504,12 @@ fn run_sink(
         last: Vec::new(),
         scratch: Vec::new(),
     };
-    let encoder = {
-        let heard = Arc::clone(&heard);
-        thread::Builder::new()
-            .name("sound encoder".to_owned())
-            .spawn(move || encoding.run(&heard))?
-    };
-    let (stream, _listener) = sink_stream(
-        &core,
-        Arc::clone(&heard),
-        encoder.thread().clone(),
-        Rc::clone(&level),
-    )?;
-    round_trip(&main_loop, &core)?;
+    let (encoder, (stream, stream_listener)) =
+        start_sink_pipeline(encoding, Arc::clone(&heard), |heard, encoder_thread| {
+            let attached = sink_stream(&core, heard, encoder_thread, Rc::clone(&level))?;
+            round_trip(&main_loop, &core)?;
+            Ok(attached)
+        })?;
     defaults.borrow_mut().take();
 
     let (quitting, stream_told) = (main_loop.clone(), stream.clone());
@@ -527,12 +520,57 @@ fn run_sink(
     main_loop.run();
 
     defaults.borrow().give_back();
+    drop(stream_listener);
     drop(stream);
-    heard.over.store(true, Ordering::Relaxed);
-    encoder.thread().unpark();
-    let _ = encoder.join();
+    drop(encoder);
     round_trip(&main_loop, &core)?;
     Ok(())
+}
+
+struct EncoderWorker {
+    heard: Arc<Heard>,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+impl EncoderWorker {
+    fn spawn(encoding: Encoding, heard: Arc<Heard>) -> Result<Self, std::io::Error> {
+        let worker_heard = Arc::clone(&heard);
+        let thread = thread::Builder::new()
+            .name("sound encoder".to_owned())
+            .spawn(move || encoding.run(&worker_heard))?;
+        Ok(Self {
+            heard,
+            thread: Some(thread),
+        })
+    }
+
+    fn thread(&self) -> Thread {
+        self.thread
+            .as_ref()
+            .expect("encoder thread stays present until drop")
+            .thread()
+            .clone()
+    }
+}
+
+impl Drop for EncoderWorker {
+    fn drop(&mut self) {
+        self.heard.over.store(true, Ordering::Release);
+        if let Some(thread) = self.thread.take() {
+            thread.thread().unpark();
+            let _ = thread.join();
+        }
+    }
+}
+
+fn start_sink_pipeline<T>(
+    encoding: Encoding,
+    heard: Arc<Heard>,
+    attach: impl FnOnce(Arc<Heard>, Thread) -> Result<T, SoundError>,
+) -> Result<(EncoderWorker, T), SoundError> {
+    let encoder = EncoderWorker::spawn(encoding, Arc::clone(&heard))?;
+    let attached = attach(heard, encoder.thread())?;
+    Ok((encoder, attached))
 }
 
 fn adopt_metadata(
@@ -914,5 +952,77 @@ mod tests {
             reported_by(vec![(spa_sys::SPA_PROP_volume, Value::Float(0.5))]),
             None
         );
+    }
+
+    fn test_encoding() -> Encoding {
+        use crate::net::secure::{SESSION, handshake, new_key};
+
+        let key_a = new_key().expect("initiator key");
+        let key_b = new_key().expect("responder key");
+        let mut init = handshake(SESSION, &key_a, None, true).expect("initiator handshake");
+        let mut resp = handshake(SESSION, &key_b, None, false).expect("responder handshake");
+        let (mut msg, mut buf) = (vec![0u8; 1024], vec![0u8; 1024]);
+        let n = init.write_message(&[], &mut msg).expect("msg 1");
+        resp.read_message(&msg[..n], &mut buf).expect("read 1");
+        let n = resp.write_message(&[], &mut msg).expect("msg 2");
+        init.read_message(&msg[..n], &mut buf).expect("read 2");
+        let n = init.write_message(&[], &mut msg).expect("msg 3");
+        resp.read_message(&msg[..n], &mut buf).expect("read 3");
+        let channel = Arc::new(Channel::new(init).expect("channel"));
+        let socket = Arc::new(UdpSocket::bind("127.0.0.1:0").expect("udp socket"));
+        let address = socket.local_addr().expect("local addr");
+        let encoder = opus::Encoder::new(
+            RATE as u32,
+            opus::Channels::Stereo,
+            opus::Application::LowDelay,
+        )
+        .expect("opus encoder");
+        Encoding {
+            listener: Listener {
+                socket,
+                address,
+                channel,
+                away: Arc::new(AtomicBool::new(true)),
+            },
+            encoder,
+            waiting: Vec::new(),
+            number: 0,
+            last: Vec::new(),
+            scratch: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn encoder_thread_stops_when_sink_startup_fails() {
+        let heard = Arc::new(Heard {
+            samples: Mutex::new(VecDeque::with_capacity(MAX_HELD)),
+            over: AtomicBool::new(false),
+        });
+        let mut captured = None;
+        let outcome = start_sink_pipeline(test_encoding(), Arc::clone(&heard), |_heard, thread| {
+            captured = Some(thread);
+            Err::<(), _>(SoundError::PipeWire(pipewire::Error::CreationFailed))
+        });
+        assert!(outcome.is_err());
+        let leaked = Arc::strong_count(&heard) > 1;
+        if leaked {
+            heard.over.store(true, Ordering::Release);
+            if let Some(thread) = captured {
+                thread.unpark();
+            }
+        }
+        assert!(
+            !leaked,
+            "sound encoder thread remained alive after sink startup failed"
+        );
+
+        let (worker, ()) = start_sink_pipeline(
+            test_encoding(),
+            Arc::clone(&heard),
+            |_heard, _thread| Ok(()),
+        )
+        .expect("pipeline starts");
+        drop(worker);
+        assert_eq!(Arc::strong_count(&heard), 1);
     }
 }
