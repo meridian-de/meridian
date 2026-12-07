@@ -82,6 +82,12 @@ const RESTING_PERIOD_NS: u32 = 1_000_000_000;
 /// How long an ending stream waits for its last control message (`Bye`) to be
 /// heard before dropping.
 const GOODBYE_PATIENCE: Duration = Duration::from_millis(250);
+// Pacing interval between retries while a non-blocking UDP send buffer drains.
+const SEND_RETRY_WAIT: Duration = Duration::from_micros(100);
+// Caps video shard retries (0.5 ms total) before dropping under congestion.
+const PICTURE_SEND_RETRIES: usize = 5;
+// Caps urgent control and handshake retries (10 ms total) before dropping.
+const URGENT_SEND_RETRIES: usize = 100;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ServeError {
@@ -264,11 +270,34 @@ fn send_datagram(
     datagram: &[u8],
     carries: Carries,
 ) -> Result<(), ServeError> {
+    send_with_retries(to, carries, SEND_RETRY_WAIT, || {
+        net::send_to(socket, to, datagram, carries)
+    })
+}
+
+fn send_with_retries(
+    to: SocketAddr,
+    carries: Carries,
+    retry_wait: Duration,
+    mut try_send: impl FnMut() -> io::Result<usize>,
+) -> Result<(), ServeError> {
+    let max_retries = match carries {
+        Carries::Pictures => PICTURE_SEND_RETRIES,
+        Carries::Urgent => URGENT_SEND_RETRIES,
+    };
+    let mut retries = 0usize;
     loop {
-        match net::send_to(socket, to, datagram, carries) {
+        match try_send() {
             Ok(_) => return Ok(()),
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                thread::sleep(Duration::from_micros(100));
+                if retries >= max_retries {
+                    tracing::debug!("dropping saturated {carries:?} datagram to {to}: {error}");
+                    return Ok(());
+                }
+                retries += 1;
+                if !retry_wait.is_zero() {
+                    thread::sleep(retry_wait);
+                }
             }
             // A port nobody is on just then, or a network going away: the
             // silence is what ends a session.
@@ -1574,5 +1603,71 @@ mod tests {
             idle_wait_timeout(true, None, Some(Duration::from_secs(15))),
             Some(LOOK_EVERY)
         );
+    }
+
+    #[test]
+    fn sustained_would_block_drops_within_bounded_retries() {
+        const CAP: usize = 500;
+        let peer: SocketAddr = "127.0.0.1:9000".parse().expect("valid test address");
+
+        let mut picture_attempts = 0usize;
+        let picture_res = send_with_retries(peer, Carries::Pictures, Duration::ZERO, || {
+            picture_attempts += 1;
+            if picture_attempts > CAP {
+                return Err(io::Error::other("exceeded bounded retry cap"));
+            }
+            Err(io::Error::from(io::ErrorKind::WouldBlock))
+        });
+        assert!(
+            picture_res.is_ok(),
+            "saturated picture shard should drop cleanly, got {picture_res:?}"
+        );
+        assert!(
+            picture_attempts <= 16,
+            "picture shards should drop quickly under congestion, tried {picture_attempts} times"
+        );
+
+        let mut urgent_attempts = 0usize;
+        let urgent_res = send_with_retries(peer, Carries::Urgent, Duration::ZERO, || {
+            urgent_attempts += 1;
+            if urgent_attempts > CAP {
+                return Err(io::Error::other("exceeded bounded retry cap"));
+            }
+            Err(io::Error::from(io::ErrorKind::WouldBlock))
+        });
+        assert!(
+            urgent_res.is_ok(),
+            "saturated urgent datagram should stop retrying cleanly, got {urgent_res:?}"
+        );
+        assert!(
+            urgent_attempts > picture_attempts && urgent_attempts < CAP,
+            "urgent datagrams should pace longer than pictures while staying bounded (got {urgent_attempts})"
+        );
+        assert_eq!(picture_attempts, PICTURE_SEND_RETRIES + 1);
+        assert_eq!(urgent_attempts, URGENT_SEND_RETRIES + 1);
+    }
+
+    #[test]
+    fn transient_would_block_recovers_and_fatal_errors_propagate() {
+        let peer: SocketAddr = "127.0.0.1:9000".parse().expect("valid test address");
+        let mut transient_attempts = 0usize;
+        send_with_retries(peer, Carries::Pictures, Duration::ZERO, || {
+            transient_attempts += 1;
+            if transient_attempts < 3 {
+                Err(io::Error::from(io::ErrorKind::WouldBlock))
+            } else {
+                Ok(64)
+            }
+        })
+        .expect("transient WouldBlock succeeds on retry");
+        assert_eq!(transient_attempts, 3);
+
+        let mut fatal_attempts = 0usize;
+        let fatal = send_with_retries(peer, Carries::Urgent, Duration::ZERO, || {
+            fatal_attempts += 1;
+            Err(io::Error::from(io::ErrorKind::PermissionDenied))
+        });
+        assert!(matches!(fatal, Err(ServeError::Socket(_))));
+        assert_eq!(fatal_attempts, 1);
     }
 }
