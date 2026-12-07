@@ -341,22 +341,19 @@ fn picture_dir() -> PathBuf {
         .join("notifications")
 }
 
-/// Writes the image of `notification` down where a list can show it from,
-/// in the runtime directory, as it never outlives the session.
-fn picture_of(notification: &Notification) -> Option<PathBuf> {
-    let png = notification.png.as_ref()?;
-    let path = picture_dir().join(format!("{}-{}.png", notification.id, notification.time));
-    let written = path
-        .parent()
-        .map_or(Ok(()), fs::create_dir_all)
-        .and_then(|()| fs::write(&path, png));
-    match written {
+fn write_picture_in(dir: &Path, id: u32, time: i64, png: &[u8]) -> Option<PathBuf> {
+    let path = dir.join(format!("{id}-{time}.png"));
+    match meridian_files::write_whole(&path, png, meridian_files::WriteOptions::PRIVATE) {
         Ok(()) => Some(path),
         Err(error) => {
             tracing::warn!("cannot write {}: {error}", path.display());
             None
         }
     }
+}
+
+fn write_picture(id: u32, time: i64, png: &[u8]) -> Option<PathBuf> {
+    write_picture_in(&picture_dir(), id, time, png)
 }
 
 fn safe_image_extension(path: &Path) -> &'static str {
@@ -403,8 +400,10 @@ fn stage_shared_icon(app: &str, path: &Path, id: u32, time: i64) -> Option<PathB
 }
 
 fn forget_picture(notification: &Notification) {
-    if let Some(path) = &notification.picture {
-        let _ = fs::remove_file(path);
+    if let Some(path) = notification.picture.clone() {
+        meridian_loop::spawn_off_thread(move || {
+            let _ = fs::remove_file(path);
+        });
     }
 }
 
@@ -717,7 +716,6 @@ impl Notifications {
         } else {
             self.last_id.get() + 1
         };
-        notification.picture = picture_of(notification);
         if replacing {
             self.calm(replaces);
             self.tell(Banner::Went(replaces));
@@ -726,6 +724,9 @@ impl Notifications {
                 .iter_mut()
                 .find(|kept| kept.id == replaces)
             {
+                if notification.time <= kept.time {
+                    notification.time = kept.time + 1;
+                }
                 forget_picture(kept);
                 *kept = notification.clone();
             }
@@ -740,6 +741,9 @@ impl Notifications {
             for id in oldest {
                 self.close(id, Reason::Expired);
             }
+        }
+        if let Some(png) = notification.png.clone() {
+            self.stage_png(notification.id, notification.time, png);
         }
     }
 
@@ -803,7 +807,8 @@ impl Notifications {
             .and_then(png_of);
 
         self.take_in(&mut notification, replaces, poster);
-        if notification.picture.is_none()
+        if notification.png.is_none()
+            && notification.picture.is_none()
             && let Some((app, path)) = shared_icon
         {
             self.load_shared_icon(notification.id, notification.time, app, path);
@@ -823,19 +828,27 @@ impl Notifications {
         notification.id
     }
 
+    fn stage_png(self: &Rc<Self>, id: u32, time: i64, png: Vec<u8>) {
+        self.attach_picture(id, time, move || write_picture(id, time, &png));
+    }
+
     fn load_shared_icon(self: &Rc<Self>, id: u32, time: i64, app: String, path: PathBuf) {
+        self.attach_picture(id, time, move || stage_shared_icon(&app, &path, id, time));
+    }
+
+    fn attach_picture(
+        self: &Rc<Self>,
+        id: u32,
+        time: i64,
+        write: impl FnOnce() -> Option<PathBuf> + Send + 'static,
+    ) {
         let weak = Rc::downgrade(self);
         meridian_loop::spawn(async move {
-            let staged =
-                meridian_loop::off_thread(move || stage_shared_icon(&app, &path, id, time))
-                    .await
-                    .ok()
-                    .flatten();
-            let Some(staged) = staged else {
+            let Some(staged) = meridian_loop::off_thread(write).await.ok().flatten() else {
                 return;
             };
             let Some(notifications) = weak.upgrade() else {
-                let _ = fs::remove_file(&staged);
+                let _ = meridian_loop::off_thread(move || fs::remove_file(&staged)).await;
                 return;
             };
             let attached = {
@@ -851,7 +864,7 @@ impl Notifications {
                 notifications.tell(Banner::Updated(id));
                 notifications.changed();
             } else {
-                let _ = fs::remove_file(&staged);
+                let _ = meridian_loop::off_thread(move || fs::remove_file(&staged)).await;
             }
         });
     }
@@ -963,7 +976,7 @@ impl Notifications {
             .map(
                 |(id, app, settings, summary, body, icon, image, time, low)| {
                     let png = (!image.is_empty()).then_some(image);
-                    let mut notification = Notification {
+                    Notification {
                         id,
                         owner: None,
                         poster: None,
@@ -983,9 +996,7 @@ impl Notifications {
                         reply_placeholder: String::new(),
                         time,
                         picture: None,
-                    };
-                    notification.picture = picture_of(&notification);
-                    notification
+                    }
                 },
             )
             .collect();
@@ -996,7 +1007,19 @@ impl Notifications {
                 .max()
                 .unwrap_or(0),
         );
+        let pictures: Vec<(u32, i64, Vec<u8>)> = restored
+            .iter()
+            .filter_map(|notification| {
+                notification
+                    .png
+                    .as_ref()
+                    .map(|png| (notification.id, notification.time, png.clone()))
+            })
+            .collect();
         *self.notifications_mut() = restored;
+        for (id, time, png) in pictures {
+            self.stage_png(id, time, png);
+        }
         self.changed();
     }
 
@@ -2133,5 +2156,31 @@ mod tests {
 
             let _ = std::fs::remove_dir_all(&shared);
         }
+    }
+
+    #[test]
+    fn write_picture_creates_private_nested_directories_and_files() {
+        use std::os::unix::fs::MetadataExt;
+
+        let root = tempfile::tempdir().expect("tempdir");
+        let dir = root.path().join("meridian").join("notifications");
+        let path = write_picture_in(&dir, 7, 42, b"png-bytes").expect("picture written");
+        assert_eq!(path, dir.join("7-42.png"));
+        assert_eq!(fs::read(&path).expect("bytes"), b"png-bytes");
+        assert_eq!(
+            fs::metadata(root.path().join("meridian"))
+                .expect("parent metadata")
+                .mode()
+                & 0o777,
+            0o700
+        );
+        assert_eq!(
+            fs::metadata(&dir).expect("dir metadata").mode() & 0o777,
+            0o700
+        );
+        assert_eq!(
+            fs::metadata(&path).expect("file metadata").mode() & 0o777,
+            0o600
+        );
     }
 }

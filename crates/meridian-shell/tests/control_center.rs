@@ -6568,3 +6568,116 @@ fn replacing_a_ringing_call_repeatedly_keeps_one_ring_loop() {
         "expected one active ring burst (1..=3 urgent pulses), got {urgent}: {after:?}"
     );
 }
+
+fn notify_with_image(session: &Session) -> u32 {
+    let connection = session.session_bus().connect();
+    let image = (2_i32, 2_i32, 8_i32, true, 8_i32, 4_i32, vec![255_u8; 16]);
+    let hints = HashMap::from([
+        ("image-data", image.to_variant()),
+        ("suppress-sound", true.to_variant()),
+    ]);
+    connection
+        .call_sync(
+            Some("org.freedesktop.Notifications"),
+            "/org/freedesktop/Notifications",
+            "org.freedesktop.Notifications",
+            "Notify",
+            Some(
+                &(
+                    "Photos",
+                    0u32,
+                    "",
+                    "Album",
+                    "Ready",
+                    Vec::<String>::new(),
+                    hints,
+                    -1i32,
+                )
+                    .to_variant(),
+            ),
+            Some(glib::VariantTy::new("(u)").expect("a type")),
+            gio::DBusCallFlags::NONE,
+            -1,
+            gio::Cancellable::NONE,
+        )
+        .expect("notification with image sent")
+        .get::<(u32,)>()
+        .expect("its id")
+        .0
+}
+
+fn close_notification(session: &Session, id: u32) {
+    session
+        .session_bus()
+        .connect()
+        .call_sync(
+            Some("org.freedesktop.Notifications"),
+            "/org/freedesktop/Notifications",
+            "org.freedesktop.Notifications",
+            "CloseNotification",
+            Some(&(id,).to_variant()),
+            None,
+            gio::DBusCallFlags::NONE,
+            -1,
+            gio::Cancellable::NONE,
+        )
+        .expect("notification closed");
+}
+
+#[test]
+fn notification_images_are_written_privately_and_cleaned_up_on_close() {
+    use std::os::unix::fs::MetadataExt;
+
+    let center = Center::start();
+    let dir = center
+        .session
+        .directory()
+        .join("runtime")
+        .join("meridian")
+        .join("notifications");
+    let pngs = || -> Vec<std::path::PathBuf> {
+        fs::read_dir(&dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("png"))
+            .collect()
+    };
+
+    let id = notify_with_image(&center.session);
+    wait_until("notification PNG staged", || !pngs().is_empty());
+    let written = pngs();
+    assert_eq!(written.len(), 1, "{written:?}");
+    let dir_mode = fs::metadata(&dir).expect("dir metadata").mode() & 0o777;
+    assert_eq!(
+        dir_mode, 0o700,
+        "notifications dir mode was {dir_mode:o}, expected 700"
+    );
+    let file_mode = fs::metadata(&written[0]).expect("file metadata").mode() & 0o777;
+    assert_eq!(
+        file_mode, 0o600,
+        "notification PNG mode was {file_mode:o}, expected 600"
+    );
+    let bytes = fs::read(&written[0]).expect("png bytes");
+    assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+
+    close_notification(&center.session, id);
+    wait_until("notification PNG removed on close", || pngs().is_empty());
+
+    let burst: Vec<u32> = (0..5).map(|_| notify_with_image(&center.session)).collect();
+    for burst_id in burst {
+        close_notification(&center.session, burst_id);
+    }
+    let sentinel = notify_with_image(&center.session);
+    wait_until("only sentinel PNG remains", || {
+        let kept = pngs();
+        kept.len() == 1
+            && kept[0]
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with(&format!("{sentinel}-")))
+    });
+    close_notification(&center.session, sentinel);
+    wait_until("all notification PNGs removed", || pngs().is_empty());
+}
