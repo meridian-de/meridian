@@ -507,8 +507,47 @@ fn room_for(bytes: usize) -> usize {
 
 struct Run {
     commands: Commands,
-    done: Semaphore,
+    done: Option<Semaphore>,
     arena: Option<Mapped>,
+}
+
+impl Run {
+    fn ensure_done(&mut self, device: &Arc<Device>) -> Result<&Semaphore, VulkanError> {
+        if self.done.is_none() {
+            self.done = Some(Semaphore::exportable(device)?);
+        }
+        Ok(self.done.as_ref().expect("semaphore initialized above"))
+    }
+
+    fn export_done(&mut self, device: &Arc<Device>) -> Result<Option<OwnedFd>, VulkanError> {
+        let exported = self
+            .done
+            .as_ref()
+            .expect("exportable semaphore created before submit")
+            .export_sync_file();
+        self.finish_export(device, exported)
+    }
+
+    fn finish_export(
+        &mut self,
+        device: &Arc<Device>,
+        exported: Result<Option<OwnedFd>, VulkanError>,
+    ) -> Result<Option<OwnedFd>, VulkanError> {
+        if exported.is_err() {
+            if let Some(signaled) = self.done.take() {
+                self.commands.keep(signaled);
+            }
+            self.done = Semaphore::exportable(device).ok();
+        }
+        exported
+    }
+}
+
+fn is_implicit_sync_unsupported(error: &std::io::Error) -> bool {
+    matches!(
+        rustix::io::Errno::from_io_error(error),
+        Some(rustix::io::Errno::NOTTY | rustix::io::Errno::OPNOTSUPP)
+    )
 }
 
 pub(crate) struct Recording {
@@ -1467,7 +1506,7 @@ impl Renderer {
             None if self.runs.len() < MAX_RUNS => {
                 self.runs.push(Run {
                     commands: Commands::new(&self.device, self.device.graphics, &self.timeline)?,
-                    done: Semaphore::exportable(&self.device)?,
+                    done: Some(Semaphore::exportable(&self.device)?),
                     arena: None,
                 });
                 self.runs.len() - 1
@@ -1628,81 +1667,115 @@ impl Renderer {
         submitted
     }
 
+    fn wait_on_shared(&mut self, recording: &mut Recording) -> Result<(), VulkanError> {
+        if !self.implicit_sync {
+            return Ok(());
+        }
+        for (texture, access) in &recording.shared {
+            for file in texture.files() {
+                let fence = match export_sync_file(file.as_fd(), *access) {
+                    Ok(fence) => fence,
+                    Err(error) if is_implicit_sync_unsupported(&error) => {
+                        tracing::warn!(
+                            "dmabufs are drawn without waiting for their fences: {error}"
+                        );
+                        self.implicit_sync = false;
+                        return Ok(());
+                    }
+                    Err(error) => {
+                        tracing::warn!(
+                            "a dmabuf fence could not be exported; drawing without it: {error}"
+                        );
+                        continue;
+                    }
+                };
+                recording
+                    .waits
+                    .push(Semaphore::from_sync_file(&self.device, fence)?);
+            }
+        }
+        Ok(())
+    }
+
+    fn prepare_signal(
+        &mut self,
+        run: usize,
+        export: bool,
+    ) -> Result<Option<vk::SemaphoreSubmitInfo<'static>>, VulkanError> {
+        if !export {
+            return Ok(None);
+        }
+        let done = self.runs[run].ensure_done(&self.device)?;
+        Ok(Some(done.wait_info(vk::PipelineStageFlags2::ALL_COMMANDS)))
+    }
+
+    fn import_shared_fences(&self, shared: &[(Texture, Access)], sync_file: BorrowedFd<'_>) {
+        if !self.implicit_sync {
+            return;
+        }
+        for (texture, access) in shared {
+            for file in texture.files() {
+                if let Err(error) = import_sync_file(file.as_fd(), sync_file, *access) {
+                    tracing::warn!("a dmabuf was not handed the GPU's fence: {error}");
+                }
+            }
+        }
+    }
+
     pub(crate) fn submit(
         &mut self,
         mut recording: Recording,
         export: bool,
     ) -> Result<Ended, VulkanError> {
-        for (texture, access) in &recording.shared {
-            if !self.implicit_sync {
-                break;
-            }
-            for file in texture.files() {
-                match export_sync_file(file.as_fd(), *access) {
-                    Ok(fence) => match Semaphore::from_sync_file(&self.device, fence) {
-                        Ok(semaphore) => recording.waits.push(semaphore),
-                        Err(error) => {
-                            self.restore_open(recording);
-                            return Err(error);
-                        }
-                    },
-                    Err(error) => {
-                        tracing::warn!(
-                            "dmabufs are drawn without waiting for their fences: {error}"
-                        );
-                        self.implicit_sync = false;
-                    }
-                }
-            }
+        if let Err(error) = self.wait_on_shared(&mut recording) {
+            self.restore_open(recording);
+            return Err(error);
         }
         let export = export || !recording.shared.is_empty() || !recording.fenced.is_empty();
-        let submitted = {
-            let waits: Vec<_> = recording
-                .waits
-                .iter()
-                .map(|wait| wait.wait_info(vk::PipelineStageFlags2::ALL_COMMANDS))
-                .collect();
-            let run = &self.runs[recording.run];
-            // Taking a sync file out costs a call to the kernel, and closing it
-            // another: a run only the GPU waits for, on this queue, needs none.
-            let signal = [run.done.wait_info(vk::PipelineStageFlags2::ALL_COMMANDS)];
-            run.commands
-                .submit(&waits, if export { &signal } else { &[] })
+        let signal = match self.prepare_signal(recording.run, export) {
+            Ok(signal) => signal,
+            Err(error) => {
+                self.restore_open(recording);
+                return Err(error);
+            }
         };
+        let waits: Vec<_> = recording
+            .waits
+            .iter()
+            .map(|wait| wait.wait_info(vk::PipelineStageFlags2::ALL_COMMANDS))
+            .collect();
+        // Taking a sync file out costs a call to the kernel, and closing it
+        // another: a run only the GPU waits for, on this queue, needs none.
+        let submitted = self.runs[recording.run]
+            .commands
+            .submit(&waits, signal.as_slice());
         if let Err(error) = submitted {
             self.abandon(recording);
             return Err(error);
         }
         recording.saved_layouts.clear();
-        let run = &self.runs[recording.run];
-        let commands = &run.commands;
-        commands.keep(std::mem::take(&mut recording.waits));
-        commands.keep(std::mem::take(&mut recording.kept));
+        let run = &mut self.runs[recording.run];
+        run.commands.keep(std::mem::take(&mut recording.waits));
+        run.commands.keep(std::mem::take(&mut recording.kept));
         let shared = std::mem::take(&mut recording.shared);
         let fenced = std::mem::take(&mut recording.fenced);
         let sync_file = if export {
-            match run.done.export_sync_file() {
+            match run.export_done(&self.device) {
                 Ok(sync_file) => sync_file,
                 Err(error) => {
-                    commands.keep(shared);
-                    commands.keep(fenced);
+                    run.commands.keep(shared);
+                    run.commands.keep(fenced);
                     return Err(error);
                 }
             }
         } else {
             None
         };
-        if self.implicit_sync
-            && let Some(sync_file) = &sync_file
-        {
-            for (texture, access) in &shared {
-                for file in texture.files() {
-                    if let Err(error) = import_sync_file(file.as_fd(), sync_file.as_fd(), *access) {
-                        tracing::warn!("a dmabuf was not handed the GPU's fence: {error}");
-                    }
-                }
-            }
+        let ticket = run.commands.ticket().expect("submitted above");
+        if let Some(sync_file) = &sync_file {
+            self.import_shared_fences(&shared, sync_file.as_fd());
         }
+        let commands = &self.runs[recording.run].commands;
         commands.keep(shared);
         // Fenced only where the dmabufs were handed the sync file too, for
         // waiters using implicit buffer fences instead of the sync file.
@@ -1716,7 +1789,7 @@ impl Renderer {
         commands.keep(unfenced);
         Ok(Ended {
             timeline: Arc::clone(&self.timeline),
-            value: commands.ticket().expect("submitted above"),
+            value: ticket,
             sync_file,
         })
     }
@@ -2171,5 +2244,114 @@ mod tests {
         next.finish().expect("next frame finished");
         renderer.flush().expect("flushed cleanly");
         assert_eq!(device.validation_errors(), 0);
+    }
+
+    fn shared_texture_with_fd(
+        renderer: &mut Renderer,
+        flags: rustix::fs::OFlags,
+    ) -> super::Texture {
+        let (mut shared, _exported) = renderer
+            .export_dmabuf(ABGR, (8, 8), &[super::LINEAR], None)
+            .expect("exported dmabuf");
+        let fd = rustix::fs::open("/dev/null", flags, rustix::fs::Mode::empty()).expect("open fd");
+        let super::Storage::Shared { image } =
+            &mut Arc::get_mut(&mut shared.0).expect("unique texture").storage
+        else {
+            panic!("expected shared storage");
+        };
+        image.files = vec![fd];
+        shared
+    }
+
+    #[test]
+    fn transient_export_sync_file_error_keeps_implicit_sync_enabled() {
+        let device = crate::commands::open_gpu_device().expect("a Vulkan GPU");
+        let mut renderer = Renderer::new(&device).expect("a renderer");
+        assert!(renderer.implicit_sync);
+
+        let shared_bad = shared_texture_with_fd(
+            &mut renderer,
+            rustix::fs::OFlags::PATH | rustix::fs::OFlags::CLOEXEC,
+        );
+        let mut recording = renderer.begin().expect("begin");
+        recording.shared.push((shared_bad, super::Access::Read));
+        let ended = renderer.submit(recording, false).expect("submit");
+        assert!(
+            renderer.implicit_sync,
+            "EBADF on a single fd must not permanently disable implicit_sync"
+        );
+        ended.wait(None).expect("wait");
+
+        let shared_enotty = shared_texture_with_fd(
+            &mut renderer,
+            rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::CLOEXEC,
+        );
+        let mut recording = renderer.begin().expect("begin");
+        recording.shared.push((shared_enotty, super::Access::Read));
+        let ended = renderer.submit(recording, false).expect("submit");
+        assert!(!renderer.implicit_sync, "ENOTTY must disable implicit_sync");
+        ended.wait(None).expect("wait");
+        drop(renderer);
+        assert_eq!(device.validation_errors(), 0);
+    }
+
+    #[test]
+    fn failed_export_retires_signaled_done_semaphore() {
+        let device = Device::open(None, Priority::Normal, true).expect("a Vulkan device");
+        let mut renderer = Renderer::new(&device).expect("a renderer");
+        let recording = renderer.begin().expect("begin");
+        let slot = recording.run;
+        let before = renderer.runs[slot]
+            .done
+            .as_ref()
+            .expect("done semaphore")
+            .semaphore;
+        let signal = [renderer.runs[slot]
+            .done
+            .as_ref()
+            .expect("done semaphore")
+            .wait_info(ash::vk::PipelineStageFlags2::ALL_COMMANDS)];
+        renderer.runs[slot]
+            .commands
+            .submit(&[], &signal)
+            .expect("submit");
+        let failed = renderer.runs[slot].finish_export(
+            &device,
+            Err(crate::VulkanError::Call(
+                "handing out a sync file",
+                ash::vk::Result::ERROR_TOO_MANY_OBJECTS,
+            )),
+        );
+        assert!(failed.is_err());
+        let after = renderer.runs[slot]
+            .done
+            .as_ref()
+            .expect("replacement done semaphore")
+            .semaphore;
+        assert_ne!(
+            after, before,
+            "failed export must retire the signaled done semaphore"
+        );
+        renderer.runs[slot].commands.wait(None).expect("first wait");
+
+        let reused = renderer.begin().expect("reused begin");
+        assert_eq!(reused.run, slot);
+        let ended = renderer.submit(reused, true).expect("reused submit");
+        ended.wait(None).expect("reused wait");
+        drop(renderer);
+        assert_eq!(device.validation_errors(), 0);
+    }
+
+    #[test]
+    fn implicit_sync_unsupported_error_classification() {
+        use rustix::io::Errno;
+
+        assert!(super::is_implicit_sync_unsupported(&Errno::NOTTY.into()));
+        assert!(super::is_implicit_sync_unsupported(
+            &Errno::OPNOTSUPP.into()
+        ));
+        assert!(!super::is_implicit_sync_unsupported(&Errno::MFILE.into()));
+        assert!(!super::is_implicit_sync_unsupported(&Errno::NOMEM.into()));
+        assert!(!super::is_implicit_sync_unsupported(&Errno::BADF.into()));
     }
 }

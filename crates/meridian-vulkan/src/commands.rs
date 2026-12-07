@@ -166,6 +166,12 @@ impl Timeline {
         self.last.fetch_add(1, Ordering::Relaxed) + 1
     }
 
+    fn rollback(&self, ticket: u64) {
+        let _ =
+            self.last
+                .compare_exchange(ticket, ticket - 1, Ordering::Relaxed, Ordering::Relaxed);
+    }
+
     pub(crate) fn upcoming(&self) -> u64 {
         self.last.load(Ordering::Relaxed) + 1
     }
@@ -405,41 +411,62 @@ impl Commands {
         wait: &[vk::SemaphoreSubmitInfo<'_>],
         signal: &[vk::SemaphoreSubmitInfo<'_>],
     ) -> Result<(), VulkanError> {
-        self.device.ensure_alive("running commands")?;
         let raw = &self.device.device;
+        self.submit_with(
+            || {
+                // SAFETY: the buffer is recording and the query was reset as it began.
+                unsafe {
+                    if let Some(timer) = self.timer {
+                        raw.cmd_write_timestamp2(
+                            self.buffer,
+                            vk::PipelineStageFlags2::ALL_COMMANDS,
+                            timer,
+                            END,
+                        );
+                    }
+                    raw.end_command_buffer(self.buffer)
+                        .called_on(&self.device, "recording commands")
+                }
+            },
+            |ticket| {
+                let signal: Vec<_> = signal
+                    .iter()
+                    .copied()
+                    .chain([vk::SemaphoreSubmitInfo::default()
+                        .semaphore(self.timeline.semaphore)
+                        .value(ticket)
+                        .stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)])
+                    .collect();
+                let buffers = [vk::CommandBufferSubmitInfo::default().command_buffer(self.buffer)];
+                let submit = vk::SubmitInfo2::default()
+                    .command_buffer_infos(&buffers)
+                    .wait_semaphore_infos(wait)
+                    .signal_semaphore_infos(&signal);
+                // SAFETY: the recording ended above and the queue is the pool's family's.
+                unsafe {
+                    raw.queue_submit2(
+                        self.queue.queue,
+                        std::slice::from_ref(&submit),
+                        vk::Fence::null(),
+                    )
+                }
+                .called_on(&self.device, "running commands")
+            },
+        )
+    }
+
+    fn submit_with(
+        &self,
+        end: impl FnOnce() -> Result<(), VulkanError>,
+        run: impl FnOnce(u64) -> Result<(), VulkanError>,
+    ) -> Result<(), VulkanError> {
+        self.device.ensure_alive("running commands")?;
+        end()?;
+        let _queue = self.device.lock_queue_for(self.queue.queue);
         let ticket = self.timeline.next();
-        let signal: Vec<_> = signal
-            .iter()
-            .copied()
-            .chain([vk::SemaphoreSubmitInfo::default()
-                .semaphore(self.timeline.semaphore)
-                .value(ticket)
-                .stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)])
-            .collect();
-        let buffers = [vk::CommandBufferSubmitInfo::default().command_buffer(self.buffer)];
-        let submit = vk::SubmitInfo2::default()
-            .command_buffer_infos(&buffers)
-            .wait_semaphore_infos(wait)
-            .signal_semaphore_infos(&signal);
-        // SAFETY: the recording is done and the queue is the pool's family's.
-        unsafe {
-            if let Some(timer) = self.timer {
-                raw.cmd_write_timestamp2(
-                    self.buffer,
-                    vk::PipelineStageFlags2::ALL_COMMANDS,
-                    timer,
-                    END,
-                );
-            }
-            raw.end_command_buffer(self.buffer)
-                .called_on(&self.device, "recording commands")?;
-            let _queue = self.device.lock_queue();
-            raw.queue_submit2(
-                self.queue.queue,
-                std::slice::from_ref(&submit),
-                vk::Fence::null(),
-            )
-            .called_on(&self.device, "running commands")?;
+        if let Err(error) = run(ticket) {
+            self.timeline.rollback(ticket);
+            return Err(error);
         }
         self.ticket.set(Some(ticket));
         self.timed.set(self.timer.is_some().then_some(ticket));
@@ -560,5 +587,150 @@ impl Drop for Commands {
                 raw.destroy_query_pool(timer, None);
             }
         }
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn open_gpu_device() -> Option<Arc<Device>> {
+    let mut nodes: Vec<_> = std::fs::read_dir("/dev/dri")
+        .ok()?
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| {
+            path.file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with("renderD"))
+        })
+        .collect();
+    nodes.sort();
+    let file = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .open(nodes.first()?)
+        .ok()?;
+    let node = rustix::fs::fstat(&file).ok()?.st_rdev;
+    Device::open(Some(node), crate::Priority::Normal, true).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        sync::{Arc, mpsc},
+        thread::JoinHandle,
+        time::Duration,
+    };
+
+    use super::{Commands, Device, Queue, Timeline, open_gpu_device};
+
+    fn spawn_submit(
+        device: &Arc<Device>,
+        queue: Queue,
+        timeline: &Arc<Timeline>,
+    ) -> (mpsc::Receiver<()>, mpsc::Receiver<()>, JoinHandle<()>) {
+        let (ready_tx, ready_rx) = mpsc::channel();
+        let (done_tx, done_rx) = mpsc::channel();
+        let worker_device = Arc::clone(device);
+        let worker_timeline = Arc::clone(timeline);
+        let worker = std::thread::spawn(move || {
+            let commands =
+                Commands::new(&worker_device, queue, &worker_timeline).expect("queue commands");
+            commands.begin().expect("begin");
+            let _ = ready_tx.send(());
+            commands.submit(&[], &[]).expect("submit");
+            let _ = done_tx.send(());
+            commands.wait(None).expect("wait");
+        });
+        (ready_rx, done_rx, worker)
+    }
+
+    #[test]
+    fn submit_locks_its_own_queue_instead_of_graphics() {
+        let device = open_gpu_device().expect("a Vulkan GPU");
+        let video = device
+            .video_encode
+            .map(|encode| encode.queue)
+            .filter(|queue| queue.queue != device.graphics.queue)
+            .expect("a distinct non-graphics queue");
+        let timeline = Timeline::new(&device).expect("a timeline");
+
+        let graphics_guard = device.lock_queue();
+        let (ready_rx, done_rx, worker) = spawn_submit(&device, video, &timeline);
+        ready_rx.recv().expect("worker ready");
+        let unblocked = done_rx.recv_timeout(Duration::from_millis(500)).is_ok();
+        drop(graphics_guard);
+        worker.join().expect("worker joined");
+        assert!(
+            unblocked,
+            "submitting on a non-graphics queue must not block on the graphics queue lock"
+        );
+
+        let video_guard = device
+            .lock_queue_for(video.queue)
+            .expect("video queue lock");
+        let (ready_rx, done_rx, worker) = spawn_submit(&device, video, &timeline);
+        ready_rx.recv().expect("worker ready");
+        let bypassed = done_rx.recv_timeout(Duration::from_millis(100)).is_ok();
+        drop(video_guard);
+        let finished = done_rx.recv_timeout(Duration::from_secs(2)).is_ok();
+        worker.join().expect("worker joined");
+        assert!(
+            !bypassed,
+            "submitting on a non-graphics queue must serialize on that queue's lock"
+        );
+        assert!(
+            finished,
+            "submit must complete once its queue lock is released"
+        );
+        assert_eq!(device.validation_errors(), 0);
+    }
+
+    #[test]
+    fn submit_failure_does_not_leak_timeline_ticket() {
+        let device =
+            super::Device::open(None, crate::Priority::Normal, true).expect("a Vulkan device");
+        let timeline = Timeline::new(&device).expect("a timeline");
+        let commands = Commands::new(&device, device.graphics, &timeline).expect("commands");
+        assert_eq!(timeline.upcoming(), 1);
+
+        let end_err = commands.submit_with(
+            || {
+                Err(crate::VulkanError::Call(
+                    "recording commands",
+                    ash::vk::Result::ERROR_OUT_OF_HOST_MEMORY,
+                ))
+            },
+            |_| panic!("queue submit must not run when end_command_buffer fails"),
+        );
+        assert!(end_err.is_err());
+        assert_eq!(timeline.upcoming(), 1);
+        assert!(commands.ticket().is_none());
+
+        let submit_err = commands.submit_with(
+            || Ok(()),
+            |ticket| {
+                assert_eq!(ticket, 1);
+                Err(crate::VulkanError::Call(
+                    "running commands",
+                    ash::vk::Result::ERROR_OUT_OF_HOST_MEMORY,
+                ))
+            },
+        );
+        assert!(submit_err.is_err());
+        assert_eq!(timeline.upcoming(), 1);
+        assert!(commands.ticket().is_none());
+
+        let concurrent_err = commands.submit_with(
+            || Ok(()),
+            |ticket| {
+                assert_eq!(ticket, 1);
+                assert_eq!(timeline.next(), 2);
+                Err(crate::VulkanError::Call(
+                    "running commands",
+                    ash::vk::Result::ERROR_OUT_OF_HOST_MEMORY,
+                ))
+            },
+        );
+        assert!(concurrent_err.is_err());
+        assert_eq!(timeline.upcoming(), 3);
+        assert!(commands.ticket().is_none());
+        assert_eq!(device.validation_errors(), 0);
     }
 }
