@@ -27,7 +27,7 @@ use meridian_modem::{Modem, State, Technology};
 use meridian_services::nm::{
     ACCESS_POINT, ACTIVATED, ACTIVE, BLUETOOTH, BLUETOOTH_DEVICE, CONNECTION, DEVICE, ETHERNET,
     LinkKind, MANAGER, MODEM, PATH, PREPARING, SERVICE, SETTINGS, SETTINGS_PATH, UNAVAILABLE,
-    VPN_TYPES, WIFI, WIRELESS,
+    VPN_TYPES, WIFI, WIRELESS, WifiSecurity,
 };
 use meridian_tailscale::Tailnet;
 use meridian_toolkit::{
@@ -87,7 +87,7 @@ pub(in crate::bar) struct AccessPoint {
     ssid: String,
     strength: u8,
     bars: usize,
-    secured: bool,
+    security: WifiSecurity,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -675,7 +675,7 @@ impl Bars {
                     object_path(&point.path),
                 ),
             );
-        } else if point.secured {
+        } else if point.security.is_secured() {
             self.menu_closed();
             let question = Question {
                 heading: tr!("wi-fi-password"),
@@ -956,10 +956,11 @@ fn add_and_activate(
 ) {
     let mut settings: HashMap<String, Properties> = HashMap::new();
     if let Some(password) = password {
+        let key_mgmt = point.security.key_mgmt().unwrap_or("wpa-psk");
         settings.insert(
             "802-11-wireless-security".to_owned(),
             HashMap::from([
-                ("key-mgmt".to_owned(), owned("wpa-psk")),
+                ("key-mgmt".to_owned(), owned(key_mgmt)),
                 ("psk".to_owned(), owned(password)),
             ]),
         );
@@ -1172,7 +1173,11 @@ async fn snapshot(connection: &Connection) -> Snapshot {
                 ssid: String::from_utf8_lossy(&ssid).into_owned(),
                 strength,
                 bars: bars(strength),
-                secured: flag("Flags") & 1 != 0 || flag("WpaFlags") != 0 || flag("RsnFlags") != 0,
+                security: WifiSecurity::from_ap_flags(
+                    flag("Flags"),
+                    flag("WpaFlags"),
+                    flag("RsnFlags"),
+                ),
             });
         }
         snapshot.wifi_device = Some(path);

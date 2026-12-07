@@ -12,7 +12,7 @@ use meridian_modem::Gsm;
 use meridian_services::nm::{
     ACCESS_POINT, ACTIVATED, ACTIVE, BLUETOOTH, BLUETOOTH_DEVICE, CONNECTION, DEVICE, ETHERNET,
     LinkKind, MANAGER, MODEM, PATH, PREPARING, SERVICE, SETTINGS, SETTINGS_PATH, UNAVAILABLE,
-    VPN_TYPES, WIFI, WIRELESS,
+    VPN_TYPES, WIFI, WIRELESS, WifiSecurity,
 };
 use meridian_toolkit::{
     Align, Sender, View, Widget, WidgetInput, WidgetLayout, card_list, icon, list_row, row,
@@ -79,7 +79,7 @@ pub struct AccessPoint {
     pub path: String,
     pub ssid: String,
     pub strength: u8,
-    pub secured: bool,
+    pub security: WifiSecurity,
 }
 
 /// A Wi-Fi network joined before.
@@ -486,7 +486,11 @@ async fn snapshot(connection: &Connection) -> Snapshot {
                 path: point_path,
                 ssid: String::from_utf8_lossy(&ssid).into_owned(),
                 strength: get(&point, "Strength").unwrap_or(0),
-                secured: flag("Flags") & 1 != 0 || flag("WpaFlags") != 0 || flag("RsnFlags") != 0,
+                security: WifiSecurity::from_ap_flags(
+                    flag("Flags"),
+                    flag("WpaFlags"),
+                    flag("RsnFlags"),
+                ),
             });
         }
         snapshot.wifi_device = Some(path);

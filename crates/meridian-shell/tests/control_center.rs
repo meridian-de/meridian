@@ -2773,6 +2773,44 @@ fn a_secured_network_asks_for_its_password() {
     assert_eq!(password.as_deref(), Some("hunter22"));
 }
 
+#[test]
+fn a_wpa3_sae_network_is_joined_with_sae_key_mgmt() {
+    let center = Center::start();
+    let before_reads = center.network().calls_to("GetSettings").len();
+    // 0x488 = CCMP + SAE without PSK (WPA3-Personal only).
+    center
+        .network()
+        .properties(HOME)
+        .set("RsnFlags", 0x488u32.to_variant());
+    wait_until("the updated AP security read", || {
+        center.network().calls_to("GetSettings").len() > before_reads
+    });
+    let compositor = center.session.compositor();
+    center.open_menu();
+    center.click_and_settle(NETWORK_PAGE);
+    let before = center.screenshot().pixel(20, 300);
+    center.click(choice_under(3, 3));
+    wait_until("the password to be asked", || {
+        center.screenshot().pixel(20, 300) != before
+    });
+    compositor.settle();
+    compositor.type_text("hunter22");
+    compositor.tap("Return");
+    let join = wait_called(center.network(), "AddAndActivateConnection");
+    let (settings, _, point) = join
+        .parameters
+        .get::<(
+            HashMap<String, HashMap<String, Variant>>,
+            ObjectPath,
+            ObjectPath,
+        )>()
+        .expect("a connection to add");
+    assert_eq!(point.as_str(), HOME);
+    let security = &settings["802-11-wireless-security"];
+    assert_eq!(security["psk"].get::<String>().as_deref(), Some("hunter22"));
+    assert_eq!(security["key-mgmt"].get::<String>().as_deref(), Some("sae"));
+}
+
 fn ask_agent(
     center: &Center,
     connection: &gio::DBusConnection,

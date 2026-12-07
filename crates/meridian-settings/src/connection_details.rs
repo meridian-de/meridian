@@ -13,7 +13,8 @@ use meridian_toolkit::{
 use zbus::{Connection, zvariant::OwnedValue};
 
 use meridian_services::nm::{
-    ACCESS_POINT, ACTIVE, CONNECTION, DEVICE, IP4_CONFIG, IP6_CONFIG, SERVICE, WIRED,
+    ACCESS_POINT, ACTIVE, AP_PRIVACY, AP_SEC_KEY_MGMT_802_1X, AP_SEC_KEY_MGMT_PSK,
+    AP_SEC_KEY_MGMT_SAE, CONNECTION, DEVICE, IP4_CONFIG, IP6_CONFIG, SERVICE, WIRED,
 };
 
 use crate::{
@@ -546,18 +547,15 @@ async fn joined_now(connection: &Connection, in_use: &InUse) -> Joined {
 }
 
 fn security(flags: u32, wpa: u32, rsn: u32) -> String {
-    const PSK: u32 = 0x100;
-    const ENTERPRISE: u32 = 0x200;
-    const SAE: u32 = 0x400;
-    if rsn & SAE != 0 {
+    if rsn & AP_SEC_KEY_MGMT_SAE != 0 {
         tr!("wpa3-personal")
-    } else if (rsn | wpa) & ENTERPRISE != 0 {
+    } else if (rsn | wpa) & AP_SEC_KEY_MGMT_802_1X != 0 {
         tr!("enterprise")
-    } else if rsn & PSK != 0 {
+    } else if rsn & AP_SEC_KEY_MGMT_PSK != 0 {
         tr!("wpa2-personal")
-    } else if wpa & PSK != 0 {
+    } else if wpa & AP_SEC_KEY_MGMT_PSK != 0 {
         tr!("wpa-personal")
-    } else if flags & 1 != 0 {
+    } else if flags & AP_PRIVACY != 0 {
         "WEP".to_owned()
     } else {
         tr!("none")
