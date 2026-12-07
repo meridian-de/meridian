@@ -531,10 +531,19 @@ fn written_path_by(path: &Path, writer: u32) -> Result<PathBuf, Error> {
                         target: resolved(path),
                     });
                 }
-                followed = resolved_once(&followed);
+                let target = fs::read_link(&followed).map_err(io_error(&followed))?;
+                followed = match followed.parent() {
+                    Some(folder) => folder.join(target),
+                    None => target,
+                };
             }
-            _ => break,
+            _ => return Ok(followed),
         }
+    }
+    if fs::symlink_metadata(&followed).is_ok_and(|link| link.file_type().is_symlink()) {
+        return Err(io_error(&followed)(io::Error::from(
+            rustix::io::Errno::LOOP,
+        )));
     }
     Ok(followed)
 }

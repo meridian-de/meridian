@@ -1082,3 +1082,43 @@ fn rejected_update_leaves_syntax_broken_file_untouched() {
     assert_eq!(fs::read_to_string(&file).expect("still present"), broken);
     assert!(!damaged.exists());
 }
+
+#[test]
+fn symlink_loop_and_overlong_chain_are_refused() {
+    use std::os::unix::fs::symlink;
+    let (_root, store) = store();
+    let dock = store.file("dock");
+    let config_dir = dock.parent().expect("config folder");
+    fs::create_dir_all(config_dir).expect("create config folder");
+    let other = config_dir.join("other.toml");
+    symlink(&other, &dock).expect("link dock -> other");
+    symlink(&dock, &other).expect("link other -> dock");
+
+    let loop_write = store.update::<Dock>(|dock| dock.icon_size = 64);
+    assert!(
+        matches!(loop_write, Err(Error::Io { .. })),
+        "expected Io error on symlink loop, got {loop_write:?}"
+    );
+    let loop_reset = store.reset("dock");
+    assert!(
+        matches!(loop_reset, Err(Error::Io { .. })),
+        "expected Io error on reset symlink loop, got {loop_reset:?}"
+    );
+
+    let shelf = store.file("shelf");
+    let mut prev = shelf.clone();
+    for hop in 1..=super::MAX_LINKS {
+        let next = config_dir.join(format!("hop-{hop}.toml"));
+        symlink(&next, &prev).expect("create chain hop");
+        prev = next;
+    }
+    let final_target = config_dir.join("target.toml");
+    symlink(&final_target, &prev).expect("create 41st hop");
+    fs::write(&final_target, "").expect("create target");
+
+    let chain_path = super::written_path_by(&shelf, rustix::process::geteuid().as_raw());
+    assert!(
+        matches!(chain_path, Err(Error::Io { .. })),
+        "expected Io error past MAX_LINKS, got {chain_path:?}"
+    );
+}
