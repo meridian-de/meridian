@@ -181,6 +181,7 @@ impl Told {
         field.follow_caret(place.width, place.height, typesetter);
         let (x, y, height) = field.caret(typesetter);
         let top = field.top(place.height, typesetter);
+        let gutter = field.gutter_width(typesetter);
         let Frame {
             x: left,
             y: above,
@@ -188,7 +189,7 @@ impl Told {
             ..
         } = place.frame;
         let caret = (
-            (left + (x - field.scroll) * scale).round() as i32,
+            (left + (gutter + x - field.scroll) * scale).round() as i32,
             (above + (top + y) * scale).round() as i32,
             1,
             (height * scale).ceil() as i32,
@@ -343,6 +344,38 @@ mod tests {
                 },
                 ImeEvent::Disabled,
             ]
+        );
+    }
+
+    #[test]
+    fn numbered_multiline_entry_ime_cursor_rectangle_includes_gutter_width() {
+        let view: View<()> = crate::view::entry("abcdefghij\nklmnopqrst")
+            .multiline()
+            .line_numbers()
+            .min_size(300.0, 80.0)
+            .into();
+        let mut root = drawn(view, 300.0, 80.0);
+        let mut typesetter = Typesetter::default();
+        let mut focus = Focus::default();
+        focus.keyboard(true);
+        assert!(focus.pressed(
+            &mut root,
+            (10.0, 10.0),
+            false,
+            false,
+            std::time::Instant::now(),
+            &mut typesetter,
+        ));
+        let (_, field, place) = focus.field(&mut root).expect("focused entry");
+        let gutter = field.gutter_width(&mut typesetter);
+        assert!(gutter > 0.0, "expected nonzero line-number gutter");
+        let (caret_x, _, _) = field.caret(&mut typesetter);
+        let expected_x =
+            (place.frame.x + (gutter + caret_x - field.scroll) * place.frame.scale).round() as i32;
+        let told = Told::of(field, place, &mut typesetter);
+        assert_eq!(
+            told.caret.0, expected_x,
+            "IME cursor rectangle x must include line-number gutter ({gutter})"
         );
     }
 }

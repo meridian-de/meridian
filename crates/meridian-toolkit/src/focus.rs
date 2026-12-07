@@ -121,11 +121,7 @@ impl Focus {
             }
             return custom_ime_of(root, id).is_some();
         };
-        let gutter = field.gutter_width(typesetter);
-        let (across, down) = (
-            (place.across(x) - gutter).max(0.0) + field.scroll,
-            place.down(y) + field.scroll_down,
-        );
+        let (across, down) = field_point(field, place, (x, y), typesetter);
         field.point(across, down, extend, typesetter);
         let again = !extend
             && self
@@ -156,10 +152,7 @@ impl Focus {
             return;
         };
         if let Some((field, place)) = entry(root, id) {
-            let (across, down) = (
-                place.across(x) + field.scroll,
-                place.down(y) + field.scroll_down,
-            );
+            let (across, down) = field_point(field, place, (x, y), typesetter);
             field.point(across, down, true, typesetter);
         } else if let Some((text, place, aligned)) = selectable_label(root, id) {
             let (origin_x, origin_y) = text
@@ -1280,6 +1273,21 @@ pub(crate) fn entry<M>(root: &mut Node<M>, id: NodeId) -> Option<(&mut Field, Fr
             height,
         },
     ))
+}
+
+fn field_point(
+    field: &mut Field,
+    place: Framed,
+    (x, y): (f32, f32),
+    typesetter: &mut Typesetter,
+) -> (f32, f32) {
+    let gutter = field.gutter_width(typesetter);
+    let across = if gutter > 0.0 {
+        (place.across(x) - gutter).max(0.0)
+    } else {
+        place.across(x)
+    };
+    (across + field.scroll, place.down(y) + field.scroll_down)
 }
 
 fn selectable_label<M>(
@@ -2575,6 +2583,52 @@ mod tests {
         assert_eq!(
             tap(&mut focus, &mut root, Keysym::Return, false),
             vec![Told::Pressed(1)]
+        );
+    }
+
+    #[test]
+    fn drag_select_in_numbered_multiline_entry_subtracts_gutter_width() {
+        let view: View<Told> = entry("abcdefghij\nklmnopqrst")
+            .multiline()
+            .line_numbers()
+            .min_size(300.0, 80.0)
+            .into();
+        let mut root = drawn(view, 300.0, 80.0);
+        let mut typesetter = Typesetter::default();
+        let mut focus = Focus::default();
+        focus.keyboard(true);
+        let id = id_of(&root).expect("entry node");
+        let (gutter, start_x, y) = {
+            let (field, place) = super::entry(&mut root, id).expect("entry node");
+            let gutter = field.gutter_width(&mut typesetter);
+            assert!(gutter > 0.0, "expected nonzero line-number gutter");
+            (gutter, place.frame.x + gutter + 1.0, place.frame.y + 8.0)
+        };
+        assert!(focus.pressed(
+            &mut root,
+            (start_x, y),
+            true,
+            false,
+            Instant::now(),
+            &mut typesetter,
+        ));
+        let (caret_x_on_press, _, _) = super::entry(&mut root, id)
+            .expect("entry node")
+            .0
+            .caret(&mut typesetter);
+
+        focus.pointed(&mut root, (start_x, y), &mut typesetter);
+
+        let (field, _) = super::entry(&mut root, id).expect("entry node");
+        let (caret_x_after_drag, _, _) = field.caret(&mut typesetter);
+        assert!(
+            field.selection().is_empty(),
+            "dragging at press point (gutter={gutter}) must not shift selection: {:?}",
+            field.selection()
+        );
+        assert!(
+            (caret_x_after_drag - caret_x_on_press).abs() < 0.01,
+            "caret x shifted from {caret_x_on_press} to {caret_x_after_drag}"
         );
     }
 }
