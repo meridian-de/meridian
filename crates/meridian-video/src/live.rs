@@ -1,11 +1,11 @@
 //! Realtime video encoding and decoding for interactive calls (H.264, H.265,
 //! VP8, VP9, AV1) with runtime bitrate control and on-demand keyframes.
 
-use std::time::Duration;
+use std::{collections::VecDeque, time::Duration};
 
 use crate::{
     cpu::{self, CpuError, Openh264},
-    decode::{DecodeBuffers, DecodeError, Decoder, VideoCodec, cpu::CpuDecoder, v4l2::V4l2},
+    decode::{DecodeBuffers, DecodeError, Decoder, Fed, VideoCodec, cpu::CpuDecoder, v4l2::V4l2},
     vpx::{self, VpxCodec, VpxEncoder, VpxError},
 };
 
@@ -13,6 +13,8 @@ use crate::{
 const MAX_LIVE_DIMENSION: u32 = 4096;
 /// Default packet buffer size for V4L2 realtime hardware decoders (4 MiB).
 const LIVE_V4L2_PACKET_BYTES: usize = 4 << 20;
+// Bounds buffered decoded frames drained while retrying Fed::Full (fits a full DPB reorder burst).
+const MAX_PENDING_FRAMES: usize = 16;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LiveCodecError {
@@ -32,6 +34,8 @@ pub enum LiveCodecError {
     Io(#[from] std::io::Error),
     #[error("input frame buffer is smaller than {0}x{1}")]
     ShortInput(u32, u32),
+    #[error("decoder output queue is full; drain with next_frame before feeding more packets")]
+    QueueFull,
 }
 
 /// Configuration for [`LiveVideoEncoder`].
@@ -332,6 +336,7 @@ pub struct LiveVideoDecoder {
     codec: VideoCodec,
     size: (u32, u32),
     decoder: CpuDecoder,
+    pending: VecDeque<DecodedFrame>,
     flushed: bool,
 }
 
@@ -351,6 +356,7 @@ impl LiveVideoDecoder {
             codec,
             size: (width, height),
             decoder,
+            pending: VecDeque::new(),
             flushed: false,
         })
     }
@@ -400,7 +406,20 @@ impl LiveVideoDecoder {
     ) -> Result<Option<DecodedFrame>, LiveCodecError> {
         self.flushed = false;
         let pts_us = u64::try_from(pts.as_micros()).unwrap_or(u64::MAX);
-        let _ = self.decoder.feed(pts_us, packet)?;
+        loop {
+            match self.decoder.feed(pts_us, packet)? {
+                Fed::Accepted | Fed::Skipped => break,
+                Fed::Full => {
+                    if self.pending.len() >= MAX_PENDING_FRAMES {
+                        return Err(LiveCodecError::QueueFull);
+                    }
+                    let Some(frame) = self.take_from_decoder()? else {
+                        return Err(LiveCodecError::QueueFull);
+                    };
+                    self.pending.push_back(frame);
+                }
+            }
+        }
         self.take_frame()
     }
 
@@ -417,6 +436,10 @@ impl LiveVideoDecoder {
     /// # Errors
     /// When flushing or reading fails.
     pub fn flush(&mut self) -> Result<Option<DecodedFrame>, LiveCodecError> {
+        if let Some(frame) = self.pending.pop_front() {
+            self.size = (frame.width, frame.height);
+            return Ok(Some(frame));
+        }
         if !self.flushed {
             self.flushed = true;
             self.decoder.flush()?;
@@ -425,6 +448,17 @@ impl LiveVideoDecoder {
     }
 
     fn take_frame(&mut self) -> Result<Option<DecodedFrame>, LiveCodecError> {
+        let frame = match self.pending.pop_front() {
+            Some(frame) => Some(frame),
+            None => self.take_from_decoder()?,
+        };
+        if let Some(decoded) = &frame {
+            self.size = (decoded.width, decoded.height);
+        }
+        Ok(frame)
+    }
+
+    fn take_from_decoder(&mut self) -> Result<Option<DecodedFrame>, LiveCodecError> {
         let Some((slot, pts_us)) = self.decoder.take()? else {
             return Ok(None);
         };
@@ -450,9 +484,6 @@ impl LiveVideoDecoder {
         let give_back_res = self.decoder.give_back(slot);
         let frame = result?;
         give_back_res?;
-        if let Some(decoded) = &frame {
-            self.size = (decoded.width, decoded.height);
-        }
         Ok(frame)
     }
 }
@@ -668,5 +699,92 @@ mod tests {
             }),
             Err(LiveCodecError::InvalidDimensions(63, 48))
         ));
+    }
+
+    fn prefill_full_slots() -> Option<(LiveVideoDecoder, Vec<EncodedFrame>, usize)> {
+        let &codec = supported_live_encoders().first()?;
+        let mut encoder = LiveVideoEncoder::open(LiveEncoderConfig {
+            codec,
+            width: 64,
+            height: 48,
+            fps: 30,
+            bitrate_bps: 250_000,
+        })
+        .expect("encoder opens");
+        let mut decoder = LiveVideoDecoder::open(codec, 64, 48).expect("decoder opens");
+        let rgba = vec![120u8; 64 * 48 * 4];
+        let packets: Vec<EncodedFrame> = (0u64..8)
+            .map(|index| {
+                encoder.request_keyframe();
+                encoder
+                    .encode_rgba(&rgba, 64 * 4, Duration::from_millis(index * 33))
+                    .expect("encode frame")
+            })
+            .collect();
+
+        let mut overflow_idx = None;
+        for (index, packet) in packets.iter().enumerate() {
+            let pts_us = u64::try_from(packet.pts.as_micros()).unwrap_or(u64::MAX);
+            if matches!(
+                decoder.decoder.feed(pts_us, &packet.data).expect("prefill"),
+                Fed::Full
+            ) {
+                overflow_idx = Some(index);
+                break;
+            }
+        }
+        let overflow_idx = overflow_idx.expect("cpu decoder fills its output slots");
+        Some((decoder, packets, overflow_idx))
+    }
+
+    #[test]
+    fn live_decoder_drains_and_retries_when_cpu_slots_are_full() {
+        let Some((mut decoder, packets, overflow_idx)) = prefill_full_slots() else {
+            return;
+        };
+        let overflow_packet = &packets[overflow_idx];
+
+        let mut decoded_pts = Vec::new();
+        if let Some(frame) = decoder
+            .decode(overflow_packet.pts, &overflow_packet.data)
+            .expect("decode retries after draining full slots")
+        {
+            decoded_pts.push(frame.pts);
+        }
+        while let Some(frame) = decoder.next_frame().expect("next_frame") {
+            decoded_pts.push(frame.pts);
+        }
+        while let Some(frame) = decoder.flush().expect("flush") {
+            decoded_pts.push(frame.pts);
+        }
+
+        let expected_pts: Vec<Duration> = packets[..=overflow_idx].iter().map(|p| p.pts).collect();
+        assert_eq!(
+            decoded_pts, expected_pts,
+            "LiveVideoDecoder::decode must not drop packets when CpuDecoder returns Fed::Full"
+        );
+    }
+
+    #[test]
+    fn live_decoder_returns_queue_full_when_pending_cap_reached() {
+        let Some((mut decoder, packets, overflow_idx)) = prefill_full_slots() else {
+            return;
+        };
+        for i in 0..MAX_PENDING_FRAMES {
+            decoder.pending.push_back(DecodedFrame {
+                width: 64,
+                height: 48,
+                stride: 64 * 4,
+                pts: Duration::from_millis(i as u64),
+                argb8888: Vec::new(),
+            });
+        }
+        let packet = &packets[overflow_idx];
+        assert!(matches!(
+            decoder.decode(packet.pts, &packet.data),
+            Err(LiveCodecError::QueueFull)
+        ));
+        assert!(decoder.next_frame().expect("drain one pending").is_some());
+        assert!(decoder.decode(packet.pts, &packet.data).is_ok());
     }
 }
