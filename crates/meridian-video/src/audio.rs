@@ -34,7 +34,7 @@ const FDK_LIBRARY: &str = "libfdk-aac.so.2";
 const TT_MP4_RAW: c_int = 0;
 const AAC_DEC_OK: c_int = 0;
 const AAC_DEC_NOT_ENOUGH_BITS: c_int = 0x1002;
-const AAC_PCM_MAX_OUTPUT_CHANNELS: c_int = 0x0102;
+const AAC_PCM_MAX_OUTPUT_CHANNELS: c_int = 0x0012;
 const AAC_TPDEC_CLEAR_BUFFER: c_int = 0x0603;
 const AAC_MAX_CHANNELS: usize = 8;
 const OUTPUT_MAX_CHANNELS: usize = 2;
@@ -82,28 +82,37 @@ struct FdkApi {
     _library: libloading::Library,
 }
 
-fn fdk_api() -> Result<&'static FdkApi, AudioError> {
-    static API: OnceLock<Result<FdkApi, String>> = OnceLock::new();
-    API.get_or_init(load_fdk_api)
-        .as_ref()
-        .map_err(|err| AudioError::AacUnavailable(err.clone()))
+#[derive(Debug, Clone, thiserror::Error)]
+enum FdkLoadError {
+    #[error("{0}")]
+    Open(String),
+    #[error("{0}")]
+    Symbol(String),
 }
 
-fn load_fdk_api() -> Result<FdkApi, String> {
-    let failed = |err: libloading::Error| err.to_string();
+fn fdk_api() -> Result<&'static FdkApi, AudioError> {
+    static API: OnceLock<Result<FdkApi, FdkLoadError>> = OnceLock::new();
+    API.get_or_init(load_fdk_api)
+        .as_ref()
+        .map_err(|err| AudioError::AacUnavailable(err.to_string()))
+}
+
+fn load_fdk_api() -> Result<FdkApi, FdkLoadError> {
     // SAFETY: libfdk-aac has no unsafe static initialization side effects.
-    let library = unsafe { libloading::Library::new(FDK_LIBRARY) }.map_err(failed)?;
+    let library = unsafe { libloading::Library::new(FDK_LIBRARY) }
+        .map_err(|err| FdkLoadError::Open(err.to_string()))?;
+    let symbol = |err: libloading::Error| FdkLoadError::Symbol(err.to_string());
     // SAFETY: symbol signatures match `fdk-aac/aacdecoder_lib.h` (ABI 2); the
     // `Library` is kept alive beside the function pointers in `FdkApi`.
     unsafe {
         Ok(FdkApi {
-            open: *library.get(b"aacDecoder_Open\0").map_err(failed)?,
-            close: *library.get(b"aacDecoder_Close\0").map_err(failed)?,
-            config_raw: *library.get(b"aacDecoder_ConfigRaw\0").map_err(failed)?,
-            fill: *library.get(b"aacDecoder_Fill\0").map_err(failed)?,
-            decode_frame: *library.get(b"aacDecoder_DecodeFrame\0").map_err(failed)?,
-            get_stream_info: *library.get(b"aacDecoder_GetStreamInfo\0").map_err(failed)?,
-            set_param: *library.get(b"aacDecoder_SetParam\0").map_err(failed)?,
+            open: *library.get(b"aacDecoder_Open\0").map_err(symbol)?,
+            close: *library.get(b"aacDecoder_Close\0").map_err(symbol)?,
+            config_raw: *library.get(b"aacDecoder_ConfigRaw\0").map_err(symbol)?,
+            fill: *library.get(b"aacDecoder_Fill\0").map_err(symbol)?,
+            decode_frame: *library.get(b"aacDecoder_DecodeFrame\0").map_err(symbol)?,
+            get_stream_info: *library.get(b"aacDecoder_GetStreamInfo\0").map_err(symbol)?,
+            set_param: *library.get(b"aacDecoder_SetParam\0").map_err(symbol)?,
             _library: library,
         })
     }
@@ -144,12 +153,15 @@ impl AacDecoder {
         // Downmix multichannel streams (5.1/7.1) to stereo inside libfdk-aac so
         // output channel layout matches the stereo PipeWire sink.
         // SAFETY: handle is valid; `AAC_PCM_MAX_OUTPUT_CHANNELS` accepts `0..=8`.
-        unsafe {
+        let configured = unsafe {
             (api.set_param)(
                 decoder.handle.as_ptr(),
                 AAC_PCM_MAX_OUTPUT_CHANNELS,
                 c_int::try_from(OUTPUT_MAX_CHANNELS).unwrap_or(2),
-            );
+            )
+        };
+        if configured != AAC_DEC_OK {
+            return Err(AudioError::AacDecode(configured));
         }
         let mut conf_buf = config.to_vec();
         let mut conf_ptr = conf_buf.as_mut_ptr();
@@ -860,5 +872,58 @@ mod tests {
             AudioDecoder::open(&track),
             Err(AudioError::Vorbis(_))
         ));
+    }
+
+    #[test]
+    fn aac_surround_left_downmixes_to_left_channel() {
+        const SURROUND_LEFT_FRAMES: &[&[u8]] = &[
+            &[
+                0x01, 0x18, 0x20, 0x01, 0x08, 0x80, 0x23, 0x04, 0x60, 0x22, 0xb1, 0x44, 0x6c, 0x52,
+                0xc8, 0xbb, 0x24, 0xec, 0xa3, 0x7f, 0xb7, 0xef, 0xe6, 0xbf, 0xe3, 0xf7, 0xf3, 0x7f,
+                0xf4, 0xfd, 0xfc, 0xfd, 0xff, 0xfa, 0x7e, 0x3c, 0x85, 0x93, 0x19, 0x95, 0xae, 0x13,
+                0xb9, 0x03, 0xda, 0xa5, 0xfd, 0x7c, 0xa7, 0x68, 0x96, 0x05, 0xe8, 0xb0, 0xec, 0x7f,
+                0x2d, 0x97, 0x22, 0x0c, 0x09, 0x0c, 0x8c, 0x3a, 0x90, 0x33, 0x2e, 0xfb, 0x8e, 0x61,
+                0x48, 0xdd, 0x8a, 0x44, 0x21, 0x89, 0x9f, 0x28, 0x98, 0x4a, 0x87, 0x2c, 0x27, 0xe0,
+                0x3c, 0xe2, 0xce, 0x04, 0xc6, 0x08, 0x00, 0xc2, 0x30, 0x00, 0x0e,
+            ],
+            &[
+                0x01, 0x18, 0x20, 0x01, 0x08, 0x80, 0x23, 0x04, 0x60, 0x22, 0x9c, 0x75, 0x05, 0x46,
+                0x3f, 0x4f, 0xe9, 0xfa, 0xf5, 0xc7, 0x1c, 0x75, 0x3a, 0x9c, 0x34, 0xd5, 0x87, 0xfe,
+                0x0c, 0x97, 0xdc, 0xf8, 0xf8, 0xcc, 0x67, 0x7d, 0xfd, 0xc1, 0xfe, 0x3e, 0x02, 0x7d,
+                0xfd, 0xc0, 0xf8, 0xf8, 0x03, 0xdf, 0xde, 0x11, 0xf1, 0xf1, 0x18, 0x20, 0x03, 0x08,
+                0xc0, 0x00, 0x38,
+            ],
+        ];
+        if !aac_available() {
+            return;
+        }
+        let track = AudioTrack {
+            codec: AudioCodec::Aac {
+                config: vec![0x11, 0xb0],
+            },
+            sample_rate: 48_000,
+            channels: 6,
+            pre_skip: 0,
+            timescale: 48_000,
+            samples: Vec::new(),
+        };
+        let mut decoder = AudioDecoder::open(&track).expect("AAC decoder opens");
+        let mut pcm = Vec::new();
+        for frame in SURROUND_LEFT_FRAMES {
+            pcm.clear();
+            decoder.decode(frame, &mut pcm).expect("AAC frame decodes");
+        }
+        assert_eq!(decoder.channels(), 2);
+        assert_eq!(pcm.len(), 1024 * 2);
+
+        let (mut max_left, mut max_right) = (0.0f32, 0.0f32);
+        for sample in pcm.chunks_exact(2) {
+            max_left = max_left.max(sample[0].abs());
+            max_right = max_right.max(sample[1].abs());
+        }
+        assert!(
+            max_left > 0.05 && max_right < 0.001,
+            "expected surround-left tone on left stereo channel, got L={max_left} R={max_right}"
+        );
     }
 }
