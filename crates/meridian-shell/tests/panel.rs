@@ -474,14 +474,30 @@ fn red(pixel: [u8; 3]) -> bool {
     pixel[0] > 200 && pixel[1] < 60 && pixel[2] < 60
 }
 
+fn green(pixel: [u8; 3]) -> bool {
+    pixel[1] > 200 && pixel[0] < 60 && pixel[2] < 60
+}
+
 impl Panel {
-    fn red_icon(&self, rows: std::ops::Range<i32>) -> Option<(i32, i32)> {
+    fn colored_icon(
+        &self,
+        rows: std::ops::Range<i32>,
+        matches: impl Fn([u8; 3]) -> bool,
+    ) -> Option<(i32, i32)> {
         let image = self.screenshot();
         let width = i32::try_from(image.width).expect("a width");
         rows.flat_map(|y| (0..width).map(move |x| (x, y)))
-            .find(|&(x, y)| red(image.pixel(x, y)))
+            .find(|&(x, y)| matches(image.pixel(x, y)))
             // Its top left corner, to the middle.
             .map(|(x, y)| (x + 8, y + 8))
+    }
+
+    fn red_icon(&self, rows: std::ops::Range<i32>) -> Option<(i32, i32)> {
+        self.colored_icon(rows, red)
+    }
+
+    fn green_icon(&self, rows: std::ops::Range<i32>) -> Option<(i32, i32)> {
+        self.colored_icon(rows, green)
     }
 
     fn card_lines(&self, x: i32) -> Vec<i32> {
@@ -5243,5 +5259,213 @@ fn clicks_under_a_bar_s_shadow_reach_the_window_there() {
             .input()
             .iter()
             .any(|input| matches!(input, Input::Button { pressed: true, .. }))
+    });
+}
+
+struct ChildGuard {
+    child: std::process::Child,
+    _sandbox: tempfile::TempDir,
+}
+
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn write_red_png(path: &Path) {
+    let file = fs::File::create(path).expect("red png file");
+    let mut encoder = png::Encoder::new(file, 16, 16);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().expect("png header");
+    let pixels = [255u8, 0, 0, 255].repeat(16 * 16);
+    writer.write_image_data(&pixels).expect("png pixels");
+}
+
+const BOXED_TRAY_SCRIPT: &str = r#"
+import sys
+from gi.repository import Gio, GLib
+
+host_file, host_dir = sys.argv[1], sys.argv[2]
+xml = """<node><interface name="org.kde.StatusNotifierItem">
+  <property name="Id" type="s" access="read"/>
+  <property name="Status" type="s" access="read"/>
+  <property name="IconName" type="s" access="read"/>
+  <property name="IconThemePath" type="s" access="read"/>
+  <property name="IconPixmap" type="a(iiay)" access="read"/>
+  <property name="Menu" type="o" access="read"/>
+  <property name="ItemIsMenu" type="b" access="read"/>
+</interface></node>"""
+
+bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+info = Gio.DBusNodeInfo.new_for_xml(xml).interfaces[0]
+green = bytes([0xff, 0x00, 0xff, 0x00] * 16 * 16)
+items = {
+    "/PathItem": {
+        "Id": GLib.Variant("s", "boxed-path"),
+        "Status": GLib.Variant("s", "Active"),
+        "IconName": GLib.Variant("s", host_file),
+        "IconThemePath": GLib.Variant("s", ""),
+        "IconPixmap": GLib.Variant("a(iiay)", []),
+        "Menu": GLib.Variant("o", "/"),
+        "ItemIsMenu": GLib.Variant("b", False),
+    },
+    "/ThemeItem": {
+        "Id": GLib.Variant("s", "boxed-theme"),
+        "Status": GLib.Variant("s", "Active"),
+        "IconName": GLib.Variant("s", "host-red"),
+        "IconThemePath": GLib.Variant("s", host_dir),
+        "IconPixmap": GLib.Variant("a(iiay)", []),
+        "Menu": GLib.Variant("o", "/"),
+        "ItemIsMenu": GLib.Variant("b", False),
+    },
+    "/PixmapItem": {
+        "Id": GLib.Variant("s", "boxed-pixmap"),
+        "Status": GLib.Variant("s", "Active"),
+        "IconName": GLib.Variant("s", ""),
+        "IconThemePath": GLib.Variant("s", ""),
+        "IconPixmap": GLib.Variant("a(iiay)", [(16, 16, green)]),
+        "Menu": GLib.Variant("o", "/"),
+        "ItemIsMenu": GLib.Variant("b", False),
+    },
+}
+seen = set()
+pixmap_sent = False
+
+def register(path):
+    bus.call_sync("org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher",
+        "org.kde.StatusNotifierWatcher", "RegisterStatusNotifierItem",
+        GLib.Variant("(s)", (path,)), None, Gio.DBusCallFlags.NONE, -1, None)
+
+def on_get(_conn, _sender, path, _iface, prop):
+    global pixmap_sent
+    seen.add(path)
+    if "/PathItem" in seen and "/ThemeItem" in seen and not pixmap_sent:
+        pixmap_sent = True
+        GLib.idle_add(lambda: (register("/PixmapItem"), False)[1])
+    return items[path][prop]
+
+for path in items:
+    bus.register_object(path, info, None, on_get, None)
+register("/PathItem")
+register("/ThemeItem")
+GLib.MainLoop().run()
+"#;
+
+const HOST_ITEM_XML: &str = r#"<node><interface name="org.kde.StatusNotifierItem">
+  <property name="Id" type="s" access="read"/>
+  <property name="Status" type="s" access="read"/>
+  <property name="IconName" type="s" access="read"/>
+  <property name="IconThemePath" type="s" access="read"/>
+  <property name="IconPixmap" type="a(iiay)" access="read"/>
+  <property name="Menu" type="o" access="read"/>
+  <property name="ItemIsMenu" type="b" access="read"/>
+</interface></node>"#;
+
+fn spawn_boxed_tray_items(session: &Session, host_file: &Path, host_dir: &Path) -> ChildGuard {
+    let sandbox = tempfile::tempdir().expect("sandbox folder");
+    let info = sandbox.path().join("flatpak-info");
+    fs::write(&info, "[Application]\nname=org.example.BoxedTray\n").expect("flatpak-info written");
+    let address = session.session_bus().address();
+    let socket = address
+        .strip_prefix("unix:path=")
+        .and_then(|rest| rest.split(',').next())
+        .map(Path::new)
+        .and_then(Path::parent)
+        .expect("bus socket dir");
+    let child = std::process::Command::new("bwrap")
+        .arg("--die-with-parent")
+        .args(["--ro-bind", "/usr", "/usr"])
+        .args(["--symlink", "usr/lib64", "/lib64"])
+        .args(["--symlink", "usr/lib", "/lib"])
+        .args(["--symlink", "usr/bin", "/bin"])
+        .args(["--proc", "/proc", "--dev", "/dev"])
+        .arg("--bind")
+        .args([socket, socket])
+        .arg("--ro-bind")
+        .arg(&info)
+        .arg("/.flatpak-info")
+        .env("DBUS_SESSION_BUS_ADDRESS", address)
+        .args(["python3", "-c", BOXED_TRAY_SCRIPT])
+        .arg(host_file)
+        .arg(host_dir)
+        .spawn()
+        .expect("bwrap tray app spawns");
+    ChildGuard {
+        child,
+        _sandbox: sandbox,
+    }
+}
+
+#[test]
+fn sandboxed_tray_items_cannot_load_host_icon_paths_or_theme_folders() {
+    let host_dir = tempfile::tempdir().expect("host icon dir");
+    let host_file = host_dir.path().join("host-red.png");
+    write_red_png(&host_file);
+
+    let panel = Panel::start();
+    let bus = panel.session.session_bus();
+    let connection = bus.connect();
+    wait_until("the tray on the bus", || {
+        bus.has_owner(&connection, WATCHER)
+    });
+    let bar = 0..panel.usable_top();
+
+    let boxed = spawn_boxed_tray_items(&panel.session, &host_file, host_dir.path());
+    wait_until("sandboxed pixmap icon in the bar", || {
+        panel.green_icon(bar.clone()).is_some()
+    });
+    panel.session.compositor().settle();
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(
+        panel.red_icon(bar.clone()).is_none(),
+        "sandboxed tray item loaded host IconName path or IconThemePath"
+    );
+    drop(boxed);
+    wait_until("sandboxed icon gone", || {
+        panel.green_icon(bar.clone()).is_none()
+    });
+
+    let _host_app = Service::builder("org.example.HostTray")
+        .object_with_properties(
+            ITEM_PATH,
+            HOST_ITEM_XML,
+            &[
+                ("Id", "host-tray".to_variant()),
+                ("Status", "Active".to_variant()),
+                (
+                    "IconName",
+                    host_file.to_string_lossy().as_ref().to_variant(),
+                ),
+                ("IconThemePath", "".to_variant()),
+                ("IconPixmap", Vec::<(i32, i32, Vec<u8>)>::new().to_variant()),
+                (
+                    "Menu",
+                    glib::variant::ObjectPath::try_from("/")
+                        .expect("root path")
+                        .to_variant(),
+                ),
+                ("ItemIsMenu", false.to_variant()),
+            ],
+            |_, _| Ok(None),
+        )
+        .start(bus.address());
+    connection
+        .call_sync(
+            Some(WATCHER),
+            "/StatusNotifierWatcher",
+            WATCHER,
+            "RegisterStatusNotifierItem",
+            Some(&("org.example.HostTray",).to_variant()),
+            None,
+            gio::DBusCallFlags::NONE,
+            -1,
+            gio::Cancellable::NONE,
+        )
+        .expect("host tray item registered");
+    wait_until("unsandboxed host icon path shown", || {
+        panel.red_icon(bar.clone()).is_some()
     });
 }

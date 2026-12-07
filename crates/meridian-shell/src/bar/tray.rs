@@ -92,7 +92,7 @@ type Pixmap = (i32, i32, Vec<u8>);
 #[derive(Debug, Clone)]
 pub(super) enum Event {
     Registered(String, String),
-    Read(String, Option<String>, Described),
+    Read(String, Caller, Described),
     Changed(String),
     Gone(String),
     Pressed(Spot, String, u32),
@@ -113,7 +113,7 @@ pub(super) struct Described {
     tooltip: String,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 enum Icon {
     #[default]
     None,
@@ -122,11 +122,16 @@ enum Icon {
     Pixels(u32, u32, Vec<u8>),
 }
 
+#[derive(Debug, Clone)]
+pub(super) struct Caller {
+    app: Option<String>,
+    allow_host_paths: bool,
+}
+
 #[derive(Clone)]
 enum Owner {
     Unasked,
-    Found(String),
-    Unknown,
+    Asked(Caller),
 }
 
 struct Item {
@@ -146,8 +151,8 @@ impl Item {
 
     fn kept_as(&self) -> String {
         match &self.app {
-            Owner::Found(app) => app.clone(),
-            Owner::Unasked | Owner::Unknown => self.described.id.clone(),
+            Owner::Asked(Caller { app: Some(app), .. }) => app.clone(),
+            Owner::Unasked | Owner::Asked(Caller { app: None, .. }) => self.described.id.clone(),
         }
     }
 }
@@ -275,7 +280,7 @@ impl Bars {
     pub(super) fn tray_heard(&mut self, event: Event) {
         match event {
             Event::Registered(sender, registered) => self.register(&sender, &registered),
-            Event::Read(key, app, described) => self.described(&key, app, described),
+            Event::Read(key, caller, described) => self.described(&key, caller, described),
             Event::Changed(key) => self.read_icon(&key),
             Event::Gone(key) => self.icon_gone(&key),
             Event::Pressed(spot, key, button) => self.icon_pressed(spot, &key, button),
@@ -369,10 +374,9 @@ impl Bars {
         let theme = config::get::<groups::Themes>().icons;
         let (told, key) = (self.sender.clone(), key.to_owned());
         meridian_loop::spawn(async move {
-            let app = match known {
-                Owner::Found(app) => Some(app),
-                Owner::Unknown => None,
-                Owner::Unasked => app_owning(&connection, &service).await,
+            let caller = match known {
+                Owner::Asked(caller) if service.starts_with(':') => caller,
+                _ => caller_of(&connection, &service).await,
             };
             let reply = connection
                 .call_method(
@@ -386,8 +390,8 @@ impl Bars {
                 .and_then(|reply| reply.body().deserialize::<(Properties,)>());
             match reply {
                 Ok((properties,)) => {
-                    let described = describe(&properties, theme).await;
-                    told.send(Message::Tray(Event::Read(key, app, described)));
+                    let described = describe(&properties, theme, caller.allow_host_paths).await;
+                    told.send(Message::Tray(Event::Read(key, caller, described)));
                 }
                 // Gone before the tray heard it go.
                 Err(zbus::Error::MethodError(name, _, _))
@@ -400,7 +404,7 @@ impl Bars {
         });
     }
 
-    fn described(&mut self, key: &str, app: Option<String>, described: Described) {
+    fn described(&mut self, key: &str, caller: Caller, described: Described) {
         let face = match &described.icon {
             Icon::None => None,
             Icon::Named(name) => Some(Face::Named(name.clone())),
@@ -414,7 +418,7 @@ impl Bars {
         let Some(item) = self.tray.items.iter_mut().find(|item| item.key() == key) else {
             return;
         };
-        item.app = app.map_or(Owner::Unknown, Owner::Found);
+        item.app = Owner::Asked(caller);
         item.described = described;
         item.face = face;
     }
@@ -871,18 +875,26 @@ async fn follow_item(
     }
 }
 
-async fn app_owning(connection: &Connection, service: &str) -> Option<String> {
-    let name = zbus::names::BusName::try_from(service).ok()?;
-    let pid = zbus::fdo::DBusProxy::new(connection)
-        .await
-        .ok()?
-        .get_connection_unix_process_id(name)
-        .await
-        .ok()?;
-    meridian_loop::off_thread(move || crate::apps::app_of(pid))
-        .await
-        .ok()
-        .flatten()
+async fn caller_of(connection: &Connection, service: &str) -> Caller {
+    let denied = Caller {
+        app: None,
+        allow_host_paths: false,
+    };
+    let Ok(name) = zbus::names::BusName::try_from(service) else {
+        return denied;
+    };
+    let Ok(proxy) = zbus::fdo::DBusProxy::new(connection).await else {
+        return denied;
+    };
+    let Ok(pid) = proxy.get_connection_unix_process_id(name).await else {
+        return denied;
+    };
+    meridian_loop::off_thread(move || Caller {
+        app: crate::apps::app_of(pid),
+        allow_host_paths: !meridian_desktop::access::sandboxed(pid),
+    })
+    .await
+    .unwrap_or(denied)
 }
 
 fn tooltip_of(properties: &Properties) -> String {
@@ -894,7 +906,7 @@ fn tooltip_of(properties: &Properties) -> String {
     cut(tooltip, MAX_TEXT_BYTES)
 }
 
-async fn describe(properties: &Properties, theme: String) -> Described {
+async fn describe(properties: &Properties, theme: String, allow_host_paths: bool) -> Described {
     let text = |name: &str| get::<String>(properties, name).unwrap_or_default();
     let status = text("Status");
     let attention = status == "NeedsAttention";
@@ -906,9 +918,11 @@ async fn describe(properties: &Properties, theme: String) -> Described {
         .filter(|pixmaps| attention && !pixmaps.is_empty())
         .unwrap_or_else(|| pixmaps("IconPixmap"));
     let folder = text("IconThemePath");
-    let icon = meridian_loop::off_thread(move || icon_of(&name, &folder, &theme, &pixmaps))
-        .await
-        .unwrap_or_default();
+    let icon = meridian_loop::off_thread(move || {
+        icon_of(&name, &folder, &theme, &pixmaps, allow_host_paths)
+    })
+    .await
+    .unwrap_or_default();
     let tooltip = tooltip_of(properties);
     Described {
         id: text("Id"),
@@ -922,30 +936,48 @@ async fn describe(properties: &Properties, theme: String) -> Described {
     }
 }
 
-fn icon_of(name: &str, folder: &str, theme: &str, pixmaps: &[Pixmap]) -> Icon {
+fn icon_of(
+    name: &str,
+    folder: &str,
+    theme: &str,
+    pixmaps: &[Pixmap],
+    allow_host_paths: bool,
+) -> Icon {
     let size = LOOKED_UP;
     if name.starts_with('/') {
-        return Icon::File(PathBuf::from(name));
+        if allow_host_paths {
+            return Icon::File(PathBuf::from(name));
+        }
+        tracing::debug!("dropped tray icon path from sandboxed sender: {name}");
+        return pixels_of(pixmaps, size).unwrap_or(Icon::None);
     }
-    if !name.is_empty() {
+    let themed_name = if allow_host_paths || crate::sounds::is_valid_name(name) {
+        name
+    } else {
+        if !name.is_empty() {
+            tracing::debug!("dropped invalid tray icon name from sandboxed sender: {name}");
+        }
+        ""
+    };
+    if !themed_name.is_empty() {
         if meridian_icons::IconTheme::cached(theme)
-            .find(name, size, 1)
+            .find(themed_name, size, 1)
             .is_some()
         {
-            return Icon::Named(name.to_owned());
+            return Icon::Named(themed_name.to_owned());
         }
-        if let Some(file) = Some(folder)
-            .filter(|folder| !folder.is_empty())
-            .and_then(|folder| meridian_icons::in_folder(Path::new(folder), name, size, 1))
+        if allow_host_paths
+            && !folder.is_empty()
+            && let Some(file) = meridian_icons::in_folder(Path::new(folder), themed_name, size, 1)
         {
             return Icon::File(file);
         }
     }
     pixels_of(pixmaps, size).unwrap_or_else(|| {
-        if name.is_empty() {
+        if themed_name.is_empty() {
             Icon::None
         } else {
-            Icon::Named(name.to_owned())
+            Icon::Named(themed_name.to_owned())
         }
     })
 }
@@ -1086,14 +1118,64 @@ fn without_mnemonics(label: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
+    use std::{collections::HashMap, path::PathBuf};
 
     use zbus::zvariant::{OwnedValue, Value};
 
     use super::{
         Icon, LARGEST_PIXMAP, MAX_ITEMS, MAX_ITEMS_PER_SENDER, MAX_MENU_DEPTH, MAX_MENU_ITEMS,
-        MAX_TEXT_BYTES, described_items, pixels_of, refusal, tooltip_of, without_mnemonics,
+        MAX_TEXT_BYTES, described_items, icon_of, pixels_of, refusal, tooltip_of,
+        without_mnemonics,
     };
+
+    #[test]
+    fn icon_of_blocks_host_paths_and_theme_folders_for_sandboxed_callers() {
+        let theme_dir = tempfile::tempdir().expect("theme dir");
+        let icon_file = theme_dir.path().join("custom-tray-icon.png");
+        std::fs::write(&icon_file, b"png").expect("icon file");
+        let theme_path = theme_dir.path().to_string_lossy();
+        let sample_pixmap = [(16, 16, vec![0xff; 16 * 16 * 4])];
+
+        assert_eq!(
+            icon_of("/etc/hostname", "", "hicolor", &[], false),
+            Icon::None
+        );
+        assert!(matches!(
+            icon_of("/etc/hostname", "", "hicolor", &sample_pixmap, false),
+            Icon::Pixels(16, 16, _)
+        ));
+        assert_eq!(
+            icon_of("../secret", &theme_path, "hicolor", &[], false),
+            Icon::None
+        );
+        assert_eq!(
+            icon_of("file:///etc/hostname", "", "hicolor", &[], false),
+            Icon::None
+        );
+        assert_eq!(
+            icon_of("custom-tray-icon", &theme_path, "hicolor", &[], false),
+            Icon::Named("custom-tray-icon".to_owned())
+        );
+        assert!(matches!(
+            icon_of(
+                "custom-tray-icon",
+                &theme_path,
+                "hicolor",
+                &sample_pixmap,
+                false
+            ),
+            Icon::Pixels(16, 16, _)
+        ));
+
+        assert_eq!(
+            icon_of("/tmp/host-icon.png", "", "hicolor", &[], true),
+            Icon::File(PathBuf::from("/tmp/host-icon.png"))
+        );
+        assert_eq!(
+            icon_of("custom-tray-icon", &theme_path, "hicolor", &[], true),
+            Icon::File(icon_file)
+        );
+    }
 
     #[test]
     fn a_picture_too_large_to_hand_over_is_passed_over() {
