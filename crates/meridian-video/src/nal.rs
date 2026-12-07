@@ -133,7 +133,13 @@ pub fn h265_pictures(stream: &[u8]) -> Vec<&[u8]> {
         // The first slice of a picture has its top bit set after the header.
         let starts_picture = slice && unit.get(2).is_some_and(|byte| byte & 0x80 != 0);
         let header = (32..=39).contains(&kind);
-        let begins = at(unit).saturating_sub(4);
+        let offset = at(unit);
+        let start_code_len = if stream[..offset].ends_with(&START_CODE) {
+            4
+        } else {
+            3
+        };
+        let begins = offset.saturating_sub(start_code_len);
         if has_slice && (starts_picture || header) {
             if let Some(from) = start.take() {
                 pictures.push(&stream[from..begins]);
@@ -528,6 +534,37 @@ mod tests {
             .map(|picture| units(picture).collect())
             .collect();
         assert_eq!(cut, [vec![SET, FIRST], vec![FIRST, NEXT], vec![SET, FIRST]]);
+    }
+
+    #[test]
+    fn h265_pictures_preserves_three_byte_start_code_boundaries() {
+        const SET: &[u8] = &[0x42, 0x01, 0xab];
+        const FIRST_A: &[u8] = &[0x02, 0x01, 0x80, 0xaa];
+        const FIRST_B: &[u8] = &[0x02, 0x01, 0x80, 0xbb];
+        const FIRST_C: &[u8] = &[0x02, 0x01, 0x80, 0xcc];
+
+        let mut stream = Vec::new();
+        for unit in [SET, FIRST_A, FIRST_B] {
+            stream.extend_from_slice(&[0, 0, 1]);
+            stream.extend_from_slice(unit);
+        }
+        stream.extend_from_slice(&START_CODE);
+        stream.extend_from_slice(FIRST_C);
+
+        let pictures = h265_pictures(&stream);
+        assert_eq!(pictures.len(), 3);
+        assert_eq!(
+            pictures[0],
+            [0, 0, 1, 0x42, 0x01, 0xab, 0, 0, 1, 0x02, 0x01, 0x80, 0xaa]
+        );
+        assert_eq!(pictures[1], [0, 0, 1, 0x02, 0x01, 0x80, 0xbb]);
+        assert_eq!(pictures[2], [0, 0, 0, 1, 0x02, 0x01, 0x80, 0xcc]);
+
+        let cut: Vec<Vec<&[u8]>> = pictures
+            .into_iter()
+            .map(|picture| units(picture).collect())
+            .collect();
+        assert_eq!(cut, [vec![SET, FIRST_A], vec![FIRST_B], vec![FIRST_C]]);
     }
 
     #[test]
