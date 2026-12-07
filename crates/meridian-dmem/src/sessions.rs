@@ -118,7 +118,9 @@ impl SessionProtector {
     /// `MemoryLow` and `ManagedOOMPreference=avoid`, preserving higher values
     /// and restoring prior settings once a session ends.
     pub fn sync(&mut self, places: &Places) {
-        let active = active_meridian_sessions(&self.bus, places);
+        let Some(active) = active_meridian_sessions(&self.bus, places) else {
+            return;
+        };
         let mut by_user: HashMap<u32, Vec<String>> = HashMap::new();
         let mut active_scopes = HashSet::new();
         for (uid, scope) in active {
@@ -304,22 +306,28 @@ fn write_saved_low(cgroup: &Path, bytes: u64) {
     }
 }
 
-fn active_meridian_sessions(bus: &Connection, places: &Places) -> Vec<(u32, String)> {
-    let reply = bus.call_method(
+type SessionEntry = (String, u32, String, String, OwnedObjectPath);
+
+fn active_meridian_sessions(bus: &Connection, places: &Places) -> Option<Vec<(u32, String)>> {
+    let reply = match bus.call_method(
         Some(LOGIN1),
         LOGIN1_PATH,
         Some(LOGIN1_MANAGER),
         "ListSessions",
         &(),
-    );
-    let Ok(reply) = reply else {
-        return Vec::new();
+    ) {
+        Ok(reply) => reply,
+        Err(error) => {
+            warn!("could not list login sessions: {error}");
+            return None;
+        }
     };
-    let Ok(sessions) = reply
-        .body()
-        .deserialize::<Vec<(String, u32, String, String, OwnedObjectPath)>>()
-    else {
-        return Vec::new();
+    let sessions = match reply.body().deserialize::<Vec<SessionEntry>>() {
+        Ok(sessions) => sessions,
+        Err(error) => {
+            warn!("could not decode login sessions: {error}");
+            return None;
+        }
     };
     let mut found = Vec::new();
     for (_, uid, _, _, path) in sessions {
@@ -334,7 +342,7 @@ fn active_meridian_sessions(bus: &Connection, places: &Places) -> Vec<(u32, Stri
             found.push((uid, scope));
         }
     }
-    found
+    Some(found)
 }
 
 fn session_string(bus: &Connection, path: &OwnedObjectPath, property: &str) -> Option<String> {
@@ -490,6 +498,7 @@ mod tests {
         memory_low: HashMap<String, u64>,
         oom_pref: HashMap<String, String>,
         fail_reads: HashSet<String>,
+        fail_list_sessions: bool,
         writes: Vec<(String, String, String)>,
     }
 
@@ -497,10 +506,12 @@ mod tests {
 
     #[interface(name = "org.freedesktop.login1.Manager")]
     impl FakeLogin1 {
-        fn list_sessions(&self) -> Vec<(String, u32, String, String, OwnedObjectPath)> {
-            self.0
-                .lock()
-                .unwrap()
+        fn list_sessions(&self) -> zbus::fdo::Result<Vec<SessionEntry>> {
+            let guard = self.0.lock().expect("lock state");
+            if guard.fail_list_sessions {
+                return Err(zbus::fdo::Error::Failed("login1 restarting".to_owned()));
+            }
+            Ok(guard
                 .sessions
                 .iter()
                 .map(|(id, uid, ..)| {
@@ -510,10 +521,10 @@ mod tests {
                         "user".to_owned(),
                         "seat0".to_owned(),
                         OwnedObjectPath::try_from(format!("/org/freedesktop/login1/session/{id}"))
-                            .unwrap(),
+                            .expect("session path"),
                     )
                 })
-                .collect()
+                .collect())
         }
     }
 
@@ -881,6 +892,56 @@ mod tests {
         let mut restarted = SessionProtector::with_bus(client, 100);
         restarted.sync(&places);
         let guard = state.lock().unwrap();
+        assert_eq!(guard.memory_low.get("user.slice"), Some(&50));
+        assert_eq!(guard.memory_low.get("user-1000.slice"), Some(&25));
+        assert_eq!(guard.memory_low.get("user@1000.service"), Some(&0));
+    }
+
+    #[test]
+    fn skips_reconciliation_when_list_sessions_fails() {
+        let state = Arc::new(Mutex::new(FakeState::default()));
+        {
+            let mut guard = state.lock().expect("lock state");
+            guard.sessions.push((
+                "s1".to_owned(),
+                1000,
+                "session-1.scope".to_owned(),
+                "wayland".to_owned(),
+                "meridian".to_owned(),
+            ));
+            guard.memory_low.insert("user.slice".to_owned(), 50);
+            guard.memory_low.insert("user-1000.slice".to_owned(), 25);
+        }
+        let (_bus, _server, client) = setup_bus(&state);
+        let (_dir, places) = fake_places();
+        let mut protector = SessionProtector::with_bus(client, 100);
+
+        protector.sync(&places);
+        let user_slice_dir = places.cgroups.join("user.slice");
+        assert_eq!(read_saved_low(&user_slice_dir), Some(50));
+
+        state.lock().expect("lock state").fail_list_sessions = true;
+        protector.sync(&places);
+        {
+            let guard = state.lock().expect("lock state");
+            assert_eq!(guard.memory_low.get("session-1.scope"), Some(&100));
+            assert_eq!(
+                guard.oom_pref.get("session-1.scope").map(String::as_str),
+                Some("avoid")
+            );
+            assert_eq!(guard.memory_low.get("user@1000.service"), Some(&100));
+            assert_eq!(guard.memory_low.get("user-1000.slice"), Some(&200));
+            assert_eq!(guard.memory_low.get("user.slice"), Some(&200));
+        }
+        assert_eq!(read_saved_low(&user_slice_dir), Some(50));
+
+        {
+            let mut guard = state.lock().expect("lock state");
+            guard.fail_list_sessions = false;
+            guard.sessions.clear();
+        }
+        protector.sync(&places);
+        let guard = state.lock().expect("lock state");
         assert_eq!(guard.memory_low.get("user.slice"), Some(&50));
         assert_eq!(guard.memory_low.get("user-1000.slice"), Some(&25));
         assert_eq!(guard.memory_low.get("user@1000.service"), Some(&0));

@@ -47,6 +47,15 @@ fn register_watches(watcher: impl AsFd, users: &Path) {
     }
 }
 
+fn wait_for_event<T>(mut next: impl FnMut() -> rustix::io::Result<T>) -> rustix::io::Result<T> {
+    loop {
+        match next() {
+            Err(rustix::io::Errno::INTR) => {}
+            other => return other,
+        }
+    }
+}
+
 fn main() -> ExitCode {
     meridian_log::init();
     let places = Places::system();
@@ -84,9 +93,32 @@ fn main() -> ExitCode {
             protector.sync(&places);
         }
         register_watches(&watcher, &users);
-        if let Err(error) = events.next() {
+        if let Err(error) = wait_for_event(|| events.next().map(drop)) {
             tracing::error!("lost track of the cgroups: {error}");
             return ExitCode::FAILURE;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retries_cgroup_event_wait_on_eintr() {
+        let mut attempts = 0;
+        let result = wait_for_event(|| {
+            attempts += 1;
+            if attempts < 3 {
+                Err(rustix::io::Errno::INTR)
+            } else {
+                Ok(42)
+            }
+        });
+        assert_eq!(result, Ok(42));
+        assert_eq!(attempts, 3);
+
+        let fatal = wait_for_event::<()>(|| Err(rustix::io::Errno::BADF));
+        assert_eq!(fatal, Err(rustix::io::Errno::BADF));
     }
 }
