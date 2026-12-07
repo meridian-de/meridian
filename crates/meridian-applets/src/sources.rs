@@ -614,9 +614,21 @@ pub async fn check_out(repository: &Path, commit: &str, into: &Path) -> Result<(
         ],
     )
     .await?;
-    std::fs::rename(part.path(), into).map_err(folder_error(into))?;
-    let _ = part.keep();
-    Ok(())
+    match std::fs::rename(part.path(), into) {
+        Ok(()) => {
+            let _ = part.keep();
+            Ok(())
+        }
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::AlreadyExists | std::io::ErrorKind::DirectoryNotEmpty
+            ) && into.is_dir() =>
+        {
+            Ok(())
+        }
+        Err(error) => Err(folder_error(into)(error)),
+    }
 }
 
 #[cfg(test)]
@@ -865,5 +877,67 @@ mod tests {
             &folder.path().join("clone"),
         ));
         assert!(result.is_err());
+    }
+
+    fn cloned_repo(root: &Path) -> (PathBuf, String) {
+        let origin = root.join("origin");
+        std::fs::create_dir(&origin).expect("the origin");
+        run(&origin, &["init", "--quiet"]);
+        commit(&origin, "First");
+        let clone_into = root.join("clone");
+        let first =
+            zbus::block_on(clone(origin.to_str().expect("a path"), &clone_into)).expect("a clone");
+        (clone_into, first)
+    }
+
+    #[test]
+    fn a_checkout_succeeds_when_another_process_populates_the_target_first() {
+        use std::task::{Context, Waker};
+
+        let folder = tempfile::tempdir().expect("a folder");
+        let (clone_into, first) = cloned_repo(folder.path());
+        let prebuilt = folder.path().join("prebuilt");
+        zbus::block_on(check_out(&clone_into, &first, &prebuilt)).expect("prebuilt checkout");
+
+        let checkouts = folder.path().join("checkouts");
+        let approved = checkouts.join(&first);
+        let mut checkout = std::pin::pin!(check_out(&clone_into, &first, &approved));
+        let mut cx = Context::from_waker(Waker::noop());
+        assert!(checkout.as_mut().poll(&mut cx).is_pending());
+
+        std::fs::rename(&prebuilt, &approved).expect("peer publishes checkout");
+        zbus::block_on(checkout).expect("concurrent checkout succeeds once target exists");
+        assert_eq!(
+            program::Manifest::read(&approved)
+                .expect("its manifest")
+                .name,
+            "First"
+        );
+        assert_eq!(
+            std::fs::read_dir(&checkouts)
+                .expect("checkouts dir")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_checkout_still_fails_when_a_file_occupies_the_target_path() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let (clone_into, first) = cloned_repo(folder.path());
+        let checkouts = folder.path().join("checkouts");
+        std::fs::create_dir(&checkouts).expect("checkouts dir");
+        let approved = checkouts.join(&first);
+        std::fs::write(&approved, b"not a directory").expect("blocking file");
+
+        let error = zbus::block_on(check_out(&clone_into, &first, &approved))
+            .expect_err("file at target path must fail");
+        assert!(matches!(error, SourceError::Folder { .. }), "{error}");
+        assert_eq!(
+            std::fs::read_dir(&checkouts)
+                .expect("checkouts dir")
+                .count(),
+            1
+        );
     }
 }
