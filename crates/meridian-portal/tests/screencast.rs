@@ -801,3 +801,24 @@ mod gpu {
         wait_until("the buffers let go of", || held(&cast) == before);
     }
 }
+
+#[test]
+fn closing_a_session_cancels_an_in_flight_start() {
+    let cast = Cast::start();
+    let sharing = cast.ask(&[]);
+    cast.portal
+        .session
+        .compositor()
+        .wait_window("Screen Sharing");
+    sharing.close();
+    let reply = sharing
+        .answer
+        .recv_timeout(Duration::from_secs(3))
+        .expect("Start finishes promptly when session closes")
+        .expect("Start returns a portal response");
+    let code: u32 = reply.child_value(0).get().expect("response code");
+    assert_ne!(code, 0, "closed session must not return Response::Success");
+    wait_until("the Screen Sharing dialog closed", || {
+        cast.portal.dialogs("Screen Sharing") == 0
+    });
+}

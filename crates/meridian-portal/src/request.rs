@@ -43,18 +43,35 @@ impl Request {
         })
     }
 
+    async fn wait_closed(&mut self) {
+        if (&mut self.closed).await.is_err() {
+            // The sender goes with the registration, which this holds.
+            future::pending::<()>().await;
+        }
+    }
+
     /// What `work` comes to, or nothing when the frontend closes the
     /// request first.
     pub async fn unless_closed<T>(&mut self, work: impl Future<Output = T>) -> Option<T> {
-        let closed = async {
-            if (&mut self.closed).await.is_err() {
-                // The sender goes with the registration, which this holds.
-                future::pending::<()>().await;
-            }
-        };
-        match future::select(pin!(work), pin!(closed)).await {
+        match future::select(pin!(work), pin!(self.wait_closed())).await {
             Either::Left((done, _)) => Some(done),
             Either::Right(((), _)) => None,
+        }
+    }
+
+    /// What `work` comes to, or nothing when the frontend closes the
+    /// request or `cancelled` fires first.
+    pub async fn unless_closed_or<T>(
+        &mut self,
+        cancelled: oneshot::Receiver<()>,
+        work: impl Future<Output = T>,
+    ) -> Option<T> {
+        let wait_closed = pin!(self.wait_closed());
+        let cancelled = pin!(cancelled);
+        let stop = future::select(wait_closed, cancelled);
+        match future::select(pin!(work), pin!(stop)).await {
+            Either::Left((done, _)) => Some(done),
+            Either::Right((_, _)) => None,
         }
     }
 }

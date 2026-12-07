@@ -320,18 +320,20 @@ impl Recorder {
             .filter(|_| question::can_ask())
             .ok_or_else(|| portal::failed("there is no display to record"))?;
         let mut request = Request::export(bus, &start.handle)?;
+        let closed = session.on_close();
         session.starting.set(true);
         let answer = request
-            .unless_closed(self.answer_start(bus, &wayland, &session, &start))
+            .unless_closed_or(closed, self.answer_start(bus, &wayland, &session, &start))
             .await;
+        session.clear_close_cancel();
         session.starting.set(false);
         let (response, results) = match answer {
-            Some(Ok((started, results))) => {
+            Some(Ok((started, results))) if self.sessions.is_active(&session) => {
                 self.sessions.start(&session, started);
                 (Response::Success, results)
             }
+            Some(Ok(_)) | None => (Response::Other, portal::Results::new()),
             Some(Err(response)) => (response, portal::Results::new()),
-            None => (Response::Other, portal::Results::new()),
         };
         Ok(portal::response(response, results))
     }
@@ -340,7 +342,7 @@ impl Recorder {
         &self,
         bus: &Bus,
         wayland: &Rc<Wayland>,
-        session: &Session,
+        session: &Rc<Session>,
         start: &Start,
     ) -> Result<(Started, portal::Results), Response> {
         // A remote desktop session only records if sources were selected.
@@ -394,6 +396,9 @@ impl Recorder {
                     .await?
             }
         };
+        if !self.sessions.is_active(session) {
+            return Err(Response::Other);
+        }
         let shared = self.share(wayland, session, &chosen).await?;
         let mut results = portal::Results::new();
         results.insert("streams".to_owned(), streams(&shared, session.remote));

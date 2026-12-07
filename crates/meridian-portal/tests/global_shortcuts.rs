@@ -315,3 +315,58 @@ fn a_shortcut_meridian_has_is_left_without_keys() {
     assert_eq!(code, 0);
     assert_eq!(triggers(&described), pairs(&[("terminal", "")]));
 }
+
+#[test]
+fn closing_a_session_cancels_in_flight_bind_without_persisting() {
+    let shortcuts = Shortcuts::start();
+    let session = shortcuts.create(APP);
+    let details = VariantDict::new(None);
+    details.insert("description", "Mute");
+    details.insert("preferred_trigger", "CTRL+ALT+m");
+    let asked = vec![("mute".to_owned(), details)];
+    let answer = shortcuts.portal.call(
+        INTERFACE,
+        "BindShortcuts",
+        (
+            ObjectPath::try_from(shortcuts.path("request")).expect("request path"),
+            ObjectPath::try_from(session.as_str()).expect("session path"),
+            asked,
+            "",
+            VariantDict::new(None),
+        )
+            .to_variant(),
+    );
+    shortcuts
+        .portal
+        .session
+        .compositor()
+        .wait_window("Shortcuts");
+    shortcuts.close(&session);
+    let reply = answer
+        .recv_timeout(std::time::Duration::from_secs(3))
+        .expect("BindShortcuts finishes promptly when session closes")
+        .expect("BindShortcuts returns a portal response");
+    let code: u32 = reply.child_value(0).get().expect("response code");
+    assert_ne!(code, 0, "closed session must not return Response::Success");
+    wait_until("the Shortcuts dialog closed", || {
+        shortcuts.portal.dialogs("Shortcuts") == 0
+    });
+    assert!(shortcuts.kept().is_empty());
+}
+
+#[test]
+fn duplicate_shortcut_ids_are_deduplicated_on_bind() {
+    let shortcuts = Shortcuts::start();
+    let session = shortcuts.create(APP);
+    let (code, described) = shortcuts.bind(
+        &session,
+        &[
+            ("mute", "Mute", "CTRL+ALT+m"),
+            ("mute", "Mute duplicate", "CTRL+ALT+k"),
+        ],
+        Some(&["Tab", "space"]),
+    );
+    assert_eq!(code, 0);
+    assert_eq!(triggers(&described), pairs(&[("mute", "Ctrl+Alt+M")]));
+    assert_eq!(shortcuts.kept(), ["<Control><Alt>m"]);
+}

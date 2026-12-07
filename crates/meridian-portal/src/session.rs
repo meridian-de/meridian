@@ -8,6 +8,8 @@ use std::{
     rc::{Rc, Weak},
 };
 
+use futures_channel::oneshot;
+
 use crate::{
     clipboard::SharedClipboard,
     portal::{self, Bus, Refusal, Registration, Return},
@@ -136,6 +138,7 @@ pub struct Session {
     /// A Start is being answered.
     pub starting: std::cell::Cell<bool>,
     pub started: RefCell<Option<Started>>,
+    cancel_start: RefCell<Option<oneshot::Sender<()>>>,
     _registration: Registration,
 }
 
@@ -144,6 +147,16 @@ impl Session {
     /// starting.
     pub fn waiting(&self) -> bool {
         !self.starting.get() && self.started.borrow().is_none()
+    }
+
+    pub fn on_close(&self) -> oneshot::Receiver<()> {
+        let (sender, receiver) = oneshot::channel();
+        self.cancel_start.replace(Some(sender));
+        receiver
+    }
+
+    pub fn clear_close_cancel(&self) {
+        self.cancel_start.replace(None);
     }
 }
 
@@ -181,6 +194,13 @@ impl Sessions {
 
     pub fn find(&self, path: &str) -> Option<Rc<Session>> {
         self.held.borrow().get(path).cloned()
+    }
+
+    pub fn is_active(&self, session: &Rc<Session>) -> bool {
+        self.held
+            .borrow()
+            .get(&session.path)
+            .is_some_and(|held| Rc::ptr_eq(held, session))
     }
 
     /// A remote desktop session waiting to start, which may then be given
@@ -222,6 +242,7 @@ impl Sessions {
                 selection: RefCell::default(),
                 starting: std::cell::Cell::new(false),
                 started: RefCell::default(),
+                cancel_start: RefCell::default(),
                 _registration: registration,
             }),
         );
@@ -234,6 +255,9 @@ impl Sessions {
         let Some(session) = self.held.borrow_mut().remove(path) else {
             return;
         };
+        if let Some(cancel) = session.cancel_start.borrow_mut().take() {
+            let _ = cancel.send(());
+        }
         if announce {
             self.bus.emit(path, NAME, "Closed", &());
         }

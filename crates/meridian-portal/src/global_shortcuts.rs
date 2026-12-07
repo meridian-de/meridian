@@ -6,12 +6,12 @@
 use meridian_i18n::tr;
 use std::{
     cell::RefCell,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     rc::{Rc, Weak},
     sync::{Arc, Mutex},
 };
 
-use futures_channel::mpsc;
+use futures_channel::{mpsc, oneshot};
 use futures_util::StreamExt;
 use meridian_config::{
     Group, Store,
@@ -84,6 +84,11 @@ const VERSION: u32 = 2;
 
 type Described = Vec<(String, Properties)>;
 
+enum Approval {
+    Granted(Vec<(String, String)>),
+    Refused(Response),
+}
+
 struct Asked {
     id: String,
     description: String,
@@ -111,11 +116,25 @@ struct AppSession {
     held: RefCell<Vec<Held>>,
     bound: Arc<Mutex<Vec<String>>>,
     presses: mpsc::UnboundedSender<(String, bool, u32)>,
+    cancel_bind: RefCell<Vec<oneshot::Sender<()>>>,
     _registration: Registration,
     _listening: meridian_loop::Task,
 }
 
 impl AppSession {
+    fn on_close(&self) -> oneshot::Receiver<()> {
+        let (sender, receiver) = oneshot::channel();
+        let mut cancel_bind = self.cancel_bind.borrow_mut();
+        cancel_bind.retain(|existing| !existing.is_canceled());
+        cancel_bind.push(sender);
+        receiver
+    }
+
+    fn cancel_pending_binds(&self) {
+        for cancel in self.cancel_bind.borrow_mut().drain(..) {
+            let _ = cancel.send(());
+        }
+    }
     fn described(&self) -> Described {
         let bound = self.bound.lock().expect("the bound shortcuts");
         self.held
@@ -242,6 +261,13 @@ impl Shortcuts {
             .ok_or_else(|| portal::denied(format!("no global shortcuts session at {path}")))
     }
 
+    fn is_active(&self, session: &Rc<AppSession>) -> bool {
+        self.sessions
+            .borrow()
+            .get(&session.path)
+            .is_some_and(|held| Rc::ptr_eq(held, session))
+    }
+
     fn create(&self, path: &str, app_id: String) -> Result<(), Refusal> {
         if self.sessions.borrow().contains_key(path) {
             return Err(portal::invalid(format!(
@@ -251,7 +277,10 @@ impl Shortcuts {
         let weak = self.weak.clone();
         let registration = session::export(&self.bus, path, move |path| {
             if let Some(shortcuts) = weak.upgrade() {
-                shortcuts.sessions.borrow_mut().remove(path);
+                if let Some(session) = shortcuts.sessions.borrow_mut().remove(path) {
+                    session.cancel_pending_binds();
+                    drop(session);
+                }
                 if let Some(wayland) = &shortcuts.wayland {
                     wayland.flush();
                 }
@@ -279,6 +308,7 @@ impl Shortcuts {
                 held: RefCell::default(),
                 bound: Arc::default(),
                 presses,
+                cancel_bind: RefCell::default(),
                 _registration: registration,
                 _listening: listening,
             }),
@@ -290,17 +320,68 @@ impl Shortcuts {
         Store::desktop().get::<groups::Shortcuts>().apps
     }
 
+    async fn approve_shortcuts(
+        &self,
+        handle: &str,
+        session: &Rc<AppSession>,
+        kept: &[AppShortcut],
+        unseen: &[&Asked],
+        parent_window: &str,
+    ) -> Result<Approval, Refusal> {
+        if !question::can_ask() {
+            return Ok(Approval::Refused(Response::Other));
+        }
+        let taken: Vec<&str> = kept
+            .iter()
+            .filter(|kept| kept.app_id != session.app_id)
+            .map(|kept| kept.accelerator.as_str())
+            .collect();
+        let proposed: Vec<(&Asked, String)> = unseen
+            .iter()
+            .map(|asked| {
+                let accelerator = asked
+                    .preferred
+                    .clone()
+                    .filter(|preferred| !taken.contains(&preferred.as_str()))
+                    .unwrap_or_default();
+                (*asked, accelerator)
+            })
+            .collect();
+        let mut request = Request::export(&self.bus, handle)?;
+        let closed = session.on_close();
+        let granted = request
+            .unless_closed_or(closed, ask(&session.app_id, &proposed, parent_window))
+            .await;
+        if granted != Some(true) || !self.is_active(session) {
+            return Ok(Approval::Refused(Response::Cancelled));
+        }
+        if !session.app_id.is_empty() {
+            save_allowed(&session.app_id, &proposed).await;
+            if !self.is_active(session) {
+                return Ok(Approval::Refused(Response::Cancelled));
+            }
+        }
+        Ok(Approval::Granted(
+            proposed
+                .into_iter()
+                .map(|(asked, accelerator)| (asked.id.clone(), accelerator))
+                .collect(),
+        ))
+    }
+
     async fn bind(
         &self,
         handle: &str,
         path: &str,
-        asked: Vec<Asked>,
+        mut asked: Vec<Asked>,
         parent_window: &str,
     ) -> Result<Return, Refusal> {
         let session = self.session(path)?;
         let Some(wayland) = self.wayland.clone() else {
             return Ok(portal::response(Response::Other, portal::Results::new()));
         };
+        let mut seen = HashSet::new();
+        asked.retain(|item| seen.insert(item.id.clone()));
         let kept = Self::kept();
         let remembers = !session.app_id.is_empty();
         let mut chosen: HashMap<String, String> = kept
@@ -308,59 +389,26 @@ impl Shortcuts {
             .filter(|kept| remembers && kept.app_id == session.app_id)
             .map(|kept| (kept.id.clone(), kept.accelerator.clone()))
             .collect();
-        let new: Vec<&Asked> = asked
+        let unseen: Vec<&Asked> = asked
             .iter()
             .filter(|asked| !chosen.contains_key(&asked.id))
             .collect();
-        if !new.is_empty() {
-            if !question::can_ask() {
-                return Ok(portal::response(Response::Other, portal::Results::new()));
-            }
-            let taken: Vec<&str> = kept
-                .iter()
-                .filter(|kept| kept.app_id != session.app_id)
-                .map(|kept| kept.accelerator.as_str())
-                .collect();
-            let proposed: Vec<(&Asked, String)> = new
-                .iter()
-                .map(|asked| {
-                    let accelerator = asked
-                        .preferred
-                        .clone()
-                        .filter(|preferred| !taken.contains(&preferred.as_str()))
-                        .unwrap_or_default();
-                    (*asked, accelerator)
-                })
-                .collect();
-            let mut request = Request::export(&self.bus, handle)?;
-            let granted = request
-                .unless_closed(ask(&session.app_id, &proposed, parent_window))
-                .await;
-            if granted != Some(true) {
-                return Ok(portal::response(
-                    Response::Cancelled,
-                    portal::Results::new(),
-                ));
-            }
-            if remembers {
-                let allowed = proposed.iter().map(|(asked, accelerator)| AppShortcut {
-                    app_id: session.app_id.clone(),
-                    id: asked.id.clone(),
-                    description: asked.description.clone(),
-                    accelerator: accelerator.clone(),
-                });
-                let kept = Store::desktop().update(|shortcuts: &mut groups::Shortcuts| {
-                    shortcuts.apps.extend(allowed);
-                });
-                if let Err(error) = kept {
-                    tracing::warn!("cannot keep the shortcuts allowed: {error}");
+        if !unseen.is_empty() {
+            match self
+                .approve_shortcuts(handle, &session, &kept, &unseen, parent_window)
+                .await?
+            {
+                Approval::Granted(approved) => chosen.extend(approved),
+                Approval::Refused(response) => {
+                    return Ok(portal::response(response, portal::Results::new()));
                 }
             }
-            chosen.extend(
-                proposed
-                    .into_iter()
-                    .map(|(asked, accelerator)| (asked.id.clone(), accelerator)),
-            );
+        }
+        if !self.is_active(&session) {
+            return Ok(portal::response(
+                Response::Cancelled,
+                portal::Results::new(),
+            ));
         }
         let held = asked
             .into_iter()
@@ -373,6 +421,14 @@ impl Shortcuts {
             .collect();
         session.held.replace(held);
         take_keys(&wayland, &session, |_| true).await;
+        if !self.is_active(&session) {
+            session.held.borrow_mut().clear();
+            wayland.flush();
+            return Ok(portal::response(
+                Response::Cancelled,
+                portal::Results::new(),
+            ));
+        }
         Ok(portal::response(Response::Success, session.results()))
     }
 
@@ -452,6 +508,37 @@ async fn take_keys(wayland: &Wayland, session: &AppSession, which: impl Fn(&str)
     let (sink, mut answered) = Sink::channel();
     wayland.sync(sink);
     answered.next().await;
+}
+
+async fn save_allowed(app_id: &str, proposed: &[(&Asked, String)]) {
+    let allowed: Vec<AppShortcut> = proposed
+        .iter()
+        .map(|(asked, accelerator)| AppShortcut {
+            app_id: app_id.to_owned(),
+            id: asked.id.clone(),
+            description: asked.description.clone(),
+            accelerator: accelerator.clone(),
+        })
+        .collect();
+    let kept = meridian_loop::off_thread(move || {
+        Store::desktop().update(|shortcuts: &mut groups::Shortcuts| {
+            for entry in allowed {
+                if !shortcuts
+                    .apps
+                    .iter()
+                    .any(|existing| existing.app_id == entry.app_id && existing.id == entry.id)
+                {
+                    shortcuts.apps.push(entry);
+                }
+            }
+        })
+    })
+    .await;
+    match kept {
+        Ok(Ok(_)) => {}
+        Ok(Err(error)) => tracing::warn!("cannot keep the shortcuts allowed: {error}"),
+        Err(_) => tracing::warn!("saving allowed shortcuts panicked"),
+    }
 }
 
 async fn ask(app_id: &str, proposed: &[(&Asked, String)], parent_window: &str) -> bool {
