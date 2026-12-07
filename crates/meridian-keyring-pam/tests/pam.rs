@@ -170,6 +170,83 @@ fn succeeded(output: &Output) -> bool {
     output.status.success()
 }
 
+fn dynamic_has_nodelete(dynamic: &[u8]) -> bool {
+    const DT_NULL: u64 = 0;
+    const DT_FLAGS_1: u64 = 0x6fff_fffb;
+    const DF_1_NODELETE: u64 = 0x0000_0008;
+
+    for entry in dynamic.chunks_exact(16) {
+        let tag = u64::from_le_bytes(entry[0..8].try_into().expect("8-byte dynamic tag"));
+        let value = u64::from_le_bytes(entry[8..16].try_into().expect("8-byte dynamic value"));
+        if tag == DT_NULL {
+            break;
+        }
+        if tag == DT_FLAGS_1 && value & DF_1_NODELETE != 0 {
+            return true;
+        }
+    }
+    false
+}
+
+fn read_le<const N: usize>(bytes: &[u8], at: usize) -> Option<[u8; N]> {
+    bytes
+        .get(at..at.checked_add(N)?)
+        .and_then(|slice| slice.try_into().ok())
+}
+
+fn elf_has_nodelete(bytes: &[u8]) -> bool {
+    const ELF_MAGIC: &[u8; 4] = b"\x7fELF";
+    const ELFCLASS64: u8 = 2;
+    const ELFDATA2LSB: u8 = 1;
+    const PT_DYNAMIC: u32 = 2;
+
+    if bytes.get(..4) != Some(ELF_MAGIC.as_slice())
+        || bytes.get(4) != Some(&ELFCLASS64)
+        || bytes.get(5) != Some(&ELFDATA2LSB)
+    {
+        return false;
+    }
+    let (Some(phoff), Some(phentsize), Some(phnum)) = (
+        read_le::<8>(bytes, 32).and_then(|raw| usize::try_from(u64::from_le_bytes(raw)).ok()),
+        read_le::<2>(bytes, 54).map(|raw| usize::from(u16::from_le_bytes(raw))),
+        read_le::<2>(bytes, 56).map(|raw| usize::from(u16::from_le_bytes(raw))),
+    ) else {
+        return false;
+    };
+    for index in 0..phnum {
+        let Some(header) = phoff.checked_add(index * phentsize) else {
+            return false;
+        };
+        if read_le::<4>(bytes, header).map(u32::from_le_bytes) != Some(PT_DYNAMIC) {
+            continue;
+        }
+        let (Some(offset), Some(size)) = (
+            read_le::<8>(bytes, header + 8)
+                .and_then(|raw| usize::try_from(u64::from_le_bytes(raw)).ok()),
+            read_le::<8>(bytes, header + 32)
+                .and_then(|raw| usize::try_from(u64::from_le_bytes(raw)).ok()),
+        ) else {
+            return false;
+        };
+        if bytes
+            .get(offset..offset.saturating_add(size))
+            .is_some_and(dynamic_has_nodelete)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+#[test]
+fn the_module_is_linked_nodelete() {
+    let bytes = fs::read(module()).expect("the PAM module binary is readable");
+    assert!(
+        elf_has_nodelete(&bytes),
+        "libpam_meridian_keyring.so must be linked with -z nodelete"
+    );
+}
+
 #[test]
 fn logging_in_hands_the_password_over_at_session_open() {
     let stack = Stack::new();

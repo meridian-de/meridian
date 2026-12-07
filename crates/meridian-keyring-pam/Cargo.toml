@@ -15,7 +15,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 libpam-sys.workspace = true
 libc.workspace = true
-rustix = { workspace = true, features = ["process", "thread"] }
+rustix = { workspace = true, features = ["event", "net", "process", "thread"] }
 zeroize.workspace = true
 
 [dev-dependencies]

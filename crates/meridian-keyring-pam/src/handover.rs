@@ -1,19 +1,25 @@
 //! The hand-over itself: a request to the daemon's control socket, made
-//! with the user's own credentials on a thread of its own, so that a
-//! module running as root never speaks as root to a socket the user
-//! controls. It waits a bounded time and gives up silently.
+//! with the user's own credentials (on a joined thread when the caller is
+//! root, so a module running as root never speaks as root to a socket the
+//! user controls). It waits a bounded time and gives up silently.
 
 use std::{
-    io::{Read, Write},
-    os::unix::net::UnixStream,
+    os::{fd::OwnedFd, unix::ffi::OsStrExt},
     path::{Path, PathBuf},
-    sync::mpsc,
     thread,
     time::{Duration, Instant},
 };
 
-use rustix::process::{Gid, Uid};
-use rustix::thread::{set_thread_groups, set_thread_res_gid, set_thread_res_uid};
+use rustix::{
+    event::{PollFd, PollFlags, Timespec, poll},
+    io::Errno,
+    net::{
+        AddressFamily, RecvFlags, SendFlags, SocketAddrUnix, SocketFlags, SocketType, connect,
+        recv, send, socket_with, sockopt,
+    },
+    process::{Gid, Uid},
+    thread::{set_thread_groups, set_thread_res_gid, set_thread_res_uid},
+};
 use zeroize::Zeroizing;
 
 pub const MAGIC: &[u8; 4] = b"MKC1";
@@ -37,48 +43,130 @@ pub struct User {
 pub fn hand_over(user: &User, operation: u8, fields: &[&[u8]]) -> Option<u8> {
     let request = encode(operation, fields);
     let socket = socket_path(&user.runtime);
-    let (uid, gid) = (user.uid, user.gid);
-    let (answer, answered) = mpsc::channel();
+    let (uid, gid) = (Uid::from_raw(user.uid), Gid::from_raw(user.gid));
+    if rustix::process::geteuid() == uid && rustix::process::getegid() == gid {
+        return exchange(&socket, &request);
+    }
+    // Dropping root with setresuid is irreversible for the calling thread, so
+    // isolate the credential change on a dedicated thread and join it before
+    // returning.
     thread::Builder::new()
         .name("keyring hand-over".to_owned())
         .spawn(move || {
-            let reply = become_user(uid, gid)
+            become_user(uid, gid)
                 .then(|| exchange(&socket, &request))
-                .flatten();
-            let _ = answer.send(reply);
+                .flatten()
         })
-        .ok()?;
-    answered
-        .recv_timeout(CONNECT_WITHIN + ANSWER_WITHIN + Duration::from_secs(1))
+        .ok()?
+        .join()
         .ok()
         .flatten()
 }
 
-fn become_user(uid: u32, gid: u32) -> bool {
-    let (uid, gid) = (Uid::from_raw(uid), Gid::from_raw(gid));
-    if rustix::process::geteuid() == uid && rustix::process::getegid() == gid {
-        return true;
-    }
+fn become_user(uid: Uid, gid: Gid) -> bool {
     set_thread_groups(&[gid]).is_ok()
         && set_thread_res_gid(gid, gid, gid).is_ok()
         && set_thread_res_uid(uid, uid, uid).is_ok()
 }
 
-fn exchange(socket: &Path, request: &[u8]) -> Option<u8> {
-    let deadline = Instant::now() + CONNECT_WITHIN;
-    let mut stream = loop {
-        match UnixStream::connect(socket) {
-            Ok(stream) => break stream,
-            Err(_) if Instant::now() < deadline => thread::sleep(Duration::from_millis(50)),
+fn connect_within(socket: &Path, deadline: Instant) -> Option<OwnedFd> {
+    let address = SocketAddrUnix::new(socket.as_os_str().as_bytes()).ok()?;
+    loop {
+        let fd = socket_with(
+            AddressFamily::UNIX,
+            SocketType::STREAM,
+            SocketFlags::NONBLOCK | SocketFlags::CLOEXEC,
+            None,
+        )
+        .ok()?;
+        match connect(&fd, &address) {
+            Ok(()) => return Some(fd),
+            Err(Errno::INPROGRESS) => {
+                if wait_ready(&fd, PollFlags::OUT, deadline)
+                    && sockopt::socket_error(&fd) == Ok(Ok(()))
+                {
+                    return Some(fd);
+                }
+            }
+            Err(_) => {}
+        }
+        let remaining = deadline.checked_duration_since(Instant::now())?;
+        if remaining.is_zero() {
+            return None;
+        }
+        thread::sleep(remaining.min(Duration::from_millis(50)));
+    }
+}
+
+fn wait_ready(fd: &OwnedFd, events: PollFlags, deadline: Instant) -> bool {
+    loop {
+        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+            return false;
+        };
+        if remaining.is_zero() {
+            return false;
+        }
+        let Ok(timeout) = Timespec::try_from(remaining) else {
+            return false;
+        };
+        let mut fds = [PollFd::new(fd, events)];
+        match poll(&mut fds, Some(&timeout)) {
+            Ok(0) => return false,
+            Ok(_) => return true,
+            Err(Errno::INTR) => {}
+            Err(_) => return false,
+        }
+    }
+}
+
+fn send_all_within(fd: &OwnedFd, mut bytes: &[u8], deadline: Instant) -> bool {
+    while !bytes.is_empty() {
+        match send(fd, bytes, SendFlags::NOSIGNAL) {
+            Ok(0) => return false,
+            Ok(written) => bytes = &bytes[written..],
+            Err(Errno::INTR) => {
+                if Instant::now() >= deadline {
+                    return false;
+                }
+            }
+            Err(Errno::AGAIN) => {
+                if !wait_ready(fd, PollFlags::OUT, deadline) {
+                    return false;
+                }
+            }
+            Err(_) => return false,
+        }
+    }
+    true
+}
+
+fn recv_byte_within(fd: &OwnedFd, deadline: Instant) -> Option<u8> {
+    let mut answer = [0u8; 1];
+    loop {
+        match recv(fd, &mut answer[..], RecvFlags::empty()) {
+            Ok((0, _)) => return None,
+            Ok(_) => return Some(answer[0]),
+            Err(Errno::INTR) => {
+                if Instant::now() >= deadline {
+                    return None;
+                }
+            }
+            Err(Errno::AGAIN) => {
+                if !wait_ready(fd, PollFlags::IN, deadline) {
+                    return None;
+                }
+            }
             Err(_) => return None,
         }
-    };
-    stream.set_read_timeout(Some(ANSWER_WITHIN)).ok()?;
-    stream.set_write_timeout(Some(ANSWER_WITHIN)).ok()?;
-    stream.write_all(request).ok()?;
-    let mut answer = [0];
-    stream.read_exact(&mut answer).ok()?;
-    Some(answer[0])
+    }
+}
+
+fn exchange(socket: &Path, request: &[u8]) -> Option<u8> {
+    let fd = connect_within(socket, Instant::now() + CONNECT_WITHIN)?;
+    let deadline = Instant::now() + ANSWER_WITHIN;
+    send_all_within(&fd, request, deadline)
+        .then(|| recv_byte_within(&fd, deadline))
+        .flatten()
 }
 
 fn socket_path(runtime: &Path) -> PathBuf {
@@ -140,5 +228,76 @@ mod tests {
         };
         assert_eq!(super::hand_over(&user, super::START, &[]), None);
         assert!(started.elapsed() < std::time::Duration::from_secs(3));
+    }
+
+    fn trickle_peer(
+        listener: std::os::unix::net::UnixListener,
+        returned: std::sync::mpsc::Receiver<()>,
+        expected_len: usize,
+    ) -> std::thread::JoinHandle<usize> {
+        std::thread::spawn(move || {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return 0;
+            };
+            let mut buffer = [0u8; 16 * 1024];
+            let mut total = 0;
+            while returned
+                .recv_timeout(std::time::Duration::from_millis(1500))
+                .is_err()
+            {
+                match std::io::Read::read(&mut stream, &mut buffer) {
+                    Ok(0) | Err(_) => return total,
+                    Ok(read) => {
+                        total += read;
+                        if total >= expected_len {
+                            return total;
+                        }
+                    }
+                }
+            }
+            while total < expected_len {
+                match std::io::Read::read(&mut stream, &mut buffer) {
+                    Ok(0) | Err(_) => break,
+                    Ok(read) => total += read,
+                }
+            }
+            total
+        })
+    }
+
+    #[test]
+    fn slow_peer_gives_up_without_leaving_a_thread() {
+        const PAYLOAD_LEN: usize = 2 * 1024 * 1024;
+        let directory = tempfile::tempdir().expect("tempdir creates");
+        let socket = super::socket_path(directory.path());
+        std::fs::create_dir_all(socket.parent().expect("socket has parent"))
+            .expect("socket directory creates");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).expect("listener binds");
+        let payload = vec![b'a'; PAYLOAD_LEN];
+        let expected_len = super::encode(super::UNLOCK, &[&payload]).len();
+        let (tell_returned, returned) = std::sync::mpsc::channel();
+        let peer = trickle_peer(listener, returned, expected_len);
+
+        let user = super::User {
+            uid: rustix::process::geteuid().as_raw(),
+            gid: rustix::process::getegid().as_raw(),
+            runtime: directory.path().to_owned(),
+        };
+        let started = std::time::Instant::now();
+        let reply = super::hand_over(&user, super::UNLOCK, &[&payload]);
+        let elapsed = started.elapsed();
+
+        let _ = tell_returned.send(());
+        let total_read = peer.join().expect("peer thread exits");
+
+        assert_eq!(reply, None);
+        assert!(
+            total_read < expected_len,
+            "hand_over left a live thread that finished sending all {total_read} bytes after returning"
+        );
+        assert!(
+            elapsed < std::time::Duration::from_secs(6),
+            "hand_over exceeded the answer deadline: {elapsed:?}"
+        );
     }
 }
