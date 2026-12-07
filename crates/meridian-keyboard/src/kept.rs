@@ -10,6 +10,7 @@ use meridian_config::{
     Group, Store,
     groups::{self, FloatingKeys, KeysMode},
 };
+use meridian_loop::SettingsWriter;
 
 use crate::layout::Extras;
 
@@ -78,6 +79,8 @@ pub struct Floating {
     pub row: Option<i32>,
 }
 
+type Notify = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
+
 /// The keyboard's settings, read once until they change.
 pub struct Kept {
     keyboard: Rc<RefCell<Option<groups::Keyboard>>>,
@@ -85,7 +88,9 @@ pub struct Kept {
     /// Whether the keys are pinned up, among the toggles, read once until
     /// they change.
     toggles: Rc<RefCell<Option<groups::Toggles>>>,
-    changed: RefCell<Option<Rc<dyn Fn()>>>,
+    writer: Rc<RefCell<Option<SettingsWriter>>>,
+    changed: Notify,
+    read_only: bool,
 }
 
 fn store() -> Store {
@@ -139,12 +144,14 @@ impl Orientation {
 }
 
 impl Kept {
-    pub fn new() -> Self {
+    pub fn new(read_only: bool) -> Self {
         Self {
             keyboard: Rc::default(),
             windows: Rc::default(),
             toggles: Rc::default(),
-            changed: RefCell::new(None),
+            writer: Rc::default(),
+            changed: Rc::default(),
+            read_only,
         }
     }
 
@@ -157,16 +164,53 @@ impl Kept {
         keyboard
     }
 
-    fn change(&self, change: impl FnOnce(&mut groups::Keyboard)) {
-        match store().update(change) {
-            Ok(keyboard) => {
-                self.keyboard.replace(Some(keyboard));
-                let changed = self.changed.borrow().clone();
-                if let Some(changed) = changed {
-                    changed();
+    fn read_toggles(&self) -> groups::Toggles {
+        self.toggles
+            .borrow_mut()
+            .get_or_insert_with(|| Store::desktop().get())
+            .clone()
+    }
+
+    fn notify(&self) {
+        let changed = self.changed.borrow().clone();
+        if let Some(changed) = changed {
+            changed();
+        }
+    }
+
+    fn with_writer<T>(&self, use_writer: impl FnOnce(&SettingsWriter) -> T) -> T {
+        let mut slot = self.writer.borrow_mut();
+        let writer = slot.get_or_insert_with(|| {
+            let keyboard = Rc::clone(&self.keyboard);
+            let toggles = Rc::clone(&self.toggles);
+            let changed = Rc::clone(&self.changed);
+            SettingsWriter::start(move |name, last| {
+                if !last {
+                    return;
                 }
-            }
-            Err(error) => tracing::warn!("the keyboard's settings were not kept: {error}"),
+                if name == groups::Keyboard::NAME {
+                    keyboard.take();
+                } else if name == groups::Toggles::NAME {
+                    toggles.take();
+                }
+                let notify = changed.borrow().clone();
+                if let Some(notify) = notify {
+                    notify();
+                }
+            })
+        });
+        use_writer(writer)
+    }
+
+    fn change(&self, change: impl FnOnce(&mut groups::Keyboard) + Clone + Send + 'static) {
+        if self.read_only {
+            return;
+        }
+        let was = self.read();
+        let updated = self.with_writer(|writer| writer.change(store(), &was, change));
+        if let Some(now) = updated {
+            self.keyboard.replace(Some(now));
+            self.notify();
         }
     }
 
@@ -192,7 +236,7 @@ impl Kept {
     }
 
     pub fn set_mode(&self, orientation: Orientation, mode: Mode) {
-        self.change(|keyboard| *orientation.kept_in(keyboard).0 = mode.into());
+        self.change(move |keyboard| *orientation.kept_in(keyboard).0 = mode.into());
     }
 
     /// How tall the keys are along the bottom, of the height that suits
@@ -214,7 +258,7 @@ impl Kept {
         let heights = groups::Keyboard::HEIGHTS;
         let height = height.clamp(*heights.start(), *heights.end());
         let centred_width = centred_width.and_then(|width| u32::try_from(width).ok());
-        self.change(|keyboard| {
+        self.change(move |keyboard| {
             let (_, kept_height, kept_width, kept_floating) = orientation.kept_in(keyboard);
             *kept_height = height;
             *kept_width = centred_width;
@@ -238,7 +282,7 @@ impl Kept {
     }
 
     pub fn set_floating(&self, orientation: Orientation, floating: Floating) {
-        self.change(|keyboard| *orientation.kept_in(keyboard).3 = floating.into());
+        self.change(move |keyboard| *orientation.kept_in(keyboard).3 = floating.into());
     }
 
     pub fn side(&self) -> Side {
@@ -253,7 +297,7 @@ impl Kept {
             Side::Left => groups::Side::Left,
             Side::Right => groups::Side::Right,
         };
-        self.change(|keyboard| keyboard.one_handed_side = side);
+        self.change(move |keyboard| keyboard.one_handed_side = side);
     }
 
     pub fn extras(&self) -> Extras {
@@ -290,37 +334,40 @@ impl Kept {
     }
 
     pub fn keep_word(&self, word: &str) {
-        self.change(|keyboard| {
-            if !keyboard.words.iter().any(|kept| kept == word) {
-                keyboard.words.push(word.to_owned());
+        let word = word.to_owned();
+        self.change(move |keyboard| {
+            if !keyboard.words.iter().any(|kept| kept == &word) {
+                keyboard.words.push(word);
             }
         });
     }
 
     pub fn set_extra_keys(&self, shown: bool) {
-        self.change(|keyboard| keyboard.extra_keys = shown);
+        self.change(move |keyboard| keyboard.extra_keys = shown);
     }
 
     /// Whether the keys are pinned up, staying until sent down by hand.
     pub fn pinned(&self) -> bool {
-        (self.toggles.borrow_mut())
-            .get_or_insert_with(|| Store::desktop().get())
-            .on_screen_keyboard_pinned
+        self.read_toggles().on_screen_keyboard_pinned
     }
 
     pub fn set_pinned(&self, pinned: bool) {
-        let update = Store::desktop().update(|toggles: &mut groups::Toggles| {
-            toggles.on_screen_keyboard_pinned = pinned;
+        if self.read_only {
+            return;
+        }
+        let was = self.read_toggles();
+        let updated = self.with_writer(|writer| {
+            writer.change(
+                Store::desktop(),
+                &was,
+                move |toggles: &mut groups::Toggles| {
+                    toggles.on_screen_keyboard_pinned = pinned;
+                },
+            )
         });
-        match update {
-            Ok(toggles) => {
-                self.toggles.replace(Some(toggles));
-                let changed = self.changed.borrow().clone();
-                if let Some(changed) = changed {
-                    changed();
-                }
-            }
-            Err(error) => tracing::warn!("cannot keep the keys pinned: {error}"),
+        if let Some(now) = updated {
+            self.toggles.replace(Some(now));
+            self.notify();
         }
     }
 
@@ -328,10 +375,11 @@ impl Kept {
     pub fn connect_changed(&self, changed: impl Fn() + 'static) {
         let changed: Rc<dyn Fn()> = Rc::new(changed);
         self.changed.replace(Some(Rc::clone(&changed)));
-        let (keyboard, windows, toggles) = (
+        let (keyboard, windows, toggles, writer) = (
             Rc::clone(&self.keyboard),
             Rc::clone(&self.windows),
             Rc::clone(&self.toggles),
+            Rc::clone(&self.writer),
         );
         let following = meridian_loop::follow(
             &Store::desktop(),
@@ -343,17 +391,25 @@ impl Kept {
             ],
             move |written| {
                 let any = |group: &str| written.iter().any(|name| name == group);
+                let pending = |name: &str| {
+                    writer
+                        .borrow()
+                        .as_ref()
+                        .is_some_and(|writer| writer.is_pending(name))
+                };
                 if any(groups::DeviceSettings::NAME) {
                     meridian_device::forget();
                 }
                 // The device type gives the keyboard another device's defaults.
-                if any(groups::Keyboard::NAME) || any(groups::DeviceSettings::NAME) {
+                if (any(groups::Keyboard::NAME) || any(groups::DeviceSettings::NAME))
+                    && !pending(groups::Keyboard::NAME)
+                {
                     keyboard.take();
                 }
                 if any(groups::Windows::NAME) {
                     windows.take();
                 }
-                if any(groups::Toggles::NAME) {
+                if any(groups::Toggles::NAME) && !pending(groups::Toggles::NAME) {
                     toggles.take();
                 }
                 changed();
@@ -373,5 +429,20 @@ impl From<Floating> for FloatingKeys {
             width: floating.width,
             row: floating.row,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_only_kept_ignores_mutations_without_starting_writer() {
+        let kept = Kept::new(true);
+        kept.set_mode(Orientation::Landscape, Mode::Floating);
+        kept.set_extra_keys(true);
+        kept.set_pinned(true);
+        kept.keep_word("secret");
+        assert!(kept.writer.borrow().is_none());
     }
 }

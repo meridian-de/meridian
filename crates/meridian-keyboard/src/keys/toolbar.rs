@@ -49,6 +49,9 @@ pub enum Tool {
 
 impl Keys {
     pub(super) fn use_tool(&mut self, tool: Tool) {
+        if self.login_screen && !matches!(tool, Tool::Emoji | Tool::Hide) {
+            return;
+        }
         match tool {
             Tool::Modes => self.modes_open = !self.modes_open,
             Tool::Emoji => self.turn_to(Shown::Emoji),
@@ -60,6 +63,55 @@ impl Keys {
     }
 
     pub(super) fn toolbar_view(&self) -> View<Message> {
+        let tools = self.tools_row();
+        let resizing = row![
+            worded(&tr!("reset"), Message::Resize(Resize::Reset), false),
+            empty().expand_width(),
+            worded(&tr!("done"), Message::Resize(Resize::Done), true),
+        ]
+        .spacing(TOOL_SPACING)
+        .key(Bar::Resizing);
+        let strip = self
+            .strip
+            .as_ref()
+            .map(|strip| strip.view().key(Bar::Words));
+        let shown = match &self.strip {
+            _ if self.resizing => Bar::Resizing,
+            Some(_) => Bar::Words,
+            None => Bar::Tools,
+        };
+        stack(shown, [tools, resizing.into()].into_iter().chain(strip))
+            .crossfade(Spring::QUICK)
+            .on_drag_along(Axis::Down, Message::ToolbarDragged)
+            .min_size(0.0, TOOLBAR_HEIGHT)
+            .margin(Insets {
+                top: 0.0,
+                right: TOOLBAR_ENDS,
+                bottom: TOOLBAR_BELOW,
+                left: TOOLBAR_ENDS,
+            })
+            .into()
+    }
+
+    fn tools_row(&self) -> View<Message> {
+        let emoji = tool(
+            "face-smile-symbolic",
+            tr!("emoji"),
+            Message::Tool(Tool::Emoji),
+            false,
+        );
+        let hide = tool(
+            "go-down-symbolic",
+            tr!("hide"),
+            Message::Tool(Tool::Hide),
+            false,
+        );
+        if self.login_screen {
+            return row([emoji, empty().expand_width(), hide])
+                .spacing(TOOL_SPACING)
+                .key(Bar::Tools)
+                .into();
+        }
         let mut modes = tool(
             "input-keyboard-symbolic",
             tr!("keyboard-mode"),
@@ -71,25 +123,15 @@ impl Keys {
                 .popover(PopoverSide::Top, self.modes_menu())
                 .on_popover_dismissed(Message::ModesDismissed);
         }
-        // The login screen's keep along the bottom at the size that suits.
-        let shaped = (!self.login_screen).then(|| {
-            [
-                modes,
-                tool(
-                    "zoom-fit-best-symbolic",
-                    tr!("resize"),
-                    Message::Resize(Resize::Start),
-                    false,
-                ),
-            ]
-        });
-        let tools = row(shaped.into_iter().flatten().chain([
+        row([
+            modes,
             tool(
-                "face-smile-symbolic",
-                tr!("emoji"),
-                Message::Tool(Tool::Emoji),
+                "zoom-fit-best-symbolic",
+                tr!("resize"),
+                Message::Resize(Resize::Start),
                 false,
             ),
+            emoji,
             tool(
                 "edit-paste-symbolic",
                 tr!("clipboard-history"),
@@ -109,44 +151,10 @@ impl Keys {
                 Message::Tool(Tool::Pin),
                 self.kept.pinned(),
             ),
-            tool(
-                "go-down-symbolic",
-                tr!("hide"),
-                Message::Tool(Tool::Hide),
-                false,
-            ),
-        ]))
+            hide,
+        ])
         .spacing(TOOL_SPACING)
-        .key(Bar::Tools);
-        let resizing = row![
-            worded(&tr!("reset"), Message::Resize(Resize::Reset), false),
-            empty().expand_width(),
-            worded(&tr!("done"), Message::Resize(Resize::Done), true),
-        ]
-        .spacing(TOOL_SPACING)
-        .key(Bar::Resizing);
-        let strip = self
-            .strip
-            .as_ref()
-            .map(|strip| strip.view().key(Bar::Words));
-        let shown = match &self.strip {
-            _ if self.resizing => Bar::Resizing,
-            Some(_) => Bar::Words,
-            None => Bar::Tools,
-        };
-        stack(
-            shown,
-            [tools.into(), resizing.into()].into_iter().chain(strip),
-        )
-        .crossfade(Spring::QUICK)
-        .on_drag_along(Axis::Down, Message::ToolbarDragged)
-        .min_size(0.0, TOOLBAR_HEIGHT)
-        .margin(Insets {
-            top: 0.0,
-            right: TOOLBAR_ENDS,
-            bottom: TOOLBAR_BELOW,
-            left: TOOLBAR_ENDS,
-        })
+        .key(Bar::Tools)
         .into()
     }
 

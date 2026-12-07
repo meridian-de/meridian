@@ -42,7 +42,7 @@ use meridian_words::Lexicon;
 
 use crate::{
     clipboard::ClipboardPage,
-    emoji::EmojiPage,
+    emoji::{EmojiGroup, EmojiPage},
     kept::{Floating, Kept, Mode, Orientation, Side},
     layout::{self, Action, Control, Extras, Key, Modifier, Page},
     seat::{Purpose, Seat},
@@ -127,6 +127,8 @@ pub enum Message {
     Grip(Grip, Touch),
     Emoji(String),
     EmojiGroup(usize),
+    EmojiLoaded(Rc<Vec<EmojiGroup>>, Vec<String>),
+    EmojiRecent(Vec<String>),
     Paste(String),
     Entries(Vec<String>),
     ClipboardChanged,
@@ -199,7 +201,7 @@ impl Keys {
         sender: Sender<Message>,
         login_screen: bool,
     ) -> Self {
-        let kept = Kept::new();
+        let kept = Kept::new(login_screen);
         let told = sender.clone();
         kept.connect_changed(move || told.send(Message::Kept));
         let told = sender.clone();
@@ -217,6 +219,8 @@ impl Keys {
                     told.send(Message::Layouts(Layouts::told(event)));
                 }
             });
+        let mut emoji = EmojiPage::new(sender.clone());
+        emoji.preload(!login_screen);
         let mut keys = Self {
             sender,
             seat,
@@ -256,7 +260,7 @@ impl Keys {
             word: String::new(),
             strip: None,
             last_typed: None,
-            emoji: None,
+            emoji: Some(emoji),
             clipboard: None,
             login_screen,
         };
@@ -501,6 +505,9 @@ impl Keys {
     }
 
     fn turn_to(&mut self, shown: Shown) {
+        if self.login_screen && shown == Shown::Clipboard {
+            return;
+        }
         self.let_go_of_presses();
         if self.shown == shown {
             self.shown = Shown::Keys;
@@ -508,7 +515,12 @@ impl Keys {
         }
         self.shown = shown;
         match shown {
-            Shown::Emoji => self.emoji.get_or_insert_with(EmojiPage::new).show(),
+            Shown::Emoji => {
+                let sender = self.sender.clone();
+                self.emoji
+                    .get_or_insert_with(|| EmojiPage::new(sender))
+                    .show(!self.login_screen);
+            }
             Shown::Clipboard => {
                 let sender = self.sender.clone();
                 self.clipboard
@@ -516,6 +528,33 @@ impl Keys {
                     .show();
             }
             Shown::Keys => {}
+        }
+    }
+
+    fn pick_emoji(&mut self, emoji: String) {
+        self.type_text(&emoji);
+        if !self.login_screen {
+            meridian_loop::spawn_off_thread(move || {
+                meridian_emoji::keep_picked(&emoji);
+            });
+        }
+    }
+
+    fn on_repeating(&mut self, start_repeat: bool) {
+        if self.repeating.is_none() {
+            return;
+        }
+        self.backspace();
+        if start_repeat {
+            self.repeating = Some(self.sender.every(REPEAT, Message::Repeat));
+        }
+    }
+
+    fn on_delete(&mut self, down: bool) {
+        if down {
+            self.start_deleting();
+        } else {
+            self.repeating = None;
         }
     }
 }
@@ -527,25 +566,10 @@ impl Component for Keys {
         match message {
             Message::Finger(touch) => self.finger(touch),
             Message::Held(press) => self.held_long(press),
-            Message::Repeating => {
-                if self.repeating.is_some() {
-                    self.backspace();
-                    self.repeating = Some(self.sender.every(REPEAT, Message::Repeat));
-                }
-            }
-            Message::Repeat => {
-                if self.repeating.is_some() {
-                    self.backspace();
-                }
-            }
+            Message::Repeating => self.on_repeating(true),
+            Message::Repeat => self.on_repeating(false),
             Message::Act(action) => self.act(&action),
-            Message::Delete(down) => {
-                if down {
-                    self.start_deleting();
-                } else {
-                    self.repeating = None;
-                }
-            }
+            Message::Delete(down) => self.on_delete(down),
             Message::Accent(index) => self.type_accent(index),
             Message::AccentsPlaced(placed) => {
                 if let Some(offered) = &mut self.offered {
@@ -559,6 +583,14 @@ impl Component for Keys {
                 self.use_tool(tool);
             }
             Message::ModesDismissed => self.modes_open = false,
+            Message::Mode(_)
+            | Message::SwapSides
+            | Message::Resize(_)
+            | Message::ClearClipboard
+                if self.login_screen =>
+            {
+                self.modes_open = false;
+            }
             Message::Mode(mode) => {
                 self.modes_open = false;
                 self.set_mode(mode);
@@ -566,13 +598,20 @@ impl Component for Keys {
             Message::SwapSides => self.swap_sides(),
             Message::Resize(step) => self.resize(step),
             Message::Grip(grip, touch) => self.grip(grip, touch),
-            Message::Emoji(emoji) => {
-                self.type_text(&emoji);
-                meridian_emoji::keep_picked(&emoji);
-            }
+            Message::Emoji(emoji) => self.pick_emoji(emoji),
             Message::EmojiGroup(start) => {
                 if let Some(page) = &mut self.emoji {
                     page.scroll_to(start);
+                }
+            }
+            Message::EmojiLoaded(groups, recent) => {
+                if let Some(page) = &mut self.emoji {
+                    page.set_loaded(groups, recent);
+                }
+            }
+            Message::EmojiRecent(recent) => {
+                if let Some(page) = &mut self.emoji {
+                    page.set_recent(recent);
                 }
             }
             Message::Paste(text) => self.type_text(&text),

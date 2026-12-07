@@ -2,13 +2,12 @@
 //! groups, as the shell's picker has them, scrolled through; along the
 //! bottom a key back to the letters, a button to each group and Backspace.
 
-use meridian_i18n::tr;
 use std::rc::Rc;
 
-use meridian_emoji::Group;
+use meridian_i18n::tr;
 use meridian_toolkit::{
-    Align, Axis, Insets, View, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial,
-    column, grid, icon, label, lazy_grid, overlay, row, scroll,
+    Align, Axis, Insets, Sender, View, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook,
+    WidgetMaterial, column, grid, icon, label, lazy_grid, overlay, row, scroll,
 };
 
 use crate::keys::{Message, font};
@@ -17,38 +16,112 @@ use crate::keys::{Message, font};
 const CELL: f32 = 48.0;
 const COLUMNS: (usize, usize) = (6, 32);
 
+#[derive(Debug, Clone)]
+pub struct EmojiGroup {
+    icon: &'static str,
+    name: String,
+    texts: Vec<String>,
+}
+
 pub struct EmojiPage {
-    groups: Option<Vec<Group>>,
+    groups: Option<Rc<Vec<EmojiGroup>>>,
+    recent: Vec<String>,
+    loading: bool,
+    sender: Sender<Message>,
     list: Rc<Vec<String>>,
     starts: Vec<(&'static str, String, usize)>,
     scrolled: (usize, u64),
 }
 
 impl EmojiPage {
-    pub fn new() -> Self {
+    pub fn new(sender: Sender<Message>) -> Self {
         Self {
             groups: None,
+            recent: Vec::new(),
+            loading: false,
+            sender,
             list: Rc::default(),
             starts: Vec::new(),
             scrolled: (0, 0),
         }
     }
 
+    pub fn preload(&mut self, include_recent: bool) {
+        if self.groups.is_some() || self.loading {
+            return;
+        }
+        self.loading = true;
+        let sender = self.sender.clone();
+        let emoji_font = font(28.0);
+        meridian_loop::spawn(async move {
+            let loaded = meridian_loop::off_thread(move || {
+                let groups = meridian_emoji::read_drawn_in(&emoji_font)
+                    .into_iter()
+                    .map(|group| EmojiGroup {
+                        icon: group.icon,
+                        name: group.name,
+                        texts: group.emoji.into_iter().map(|emoji| emoji.text).collect(),
+                    })
+                    .collect();
+                let recent = if include_recent {
+                    meridian_emoji::recent()
+                } else {
+                    Vec::new()
+                };
+                (groups, recent)
+            })
+            .await;
+            match loaded {
+                Ok((groups, recent)) => sender.send(Message::EmojiLoaded(Rc::new(groups), recent)),
+                Err(_) => sender.send(Message::EmojiLoaded(Rc::default(), Vec::new())),
+            }
+        });
+    }
+
     /// Fills the page anew, with the emoji picked last first, at its top.
-    pub fn show(&mut self) {
-        let groups = self
-            .groups
-            .get_or_insert_with(|| meridian_emoji::read_drawn_in(&font(28.0)));
-        let recent = meridian_emoji::recent();
+    pub fn show(&mut self, include_recent: bool) {
+        if self.groups.is_none() {
+            self.preload(include_recent);
+            return;
+        }
+        self.fill();
+        if include_recent {
+            let sender = self.sender.clone();
+            meridian_loop::spawn(async move {
+                if let Ok(recent) = meridian_loop::off_thread(meridian_emoji::recent).await {
+                    sender.send(Message::EmojiRecent(recent));
+                }
+            });
+        }
+    }
+
+    pub fn set_loaded(&mut self, groups: Rc<Vec<EmojiGroup>>, recent: Vec<String>) {
+        self.loading = false;
+        self.groups = Some(groups);
+        self.recent = recent;
+        self.fill();
+    }
+
+    pub fn set_recent(&mut self, recent: Vec<String>) {
+        self.recent = recent;
+        if self.groups.is_some() {
+            self.fill();
+        }
+    }
+
+    fn fill(&mut self) {
+        let Some(groups) = &self.groups else {
+            return;
+        };
         let mut starts = Vec::new();
         let mut list = Vec::new();
-        if !recent.is_empty() {
+        if !self.recent.is_empty() {
             starts.push(("emoji-recent-symbolic", tr!("recent"), 0));
-            list.extend(recent);
+            list.extend(self.recent.iter().cloned());
         }
         for group in groups.iter() {
             starts.push((group.icon, tr!(&group.name), list.len()));
-            list.extend(group.emoji.iter().map(|emoji| emoji.text.clone()));
+            list.extend(group.texts.iter().cloned());
         }
         self.list = Rc::new(list);
         self.starts = starts;

@@ -1766,3 +1766,45 @@ fn resized_floating_keys_stay_within_display_bounds() {
         "persisted negative bottom margin: {kept:?}"
     );
 }
+
+#[test]
+fn login_screen_hides_session_tools_and_never_writes_settings() {
+    let keyboard = Keyboard::start_for_login_screen(Session::builder());
+    let editor = Window::open_with_text_field(keyboard.session.compositor(), "editor");
+    keyboard.bring_up();
+
+    keyboard.tap_at(keyboard.tool(2));
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(
+        !keyboard.kept().extra_keys,
+        "login screen must not expose or persist extra-keys toggle"
+    );
+
+    let (hide_x, hide_y) = keyboard.last_tool();
+    keyboard.tap_at((hide_x - TOOL, hide_y));
+    std::thread::sleep(Duration::from_millis(200));
+    let toggles: groups::Toggles = keyboard.session.config().get();
+    assert!(
+        !toggles.on_screen_keyboard_pinned,
+        "login screen must not expose or persist pin toggle"
+    );
+
+    keyboard.tap_at(keyboard.tool(0));
+    std::thread::sleep(Duration::from_millis(500));
+    let (x, y, _, _) = keyboard.keys(Mode::Docked);
+    keyboard.tap_at((x + 24, y + 24));
+    wait_until("login screen emoji typed", || {
+        editor
+            .typed()
+            .chars()
+            .next()
+            .is_some_and(|c| u32::from(c) > 0x2000)
+    });
+    std::thread::sleep(Duration::from_millis(200));
+    let picked: groups::PickedEmoji = keyboard.session.config().get();
+    assert!(
+        picked.recent.is_empty(),
+        "login screen must not persist picked emoji: {:?}",
+        picked.recent
+    );
+}
