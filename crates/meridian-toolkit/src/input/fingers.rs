@@ -833,7 +833,10 @@ impl Fingers {
         } else {
             (dx, dy, false)
         };
-        if let Some((id, offset)) = wheel(
+        if notches {
+            self.let_go_of_pages(root, at, now);
+        }
+        let paged = wheel(
             root,
             pointer,
             (dx, dy),
@@ -841,12 +844,32 @@ impl Fingers {
             across,
             now,
             self.motion_pace(),
-        ) {
-            let (_, recent) = self.wheeled.get_or_insert_with(|| (id, Vec::new()));
-            recent.retain(|(when, _)| at.saturating_duration_since(*when) <= RECENT);
-            // As a finger moving the other way.
-            recent.push((at, -offset));
+        );
+        self.track_wheeled_pages(root, paged, at, now);
+    }
+
+    fn track_wheeled_pages<M>(
+        &mut self,
+        root: &mut Node<M>,
+        paged: Option<(NodeId, f32)>,
+        at: Instant,
+        now: Instant,
+    ) {
+        let Some((id, offset)) = paged else {
+            self.let_go_of_pages(root, at, now);
+            return;
+        };
+        if self
+            .wheeled
+            .as_ref()
+            .is_some_and(|(previous, _)| *previous != id)
+        {
+            self.let_go_of_pages(root, at, now);
         }
+        let (_, recent) = self.wheeled.get_or_insert_with(|| (id, Vec::new()));
+        recent.retain(|(when, _)| at.saturating_duration_since(*when) <= RECENT);
+        // As a finger moving the other way.
+        recent.push((at, -offset));
     }
 
     fn end_pinch<M>(&mut self, root: &Node<M>, phase: Phase, told: &mut Vec<M>) {
@@ -1188,4 +1211,107 @@ impl Fingers {
 pub(crate) struct Taken {
     pub(crate) taken: bool,
     pub(crate) prefers: Option<DropAction>,
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::*;
+    use crate::{
+        WidgetLayout,
+        draw::drawn,
+        tree::{Paged, Shown},
+        view::{Axis, View, carousel, empty},
+    };
+
+    fn page_state(node: &Node<()>) -> Paged {
+        let Shown::Scroll(scrolled) = &node.shown else {
+            panic!("expected paged scroll node");
+        };
+        scrolled.paged.expect("expected paged scroll state")
+    }
+
+    fn send(fingers: &mut Fingers, root: &mut Node<()>, input: &Input, at: Instant) {
+        let mut told = Vec::new();
+        let mut lifts = Vec::new();
+        let _ = fingers.take(root, input, at, at, &mut told, &mut lifts);
+    }
+
+    #[test]
+    fn switching_smooth_wheel_between_paged_containers_settles_previous_and_tracks_next() {
+        let view: View<()> = crate::column![
+            carousel(Axis::Across, (0..3).map(|_| empty())).min_size(200.0, 100.0),
+            carousel(Axis::Across, (0..3).map(|_| empty())).min_size(200.0, 100.0),
+        ]
+        .into();
+        let mut root = drawn(view, 200.0, 200.0);
+        let mut fingers = Fingers::default();
+        let mut now = Instant::now();
+
+        let smooth = |dx: f32| Input::Scroll {
+            dx,
+            dy: 0.0,
+            notches: false,
+            keys: Modifiers::default(),
+            source: ScrollSource::Finger,
+        };
+
+        // Slowly nudge container A without ending the scroll.
+        send(
+            &mut fingers,
+            &mut root,
+            &Input::Moved {
+                by: Finger::Pointer,
+                x: 100.0,
+                y: 50.0,
+            },
+            now,
+        );
+        send(&mut fingers, &mut root, &smooth(20.0), now);
+        now += Duration::from_millis(50);
+        send(&mut fingers, &mut root, &smooth(1.0), now);
+        assert!(page_state(&root.children[0]).held);
+
+        // Move directly onto container B without ScrollEnded and fling B forward.
+        now += Duration::from_millis(10);
+        send(
+            &mut fingers,
+            &mut root,
+            &Input::Moved {
+                by: Finger::Pointer,
+                x: 100.0,
+                y: 150.0,
+            },
+            now,
+        );
+        send(&mut fingers, &mut root, &smooth(40.0), now);
+        now += Duration::from_millis(10);
+        send(&mut fingers, &mut root, &smooth(50.0), now);
+
+        let first_mid = page_state(&root.children[0]);
+        assert!(
+            !first_mid.held,
+            "switching wheel target must settle previous paged container"
+        );
+        assert_eq!(first_mid.page, 0);
+
+        send(&mut fingers, &mut root, &Input::ScrollEnded, now);
+
+        let first = page_state(&root.children[0]);
+        let second = page_state(&root.children[1]);
+        assert!(!first.held);
+        assert_eq!(
+            first.page, 0,
+            "container A must not snap forward using container B's velocity"
+        );
+        assert!(
+            !second.held,
+            "ScrollEnded must release container B instead of leaving it held"
+        );
+        assert_eq!(
+            second.page, 1,
+            "container B must snap to page 1 from its own velocity"
+        );
+    }
 }
