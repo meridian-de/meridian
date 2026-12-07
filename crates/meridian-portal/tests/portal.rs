@@ -1112,3 +1112,293 @@ mod inhibit {
         );
     }
 }
+
+mod authorization {
+    use super::*;
+
+    fn call_raw(
+        connection: &gio::DBusConnection,
+        path: &str,
+        interface: &str,
+        method: &str,
+        parameters: Option<&Variant>,
+    ) -> Result<Variant, glib::Error> {
+        connection.call_sync(
+            Some(BACKEND),
+            path,
+            interface,
+            method,
+            parameters,
+            None,
+            gio::DBusCallFlags::NONE,
+            5000,
+            gio::Cancellable::NONE,
+        )
+    }
+
+    fn assert_denied(result: Result<Variant, glib::Error>, label: &str) {
+        let Err(error) = result else {
+            panic!("{label} must be refused");
+        };
+        assert!(
+            error.matches(gio::DBusError::AccessDenied),
+            "{label} must fail with AccessDenied, got {error}"
+        );
+    }
+
+    fn object_path(path: &str) -> Variant {
+        ObjectPath::try_from(path)
+            .expect("valid object path")
+            .to_variant()
+    }
+
+    fn assert_direct_impl_calls_denied(other: &gio::DBusConnection) {
+        assert_denied(
+            call_raw(
+                other,
+                OBJECT,
+                "org.freedesktop.impl.portal.Settings",
+                "ReadAll",
+                Some(&(&[APPEARANCE][..],).to_variant()),
+            ),
+            "Settings.ReadAll",
+        );
+
+        let mut shot_options: HashMap<&str, Variant> = HashMap::new();
+        shot_options.insert("interactive", false.to_variant());
+        shot_options.insert("permission_store_checked", true.to_variant());
+        assert_denied(
+            call_raw(
+                other,
+                OBJECT,
+                "org.freedesktop.impl.portal.Screenshot",
+                "Screenshot",
+                Some(&Variant::tuple_from_iter([
+                    object_path(&format!("{OBJECT}/request/other/shot")),
+                    "org.example.Forged".to_variant(),
+                    "".to_variant(),
+                    shot_options.to_variant(),
+                ])),
+            ),
+            "Screenshot.Screenshot",
+        );
+
+        assert_denied(
+            call_raw(
+                other,
+                OBJECT,
+                "org.freedesktop.impl.portal.ScreenCast",
+                "CreateSession",
+                Some(&Variant::tuple_from_iter([
+                    object_path(&format!("{OBJECT}/request/other/cast")),
+                    object_path(&format!("{OBJECT}/session/other/cast")),
+                    "org.example.Forged".to_variant(),
+                    HashMap::<&str, Variant>::new().to_variant(),
+                ])),
+            ),
+            "ScreenCast.CreateSession",
+        );
+    }
+
+    fn assert_direct_wallpaper_and_secret_props_denied(other: &gio::DBusConnection) {
+        let mut wallpaper_options: HashMap<&str, Variant> = HashMap::new();
+        wallpaper_options.insert("show-preview", false.to_variant());
+        assert_denied(
+            call_raw(
+                other,
+                OBJECT,
+                "org.freedesktop.impl.portal.Wallpaper",
+                "SetWallpaperURI",
+                Some(&Variant::tuple_from_iter([
+                    object_path(&format!("{OBJECT}/request/other/wall")),
+                    "org.example.Forged".to_variant(),
+                    "".to_variant(),
+                    "file:///tmp/unused.png".to_variant(),
+                    wallpaper_options.to_variant(),
+                ])),
+            ),
+            "Wallpaper.SetWallpaperURI",
+        );
+
+        assert_denied(
+            call_raw(
+                other,
+                OBJECT,
+                "org.freedesktop.DBus.Properties",
+                "Get",
+                Some(&("org.freedesktop.impl.portal.Secret", "version").to_variant()),
+            ),
+            "Properties.Get on Secret",
+        );
+    }
+
+    fn run_in_sandbox(portal: &Portal, script: &str) {
+        let bus_address = portal.session.session_bus().address();
+        let info = portal.session.directory().join("sandbox-flatpak-info");
+        std::fs::write(&info, "[Application]\nname=org.example.Sandboxed\n")
+            .expect("flatpak-info writes");
+        let socket_dir = bus_address
+            .strip_prefix("unix:path=")
+            .and_then(|rest| rest.split(',').next())
+            .map(std::path::Path::new)
+            .and_then(std::path::Path::parent)
+            .expect("bus socket directory");
+        let output = std::process::Command::new("bwrap")
+            .args(["--die-with-parent"])
+            .args(["--ro-bind", "/usr", "/usr"])
+            .args(["--symlink", "usr/lib64", "/lib64"])
+            .args(["--symlink", "usr/lib", "/lib"])
+            .args(["--symlink", "usr/bin", "/bin"])
+            .args(["--proc", "/proc", "--dev", "/dev"])
+            .arg("--bind")
+            .args([socket_dir, socket_dir])
+            .arg("--ro-bind")
+            .arg(&info)
+            .arg("/.flatpak-info")
+            .env("DBUS_SESSION_BUS_ADDRESS", bus_address)
+            .args(["python3", "-c", script])
+            .output()
+            .expect("bwrap runs");
+        assert!(
+            output.status.success(),
+            "sandboxed check failed:\nstdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[test]
+    fn direct_non_desktop_caller_is_refused_on_impl_interfaces() {
+        let portal = Portal::start();
+        let other = portal.session.session_bus().connect();
+
+        assert_direct_impl_calls_denied(&other);
+        assert_direct_wallpaper_and_secret_props_denied(&other);
+
+        let desktop_request = format!("{OBJECT}/request/test/90");
+        let asked = portal.call(
+            "Access",
+            "AccessDialog",
+            dialog(90, "Camera", &HashMap::new()),
+        );
+        portal.session.compositor().wait_window("Camera");
+        assert_denied(
+            call_raw(
+                &other,
+                &desktop_request,
+                "org.freedesktop.impl.portal.Request",
+                "Close",
+                None,
+            ),
+            "Request.Close by non-owner",
+        );
+        portal
+            .call_at(&desktop_request, "Request", "Close", None)
+            .recv_timeout(PATIENCE)
+            .expect("Close answered")
+            .expect("Desktop owner closes its request");
+        assert_eq!(response(&asked).0, 2);
+
+        let controlled = call_raw(
+            &other,
+            "/org/meridian/Sharing",
+            "org.freedesktop.DBus.Properties",
+            "Get",
+            Some(&("org.meridian.Sharing", "Controlled").to_variant()),
+        );
+        assert!(
+            controlled.is_ok(),
+            "unsandboxed Sharing.Controlled failed: {controlled:?}"
+        );
+        let stopped = call_raw(
+            &other,
+            "/org/meridian/Sharing",
+            "org.meridian.Sharing",
+            "Stop",
+            None,
+        );
+        assert!(
+            stopped.is_ok(),
+            "unsandboxed Sharing.Stop failed: {stopped:?}"
+        );
+    }
+
+    #[test]
+    fn unsandboxed_caller_can_open_and_close_its_own_access_dialog() {
+        let portal = Portal::start();
+        let caller = portal.session.session_bus().connect();
+        let peer = portal.session.session_bus().connect();
+        let handle = format!("{OBJECT}/request/compositor/91");
+        let (done_tx, done_rx) = mpsc::channel();
+        let caller_handle = handle.clone();
+        std::thread::spawn(move || {
+            let reply = call_raw(
+                &caller,
+                OBJECT,
+                "org.freedesktop.impl.portal.Access",
+                "AccessDialog",
+                Some(&Variant::tuple_from_iter([
+                    object_path(&caller_handle),
+                    "org.example.App".to_variant(),
+                    "".to_variant(),
+                    "Shortcuts".to_variant(),
+                    "Allow shortcuts?".to_variant(),
+                    "".to_variant(),
+                    HashMap::<&str, Variant>::new().to_variant(),
+                ])),
+            );
+            let _ = done_tx.send(reply);
+        });
+        portal.session.compositor().wait_window("Shortcuts");
+        let closed = call_raw(
+            &peer,
+            &handle,
+            "org.freedesktop.impl.portal.Request",
+            "Close",
+            None,
+        );
+        assert!(closed.is_ok(), "same-PID Request.Close failed: {closed:?}");
+        assert_eq!(response(&done_rx).0, 2);
+    }
+
+    #[test]
+    fn sandboxed_caller_is_refused_on_sharing_and_access() {
+        let portal = Portal::start();
+        let script = r"
+import sys, gi
+gi.require_version('Gio', '2.0')
+from gi.repository import Gio, GLib
+
+bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+backend = 'org.freedesktop.impl.portal.desktop.meridian'
+
+def expect_denied(path, iface, method, params=None):
+    try:
+        bus.call_sync(backend, path, iface, method, params, None, Gio.DBusCallFlags.NONE, 5000, None)
+        sys.exit(f'{iface}.{method} unexpectedly succeeded')
+    except GLib.Error as err:
+        assert 'AccessDenied' in err.message, f'{iface}.{method}: {err.message}'
+
+expect_denied('/org/meridian/Sharing', 'org.meridian.Sharing', 'Stop')
+expect_denied(
+    '/org/meridian/Sharing',
+    'org.freedesktop.DBus.Properties',
+    'Get',
+    GLib.Variant('(ss)', ('org.meridian.Sharing', 'Controlled')),
+)
+expect_denied(
+    '/org/freedesktop/portal/desktop',
+    'org.freedesktop.impl.portal.Access',
+    'AccessDialog',
+    GLib.Variant('(osssssa{sv})', ('/org/freedesktop/portal/desktop/request/box/1', 'org.example.Box', '', 'T', 'S', 'B', {})),
+)
+expect_denied(
+    '/org/freedesktop/portal/desktop',
+    'org.freedesktop.impl.portal.Settings',
+    'ReadAll',
+    GLib.Variant('(as)', (['org.freedesktop.appearance'],)),
+)
+";
+        run_in_sandbox(&portal, script);
+    }
+}

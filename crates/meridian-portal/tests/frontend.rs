@@ -45,7 +45,7 @@ impl Frontend {
             eprintln!("skipped: {FRONTEND} is not installed");
             return None;
         }
-        let portal = Portal::start();
+        let portal = Portal::start_backend();
         let session = &portal.session;
         let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
         // Where XDG_DESKTOP_PORTAL_DIR is set, the frontend looks for

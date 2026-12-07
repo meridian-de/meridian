@@ -13,6 +13,9 @@ pub use meridian_loop::bus::{Properties, Refusal, Return};
 use serde::Serialize;
 use zbus::{
     Connection, Message, MessageStream,
+    fdo::DBusProxy,
+    names::BusName,
+    proxy::CacheProperties,
     zvariant::{DynamicType, OwnedValue, Value},
 };
 
@@ -36,6 +39,10 @@ use crate::{
 pub const BUS_NAME: &str = "org.freedesktop.impl.portal.desktop.meridian";
 /// The frontend expects every interface a backend implements on this path.
 pub const OBJECT_PATH: &str = "/org/freedesktop/portal/desktop";
+const DESKTOP_PORTAL: &str = "org.freedesktop.portal.Desktop";
+const ACCESS_INTERFACE: &str = "org.freedesktop.impl.portal.Access";
+const REQUEST_INTERFACE: &str = "org.freedesktop.impl.portal.Request";
+const SHARING_INTERFACE: &str = "org.meridian.Sharing";
 
 /// What a call that asked the user answers with, as the Request interface
 /// numbers it.
@@ -79,6 +86,15 @@ pub fn unknown_method(method: &str) -> Refusal {
 pub struct Call {
     message: Message,
     bus: Bus,
+    access_request: Option<String>,
+}
+
+impl Drop for Call {
+    fn drop(&mut self) {
+        if let Some(path) = self.access_request.take() {
+            self.bus.0.request_owners.borrow_mut().remove(&path);
+        }
+    }
 }
 
 impl Call {
@@ -149,8 +165,10 @@ struct Object {
 
 struct Shared {
     connection: Connection,
+    dbus: DBusProxy<'static>,
     outbox: Outbox,
     objects: RefCell<Vec<Object>>,
+    request_owners: RefCell<HashMap<String, u32>>,
     made: Cell<u64>,
 }
 
@@ -164,6 +182,10 @@ impl Bus {
     /// calls, which runs until the bus is dropped.
     pub async fn connect() -> zbus::Result<(Self, impl std::future::Future<Output = ()>)> {
         let connection = zbus::connection::Builder::session()?.build().await?;
+        let dbus = DBusProxy::builder(&connection)
+            .cache_properties(CacheProperties::No)
+            .build()
+            .await?;
         // Read from now on, so that no call made once the name is taken is
         // missed.
         let calls = MessageStream::from(&connection);
@@ -171,8 +193,10 @@ impl Bus {
         meridian_loop::spawn(sending);
         let bus = Self(Rc::new(Shared {
             connection,
+            dbus,
             outbox,
             objects: RefCell::default(),
+            request_owners: RefCell::default(),
             made: Cell::new(0),
         }));
         let weak = Rc::downgrade(&bus.0);
@@ -243,6 +267,171 @@ impl Drop for Registration {
     }
 }
 
+enum CallerAuth {
+    Desktop,
+    Unsandboxed(u32),
+}
+
+async fn is_desktop_owner(bus: &Bus, sender: &str) -> bool {
+    let name = BusName::try_from(DESKTOP_PORTAL).expect("valid well-known bus name");
+    bus.0
+        .dbus
+        .get_name_owner(name)
+        .await
+        .is_ok_and(|owner| owner.as_str() == sender)
+}
+
+async fn unsandboxed_pid(bus: &Bus, sender: &str) -> Option<u32> {
+    let name = BusName::try_from(sender).ok()?;
+    let pid = bus.0.dbus.get_connection_unix_process_id(name).await.ok()?;
+    (!meridian_desktop::access::sandboxed(pid)).then_some(pid)
+}
+
+async fn authorize(
+    bus: &Bus,
+    interface: &str,
+    path: &str,
+    sender: Option<&str>,
+) -> Result<CallerAuth, Refusal> {
+    let Some(sender) = sender else {
+        return Err(denied("caller identity is unavailable"));
+    };
+    if interface == SHARING_INTERFACE {
+        return unsandboxed_pid(bus, sender)
+            .await
+            .map(CallerAuth::Unsandboxed)
+            .ok_or_else(|| denied("sandboxed caller cannot access org.meridian.Sharing"));
+    }
+    if is_desktop_owner(bus, sender).await {
+        return Ok(CallerAuth::Desktop);
+    }
+    if interface == ACCESS_INTERFACE {
+        return unsandboxed_pid(bus, sender)
+            .await
+            .map(CallerAuth::Unsandboxed)
+            .ok_or_else(|| denied("caller cannot access org.freedesktop.impl.portal.Access"));
+    }
+    if interface == REQUEST_INTERFACE {
+        let owner_pid = bus.0.request_owners.borrow().get(path).copied();
+        if let Some(expected_pid) = owner_pid
+            && unsandboxed_pid(bus, sender).await == Some(expected_pid)
+        {
+            return Ok(CallerAuth::Unsandboxed(expected_pid));
+        }
+    }
+    Err(denied(format!(
+        "only {DESKTOP_PORTAL} may call {interface}"
+    )))
+}
+
+fn resolve_interface(bus: &Bus, path: &str, member: &str) -> Option<String> {
+    bus.0
+        .objects
+        .borrow()
+        .iter()
+        .find(|object| {
+            object.path == path
+                && bus::has_method(object.introspection, object.name, member).is_ok()
+        })
+        .map(|object| object.name.to_owned())
+}
+
+fn find_handler(
+    bus: &Bus,
+    path: &str,
+    interface: Option<&str>,
+    member: &str,
+) -> Result<Handler, Refusal> {
+    let objects = bus.0.objects.borrow();
+    let at: Vec<&Object> = objects
+        .iter()
+        .filter(|object| object.path == path)
+        .collect();
+    if at.is_empty() {
+        return Err((error::UNKNOWN_OBJECT, format!("no object {path}")));
+    }
+    let object = match interface {
+        Some(interface) => at.iter().find(|object| object.name == interface),
+        None => at
+            .iter()
+            .find(|object| bus::has_method(object.introspection, object.name, member).is_ok()),
+    };
+    match object {
+        Some(object) => bus::has_method(object.introspection, object.name, member)
+            .map(|()| Rc::clone(&object.handler)),
+        None => Err((
+            error::UNKNOWN_INTERFACE,
+            format!("no interface {} at {path}", interface.unwrap_or_default()),
+        )),
+    }
+}
+
+fn track_access_request(call: &mut Call, pid: u32) {
+    let request_path = call.first_path();
+    if request_path.is_empty() {
+        return;
+    }
+    if let std::collections::hash_map::Entry::Vacant(slot) = call
+        .bus
+        .0
+        .request_owners
+        .borrow_mut()
+        .entry(request_path.clone())
+    {
+        slot.insert(pid);
+        call.access_request = Some(request_path);
+    }
+}
+
+async fn dispatch_call(bus: Bus, call: Message) {
+    if let Some(answer) = standard(&bus, &call).await {
+        bus.0.outbox.reply(&call, answer);
+        return;
+    }
+    let (path, member, interface, sender) = {
+        let header = call.header();
+        (
+            header.path().map_or("", |path| path.as_str()).to_owned(),
+            header
+                .member()
+                .map_or("", |member| member.as_str())
+                .to_owned(),
+            header.interface().map(|name| name.as_str().to_owned()),
+            header.sender().map(|name| name.as_str().to_owned()),
+        )
+    };
+    let target_interface = interface
+        .clone()
+        .or_else(|| resolve_interface(&bus, &path, &member))
+        .unwrap_or_default();
+    let auth = match authorize(&bus, &target_interface, &path, sender.as_deref()).await {
+        Ok(auth) => auth,
+        Err(refused) => {
+            bus.0.outbox.reply(&call, Err(refused));
+            return;
+        }
+    };
+    let handler = match find_handler(&bus, &path, interface.as_deref(), &member) {
+        Ok(handler) => handler,
+        Err(refused) => {
+            bus.0.outbox.reply(&call, Err(refused));
+            return;
+        }
+    };
+    let mut call = Call {
+        message: call,
+        bus,
+        access_request: None,
+    };
+    if target_interface == ACCESS_INTERFACE
+        && member == "AccessDialog"
+        && let CallerAuth::Unsandboxed(pid) = auth
+    {
+        track_access_request(&mut call, pid);
+    }
+    handler(call);
+}
+
 async fn answer(bus: Weak<Shared>, mut calls: MessageStream) {
     while let Some(call) = calls.next().await {
         let Some(shared) = bus.upgrade() else {
@@ -254,119 +443,92 @@ async fn answer(bus: Weak<Shared>, mut calls: MessageStream) {
         if call.message_type() != zbus::message::Type::MethodCall {
             continue;
         }
-        let bus = Bus(shared);
-        if let Some(answer) = standard(&bus, &call) {
-            bus.0.outbox.reply(&call, answer);
-            continue;
-        }
-        let header = call.header();
-        let (path, member) = (
-            header.path().map_or("", |path| path.as_str()).to_owned(),
-            header
-                .member()
-                .map_or("", |member| member.as_str())
-                .to_owned(),
-        );
-        let interface = header.interface().map(|name| name.as_str().to_owned());
-        drop(header);
-        let found = {
-            let objects = bus.0.objects.borrow();
-            let at: Vec<&Object> = objects
-                .iter()
-                .filter(|object| object.path == path)
-                .collect();
-            if at.is_empty() {
-                Err((error::UNKNOWN_OBJECT, format!("no object {path}")))
-            } else {
-                let object = match &interface {
-                    Some(interface) => at.iter().find(|object| object.name == interface),
-                    None => at.iter().find(|object| {
-                        bus::has_method(object.introspection, object.name, &member).is_ok()
-                    }),
-                };
-                match object {
-                    Some(object) => bus::has_method(object.introspection, object.name, &member)
-                        .map(|()| Rc::clone(&object.handler)),
-                    None => Err((
-                        error::UNKNOWN_INTERFACE,
-                        format!("no interface {} at {path}", interface.unwrap_or_default()),
-                    )),
-                }
-            }
-        };
-        match found {
-            Ok(handler) => handler(Call { message: call, bus }),
-            Err(refused) => bus.0.outbox.reply(&call, Err(refused)),
-        }
+        dispatch_call(Bus(shared), call).await;
     }
 }
 
-fn standard(bus: &Bus, call: &Message) -> Option<Result<Return, Refusal>> {
-    let header = call.header();
-    let path = header.path()?.as_str();
-    let member = header.member()?.as_str();
+fn introspect(bus: &Bus, path: &str) -> Return {
     let objects = bus.0.objects.borrow();
-    match header.interface()?.as_str() {
-        bus::PEER => Some(bus::peer(member)),
-        bus::INTROSPECTABLE if member == "Introspect" => {
-            let mut xml = String::from("<node>");
-            for object in objects.iter().filter(|object| object.path == path) {
-                let start = format!("<interface name=\"{}\">", object.name);
-                if let Some((_, rest)) = object.introspection.split_once(&start)
-                    && let Some((described, _)) = rest.split_once("</interface>")
-                {
-                    xml.push_str(&start);
-                    xml.push_str(described);
-                    xml.push_str("</interface>");
-                }
-            }
-            let prefix = if path == "/" {
-                "/".to_owned()
-            } else {
-                format!("{path}/")
-            };
-            let mut children: Vec<&str> = objects
-                .iter()
-                .filter_map(|object| object.path.strip_prefix(&prefix)?.split('/').next())
-                .collect();
-            children.sort_unstable();
-            children.dedup();
-            for child in children {
-                xml.push_str("<node name=\"");
-                xml.push_str(child);
-                xml.push_str("\"/>");
-            }
-            xml.push_str("</node>");
-            Some(Ok(Return::with((xml,))))
+    let mut xml = String::from("<node>");
+    for object in objects.iter().filter(|object| object.path == path) {
+        let start = format!("<interface name=\"{}\">", object.name);
+        if let Some((_, rest)) = object.introspection.split_once(&start)
+            && let Some((described, _)) = rest.split_once("</interface>")
+        {
+            xml.push_str(&start);
+            xml.push_str(described);
+            xml.push_str("</interface>");
         }
-        bus::PROPERTIES => {
-            let (interface, name) = match member {
-                "Get" => bus::args::<(String, String)>(call).ok()?,
-                "GetAll" => (bus::args::<(String,)>(call).ok()?.0, String::new()),
-                _ => return Some(Err(denied("the portal's properties are read only"))),
-            };
-            let Some(object) = objects
-                .iter()
-                .find(|object| object.path == path && object.name == interface)
-            else {
-                return Some(Err((
-                    error::UNKNOWN_INTERFACE,
-                    format!("no interface {interface} at {path}"),
-                )));
-            };
-            if member == "Get" {
-                return Some(
-                    (object.property)(&name)
-                        .map(|value| Return::with((value,)))
-                        .ok_or((error::UNKNOWN_PROPERTY, format!("no property {name}"))),
-                );
-            }
-            let all: Properties = property_names(object.introspection, object.name)
-                .into_iter()
-                .filter_map(|name| Some((name.clone(), (object.property)(&name)?)))
-                .collect();
-            Some(Ok(Return::with((all,))))
-        }
+    }
+    let prefix = if path == "/" {
+        "/".to_owned()
+    } else {
+        format!("{path}/")
+    };
+    let mut children: Vec<&str> = objects
+        .iter()
+        .filter_map(|object| object.path.strip_prefix(&prefix)?.split('/').next())
+        .collect();
+    children.sort_unstable();
+    children.dedup();
+    for child in children {
+        xml.push_str("<node name=\"");
+        xml.push_str(child);
+        xml.push_str("\"/>");
+    }
+    xml.push_str("</node>");
+    Return::with((xml,))
+}
+
+async fn properties(
+    bus: &Bus,
+    call: &Message,
+    path: &str,
+    member: &str,
+    sender: Option<&str>,
+) -> Result<Return, Refusal> {
+    let (interface, name) = match member {
+        "Get" => bus::args::<(String, String)>(call)?,
+        "GetAll" => (bus::args::<(String,)>(call)?.0, String::new()),
+        _ => return Err(denied("the portal's properties are read only")),
+    };
+    authorize(bus, &interface, path, sender).await?;
+    let objects = bus.0.objects.borrow();
+    let Some(object) = objects
+        .iter()
+        .find(|object| object.path == path && object.name == interface)
+    else {
+        return Err((
+            error::UNKNOWN_INTERFACE,
+            format!("no interface {interface} at {path}"),
+        ));
+    };
+    if member == "Get" {
+        return (object.property)(&name)
+            .map(|value| Return::with((value,)))
+            .ok_or((error::UNKNOWN_PROPERTY, format!("no property {name}")));
+    }
+    let all: Properties = property_names(object.introspection, object.name)
+        .into_iter()
+        .filter_map(|name| Some((name.clone(), (object.property)(&name)?)))
+        .collect();
+    Ok(Return::with((all,)))
+}
+
+async fn standard(bus: &Bus, call: &Message) -> Option<Result<Return, Refusal>> {
+    let (path, member, interface, sender) = {
+        let header = call.header();
+        (
+            header.path()?.as_str().to_owned(),
+            header.member()?.as_str().to_owned(),
+            header.interface()?.as_str().to_owned(),
+            header.sender().map(|name| name.as_str().to_owned()),
+        )
+    };
+    match interface.as_str() {
+        bus::PEER => Some(bus::peer(&member)),
+        bus::INTROSPECTABLE if member == "Introspect" => Some(Ok(introspect(bus, &path))),
+        bus::PROPERTIES => Some(properties(bus, call, &path, &member, sender.as_deref()).await),
         _ => None,
     }
 }

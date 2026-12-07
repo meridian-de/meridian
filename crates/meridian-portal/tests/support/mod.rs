@@ -20,6 +20,7 @@ use glib::{Variant, variant::ObjectPath};
 use meridian_testing::{Client, PATIENCE, Session, wait_until};
 
 pub const BACKEND: &str = "org.freedesktop.impl.portal.desktop.meridian";
+pub const DESKTOP: &str = "org.freedesktop.portal.Desktop";
 pub const OBJECT: &str = "/org/freedesktop/portal/desktop";
 
 pub type Namespaces = HashMap<String, HashMap<String, Variant>>;
@@ -35,6 +36,10 @@ impl Portal {
         Self::start_in(Session::start())
     }
 
+    pub fn start_backend() -> Self {
+        Self::launch_with(Session::start(), Session::client, false)
+    }
+
     pub fn start_in(session: Session) -> Self {
         Self::launch(session, Session::client)
     }
@@ -45,6 +50,14 @@ impl Portal {
         session: Session,
         run: impl FnOnce(&Session, std::process::Command) -> Client,
     ) -> Self {
+        Self::launch_with(session, run, true)
+    }
+
+    fn launch_with(
+        session: Session,
+        run: impl FnOnce(&Session, std::process::Command) -> Client,
+        claim_desktop_name: bool,
+    ) -> Self {
         let mut command = session.command(env!("CARGO_BIN_EXE_xdg-desktop-portal-meridian"));
         // Said when a test fails.
         for variable in ["G_MESSAGES_DEBUG", "RUST_LOG"] {
@@ -54,6 +67,9 @@ impl Portal {
         }
         let portal = run(&session, command);
         let connection = session.session_bus().connect();
+        if claim_desktop_name {
+            claim_desktop(&connection);
+        }
         wait_until("the portal on the bus", || {
             session.session_bus().has_owner(&connection, BACKEND)
         });
@@ -301,4 +317,27 @@ impl Png {
 pub fn close_to(color: [u8; 3], expected: u32) -> bool {
     let [_, red, green, blue] = expected.to_be_bytes();
     meridian_testing::close_to(color, [red, green, blue], 3)
+}
+
+fn claim_desktop(connection: &DBusConnection) {
+    const DO_NOT_QUEUE: u32 = 4;
+    const PRIMARY_OWNER: u32 = 1;
+    let reply = connection
+        .call_sync(
+            Some("org.freedesktop.DBus"),
+            "/org/freedesktop/DBus",
+            "org.freedesktop.DBus",
+            "RequestName",
+            Some(&(DESKTOP, DO_NOT_QUEUE).to_variant()),
+            None,
+            DBusCallFlags::NONE,
+            -1,
+            gio::Cancellable::NONE,
+        )
+        .expect("RequestName for org.freedesktop.portal.Desktop succeeds");
+    assert_eq!(
+        reply.get::<(u32,)>(),
+        Some((PRIMARY_OWNER,)),
+        "test harness must own {DESKTOP}"
+    );
 }
