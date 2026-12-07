@@ -4,14 +4,14 @@
 //! keys closing it) kept by the toolkit.
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     hash::Hash,
     rc::Rc,
 };
 
 use meridian_style::Choices;
-use wayland_client::protocol::wl_surface::WlSurface;
+use wayland_client::{Proxy, protocol::wl_surface::WlSurface};
 
 use crate::{
     about::About,
@@ -180,6 +180,7 @@ pub struct Windowed<A: App> {
     shortcuts: Vec<ShortcutSection>,
     options: WindowOptions,
     closed: bool,
+    main_shown: Cell<bool>,
     window_change: RefCell<Option<OnWindowChange<A::Message>>>,
     reported_geometry: RefCell<Option<GeometryKey>>,
 }
@@ -251,6 +252,7 @@ impl<A: App> Windowed<A> {
             shortcuts: made.shortcuts,
             options: made.options,
             closed: false,
+            main_shown: Cell::new(false),
             window_change: RefCell::default(),
             reported_geometry: RefCell::new(None),
         }
@@ -270,6 +272,12 @@ impl<A: App> Windowed<A> {
         let handler = self.window_change.borrow().clone()?;
         *self.reported_geometry.borrow_mut() = Some(key);
         Some(handler(geometry))
+    }
+
+    fn clear_portal_parent(&self) {
+        if self.main_shown.replace(false) {
+            portal::over(|| None);
+        }
     }
 
     fn dispatch_main(
@@ -325,6 +333,7 @@ impl<A: App> Component for Windowed<A> {
                 }
                 ChromeEvent::CloseMain => {
                     self.closed = true;
+                    self.clear_portal_parent();
                     changed = true;
                 }
                 ChromeEvent::CloseExtra(key) => {
@@ -332,8 +341,13 @@ impl<A: App> Component for Windowed<A> {
                     changed = true;
                 }
                 ChromeEvent::Made(surface) => {
-                    if let Some(display) = self.display.clone() {
+                    if !self.closed
+                        && self.app.shows()
+                        && surface.is_alive()
+                        && let Some(display) = self.display.clone()
+                    {
                         portal::over(move || display.export(&surface));
+                        self.main_shown.set(true);
                     }
                 }
                 ChromeEvent::Toast(ask) => {
@@ -354,6 +368,7 @@ impl<A: App> Component for Windowed<A> {
         let main_cx = self.window.context(cx);
         let mut surfaces = Vec::new();
         if !self.closed && self.app.shows() {
+            self.main_shown.set(true);
             let mut body = self.app.body(&main_cx);
             *self.window_change.borrow_mut() = body.window_change.take();
             if let Some(msg) = self.next_geometry_message() {
@@ -383,6 +398,8 @@ impl<A: App> Component for Windowed<A> {
                         w();
                     }),
             );
+        } else {
+            self.clear_portal_parent();
         }
 
         let extra_specs = self.app.windows(&main_cx);
@@ -441,6 +458,12 @@ impl<A: App> Component for Windowed<A> {
         let subs = self.app.subscriptions(&cx);
         self.window.note_size_read(cx.size_read.get());
         subs
+    }
+}
+
+impl<A: App> Drop for Windowed<A> {
+    fn drop(&mut self) {
+        self.clear_portal_parent();
     }
 }
 
@@ -824,5 +847,123 @@ mod tests {
         assert!(driver.shows("scheme-dark"));
         driver.send(false);
         assert!(driver.shows("scheme-light"));
+    }
+
+    struct PortalGuard(Rc<Cell<bool>>);
+
+    impl Drop for PortalGuard {
+        fn drop(&mut self) {
+            self.0.set(true);
+        }
+    }
+
+    struct HideableApp {
+        shown: bool,
+        extra: bool,
+    }
+
+    impl App for HideableApp {
+        type Message = bool;
+
+        fn update(&mut self, shown: bool) {
+            self.shown = shown;
+        }
+
+        fn body(&self, _: &Context) -> Body<bool> {
+            Body::page(Page::new(label("Main")))
+        }
+
+        fn windows(&self, _: &Context) -> Vec<ExtraWindow<bool>> {
+            if !self.extra {
+                return Vec::new();
+            }
+            vec![ExtraWindow::new(
+                "extra",
+                "Extra",
+                Body::page(Page::new(label("Extra body"))),
+            )]
+        }
+
+        fn shows(&self) -> bool {
+            self.shown
+        }
+    }
+
+    #[test]
+    fn hiding_main_window_clears_portal_parent() {
+        let mut driver = Driver::new(|sender| {
+            Windowed::new(
+                &sender,
+                None,
+                Made {
+                    options: WindowOptions::default(),
+                    about: About::default(),
+                    shortcuts: Vec::new(),
+                    keeps_running: true,
+                },
+                |_| HideableApp {
+                    shown: true,
+                    extra: false,
+                },
+            )
+        });
+        assert!(driver.shows("Main"));
+
+        let dropped = Rc::new(Cell::new(false));
+        let guard = PortalGuard(Rc::clone(&dropped));
+        portal::over(move || {
+            let _ = &guard;
+            None
+        });
+
+        driver.send(false);
+        assert!(!driver.shows("Main"));
+        assert!(
+            dropped.get(),
+            "hiding the main window must clear the portal parent exporter"
+        );
+    }
+
+    #[test]
+    fn closing_main_window_with_extra_window_clears_portal_parent() {
+        let mut driver = Driver::new(|sender| {
+            Windowed::new(
+                &sender,
+                None,
+                Made {
+                    options: WindowOptions::default(),
+                    about: About::default(),
+                    shortcuts: Vec::new(),
+                    keeps_running: false,
+                },
+                |_| HideableApp {
+                    shown: true,
+                    extra: true,
+                },
+            )
+        });
+        assert!(driver.shows("Main"));
+        assert!(driver.shows("Extra body"));
+
+        let dropped = Rc::new(Cell::new(false));
+        let guard = PortalGuard(Rc::clone(&dropped));
+        portal::over(move || {
+            let _ = &guard;
+            None
+        });
+
+        driver.with(|windowed| {
+            windowed
+                .chrome_queue
+                .borrow_mut()
+                .push(ChromeEvent::CloseMain);
+        });
+        driver.settle();
+        assert!(!driver.shows("Main"));
+        assert!(driver.shows("Extra body"));
+        assert!(
+            dropped.get(),
+            "closing the main window must clear the portal parent exporter"
+        );
     }
 }

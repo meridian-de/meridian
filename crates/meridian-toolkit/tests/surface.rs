@@ -1,9 +1,18 @@
-use std::num::NonZeroU32;
+use std::{
+    num::NonZeroU32,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    time::Duration,
+};
 
 use meridian_testing::{Fake, Session, wait_until};
 use meridian_toolkit::{
-    Anchor, Display, Layer, LayerOptions, LayerSurface,
+    Anchor, Component, Context, Display, Layer, LayerOptions, LayerSurface, Running, Surface,
+    WindowOptions,
     canvas::{Edit, NodeData, NodeId, Rect, Rectangle},
+    label, window,
 };
 
 fn run_until(what: &str, mut done: impl FnMut() -> bool) {
@@ -119,4 +128,72 @@ fn a_display_tells_when_a_touchscreen_comes_and_goes() {
         assert_eq!(*told.borrow(), [true, false]);
     })
     .unwrap();
+}
+
+struct ExportWindow {
+    shown: bool,
+}
+
+impl Component for ExportWindow {
+    type Message = bool;
+
+    fn update(&mut self, shown: bool) {
+        self.shown = shown;
+    }
+
+    fn view(&self, _: &Context) -> Vec<Surface<bool>> {
+        if !self.shown {
+            return Vec::new();
+        }
+        vec![window("main", WindowOptions::default(), label("Export"))]
+    }
+}
+
+#[test]
+fn exporting_a_destroyed_surface_returns_none() {
+    let session = Session::start();
+    crate::looping::on_loop(|| {
+        let display =
+            Display::from_socket(session.compositor().connect()).expect("the session's display");
+        let running = Running::new(&display, |_| ExportWindow { shown: true });
+        run_until("the window created", || {
+            running.wl_surface("main").is_some() && !session.compositor().windows().is_empty()
+        });
+        let surface = running.wl_surface("main").expect("the window surface");
+        let live = display.export(&surface);
+        assert!(
+            live.as_ref()
+                .is_some_and(|exported| !exported.handle().is_empty()),
+            "a live toplevel surface exports a non-empty handle"
+        );
+        drop(live);
+
+        running.sender().send(false);
+        run_until("the window destroyed", || {
+            session.compositor().windows().is_empty()
+        });
+        display.roundtrip();
+
+        let timed_out = AtomicBool::new(false);
+        let (done_tx, done_rx) = mpsc::channel();
+        let compositor = session.compositor();
+        let timed_out_ref = &timed_out;
+        let exported = std::thread::scope(|scope| {
+            scope.spawn(move || {
+                if done_rx.recv_timeout(Duration::from_secs(2)).is_err() {
+                    timed_out_ref.store(true, Ordering::Relaxed);
+                    compositor.quit();
+                }
+            });
+            let exported = display.export(&surface);
+            let _ = done_tx.send(());
+            exported
+        });
+        assert!(
+            !timed_out.load(Ordering::Relaxed),
+            "exporting a destroyed surface must return without blocking"
+        );
+        assert!(exported.is_none());
+    })
+    .expect("the thread's own loop");
 }
