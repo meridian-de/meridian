@@ -18,7 +18,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use futures_util::StreamExt;
+use futures_util::{
+    StreamExt,
+    future::{Either, select},
+};
 use rustix::{
     event::{PollFd, PollFlags, Timespec},
     pipe::PipeFlags,
@@ -26,6 +29,7 @@ use rustix::{
 use zbus::{
     Connection,
     export::serde::{Serialize, de::DeserializeOwned},
+    fdo::DBusProxy,
     zvariant::{self, DynamicType, ObjectPath, OwnedObjectPath, OwnedValue, Type, Value},
 };
 use zeroize::Zeroizing;
@@ -560,18 +564,27 @@ async fn unlocked_default_collection(bus: &Connection) -> Result<String, SecretE
 }
 
 async fn run_prompt(bus: &Connection, path: &str) -> Result<OwnedValue, SecretError> {
+    let owner = DBusProxy::new(bus)
+        .await
+        .map_err(SecretError::Bus)?
+        .get_name_owner(SECRETS_BUS.try_into().expect("secret service name"))
+        .await
+        .map_err(|error| SecretError::Call(error.into()))?;
+    let (_watch, gone_rx) = portal::watch_owner_gone(bus, owner.to_string());
     let completed = meridian_loop::bus::signals(
         bus,
-        (Some(SECRETS_BUS), path, PROMPT_IFACE),
+        (Some(owner.as_str()), path, PROMPT_IFACE),
         Some("Completed"),
     )
     .await
     .map_err(SecretError::Bus)?;
     call::<()>(bus, path, PROMPT_IFACE, "Prompt", &("",)).await?;
-    let outcome = std::pin::pin!(completed)
-        .next()
-        .await
-        .and_then(|signal| meridian_loop::bus::body::<(bool, OwnedValue)>(&signal));
+    let mut completed = std::pin::pin!(completed);
+    let gone = std::pin::pin!(gone_rx.recv());
+    let outcome = match select(completed.next(), gone).await {
+        Either::Left((Some(signal), _)) => meridian_loop::bus::body::<(bool, OwnedValue)>(&signal),
+        Either::Left((None, _)) | Either::Right(_) => None,
+    };
     match outcome {
         Some((false, result)) => Ok(result),
         Some((true, _)) => Err(SecretError::Cancelled),

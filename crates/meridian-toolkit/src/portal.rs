@@ -3,7 +3,10 @@
 
 use std::{cell::RefCell, collections::HashMap};
 
-use futures_util::StreamExt;
+use futures_util::{
+    StreamExt,
+    future::{Either, select},
+};
 use zbus::{
     MatchRule, MessageStream,
     export::serde::Serialize,
@@ -53,6 +56,17 @@ thread_local! {
 
 pub(crate) fn over(export: impl Fn() -> Option<Exported> + 'static) {
     PARENT.set(Some(Box::new(export)));
+}
+
+pub(crate) fn watch_owner_gone(
+    bus: &zbus::Connection,
+    owner: String,
+) -> (meridian_loop::Task, async_channel::Receiver<()>) {
+    let (tx, rx) = async_channel::bounded(1);
+    let watch = meridian_loop::bus::when_gone(bus, owner, move || {
+        let _ = tx.try_send(());
+    });
+    (watch, rx)
 }
 
 /// Calls `method` of the portal's `interface` with what `body` makes of
@@ -106,6 +120,7 @@ pub(crate) async fn request_on<B: Serialize + DynamicType>(
         .get_name_owner(PORTAL.try_into().expect("the portal's name"))
         .await
         .map_err(|error| PortalError::Unasked(error.into()))?;
+    let (_watch, gone_rx) = watch_owner_gone(bus, portal.to_string());
     let rule = MatchRule::builder()
         .msg_type(Type::Signal)
         .sender(portal.as_str())
@@ -135,9 +150,11 @@ pub(crate) async fn request_on<B: Serialize + DynamicType>(
         .map_err(PortalError::Unasked)?;
     drop(asked);
     let mut answers = futures_util::stream::iter(early).chain(answers);
+    let mut gone = std::pin::pin!(gone_rx.recv());
     let (response, results) = loop {
-        let Some(said) = answers.next().await else {
-            return Err(PortalError::Lost);
+        let said = match select(answers.next(), gone.as_mut()).await {
+            Either::Left((Some(said), _)) => said,
+            Either::Left((None, _)) | Either::Right(_) => return Err(PortalError::Lost),
         };
         if let Ok(said) = said
             && let Ok(answer) = said.body().deserialize::<(u32, Results)>()

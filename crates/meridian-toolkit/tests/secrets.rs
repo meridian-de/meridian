@@ -400,3 +400,203 @@ fn secret_store_retrieves_secret_and_handles_cancellation_via_portal() {
     })
     .unwrap();
 }
+
+struct SilentSecretPortal;
+
+#[interface(name = "org.freedesktop.portal.Secret")]
+impl SilentSecretPortal {
+    #[expect(clippy::unused_self, reason = "zbus::interface requires &self")]
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "zbus::interface deserializes owned arguments"
+    )]
+    fn retrieve_secret(
+        &self,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+        fd: zbus::zvariant::Fd<'_>,
+        options: HashMap<String, OwnedValue>,
+    ) -> OwnedObjectPath {
+        let _ = fd;
+        let token = options
+            .into_iter()
+            .find(|(key, _)| key == "handle_token")
+            .and_then(|(_, val)| String::try_from(val).ok())
+            .unwrap_or_else(|| "t".to_owned());
+        let sender = header
+            .sender()
+            .map(|s| s.as_str().trim_start_matches(':').replace('.', "_"))
+            .unwrap_or_default();
+        let request_path = format!("/org/freedesktop/portal/desktop/request/{sender}/{token}");
+        path(&request_path)
+    }
+}
+
+struct PromptingSecretService;
+
+#[interface(name = "org.freedesktop.Secret.Service")]
+impl PromptingSecretService {
+    #[expect(clippy::unused_self, reason = "zbus::interface requires &self")]
+    fn open_session(&self, algorithm: &str, input: Value<'_>) -> (OwnedValue, OwnedObjectPath) {
+        let _ = (algorithm, input);
+        (
+            OwnedValue::try_from(Value::from("")).expect("empty variant"),
+            path("/org/freedesktop/secrets/session/s1"),
+        )
+    }
+
+    #[expect(clippy::unused_self, reason = "zbus::interface requires &self")]
+    fn read_alias(&self, name: &str) -> OwnedObjectPath {
+        let _ = name;
+        path("/org/freedesktop/secrets/collection/default")
+    }
+
+    #[expect(clippy::unused_self, reason = "zbus::interface requires &self")]
+    fn unlock(&self, objects: Vec<OwnedObjectPath>) -> (Vec<OwnedObjectPath>, OwnedObjectPath) {
+        drop(objects);
+        (Vec::new(), path("/org/freedesktop/secrets/prompt/p1"))
+    }
+}
+
+struct SilentPrompt;
+
+#[interface(name = "org.freedesktop.Secret.Prompt")]
+impl SilentPrompt {
+    #[expect(clippy::unused_self, reason = "zbus::interface requires &self")]
+    fn prompt(&self, window_id: &str) {
+        let _ = window_id;
+    }
+}
+
+async fn wait_for_method_returns(
+    msgs: &mut zbus::MessageStream,
+    sender: &str,
+    mut remaining: usize,
+) {
+    use futures_util::StreamExt;
+
+    while remaining > 0 {
+        let Some(msg) = msgs.next().await else {
+            panic!("client D-Bus stream ended before {remaining} replies arrived");
+        };
+        let Ok(msg) = msg else {
+            continue;
+        };
+        let header = msg.header();
+        if header.message_type() == zbus::message::Type::MethodReturn
+            && header.sender().is_some_and(|from| from.as_str() == sender)
+        {
+            remaining -= 1;
+        }
+    }
+}
+
+#[test]
+fn portal_request_returns_error_when_portal_disconnects_before_response() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let bus = Bus::start(dir.path());
+    let address = bus.address().to_owned();
+
+    crate::looping::on_loop(|| {
+        crate::looping::block_on(async move {
+            let server = zbus::connection::Builder::address(address.as_str())
+                .expect("server builder")
+                .name("org.freedesktop.portal.Desktop")
+                .expect("portal name")
+                .serve_at("/org/freedesktop/portal/desktop", SilentSecretPortal)
+                .expect("serve portal")
+                .build()
+                .await
+                .expect("portal server");
+            let portal_name = server
+                .unique_name()
+                .expect("portal unique name")
+                .as_str()
+                .to_owned();
+
+            let client = zbus::connection::Builder::address(address.as_str())
+                .expect("client builder")
+                .build()
+                .await
+                .expect("client connection");
+            let mut client_msgs = zbus::MessageStream::from(&client);
+            let store = SecretStore::with_connection(client, "org.example.Chat", true);
+
+            let (done_tx, done_rx) = async_channel::bounded(1);
+            meridian_loop::spawn(async move {
+                let _ = done_tx.send(store.retrieve_app_secret().await).await;
+            });
+
+            wait_for_method_returns(&mut client_msgs, &portal_name, 1).await;
+            meridian_loop::yield_now().await;
+            let _ = server.close().await;
+
+            let outcome = meridian_loop::within(std::time::Duration::from_secs(2), done_rx.recv())
+                .await
+                .expect("portal request must fail instead of hanging when portal exits")
+                .expect("result channel");
+            assert!(
+                matches!(outcome, Err(SecretError::Failed(_))),
+                "expected SecretError::Failed after portal exit, got {outcome:?}"
+            );
+        });
+    })
+    .expect("loop");
+}
+
+#[test]
+fn secret_prompt_returns_error_when_secret_service_disconnects_before_completed() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let bus = Bus::start(dir.path());
+    let address = bus.address().to_owned();
+
+    crate::looping::on_loop(|| {
+        crate::looping::block_on(async move {
+            let server = zbus::connection::Builder::address(address.as_str())
+                .expect("server builder")
+                .name("org.freedesktop.secrets")
+                .expect("secrets name")
+                .serve_at("/org/freedesktop/secrets", PromptingSecretService)
+                .expect("serve secrets")
+                .serve_at("/org/freedesktop/secrets/session/s1", FakeSession)
+                .expect("serve session")
+                .serve_at("/org/freedesktop/secrets/prompt/p1", SilentPrompt)
+                .expect("serve prompt")
+                .build()
+                .await
+                .expect("secrets server");
+            let secrets_name = server
+                .unique_name()
+                .expect("secrets unique name")
+                .as_str()
+                .to_owned();
+
+            let client = zbus::connection::Builder::address(address.as_str())
+                .expect("client builder")
+                .build()
+                .await
+                .expect("client connection");
+            let mut client_msgs = zbus::MessageStream::from(&client);
+            let store = SecretStore::with_connection(client, "org.example.Chat", false);
+
+            let (done_tx, done_rx) = async_channel::bounded(1);
+            meridian_loop::spawn(async move {
+                let _ = done_tx.send(store.lookup("token").await).await;
+            });
+
+            // OpenSession, ReadAlias, Unlock, Prompt.
+            wait_for_method_returns(&mut client_msgs, &secrets_name, 4).await;
+            meridian_loop::yield_now().await;
+            let _ = server.close().await;
+
+            let outcome = meridian_loop::within(std::time::Duration::from_secs(2), done_rx.recv())
+                .await
+                .expect("secret prompt must fail instead of hanging when service exits")
+                .expect("result channel");
+            assert!(
+                matches!(outcome, Err(SecretError::Failed(_))),
+                "expected SecretError::Failed after secret service exit, got {outcome:?}"
+            );
+        });
+    })
+    .expect("loop");
+}
