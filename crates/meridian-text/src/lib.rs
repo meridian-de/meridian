@@ -498,8 +498,8 @@ impl Kept {
             Self::Ends(start, _) if range.start < start => range.start..range.end.min(start),
             Self::Ends(start, _) if range.start < start + ELLIPSIS.len() => start..start,
             Self::Ends(start, end) => {
-                let shift = end - (start + ELLIPSIS.len());
-                range.start + shift..range.end + shift
+                let after = start + ELLIPSIS.len();
+                (end + (range.start - after))..(end + range.end.saturating_sub(after))
             }
         };
         at + line.start..at + line.end
@@ -1284,7 +1284,7 @@ impl Typesetter {
 
     fn fitted_in_middle(&mut self, line: &str, font: &Font, width: f32) -> (Layout<()>, Kept) {
         let whole = self.lay_out(line, font, None);
-        if whole.width() <= width {
+        if whole.width() <= width || line.is_empty() {
             return (whole, Kept::Whole);
         }
         let mut bounds: Vec<usize> = whole
@@ -1300,6 +1300,9 @@ impl Typesetter {
         bounds.sort_unstable();
         bounds.dedup();
         let clusters = bounds.len() - 1;
+        if clusters == 0 {
+            return (whole, Kept::Whole);
+        }
         let cut = |typesetter: &mut Self, kept: usize| {
             let (start, end) = (bounds[kept.div_ceil(2)], bounds[clusters - kept / 2]);
             let (start, end) = (line[..start].trim_end(), line[end..].trim_start());
@@ -2829,5 +2832,38 @@ mod tests {
             editable.update_styled(&mut typesetter, text, &Font::BODY, None, &[mono_span]),
             1
         );
+    }
+
+    #[test]
+    fn middle_elision_maps_suffix_spots_when_removing_fewer_bytes_than_ellipsis() {
+        assert_eq!(Kept::Ends(2, 3).of(5..6, 0), 3..4);
+        assert_eq!(Kept::Ends(2, 4).of(5..6, 0), 4..5);
+
+        let mut typesetter = Typesetter::default();
+        let font = sans();
+        let whole = typesetter.set("WWWWWW", &font, None).width;
+        let elided = typesetter.set("WW\u{2026}WW", &font, None).width;
+        assert!(elided < whole, "expected {elided} < {whole}");
+        let set = typesetter.set_cut_in_middle("WWWWWW", &font, f32::midpoint(elided, whole));
+        let texts: Vec<_> = set.spots.iter().map(|spot| spot.text.clone()).collect();
+        assert_eq!(texts, vec![0..1, 1..2, 2..2, 4..5, 5..6]);
+    }
+
+    #[test]
+    fn middle_elision_of_empty_text_handles_negative_and_nan_width() {
+        let mut typesetter = Typesetter::default();
+        let font = sans();
+        for width in [-1.0, f32::NAN] {
+            let cut = typesetter.set_cut_in_middle("", &font, width);
+            assert!(cut.spots.is_empty());
+        }
+        let wrapped = typesetter.wrapped_cut_in_middle(
+            "",
+            &font,
+            -1.0,
+            Some(1),
+            (Justify::Start, Breaks::BetweenWords),
+        );
+        assert!(wrapped.spots.iter().all(|spot| spot.text == (0..0)));
     }
 }
