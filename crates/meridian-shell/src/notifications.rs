@@ -151,6 +151,10 @@ enum IconChoice {
 }
 
 impl Poster {
+    fn allows_sound_file(&self) -> bool {
+        matches!(self, Self::Session)
+    }
+
     fn icon(&self, value: String) -> IconChoice {
         let Self::App(app_id) = self else {
             return IconChoice::Direct(value);
@@ -809,7 +813,7 @@ impl Notifications {
         // A call's ring is its sound, played by whoever rings: it makes
         // none here, and buzzes all the same.
         let rings = notification.critical && text("category", "category") == "call.incoming";
-        if !quiet && allowed.sound && (alerts::play(&hints) || rings) {
+        if !quiet && allowed.sound && (alerts::play(&hints, poster.allows_sound_file()) || rings) {
             self.buzz(&notification, rings);
         }
         self.changed();

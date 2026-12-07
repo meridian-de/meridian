@@ -23,9 +23,24 @@ const AUDIO: &str = "org.meridian.Audio";
 const NM_ASLEEP: u32 = 10;
 const NM_DISCONNECTED: u32 = 20;
 const NM_CONNECTED_LOCAL: u32 = 50;
+// Matches POSIX NAME_MAX so theme sound names stay single path entries.
+const MAX_NAME_BYTES: usize = 255;
+
+/// Whether `name` is a single safe theme sound name.
+pub fn is_valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_NAME_BYTES
+        && name != "."
+        && name != ".."
+        && !name.contains(['/', '\\', '\0'])
+}
 
 /// Plays the theme's sound named `name`.
 pub fn play(name: &str) {
+    if !is_valid_name(name) {
+        tracing::debug!("dropped invalid sound name: {name}");
+        return;
+    }
     ask("Play", name.to_owned());
 }
 
@@ -212,5 +227,24 @@ mod tests {
         assert!(sounds(&[70, 30, 10, 40, 70]).is_empty());
         assert!(sounds(&[70, 40, 70]).is_empty());
         assert!(sounds(&[20]).is_empty());
+    }
+
+    #[test]
+    fn sound_name_validation_accepts_only_single_path_entries() {
+        assert!(is_valid_name("message-new-instant"));
+        assert!(is_valid_name(&"a".repeat(MAX_NAME_BYTES)));
+        for rejected in [
+            "",
+            ".",
+            "..",
+            "../secret",
+            "/etc/hostname",
+            "a/b",
+            "a\\b",
+            "a\0b",
+        ] {
+            assert!(!is_valid_name(rejected), "should reject {rejected:?}");
+        }
+        assert!(!is_valid_name(&"a".repeat(MAX_NAME_BYTES + 1)));
     }
 }

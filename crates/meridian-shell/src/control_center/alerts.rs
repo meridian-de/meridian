@@ -115,20 +115,43 @@ pub fn allowed(entry: &str, app: &str) -> Allowed {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum SoundChoice {
+    File(PathBuf),
+    Name(String),
+}
+
+fn choose(hints: &Properties, allow_file: bool) -> Option<SoundChoice> {
+    if get::<bool>(hints, "suppress-sound").unwrap_or(false) {
+        return None;
+    }
+    if let Some(file) = get::<String>(hints, "sound-file") {
+        if allow_file {
+            let path = meridian_desktop::Target::of_argument(&file)
+                .local_path()
+                .unwrap_or_else(|| PathBuf::from(file));
+            return Some(SoundChoice::File(path));
+        }
+        tracing::debug!("dropped notification sound-file from sandboxed sender: {file}");
+    }
+    let name = match get::<String>(hints, "sound-name") {
+        Some(name) if sounds::is_valid_name(&name) => name,
+        Some(name) => {
+            tracing::debug!("dropped invalid notification sound-name: {name}");
+            MESSAGE_SOUND.to_owned()
+        }
+        None => MESSAGE_SOUND.to_owned(),
+    };
+    Some(SoundChoice::Name(name))
+}
+
 /// Plays the sound a notification asks for, or the one for a message, unless
 /// it asks for none; whether it asked for one.
-pub fn play(hints: &Properties) -> bool {
-    let text = |name: &str| get::<String>(hints, name);
-    if get::<bool>(hints, "suppress-sound").unwrap_or(false) {
-        return false;
-    }
-    match text("sound-file") {
-        Some(file) => sounds::play_file(
-            &meridian_desktop::Target::of_argument(&file)
-                .local_path()
-                .unwrap_or_else(|| PathBuf::from(file)),
-        ),
-        None => sounds::play(&text("sound-name").unwrap_or_else(|| MESSAGE_SOUND.to_owned())),
+pub fn play(hints: &Properties, allow_file: bool) -> bool {
+    match choose(hints, allow_file) {
+        Some(SoundChoice::File(path)) => sounds::play_file(&path),
+        Some(SoundChoice::Name(name)) => sounds::play(&name),
+        None => return false,
     }
     true
 }
@@ -155,5 +178,47 @@ mod tests {
             "org-example-chat"
         );
         assert_eq!(settings_name("", "Some Tool"), "some-tool");
+    }
+
+    fn hint_value<T: Into<zbus::zvariant::Value<'static>>>(value: T) -> zbus::zvariant::OwnedValue {
+        zbus::zvariant::OwnedValue::try_from(value.into()).expect("a hint value")
+    }
+
+    #[test]
+    fn sound_selection_confines_sandboxed_files_and_validates_names() {
+        let mut suppressed = Properties::new();
+        suppressed.insert("suppress-sound".to_owned(), hint_value(true));
+        suppressed.insert("sound-file".to_owned(), hint_value("/tmp/a.wav"));
+        assert_eq!(choose(&suppressed, true), None);
+        assert_eq!(choose(&suppressed, false), None);
+
+        let mut file_only = Properties::new();
+        file_only.insert("sound-file".to_owned(), hint_value("file:///tmp/a.wav"));
+        assert_eq!(
+            choose(&file_only, true),
+            Some(SoundChoice::File(PathBuf::from("/tmp/a.wav")))
+        );
+        assert_eq!(
+            choose(&file_only, false),
+            Some(SoundChoice::Name(MESSAGE_SOUND.to_owned()))
+        );
+
+        let mut file_and_name = Properties::new();
+        file_and_name.insert("sound-file".to_owned(), hint_value("/etc/hostname"));
+        file_and_name.insert("sound-name".to_owned(), hint_value("message-new-email"));
+        assert_eq!(
+            choose(&file_and_name, false),
+            Some(SoundChoice::Name("message-new-email".to_owned()))
+        );
+
+        for invalid in ["", ".", "..", "../secret", "/etc/hostname", "a\\b", "a\0b"] {
+            let mut hints = Properties::new();
+            hints.insert("sound-name".to_owned(), hint_value(invalid));
+            assert_eq!(
+                choose(&hints, true),
+                Some(SoundChoice::Name(MESSAGE_SOUND.to_owned())),
+                "invalid sound-name {invalid:?} should fall back"
+            );
+        }
     }
 }

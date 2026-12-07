@@ -6351,3 +6351,92 @@ bus.close_sync(None)
             })
     });
 }
+
+fn notify_with_hints(session: &Session, hints: &[(&str, &str)]) {
+    let connection = session.session_bus().connect();
+    let hints: HashMap<&str, Variant> = hints
+        .iter()
+        .map(|&(key, value)| (key, value.to_variant()))
+        .collect();
+    connection
+        .call_sync(
+            Some("org.freedesktop.Notifications"),
+            "/org/freedesktop/Notifications",
+            "org.freedesktop.Notifications",
+            "Notify",
+            Some(
+                &(
+                    "Tester",
+                    0u32,
+                    "",
+                    "Alert",
+                    "",
+                    Vec::<String>::new(),
+                    hints,
+                    -1i32,
+                )
+                    .to_variant(),
+            ),
+            Some(glib::VariantTy::new("(u)").expect("a type")),
+            gio::DBusCallFlags::NONE,
+            -1,
+            gio::Cancellable::NONE,
+        )
+        .expect("the notification sent");
+}
+
+fn daemon_sound_args(daemon: &Service, method: &str) -> Vec<String> {
+    daemon
+        .calls_to(method)
+        .into_iter()
+        .filter_map(|call| call.parameters.get::<(String,)>().map(|(arg,)| arg))
+        .collect()
+}
+
+#[test]
+fn sandboxed_notifications_drop_sound_file_and_reject_invalid_sound_names() {
+    let center = Center::start();
+    notify_with_hints(&center.session, &[("sound-file", "/tmp/host-alert.wav")]);
+    wait_until("unsandboxed sound-file played", || {
+        daemon_sound_args(&center.daemon, "PlayFile")
+            .iter()
+            .any(|file| file == "/tmp/host-alert.wav")
+    });
+    notify_with_hints(&center.session, &[("sound-name", "../secret")]);
+    notify_with_hints(&center.session, &[("sound-name", "/tmp/evil.wav")]);
+    boxed(
+        &center.session,
+        r#"
+from gi.repository import Gio, GLib
+bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+def notify(hints):
+    bus.call_sync("org.freedesktop.Notifications", "/org/freedesktop/Notifications",
+        "org.freedesktop.Notifications", "Notify",
+        GLib.Variant("(susssasa{sv}i)", ("", 0, "", "Boxed", "", [], hints, -1)),
+        GLib.VariantType("(u)"), Gio.DBusCallFlags.NONE, -1, None)
+notify({"sound-file": GLib.Variant("s", "/etc/hostname")})
+notify({"sound-file": GLib.Variant("s", "file:///etc/hostname"),
+        "sound-name": GLib.Variant("s", "message-new-email")})
+notify({"sound-name": GLib.Variant("s", "../evil")})
+notify({"sound-name": GLib.Variant("s", "device-added")})
+"#,
+    );
+    wait_until("valid sandboxed sound-name played", || {
+        daemon_sound_args(&center.daemon, "Play")
+            .iter()
+            .any(|name| name == "device-added")
+    });
+    let files = daemon_sound_args(&center.daemon, "PlayFile");
+    assert_eq!(files, ["/tmp/host-alert.wav"]);
+    let names = daemon_sound_args(&center.daemon, "Play");
+    assert!(
+        names.iter().any(|name| name == "message-new-email"),
+        "{names:?}"
+    );
+    assert!(
+        !names
+            .iter()
+            .any(|name| matches!(name.as_str(), "../secret" | "/tmp/evil.wav" | "../evil")),
+        "invalid sound names reached daemon: {names:?}"
+    );
+}
