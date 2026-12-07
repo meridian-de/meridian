@@ -71,12 +71,6 @@ enum Set {
     StreamVolume(u32, f64),
     StreamMuted(u32, bool),
     StreamTarget(u32, String),
-    Play(String),
-    /// A sound of the theme, unless something else plays, an app's or
-    /// another of the desktop's; the same sound still playing gives way to
-    /// it, so that each volume step is heard.
-    PlayIfQuiet(String),
-    TestChannel(String),
 }
 
 struct Served {
@@ -160,11 +154,25 @@ impl Served {
     }
 
     async fn play(&self, name: String) -> fdo::Result<()> {
-        self.set(Set::Play(name)).await
+        if !sounds::is_valid_name(&name) {
+            return Err(fdo::Error::InvalidArgs(format!(
+                "invalid sound name: {name}"
+            )));
+        }
+        self.calls
+            .run(move |shared| shared.play_theme(name, false))
+            .await
     }
 
     async fn play_if_quiet(&self, name: String) -> fdo::Result<()> {
-        self.set(Set::PlayIfQuiet(name)).await
+        if !sounds::is_valid_name(&name) {
+            return Err(fdo::Error::InvalidArgs(format!(
+                "invalid sound name: {name}"
+            )));
+        }
+        self.calls
+            .run(move |shared| shared.play_theme(name, true))
+            .await
     }
 
     async fn play_file(&self, path: String) -> fdo::Result<()> {
@@ -174,7 +182,9 @@ impl Served {
     }
 
     async fn test_channel(&self, channel: String) -> fdo::Result<()> {
-        self.set(Set::TestChannel(channel)).await
+        self.calls
+            .run(move |shared| shared.test_channel(&channel))
+            .await
     }
 
     /// `Levels` told to the caller until it asks no more or goes away.
@@ -408,12 +418,99 @@ impl Audio {
 }
 
 impl Shared {
-    fn play_file(self: &Rc<Self>, file: PathBuf) {
+    fn resolve_theme(
+        self: &Rc<Self>,
+        lookup: Vec<String>,
+        on_ready: impl FnOnce(&Self, &Mixer, Rc<sounds::Clip>) + 'static,
+    ) {
+        let Some(slot) = self.sounds.begin_decode() else {
+            tracing::debug!("too many sounds decoding; dropping {:?}", lookup.first());
+            return;
+        };
+        let bases = sounds::bases();
+        let theme = Sounds::theme();
+        let cached = self.sounds.cached_mtimes();
+        let shared = Rc::downgrade(self);
+        meridian_loop::spawn(async move {
+            let _slot = slot;
+            let Ok(Some(resolved)) = meridian_loop::off_thread(move || {
+                sounds::resolve(&bases, &theme, &lookup, &cached)
+            })
+            .await
+            else {
+                return;
+            };
+            let Some(shared) = shared.upgrade() else {
+                return;
+            };
+            let mixer = shared.mixer.borrow();
+            let Some(mixer) = mixer.as_ref() else {
+                return;
+            };
+            if let Some(clip) = shared.sounds.take_resolved(resolved) {
+                on_ready(&shared, mixer, clip);
+            }
+        });
+    }
+
+    fn play_theme(self: &Rc<Self>, name: String, quiet: bool) {
         if !Sounds::enabled() {
             return;
         }
+        {
+            let mixer = self.mixer.borrow();
+            let Some(mixer) = mixer.as_ref() else {
+                return;
+            };
+            if quiet && (mixer.playing() || self.sounds.busy_but(&name)) {
+                return;
+            }
+        }
+        let played = name.clone();
+        self.resolve_theme(vec![name], move |shared, mixer, clip| {
+            if !Sounds::enabled() {
+                return;
+            }
+            if quiet && (mixer.playing() || shared.sounds.busy_but(&played)) {
+                return;
+            }
+            if quiet {
+                shared.sounds.cut(&played);
+            }
+            shared.sounds.play_clip(mixer.core(), &played, clip);
+        });
+    }
+
+    fn test_channel(self: &Rc<Self>, channel: &str) {
+        let Some(&(_, position)) = POSITIONS.iter().find(|(name, _)| *name == channel) else {
+            return;
+        };
+        let Some(names) = sounds::channel_names(position) else {
+            return;
+        };
+        if self.mixer.borrow().is_none() {
+            return;
+        }
+        let lookup = names.iter().map(|name| (*name).to_owned()).collect();
+        let label = names[0];
+        self.resolve_theme(lookup, move |shared, mixer, clip| {
+            shared
+                .sounds
+                .play_channel_clip(mixer.core(), label, &clip, position);
+        });
+    }
+
+    fn play_file(self: &Rc<Self>, file: PathBuf) {
+        if !Sounds::enabled() || self.mixer.borrow().is_none() {
+            return;
+        }
+        let Some(slot) = self.sounds.begin_decode() else {
+            tracing::debug!("too many sounds decoding; dropping {}", file.display());
+            return;
+        };
         let shared = Rc::downgrade(self);
         meridian_loop::spawn(async move {
+            let _slot = slot;
             let read = file.clone();
             let Ok(Some(clip)) = meridian_loop::off_thread(move || sounds::decode(&read)).await
             else {
@@ -465,17 +562,6 @@ impl Shared {
             }
             Set::StreamMuted(id, muted) => mixer.set_stream_volume(id, None, muted),
             Set::StreamTarget(id, name) => mixer.set_stream_target(id, &name),
-            Set::Play(name) => self.sounds.play(mixer.core(), &name),
-            Set::PlayIfQuiet(name) => {
-                if !mixer.playing() && !self.sounds.busy_but(&name) {
-                    self.sounds.replay(mixer.core(), &name);
-                }
-            }
-            Set::TestChannel(channel) => {
-                if let Some(&(_, position)) = POSITIONS.iter().find(|(name, _)| *name == channel) {
-                    self.sounds.play_on(mixer.core(), position);
-                }
-            }
         }
     }
 

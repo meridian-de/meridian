@@ -8,7 +8,7 @@ use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     fs::File,
-    io::BufReader,
+    io::{BufReader, Read},
     path::{Path, PathBuf},
     rc::{Rc, Weak},
     time::SystemTime,
@@ -42,6 +42,20 @@ const BYTES_PER_SAMPLE: usize = size_of::<f32>();
 /// enough not to be heard over the one taking its place, slow enough not
 /// to click.
 const CUT_FADE_PER_SECOND: usize = 200;
+// Matches POSIX NAME_MAX so theme and sound names stay single path entries.
+const MAX_NAME_BYTES: usize = 255;
+// Bounds theme inheritance chains against loops or wide fan-out.
+const MAX_THEMES: usize = 64;
+// Bounds index.theme reads so an oversized file cannot exhaust memory.
+const MAX_INDEX_BYTES: usize = 64 * 1024;
+// Caps cached clips so distinct theme sounds cannot grow daemon memory without bound.
+const MAX_CACHED_CLIPS: usize = 32;
+// Caps cached PCM at about two full-length 192 kHz stereo clips.
+const MAX_CACHED_BYTES: usize = 32 * 1024 * 1024;
+// Caps simultaneous PipeWire streams to prevent node and fd exhaustion.
+const MAX_PLAYING: usize = 8;
+// Caps concurrent off-thread decodes so burst calls cannot exhaust memory.
+const MAX_PENDING_DECODES: usize = 8;
 
 /// A sound decoded: interleaved samples, one or two channels.
 #[derive(Debug, PartialEq)]
@@ -91,7 +105,89 @@ const CHANNEL_SOUNDS: [(u32, &[&str]); 9] = [
 
 struct Decoded {
     changed: Option<SystemTime>,
+    bytes: usize,
+    last_used: u64,
     clip: Rc<Clip>,
+}
+
+#[derive(Default)]
+struct Cache {
+    entries: HashMap<PathBuf, Decoded>,
+    bytes: usize,
+    tick: u64,
+}
+
+impl Cache {
+    fn next_tick(&mut self) -> u64 {
+        self.tick = self.tick.wrapping_add(1);
+        self.tick
+    }
+
+    fn get(&mut self, file: &Path, changed: Option<SystemTime>) -> Option<Rc<Clip>> {
+        let tick = self.next_tick();
+        let entry = self.entries.get_mut(file)?;
+        if entry.changed != changed {
+            return None;
+        }
+        entry.last_used = tick;
+        Some(Rc::clone(&entry.clip))
+    }
+
+    fn insert(&mut self, file: PathBuf, changed: Option<SystemTime>, clip: Rc<Clip>) {
+        let clip_bytes = clip.samples.len().saturating_mul(BYTES_PER_SAMPLE);
+        if clip_bytes > MAX_CACHED_BYTES {
+            return;
+        }
+        if let Some(previous) = self.entries.remove(&file) {
+            self.bytes = self.bytes.saturating_sub(previous.bytes);
+        }
+        while self.entries.len() >= MAX_CACHED_CLIPS
+            || self.bytes.saturating_add(clip_bytes) > MAX_CACHED_BYTES
+        {
+            let Some(oldest) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.last_used)
+                .map(|(path, _)| path.clone())
+            else {
+                break;
+            };
+            if let Some(removed) = self.entries.remove(&oldest) {
+                self.bytes = self.bytes.saturating_sub(removed.bytes);
+            }
+        }
+        let last_used = self.next_tick();
+        self.bytes = self.bytes.saturating_add(clip_bytes);
+        self.entries.insert(
+            file,
+            Decoded {
+                changed,
+                bytes: clip_bytes,
+                last_used,
+                clip,
+            },
+        );
+    }
+
+    fn snapshot(&self) -> HashMap<PathBuf, Option<SystemTime>> {
+        self.entries
+            .iter()
+            .map(|(path, entry)| (path.clone(), entry.changed))
+            .collect()
+    }
+}
+
+pub enum Resolved {
+    Cached(PathBuf, Option<SystemTime>),
+    Decoded(PathBuf, Option<SystemTime>, Clip),
+}
+
+pub struct DecodeSlot(Rc<Cell<usize>>);
+
+impl Drop for DecodeSlot {
+    fn drop(&mut self) {
+        self.0.set(self.0.get().saturating_sub(1));
+    }
 }
 
 struct Playing {
@@ -113,8 +209,9 @@ struct Place {
 }
 
 pub struct Sounds {
-    decoded: RefCell<HashMap<PathBuf, Decoded>>,
+    decoded: RefCell<Cache>,
     playing: Rc<RefCell<Vec<Playing>>>,
+    pending_decodes: Rc<Cell<usize>>,
     next_id: Cell<u64>,
 }
 
@@ -123,6 +220,7 @@ impl Sounds {
         Self {
             decoded: RefCell::default(),
             playing: Rc::default(),
+            pending_decodes: Rc::default(),
             next_id: Cell::new(0),
         }
     }
@@ -135,75 +233,54 @@ impl Sounds {
             .any(|playing| playing.name != name)
     }
 
-    /// Plays the theme's sound named `name` in place of the same sound
-    /// still playing, which fades away.
-    pub fn replay(&self, core: &Core, name: &str) {
+    pub fn cut(&self, name: &str) {
         for playing in self.playing.borrow().iter() {
             if playing.name == name {
                 playing.cut.set(true);
             }
         }
-        self.play(core, name);
     }
 
-    /// Plays the theme's sound named `name`, if it has one.
-    pub fn play(&self, core: &Core, name: &str) {
-        if !Self::enabled() {
-            return;
+    pub fn begin_decode(&self) -> Option<DecodeSlot> {
+        let pending = self.pending_decodes.get();
+        if pending >= MAX_PENDING_DECODES {
+            return None;
         }
-        let theme = Self::theme();
-        let Some(file) = find(&bases(), &theme, name) else {
-            tracing::debug!("no sound {name} in the theme {theme}");
-            return;
-        };
-        if let Some(clip) = self.decoded(file) {
-            self.start(core, name, clip);
-        }
+        self.pending_decodes.set(pending + 1);
+        Some(DecodeSlot(Rc::clone(&self.pending_decodes)))
     }
 
-    /// Plays the theme's sound naming the speaker at `position` from that
-    /// speaker alone, whether or not event sounds are on and however loud
-    /// alerts are, since it was asked for.
-    pub fn play_on(&self, core: &Core, position: u32) {
-        let Some(&(_, names)) = CHANNEL_SOUNDS.iter().find(|(known, _)| *known == position) else {
-            return;
-        };
-        let theme = Self::theme();
-        let Some(file) = names.iter().find_map(|name| find(&bases(), &theme, name)) else {
-            tracing::debug!("no sound for channel {position} in the theme {theme}");
-            return;
-        };
-        if let Some(clip) = self.decoded(file) {
-            self.start_with(core, names[0], Rc::new(clip.mono()), 1.0, Some(position));
+    pub fn cached_mtimes(&self) -> HashMap<PathBuf, Option<SystemTime>> {
+        self.decoded.borrow().snapshot()
+    }
+
+    pub fn take_resolved(&self, resolved: Resolved) -> Option<Rc<Clip>> {
+        match resolved {
+            Resolved::Cached(file, changed) => self.decoded.borrow_mut().get(&file, changed),
+            Resolved::Decoded(file, changed, clip) => {
+                let clip = Rc::new(clip);
+                self.decoded
+                    .borrow_mut()
+                    .insert(file, changed, Rc::clone(&clip));
+                Some(clip)
+            }
         }
     }
 
-    fn theme() -> String {
+    pub fn play_clip(&self, core: &Core, name: &str, clip: Rc<Clip>) {
+        self.start(core, name, clip);
+    }
+
+    pub fn play_channel_clip(&self, core: &Core, name: &str, clip: &Clip, position: u32) {
+        self.start_with(core, name, Rc::new(clip.mono()), 1.0, Some(position));
+    }
+
+    pub fn theme() -> String {
         Self::settings().theme
     }
 
     fn settings() -> groups::Sound {
         Store::desktop().get()
-    }
-
-    fn decoded(&self, file: PathBuf) -> Option<Rc<Clip>> {
-        let changed = std::fs::metadata(&file)
-            .and_then(|metadata| metadata.modified())
-            .ok();
-        if let Some(decoded) = self.decoded.borrow().get(&file)
-            && decoded.changed == changed
-        {
-            return Some(Rc::clone(&decoded.clip));
-        }
-        let clip = Rc::new(decode(&file)?);
-        self.decoded.borrow_mut().insert(
-            file,
-            Decoded {
-                changed,
-                clip: Rc::clone(&clip),
-            },
-        );
-        Some(clip)
     }
 
     /// Plays `clip`, decoded from `file`, as a notification may ask.
@@ -236,6 +313,10 @@ impl Sounds {
         gain: f32,
         position: Option<u32>,
     ) {
+        if self.playing.borrow().len() >= MAX_PLAYING {
+            tracing::debug!("sound playback limit reached; dropping {name}");
+            return;
+        }
         let id = self.next_id.get();
         self.next_id.set(id + 1);
         let cut = Rc::new(Cell::new(false));
@@ -381,11 +462,58 @@ fn format(clip: &Clip, speaker: Option<u32>) -> Vec<u8> {
     }
 }
 
-fn bases() -> Vec<PathBuf> {
+pub fn is_valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_NAME_BYTES
+        && name != "."
+        && name != ".."
+        && !name.contains(['/', '\\', '\0'])
+}
+
+pub fn channel_names(position: u32) -> Option<&'static [&'static str]> {
+    CHANNEL_SOUNDS
+        .iter()
+        .find(|(known, _)| *known == position)
+        .map(|&(_, names)| names)
+}
+
+pub fn bases() -> Vec<PathBuf> {
     meridian_dirs::data_folders()
         .into_iter()
         .map(|folder| folder.join("sounds"))
         .collect()
+}
+
+pub fn resolve(
+    bases: &[PathBuf],
+    theme: &str,
+    names: &[String],
+    cached: &HashMap<PathBuf, Option<SystemTime>>,
+) -> Option<Resolved> {
+    let file = names.iter().find_map(|name| find(bases, theme, name));
+    let Some(file) = file else {
+        tracing::debug!("no sound {names:?} in the theme {theme}");
+        return None;
+    };
+    let changed = std::fs::metadata(&file)
+        .and_then(|metadata| metadata.modified())
+        .ok();
+    if cached.get(&file) == Some(&changed) {
+        return Some(Resolved::Cached(file, changed));
+    }
+    let clip = decode(&file)?;
+    Some(Resolved::Decoded(file, changed, clip))
+}
+
+fn read_index(path: &Path) -> Option<String> {
+    let file = File::open(path).ok()?;
+    let limit = MAX_INDEX_BYTES as u64;
+    if file.metadata().ok()?.len() > limit {
+        return None;
+    }
+    let mut text = String::new();
+    file.take(limit + 1).read_to_string(&mut text).ok()?;
+    (text.len() <= MAX_INDEX_BYTES).then_some(text)
 }
 
 fn inherits(index: &str) -> Vec<String> {
@@ -411,14 +539,17 @@ fn themes(bases: &[PathBuf], theme: &str) -> Vec<String> {
     let mut seen = HashSet::new();
     let mut waiting = vec![theme.to_owned()];
     while let Some(theme) = waiting.pop() {
-        if theme.is_empty() || !seen.insert(theme.clone()) {
+        if !is_valid_name(&theme) || !seen.insert(theme.clone()) {
             continue;
+        }
+        if themes.len() >= MAX_THEMES {
+            break;
         }
         let index = bases
             .iter()
             .map(|base| base.join(&theme).join(INDEX))
             .find(|index| index.is_file());
-        if let Some(index) = index.and_then(|index| std::fs::read_to_string(index).ok()) {
+        if let Some(index) = index.and_then(|index| read_index(&index)) {
             // Looked in in the order listed.
             waiting.extend(inherits(&index).into_iter().rev());
         }
@@ -431,9 +562,15 @@ fn themes(bases: &[PathBuf], theme: &str) -> Vec<String> {
 }
 
 fn find(bases: &[PathBuf], theme: &str, name: &str) -> Option<PathBuf> {
+    if !is_valid_name(name) {
+        return None;
+    }
     let themes = themes(bases, theme);
     let mut name = name;
     loop {
+        if !is_valid_name(name) {
+            return None;
+        }
         let found = themes.iter().find_map(|theme| {
             bases.iter().find_map(|base| {
                 EXTENSIONS
@@ -757,5 +894,75 @@ mod tests {
     fn what_is_not_a_file_is_not_played() {
         let folders = Folders::new();
         assert_eq!(decode(folders.0.path()), None);
+    }
+
+    #[test]
+    fn sound_and_theme_names_cannot_escape_the_theme_folder() {
+        let folders = Folders::new();
+        let bases = [folders.base("system")];
+        let outside = folders.base("outside.wav");
+        std::fs::write(&outside, "").expect("outside sound");
+        let theme_root = folders.base("system").join("Warm");
+        std::fs::create_dir_all(theme_root.join("stereo")).expect("theme");
+        std::fs::write(theme_root.join("escape.wav"), "").expect("escape sound");
+        std::fs::write(folders.base("system").join("escape.wav"), "").expect("system escape");
+        folders.index("system", "Warm", "../Evil, /tmp/abs, Base");
+        folders.sound("system", "Base", "bell.oga");
+        folders.sound("system", "../Evil", "evil.oga");
+
+        let absolute = outside.with_extension("");
+        assert_eq!(find(&bases, "Warm", absolute.to_str().unwrap()), None);
+        assert_eq!(find(&bases, "Warm", "../escape"), None);
+        assert_eq!(find(&bases, "Warm", "../../escape"), None);
+        assert_eq!(find(&bases, "Warm", "sub/bell"), None);
+        assert_eq!(find(&bases, "Warm", "..-extra"), None);
+        assert_eq!(find(&bases, "../Evil", "evil"), None);
+        assert_eq!(themes(&bases, "Warm"), ["Warm", "Base", FALLBACK_THEME]);
+    }
+
+    #[test]
+    fn decoded_cache_bounds_entries_and_bytes() {
+        let mut cache = Cache::default();
+        let small = || {
+            Rc::new(Clip {
+                rate: 8000,
+                channels: 1,
+                samples: vec![0.0; 16],
+            })
+        };
+        for index in 0..MAX_CACHED_CLIPS {
+            cache.insert(PathBuf::from(format!("clip-{index}.wav")), None, small());
+        }
+        assert!(cache.get(Path::new("clip-0.wav"), None).is_some());
+        cache.insert(PathBuf::from("clip-extra.wav"), None, small());
+        assert_eq!(cache.entries.len(), MAX_CACHED_CLIPS);
+        assert!(cache.get(Path::new("clip-0.wav"), None).is_some());
+        assert!(cache.get(Path::new("clip-1.wav"), None).is_none());
+
+        let half_limit = MAX_CACHED_BYTES / BYTES_PER_SAMPLE / 2 + 1;
+        let large = || {
+            Rc::new(Clip {
+                rate: 48_000,
+                channels: 2,
+                samples: vec![0.0; half_limit],
+            })
+        };
+        cache.insert(PathBuf::from("large-a.wav"), None, large());
+        cache.insert(PathBuf::from("large-b.wav"), None, large());
+        assert!(cache.bytes <= MAX_CACHED_BYTES);
+        assert!(cache.get(Path::new("large-a.wav"), None).is_none());
+        assert!(cache.get(Path::new("large-b.wav"), None).is_some());
+    }
+
+    #[test]
+    fn pending_decodes_are_capped_and_released_on_drop() {
+        let sounds = Sounds::new();
+        let mut slots = Vec::new();
+        for _ in 0..MAX_PENDING_DECODES {
+            slots.push(sounds.begin_decode().expect("slot available"));
+        }
+        assert!(sounds.begin_decode().is_none());
+        slots.pop();
+        assert!(sounds.begin_decode().is_some());
     }
 }

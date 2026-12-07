@@ -245,20 +245,22 @@ impl Session {
         self.get("Volume").get().unwrap()
     }
 
+    fn try_call(&self, method: &str, arguments: &Variant) -> Result<Variant, glib::Error> {
+        self.bus.call_sync(
+            Some(NAME),
+            PATH,
+            INTERFACE,
+            method,
+            Some(arguments),
+            None,
+            DBusCallFlags::NONE,
+            -1,
+            gio::Cancellable::NONE,
+        )
+    }
+
     fn call(&self, method: &str, arguments: &Variant) {
-        self.bus
-            .call_sync(
-                Some(NAME),
-                PATH,
-                INTERFACE,
-                method,
-                Some(arguments),
-                None,
-                DBusCallFlags::NONE,
-                -1,
-                gio::Cancellable::NONE,
-            )
-            .unwrap();
+        self.try_call(method, arguments).unwrap();
     }
 
     fn play(&mut self, app: &str) {
@@ -939,6 +941,47 @@ fn a_sound_the_theme_lacks_plays_nothing() {
     session.call("Play", &("meridian-nothing-of-the-sort",).to_variant());
     thread::sleep(Duration::from_millis(500));
     assert!(session.sounds_playing().is_empty());
+}
+
+#[test]
+fn a_sound_name_with_a_path_is_refused() {
+    let session = Session::with_sound();
+    let outside = session.directory.path().join("outside.wav");
+    fs::write(&outside, silence(2)).unwrap();
+    let absolute = outside.with_extension("").to_string_lossy().into_owned();
+    assert!(
+        session
+            .try_call("Play", &(absolute.as_str(),).to_variant())
+            .is_err()
+    );
+    assert!(
+        session
+            .try_call("PlayIfQuiet", &("../outside",).to_variant())
+            .is_err()
+    );
+    assert!(
+        session
+            .try_call("Play", &("../../outside",).to_variant())
+            .is_err()
+    );
+    thread::sleep(Duration::from_millis(300));
+    assert!(session.sounds_playing().is_empty());
+}
+
+#[test]
+fn concurrent_sounds_are_capped() {
+    let session = Session::with_sound();
+    session.add_sound("meridian-long", 5);
+    for _ in 0..20 {
+        session.call("Play", &("meridian-long",).to_variant());
+    }
+    wait_until("sounds playing", || !session.sound_ids().is_empty());
+    thread::sleep(Duration::from_millis(300));
+    let active = session.sound_ids().len();
+    assert!(
+        active > 0 && active <= 8,
+        "expected at most 8 concurrent sounds, got {active}"
+    );
 }
 
 #[test]
