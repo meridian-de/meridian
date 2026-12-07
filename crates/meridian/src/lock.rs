@@ -186,6 +186,7 @@ impl State {
         self.pressed_button = None;
         self.give_input_back(None);
         self.close_overview(None);
+        self.close_switcher(false);
         self.cancel_touches();
         let time = InputTime::now();
         self.release_menus(time);

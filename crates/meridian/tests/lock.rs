@@ -535,3 +535,67 @@ fn an_input_method_grab_is_ignored_while_locked() {
         46,
     );
 }
+
+fn open_switcher(session: &Session) -> ((Running, WindowInfo), (Running, WindowInfo)) {
+    let (first_client, first) = session.open_window(Solid::new("first", 0xFF0000));
+    session.move_window(first.id, 20, 20);
+    let (second_client, second) = session.open_window(Solid::new("second", 0x0000FF));
+    session.move_window(second.id, 540, 20);
+    session.settle();
+    let before = session.screenshot().pixel(480, 300);
+    session.key("Alt_L", KeyAction::Press);
+    session.key("Tab", KeyAction::Tap);
+    wait_until(
+        || session.screenshot().pixel(480, 300) != before,
+        "the window switcher shown",
+    );
+    ((first_client, first), (second_client, second))
+}
+
+#[test]
+fn a_lock_closes_the_window_switcher_before_alt_is_released() {
+    let session = Session::start();
+    let ((_first_client, _first), (_second_client, second)) = open_switcher(&session);
+
+    let locker = Locker::lock(session.connect(), AMBER);
+    locker.wait_locked();
+    wait_shown(&session, rgb(AMBER));
+
+    session.key("Alt_L", KeyAction::Release);
+    session.settle();
+    locker.unlock();
+    session.settle();
+
+    assert!(
+        session.window(second.id).focused,
+        "releasing Alt while locked must not switch windows behind the lock"
+    );
+}
+
+#[test]
+fn a_lock_takes_clicks_when_locked_with_the_window_switcher_open() {
+    let session = Session::start();
+    let _windows = open_switcher(&session);
+
+    let locker = Locker::lock(session.connect(), AMBER);
+    locker.wait_locked();
+    wait_shown(&session, rgb(AMBER));
+
+    let mark = locker.heard().mark();
+    session.click(100, 100);
+    locker
+        .heard()
+        .wait_since(mark, "the lock button", |heard| *heard == Locking::Button);
+
+    session.key("Alt_L", KeyAction::Release);
+    session.key("Alt_L", KeyAction::Press);
+    session.key("Tab", KeyAction::Tap);
+    session.settle();
+    let mark = locker.heard().mark();
+    session.click(120, 120);
+    locker
+        .heard()
+        .wait_since(mark, "a button after Alt+Tab while locked", |heard| {
+            *heard == Locking::Button
+        });
+}

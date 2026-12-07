@@ -139,6 +139,9 @@ fn still_held(held: Modifiers, state: &ModifiersState) -> bool {
 
 impl State {
     pub(crate) fn switch_windows(&mut self, backward: bool, app_only: bool, held: Modifiers) {
+        if self.locked() {
+            return;
+        }
         let by = if backward { -1 } else { 1 };
         if let Some(switcher) = self.shell.switcher.as_mut() {
             switcher.step(by);
@@ -268,7 +271,7 @@ impl State {
         }
     }
 
-    fn close_switcher(&mut self, choose: bool) {
+    pub(crate) fn close_switcher(&mut self, choose: bool) {
         let Some(mut switcher) = self.shell.switcher.take() else {
             return;
         };
