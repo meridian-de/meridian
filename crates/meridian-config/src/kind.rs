@@ -143,43 +143,54 @@ impl Kind {
 }
 
 fn set<G: Group>(store: &Store, key: &str, value: Option<Value>) -> Result<(), Error> {
-    let unknown = || Error::UnknownKey {
-        group: G::NAME.to_owned(),
-        key: key.to_owned(),
-    };
-    let new = match value {
+    if !G::keys().iter().any(|known| known.name == key) {
+        return Err(Error::UnknownKey {
+            group: G::NAME.to_owned(),
+            key: key.to_owned(),
+        });
+    }
+    let mut outcome = Ok(());
+    store.update::<G>(|group| match apply_key::<G>(store, group, key, value) {
+        Ok(updated) => *group = updated,
+        Err(error) => outcome = Err(error),
+    })?;
+    outcome
+}
+
+fn apply_key<G: Group>(
+    store: &Store,
+    current: &G,
+    key: &str,
+    value: Option<Value>,
+) -> Result<G, Error> {
+    let mut table = table_of(current);
+    match value {
         None => {
             let defaults = store.defaults::<G>();
-            let mut table = table_of(&store.read::<G>().value);
-            if !defaults.contains_key(key) && !table.contains_key(key) {
-                return Err(unknown());
-            }
             match defaults.get(key) {
                 Some(default) => table.insert(key.to_owned(), default.clone()),
                 None => table.remove(key),
             };
-            Value::Table(table).try_into::<G>().map_err(|_| unknown())?
+            Value::Table(table)
+                .try_into()
+                .map_err(|_| Error::UnknownKey {
+                    group: G::NAME.to_owned(),
+                    key: key.to_owned(),
+                })
         }
         Some(value) => {
-            let mut table = table_of(&store.read::<G>().value);
-            table.insert(key.to_owned(), value.clone());
-            let new: G = Value::Table(table)
+            let shown = value.to_string();
+            table.insert(key.to_owned(), value);
+            Value::Table(table)
                 .try_into()
                 .map_err(|error| Error::Value {
                     group: G::NAME.to_owned(),
                     key: key.to_owned(),
-                    value: value.to_string(),
+                    value: shown,
                     message: error.message().to_owned(),
-                })?;
-            // A key the group does not know is dropped as the value is read;
-            // one it knows may be written in its own type, 1 as 1.0.
-            if !table_of(&new).contains_key(key) {
-                return Err(unknown());
-            }
-            new
+                })
         }
-    };
-    store.update::<G>(|group| *group = new).map(drop)
+    }
 }
 
 #[cfg(test)]

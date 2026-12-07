@@ -1011,3 +1011,51 @@ fn a_writer_makes_its_writes_in_the_order_asked_and_tells_each() {
     );
     assert_eq!(store.get::<Dock>().icon_size, 56);
 }
+
+#[test]
+fn kind_unset_succeeds_for_unset_optional_key_and_rejects_unknown_key() {
+    let (_root, store) = store();
+    let chosen = Kind::of::<Chosen>();
+    assert_eq!(store.get::<Chosen>().apps, None);
+    chosen
+        .unset(&store, "apps")
+        .expect("unset optional key at None default");
+    assert_eq!(store.get::<Chosen>().apps, None);
+    assert!(matches!(
+        chosen.unset(&store, "no-such-key"),
+        Err(Error::UnknownKey { ref key, .. }) if key == "no-such-key"
+    ));
+}
+
+#[test]
+fn kind_set_preserves_concurrent_updates_to_other_keys() {
+    let (_root, store) = store();
+    let (locked_tx, locked_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let store_a = store.clone();
+    let holder = std::thread::spawn(move || {
+        store_a
+            .update::<Dock>(|dock| {
+                locked_tx.send(()).expect("signal locked");
+                release_rx.recv().expect("wait release");
+                dock.icon_size = 64;
+            })
+            .expect("first update");
+    });
+    locked_rx.recv().expect("holder acquired lock");
+
+    let store_b = store.clone();
+    let setter = std::thread::spawn(move || {
+        Kind::of::<Dock>()
+            .set(&store_b, "autohide", toml::Value::Boolean(true))
+            .expect("kind set");
+    });
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    release_tx.send(()).expect("release holder");
+    holder.join().expect("holder joined");
+    setter.join().expect("setter joined");
+
+    let dock = store.get::<Dock>();
+    assert_eq!(dock.icon_size, 64);
+    assert!(dock.autohide);
+}
