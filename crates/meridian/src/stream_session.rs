@@ -110,7 +110,10 @@ impl State {
                 ..Change::default()
             }),
         ));
-        self.configure_outputs(settings, false)?;
+        if let Err(error) = self.configure_outputs(settings, false) {
+            self.hand_session_back();
+            return Err(error.into());
+        }
         let area = output_area(&display).to_f64();
         self.pointer_moved(
             (
@@ -351,7 +354,7 @@ impl State {
         }
     }
 
-    fn hand_session_back(&mut self) {
+    pub(crate) fn hand_session_back(&mut self) {
         let Some(session) = self.stream_session.take() else {
             return;
         };
@@ -447,5 +450,42 @@ fn ask_for_lock(address: Option<String>) {
         });
     if let Err(error) = asking {
         tracing::warn!("cannot ask for the lock: {error}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use calloop::EventLoop;
+
+    use super::*;
+    use crate::config::{BackendKind, Config, SettingsSource};
+
+    #[test]
+    fn take_session_rolls_back_when_configure_outputs_fails() {
+        let mut event_loop = EventLoop::try_new().expect("event loop");
+        let config = Config {
+            backend: BackendKind::Headless { outputs: 1 },
+            output_size: Some(Size::from((64, 48))),
+            settings: SettingsSource::Fixed,
+            ..Config::default()
+        };
+        let mut state = State::new(&config, &mut event_loop, false).expect("headless state");
+        let monitor = state.shell.outputs[0].clone();
+
+        let result = state.take_session(Wanted {
+            size: (1280, 720).into(),
+            millihertz: 60_000,
+            scale: 0.0,
+        });
+        assert!(result.is_err());
+        assert!(state.stream_session.is_none());
+        assert!(state.shell.stream_display.is_none());
+        assert!(state.enabled(&monitor));
+        assert!(
+            state
+                .heads
+                .iter()
+                .all(|head| head.output.name() != DISPLAY_NAME)
+        );
     }
 }
