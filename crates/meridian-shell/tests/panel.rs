@@ -5498,3 +5498,174 @@ fn sandboxed_tray_items_cannot_load_host_icon_paths_or_theme_folders() {
         panel.red_icon(bar.clone()).is_some()
     });
 }
+
+mod idle_watch {
+    use std::os::unix::net::UnixStream;
+
+    use wayland_client::{
+        Connection, Dispatch, EventQueue, Proxy, QueueHandle,
+        globals::{GlobalListContents, registry_queue_init},
+        protocol::{wl_registry, wl_seat::WlSeat},
+    };
+    use wayland_protocols::ext::idle_notify::v1::client::{
+        ext_idle_notification_v1::{self, ExtIdleNotificationV1},
+        ext_idle_notifier_v1::ExtIdleNotifierV1,
+    };
+
+    #[derive(Default)]
+    struct State {
+        idled: bool,
+    }
+
+    impl Dispatch<ExtIdleNotificationV1, ()> for State {
+        fn event(
+            state: &mut Self,
+            _: &ExtIdleNotificationV1,
+            event: ext_idle_notification_v1::Event,
+            (): &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+            if matches!(event, ext_idle_notification_v1::Event::Idled) {
+                state.idled = true;
+            }
+        }
+    }
+
+    impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
+        fn event(
+            _: &mut Self,
+            _: &wl_registry::WlRegistry,
+            _: wl_registry::Event,
+            _: &GlobalListContents,
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    macro_rules! ignore {
+        ($($iface:ty),* $(,)?) => {$(
+            impl Dispatch<$iface, ()> for State {
+                fn event(
+                    _: &mut Self,
+                    _: &$iface,
+                    _: <$iface as Proxy>::Event,
+                    (): &(),
+                    _: &Connection,
+                    _: &QueueHandle<Self>,
+                ) {}
+            }
+        )*};
+    }
+
+    ignore!(ExtIdleNotifierV1, WlSeat);
+
+    pub struct IdleWatch {
+        connection: Connection,
+        queue: EventQueue<State>,
+        state: State,
+    }
+
+    impl IdleWatch {
+        pub fn start(stream: UnixStream, timeout_ms: u32) -> Self {
+            let connection = Connection::from_socket(stream).expect("wayland connection");
+            let (globals, mut queue) =
+                registry_queue_init::<State>(&connection).expect("wayland globals");
+            let handle = queue.handle();
+            let notifier: ExtIdleNotifierV1 = globals
+                .bind(&handle, 1..=2, ())
+                .expect("ext_idle_notifier_v1");
+            let seat: WlSeat = globals.bind(&handle, 1..=9, ()).expect("wl_seat");
+            notifier.get_idle_notification(timeout_ms, &seat, &handle, ());
+            let mut state = State::default();
+            queue.roundtrip(&mut state).expect("idle watch roundtrip");
+            Self {
+                connection,
+                queue,
+                state,
+            }
+        }
+
+        pub fn idled(&mut self) -> bool {
+            let _ = self.connection.flush();
+            self.queue
+                .roundtrip(&mut self.state)
+                .expect("idle watch roundtrip");
+            self.state.idled
+        }
+    }
+}
+
+#[test]
+fn keep_awake_stays_active_when_its_output_disconnects() {
+    let panel = Panel::start_in(Panel::builder().config::<groups::Panel>(|panel| {
+        panel.layouts = groups::Panel::laid_out(&[("start", "keep-awake")]);
+    }));
+    let compositor = panel.session.compositor();
+    let first = compositor.outputs()[0].name.clone();
+    let second = compositor.plug("HEADLESS-2").name;
+    wait_until("bars on both outputs", || {
+        compositor
+            .layers()
+            .iter()
+            .filter(|layer| layer.namespace == "panel")
+            .count()
+            == 2
+    });
+
+    compositor.click(20, 16);
+    wait_until("Keep Awake pill active", || {
+        let image = panel.screenshot();
+        (0..80)
+            .flat_map(|x| (2..30).map(move |y| (x, y)))
+            .filter(|&(x, y)| accented(image.pixel(x, y)))
+            .count()
+            > 300
+    });
+
+    let mut watch = idle_watch::IdleWatch::start(compositor.connect(), 300);
+    std::thread::sleep(Duration::from_millis(550));
+    assert!(
+        !watch.idled(),
+        "Keep Awake should inhibit idle while both outputs are connected"
+    );
+
+    compositor.request(meridian_testing::Request::Unplug(first));
+    wait_until("bar remains on second output", || {
+        compositor.outputs().len() == 1
+            && compositor
+                .layers()
+                .iter()
+                .filter(|layer| layer.namespace == "panel")
+                .count()
+                == 1
+    });
+    compositor.settle();
+    std::thread::sleep(Duration::from_millis(650));
+    assert!(
+        !watch.idled(),
+        "Keep Awake should stay active on remaining output after primary disconnects"
+    );
+
+    compositor.request(meridian_testing::Request::Unplug(second));
+    wait_until("zero outputs remain", || compositor.outputs().is_empty());
+    let third = compositor.plug("HEADLESS-3").name;
+    wait_until("bar on replacement output", || {
+        compositor
+            .outputs()
+            .iter()
+            .any(|output| output.name == third)
+            && compositor
+                .layers()
+                .iter()
+                .any(|layer| layer.namespace == "panel")
+    });
+    compositor.settle();
+    let mut reattached = idle_watch::IdleWatch::start(compositor.connect(), 300);
+    std::thread::sleep(Duration::from_millis(550));
+    assert!(
+        !reattached.idled(),
+        "Keep Awake should re-inhibit once a replacement output connects"
+    );
+}

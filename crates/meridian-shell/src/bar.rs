@@ -254,6 +254,7 @@ struct Bars {
     shades: HashMap<String, crate::edge::Shade>,
     tints: HashMap<String, Color>,
     kept_on: Option<String>,
+    surfaces: HashMap<String, WlSurface>,
     now: Option<meridian_time::ZonedDateTime>,
     tick: Option<ClockTick>,
     keyboard: (bool, bool),
@@ -306,6 +307,7 @@ impl Bars {
             shades: HashMap::new(),
             tints: HashMap::new(),
             kept_on: None,
+            surfaces: HashMap::new(),
             now: None,
             tick: None,
             keyboard: (false, false),
@@ -533,28 +535,39 @@ impl Bars {
     }
 
     fn made(&mut self, output: String, surface: &WlSurface) {
-        if self
-            .kept_on
-            .as_ref()
-            .is_none_or(|kept| !self.outputs.iter().any(|shown| shown.name == *kept))
-            || self.kept_on.as_ref() == Some(&output)
-        {
-            self.shell.wayland.always_shows(Some(surface.clone()));
-            self.kept_on = Some(output);
+        if self.outputs.iter().any(|shown| shown.name == output) {
+            self.surfaces.insert(output, surface.clone());
         }
+        self.sync_awake_surface();
     }
 
     fn outputs(&mut self, outputs: Vec<Output>) {
         self.outputs = outputs;
-        if self
-            .kept_on
-            .as_ref()
-            .is_some_and(|kept| !self.outputs.iter().any(|shown| shown.name == *kept))
+        self.surfaces
+            .retain(|name, _| self.outputs.iter().any(|shown| shown.name == *name));
+        self.sync_awake_surface();
+        self.place();
+    }
+
+    fn sync_awake_surface(&mut self) {
+        if let Some(kept) = self.kept_on.as_deref()
+            && let Some(surface) = self.surfaces.get(kept)
         {
+            self.shell.wayland.always_shows(Some(surface.clone()));
+            return;
+        }
+        let next = self.outputs.iter().find_map(|output| {
+            self.surfaces
+                .get(&output.name)
+                .map(|surface| (output.name.clone(), surface.clone()))
+        });
+        if let Some((output, surface)) = next {
+            self.kept_on = Some(output);
+            self.shell.wayland.always_shows(Some(surface));
+        } else {
             self.kept_on = None;
             self.shell.wayland.always_shows(None);
         }
-        self.place();
     }
 
     fn menu_closed(&mut self) {
