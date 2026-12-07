@@ -4,7 +4,7 @@
 //! as the program holds it.
 
 #[cfg(feature = "own-drawing")]
-use std::{any::Any, rc::Weak};
+use std::any::Any;
 use std::{
     cell::RefCell,
     collections::HashMap,
@@ -15,7 +15,7 @@ use std::{
         fd::{AsFd, BorrowedFd, OwnedFd},
         unix::fs::FileExt,
     },
-    rc::Rc,
+    rc::{Rc, Weak},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -35,6 +35,7 @@ use wayland_client::{
     protocol::{
         wl_buffer::{self, WlBuffer},
         wl_shm,
+        wl_surface::WlSurface,
     },
 };
 use wayland_protocols::wp::linux_dmabuf::zv1::client::{
@@ -51,6 +52,7 @@ use crate::{
         meridian_canvas_image_v1::{self, MeridianCanvasImageV1},
         meridian_canvas_manager_v1::MeridianCanvasManagerV1,
         meridian_canvas_timeline_v1::MeridianCanvasTimelineV1,
+        meridian_canvas_v1::MeridianCanvasV1,
     },
     syncobj,
 };
@@ -163,7 +165,7 @@ enum FrameSlotInner {
         size: (u32, u32),
         object: MeridianCanvasImageV1,
         buffer: Option<WlBuffer>,
-        release: RefCell<Option<CompositorTimeline>>,
+        release: Rc<RefCell<Option<CompositorTimeline>>>,
         connection: Connection,
     },
     #[cfg(feature = "own-drawing")]
@@ -197,7 +199,7 @@ impl Drop for FrameSlot {
             ..
         } = &mut self.0
         {
-            *release.get_mut() = None;
+            *release.borrow_mut() = None;
             object.destroy();
             if let Some(buffer) = buffer.take() {
                 buffer.destroy();
@@ -655,6 +657,41 @@ struct CachedPushedSlot {
     encoding: ColorEncoding,
     plane_ids: Vec<(u64, u64)>,
     slot: FrameSlot,
+    last_used: u64,
+    in_flight: Option<Arc<AtomicBool>>,
+}
+
+impl CachedPushedSlot {
+    fn is_in_flight(&self) -> bool {
+        self.in_flight
+            .as_ref()
+            .is_some_and(|done| !done.load(Ordering::Acquire))
+    }
+}
+
+struct PendingV9Present {
+    source_id: ImageId,
+    size: (u32, u32),
+    slot_release: Rc<RefCell<Option<CompositorTimeline>>>,
+    damage: Vec<DamageRect>,
+    acquire_sync_file: Option<OwnedFd>,
+    released: Option<ReleaseCallback>,
+}
+
+enum AcquireSync {
+    None,
+    Timeline(MeridianCanvasTimelineV1, u64),
+    WaitFd(OwnedFd),
+}
+
+fn wrap_release(released: ReleaseCallback) -> (Arc<AtomicBool>, ReleaseCallback) {
+    let done = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&done);
+    let wrapped: ReleaseCallback = Box::new(move || {
+        flag.store(true, Ordering::Release);
+        released();
+    });
+    (done, wrapped)
 }
 
 fn dmabuf_plane_ids(dmabuf: &OwnedDmabuf) -> Option<Vec<(u64, u64)>> {
@@ -695,14 +732,19 @@ struct LiveFrame {
     own: Option<OwnLive>,
     compositor: Option<Image>,
     compositor_slot: Option<(ImageId, MeridianCanvasImageV1)>,
-    pending_v9_source: Option<ImageId>,
+    pending_v9: Option<PendingV9Present>,
+    v9_generation: u64,
+    pending_v9_acquire: Option<PendingLegacyWatch>,
+    v9_fallback_release: Option<ReleaseCallback>,
     legacy_present: Option<(ImageId, Option<ReleaseCallback>)>,
     legacy_generation: u64,
     pending_legacy_watch: Option<PendingLegacyWatch>,
     shm_staging: Option<ShmStaging>,
     pushed_slots: HashMap<u64, CachedPushedSlot>,
+    pushed_slot_use: u64,
+    active_pushed_slot: Option<u64>,
     pushed_slot_epoch: u64,
-    ephemeral_slot: Option<FrameSlot>,
+    retired_slots: Vec<(Arc<AtomicBool>, FrameSlot)>,
     drm_device: Option<Rc<OwnedFd>>,
     compositor_acquire: Option<CompositorTimeline>,
     surface: Option<wayland_client::backend::ObjectId>,
@@ -727,6 +769,35 @@ impl LiveFrame {
         Some(dev)
     }
 
+    fn queue_pending_v9(&mut self, pending: PendingV9Present) -> Vec<ReleaseCallback> {
+        let canceled = self.cancel_pending_v9();
+        self.size = Some(pending.size);
+        self.pending_v9 = Some(pending);
+        canceled
+    }
+
+    fn cancel_pending_v9(&mut self) -> Vec<ReleaseCallback> {
+        self.v9_generation = self.v9_generation.wrapping_add(1);
+        let mut callbacks = Vec::new();
+        if let Some(cb) = self.pending_v9.take().and_then(|pending| pending.released) {
+            callbacks.push(cb);
+        }
+        if let Some(watch) = self.pending_v9_acquire.take()
+            && let Some(cb) = watch.released.lock().ok().and_then(|mut g| g.take())
+        {
+            callbacks.push(cb);
+        }
+        callbacks
+    }
+
+    fn cancel_v9(&mut self) -> Vec<ReleaseCallback> {
+        let mut callbacks = self.cancel_pending_v9();
+        if let Some(cb) = self.v9_fallback_release.take() {
+            callbacks.push(cb);
+        }
+        callbacks
+    }
+
     fn cancel_legacy(&mut self) -> Vec<ReleaseCallback> {
         self.legacy_generation = self.legacy_generation.wrapping_add(1);
         let mut callbacks = Vec::new();
@@ -739,6 +810,71 @@ impl LiveFrame {
             callbacks.push(cb);
         }
         callbacks
+    }
+
+    fn cancel_all(&mut self) -> Vec<ReleaseCallback> {
+        let mut callbacks = self.cancel_v9();
+        callbacks.extend(self.cancel_legacy());
+        callbacks
+    }
+
+    fn prune_retired_slots(&mut self) {
+        self.retired_slots
+            .retain(|(done, _)| !done.load(Ordering::Acquire));
+    }
+
+    fn retire_slot(&mut self, done: Arc<AtomicBool>, slot: FrameSlot) {
+        self.prune_retired_slots();
+        if !done.load(Ordering::Acquire) {
+            self.retired_slots.push((done, slot));
+        }
+    }
+
+    fn retire_cached_slot(&mut self, cached: CachedPushedSlot) {
+        if let Some(done) = cached.in_flight
+            && !done.load(Ordering::Acquire)
+        {
+            self.retired_slots.push((done, cached.slot));
+        }
+    }
+
+    fn retire_all_pushed_slots(&mut self) {
+        self.active_pushed_slot = None;
+        let slots = std::mem::take(&mut self.pushed_slots);
+        for (_, cached) in slots {
+            self.retire_cached_slot(cached);
+        }
+    }
+
+    fn evict_lru_pushed_slot(&mut self) {
+        let active = self.active_pushed_slot;
+        let victim = self
+            .pushed_slots
+            .iter()
+            .filter(|(key, cached)| Some(**key) != active && !cached.is_in_flight())
+            .min_by_key(|(_, cached)| cached.last_used)
+            .or_else(|| {
+                self.pushed_slots
+                    .iter()
+                    .filter(|(key, _)| Some(**key) != active)
+                    .min_by_key(|(_, cached)| cached.last_used)
+            })
+            .map(|(key, _)| *key);
+        if let Some(key) = victim
+            && let Some(evicted) = self.pushed_slots.remove(&key)
+        {
+            self.retire_cached_slot(evicted);
+        }
+    }
+
+    fn insert_pushed_slot(&mut self, slot_key: u64, cached: CachedPushedSlot) {
+        self.prune_retired_slots();
+        if let Some(old) = self.pushed_slots.remove(&slot_key) {
+            self.retire_cached_slot(old);
+        } else if self.pushed_slots.len() >= MAX_PUSHED_DMABUF_SLOTS {
+            self.evict_lru_pushed_slot();
+        }
+        self.pushed_slots.insert(slot_key, cached);
     }
 }
 
@@ -759,10 +895,11 @@ impl Drop for LiveFrame {
         if let Some((_, object)) = self.compositor_slot.take() {
             object.destroy();
         }
-        let callbacks = self.cancel_legacy();
+        let callbacks = self.cancel_all();
         self.shm_staging = None;
         self.pushed_slots.clear();
-        self.ephemeral_slot = None;
+        self.active_pushed_slot = None;
+        self.retired_slots.clear();
         self.compositor_acquire = None;
         self.drm_device = None;
         fire_callbacks(callbacks);
@@ -792,14 +929,19 @@ impl FrameSink {
             own: None,
             compositor: None,
             compositor_slot: None,
-            pending_v9_source: None,
+            pending_v9: None,
+            v9_generation: 0,
+            pending_v9_acquire: None,
+            v9_fallback_release: None,
             legacy_present: None,
             legacy_generation: 0,
             pending_legacy_watch: None,
             shm_staging: None,
             pushed_slots: HashMap::new(),
+            pushed_slot_use: 0,
+            active_pushed_slot: None,
             pushed_slot_epoch: 0,
-            ephemeral_slot: None,
+            retired_slots: Vec::new(),
             drm_device: None,
             compositor_acquire: None,
             surface: None,
@@ -839,7 +981,8 @@ impl FrameSink {
                 {
                     let mut live = rc.borrow_mut();
                     if live.pushed_slot_epoch != epoch {
-                        live.pushed_slots.clear();
+                        live.retire_all_pushed_slots();
+                        live.prune_retired_slots();
                         live.pushed_slot_epoch = epoch;
                     }
                 }
@@ -907,10 +1050,13 @@ impl FrameSink {
         if acquire.is_some() {
             match self.import_dmabuf(desc) {
                 Ok(slot) => {
-                    if let Err(error) = self.present(&slot, &[], acquire, Some(released)) {
+                    let (done, wrapped) = wrap_release(released);
+                    if let Err(error) = self.present(&slot, &[], acquire, Some(wrapped)) {
                         tracing::warn!("cannot present pushed dmabuf: {error}");
                     } else {
-                        self.0.borrow_mut().ephemeral_slot = Some(slot);
+                        let mut live = self.0.borrow_mut();
+                        live.active_pushed_slot = None;
+                        live.retire_slot(done, slot);
                     }
                 }
                 Err(error) => {
@@ -920,10 +1066,15 @@ impl FrameSink {
             }
             return;
         }
-        self.0.borrow_mut().ephemeral_slot = None;
+        {
+            let mut live = self.0.borrow_mut();
+            live.active_pushed_slot = None;
+            live.prune_retired_slots();
+        }
         if !self.update_dmabuf(desc, released) {
             tracing::warn!("cannot update frame sink from pushed dmabuf");
         }
+        self.0.borrow_mut().prune_retired_slots();
     }
 
     fn deliver_pushed_dmabuf_slot(
@@ -960,13 +1111,7 @@ impl FrameSink {
             };
             match self.import_dmabuf(desc) {
                 Ok(imported) => {
-                    let mut live = self.0.borrow_mut();
-                    if live.pushed_slots.len() >= MAX_PUSHED_DMABUF_SLOTS
-                        && !live.pushed_slots.contains_key(&slot_key)
-                    {
-                        live.pushed_slots.clear();
-                    }
-                    live.pushed_slots.insert(
+                    self.0.borrow_mut().insert_pushed_slot(
                         slot_key,
                         CachedPushedSlot {
                             width: dmabuf.width,
@@ -976,6 +1121,8 @@ impl FrameSink {
                             encoding: dmabuf.encoding,
                             plane_ids: plane_ids.unwrap_or_default(),
                             slot: imported,
+                            last_used: 0,
+                            in_flight: None,
                         },
                     );
                 }
@@ -989,9 +1136,18 @@ impl FrameSink {
         // Temporarily extract the cached slot to avoid holding a `RefCell`
         // borrow across `FrameSink::present`.
         let cached = self.0.borrow_mut().pushed_slots.remove(&slot_key);
-        if let Some(cached) = cached {
-            let result = self.present(&cached.slot, &[], acquire, Some(released));
-            self.0.borrow_mut().pushed_slots.insert(slot_key, cached);
+        if let Some(mut cached) = cached {
+            let (done, wrapped) = wrap_release(released);
+            let result = self.present(&cached.slot, &[], acquire, Some(wrapped));
+            let mut live = self.0.borrow_mut();
+            live.prune_retired_slots();
+            live.pushed_slot_use = live.pushed_slot_use.wrapping_add(1);
+            cached.last_used = live.pushed_slot_use;
+            if result.is_ok() {
+                cached.in_flight = (!done.load(Ordering::Acquire)).then_some(done);
+                live.active_pushed_slot = Some(slot_key);
+            }
+            live.pushed_slots.insert(slot_key, cached);
             if let Err(error) = result {
                 tracing::warn!("cannot present pushed dmabuf slot {slot_key}: {error}");
             }
@@ -1050,7 +1206,7 @@ impl FrameSink {
             size: (dmabuf.width, dmabuf.height),
             object,
             buffer: Some(buffer),
-            release: RefCell::new(None),
+            release: Rc::new(RefCell::new(None)),
             connection,
         }))
     }
@@ -1087,17 +1243,53 @@ impl FrameSink {
         Ok(FrameSlot(FrameSlotInner::Own { size, texture }))
     }
 
-    pub(crate) fn attach_surface(&self, surface: &wayland_client::backend::ObjectId) {
-        let mut live = self.0.borrow_mut();
-        live.surface = Some(surface.clone());
-        if let Some(source_id) = live.pending_v9_source.take()
-            && let Some((slot_id, _)) = &live.compositor_slot
-            && let Some(display) = &live.display
-            && let Some((_, canvas)) = display
-                .canvas_for(surface)
+    pub(crate) fn attach_surface(&self, surface_id: &wayland_client::backend::ObjectId) {
+        let ready = {
+            let mut live = self.0.borrow_mut();
+            live.surface = Some(surface_id.clone());
+            let Some(slot_id) = live.compositor_slot.as_ref().map(|(id, _)| *id) else {
+                return;
+            };
+            let Some(display) = live.display.clone() else {
+                return;
+            };
+            #[cfg_attr(
+                not(feature = "own-drawing"),
+                expect(
+                    irrefutable_let_patterns,
+                    reason = "only Compositor variant exists without own-drawing"
+                )
+            )]
+            let Canvases::Compositor(manager) = display.0.globals.canvases.clone() else {
+                return;
+            };
+            let Some((wl_surface, canvas)) = display
+                .canvas_for(surface_id)
                 .filter(|(_, c)| c.version() >= 9)
-        {
-            canvas.present_image(slot_id.0, source_id.0, None, 0, 0, None, 0, 0);
+            else {
+                return;
+            };
+            let Some(pending) = live.pending_v9.take() else {
+                return;
+            };
+            (slot_id, display, manager, wl_surface, canvas, pending)
+        };
+        let (slot_id, display, manager, wl_surface, canvas, mut pending) = ready;
+        let mut released = ReleaseGuard::new(pending.released.take());
+        if let Err(error) = submit_v9_present(
+            &self.0,
+            self.0.borrow_mut(),
+            &display,
+            &manager,
+            &wl_surface,
+            &canvas,
+            slot_id,
+            pending,
+            &mut released,
+            false,
+            false,
+        ) {
+            tracing::warn!("cannot present pending frame: {error}");
         }
     }
 
@@ -1105,9 +1297,9 @@ impl FrameSink {
     /// and explicit `acquire_sync_file` / `released` completion callback.
     ///
     /// `released` runs once a subsequent frame or [`Self::clear`] replaces this
-    /// slot and all GPU passes reading it have completed (or immediately when
-    /// no surface is showing the sink). Callers should keep at least two slots
-    /// in flight.
+    /// slot and all GPU passes reading it have completed (or once superseded
+    /// before a surface attaches). Callers should keep at least two slots in
+    /// flight.
     ///
     /// # Errors
     /// Returns [`FrameError`] if the slot belongs to another backend or the
@@ -1154,6 +1346,7 @@ impl FrameSink {
                     return Ok(());
                 }
                 present_compositor(
+                    &self.0,
                     live,
                     &manager,
                     *source_id,
@@ -1227,14 +1420,15 @@ impl FrameSink {
         if let Some((_, object)) = live.compositor_slot.take() {
             object.destroy();
         }
-        live.pending_v9_source = None;
-        let callbacks = live.cancel_legacy();
+        let callbacks = live.cancel_all();
+        live.active_pushed_slot = None;
         live.shm_staging = None;
         live.size = Some(image.size());
         live.compositor = Some(image);
         display.0.heard.borrow_mut().changed = true;
         drop(live);
         fire_callbacks(callbacks);
+        self.0.borrow_mut().prune_retired_slots();
         display.flush();
         display.tell();
         true
@@ -1313,11 +1507,9 @@ impl FrameSink {
         if let Some((_, object)) = live.compositor_slot.take() {
             object.destroy();
         }
-        live.pending_v9_source = None;
-        let callbacks = live.cancel_legacy();
+        let callbacks = live.cancel_all();
         live.shm_staging = None;
-        live.pushed_slots.clear();
-        live.ephemeral_slot = None;
+        live.retire_all_pushed_slots();
         live.compositor = None;
         live.size = None;
         let display = live.display.clone();
@@ -1326,6 +1518,7 @@ impl FrameSink {
         }
         drop(live);
         fire_callbacks(callbacks);
+        self.0.borrow_mut().prune_retired_slots();
         if let Some(display) = display {
             display.flush();
             display.tell();
@@ -1518,7 +1711,12 @@ fn pick_and_write_shm_slot(
     Ok((slot_idx, !full_copy))
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "commits staged wl_shm frame across v9 and legacy compositor paths"
+)]
 fn commit_shm_image(
+    cell: &Rc<RefCell<LiveFrame>>,
     mut live: std::cell::RefMut<'_, LiveFrame>,
     display: &Display,
     manager: &MeridianCanvasManagerV1,
@@ -1527,16 +1725,18 @@ fn commit_shm_image(
     size: (u32, u32),
     damage: &[DamageRect],
 ) -> bool {
-    let callbacks = live.cancel_legacy();
+    live.active_pushed_slot = None;
     if manager.version() >= 9 {
+        let callbacks = live.cancel_legacy();
         if let Some(staging) = &mut live.shm_staging
             && let Some(prev) = staging.presented_image.replace(image_object)
         {
             prev.destroy();
         }
-        let dummy_release = RefCell::new(None);
+        let dummy_release = Rc::new(RefCell::new(None));
         let mut no_release = ReleaseGuard::new(None);
         let ok = present_compositor(
+            cell,
             live,
             manager,
             source_id,
@@ -1548,8 +1748,10 @@ fn commit_shm_image(
         )
         .is_ok();
         fire_callbacks(callbacks);
+        cell.borrow_mut().prune_retired_slots();
         return ok;
     }
+    let callbacks = live.cancel_all();
     let next_image = Image(Rc::new(Held {
         id: source_id,
         size,
@@ -1564,6 +1766,7 @@ fn commit_shm_image(
     display.0.heard.borrow_mut().changed = true;
     drop(live);
     fire_callbacks(callbacks);
+    cell.borrow_mut().prune_retired_slots();
     display.flush();
     display.tell();
     true
@@ -1624,7 +1827,8 @@ fn update_compositor_pixels_damaged(
             return false;
         };
         let mut live = cell.borrow_mut();
-        let callbacks = live.cancel_legacy();
+        let callbacks = live.cancel_all();
+        live.active_pushed_slot = None;
         if let Some((_, object)) = live.compositor_slot.take() {
             object.destroy();
         }
@@ -1633,6 +1837,7 @@ fn update_compositor_pixels_damaged(
         display.0.heard.borrow_mut().changed = true;
         drop(live);
         fire_callbacks(callbacks);
+        cell.borrow_mut().prune_retired_slots();
         display.flush();
         display.tell();
         return true;
@@ -1654,6 +1859,7 @@ fn update_compositor_pixels_damaged(
         (id, obj)
     };
     commit_shm_image(
+        cell,
         live,
         &display,
         &manager,
@@ -1735,10 +1941,14 @@ fn commit_legacy_present(
     if let Some((_, object)) = live.compositor_slot.take() {
         object.destroy();
     }
-    let prev_cb = live
+    let mut callbacks = live.cancel_v9();
+    if let Some(prev_cb) = live
         .legacy_present
         .replace((source_id, released))
-        .and_then(|(_, cb)| cb);
+        .and_then(|(_, cb)| cb)
+    {
+        callbacks.push(prev_cb);
+    }
     live.compositor = None;
     live.size = Some(size);
     let display = live.display.clone();
@@ -1746,9 +1956,7 @@ fn commit_legacy_present(
         display.0.heard.borrow_mut().changed = true;
     }
     drop(live);
-    if let Some(prev_cb) = prev_cb {
-        prev_cb();
-    }
+    fire_callbacks(callbacks);
     if let Some(display) = display {
         display.flush();
         display.tell();
@@ -1807,11 +2015,12 @@ fn present_own(
     reason = "passes live frame, slot metadata, damage, and explicit sync handles"
 )]
 fn present_compositor(
+    cell: &Rc<RefCell<LiveFrame>>,
     mut live: std::cell::RefMut<'_, LiveFrame>,
     manager: &MeridianCanvasManagerV1,
     source_id: ImageId,
     size: (u32, u32),
-    slot_release: &RefCell<Option<CompositorTimeline>>,
+    slot_release: &Rc<RefCell<Option<CompositorTimeline>>>,
     damage: &[DamageRect],
     acquire_sync_file: Option<OwnedFd>,
     released: &mut ReleaseGuard,
@@ -1830,32 +2039,247 @@ fn present_compositor(
         .and_then(|id| display.canvas_for(id))
         .or_else(|| display.single_canvas())
         .filter(|(_, canvas)| canvas.version() >= 9);
+    let mut pending = PendingV9Present {
+        source_id,
+        size,
+        slot_release: Rc::clone(slot_release),
+        damage: damage.to_vec(),
+        acquire_sync_file,
+        released: None,
+    };
     let Some((surface, canvas)) = target else {
-        live.pending_v9_source = Some(source_id);
-        live.size = Some(size);
+        pending.released = released.take();
+        let canceled = live.queue_pending_v9(pending);
         display.0.heard.borrow_mut().changed = true;
         drop(live);
-        if let Some(cb) = released.take() {
-            cb();
-        }
+        fire_callbacks(canceled);
         display.flush();
         display.tell();
         return Ok(());
     };
-    live.pending_v9_source = None;
-    let (acq_tl, acq_pt) = attach_acquire_sync(&mut live, manager, acquire_sync_file)?;
-    let (rel_tl, rel_pt) = attach_release_sync(&mut live, manager, slot_release, released)?;
+    submit_v9_present(
+        cell,
+        live,
+        &display,
+        manager,
+        &surface,
+        &canvas,
+        slot_id,
+        pending,
+        released,
+        true,
+        first_or_resized,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "passes live frame, Wayland targets, slot metadata, and sync handles"
+)]
+fn submit_v9_present(
+    cell: &Rc<RefCell<LiveFrame>>,
+    mut live: std::cell::RefMut<'_, LiveFrame>,
+    display: &Display,
+    manager: &MeridianCanvasManagerV1,
+    surface: &WlSurface,
+    canvas: &MeridianCanvasV1,
+    slot_id: ImageId,
+    mut pending: PendingV9Present,
+    released: &mut ReleaseGuard,
+    commit_now: bool,
+    first_or_resized: bool,
+) -> Result<(), FrameError> {
+    let canceled = live.cancel_pending_v9();
+    let acquire = match attach_acquire_sync(&mut live, manager, pending.acquire_sync_file.take()) {
+        Ok(acquire) => acquire,
+        Err(error) => {
+            drop(live);
+            fire_callbacks(canceled);
+            return Err(error);
+        }
+    };
+    let acq_sync = match acquire {
+        AcquireSync::None => (None, 0),
+        AcquireSync::Timeline(proxy, pt) => (Some(proxy), pt),
+        AcquireSync::WaitFd(fd) => {
+            wait_v9_acquire(
+                cell,
+                live,
+                fd,
+                pending,
+                released,
+                first_or_resized,
+                canceled,
+            );
+            return Ok(());
+        }
+    };
+    commit_v9_now(
+        live,
+        display,
+        manager,
+        surface,
+        canvas,
+        slot_id,
+        &pending,
+        acq_sync,
+        released,
+        commit_now,
+        first_or_resized,
+        canceled,
+    )
+}
+
+fn wait_v9_acquire(
+    cell: &Rc<RefCell<LiveFrame>>,
+    mut live: std::cell::RefMut<'_, LiveFrame>,
+    fd: OwnedFd,
+    pending: PendingV9Present,
+    released: &mut ReleaseGuard,
+    first_or_resized: bool,
+    canceled: Vec<ReleaseCallback>,
+) {
+    let generation = live.v9_generation;
+    let weak = Rc::downgrade(cell);
+    let watch_weak = Weak::clone(&weak);
+    let cb_slot = Arc::new(Mutex::new(released.take()));
+    let watch_cb = Arc::clone(&cb_slot);
+    let pending_slot = Rc::new(RefCell::new(Some(pending)));
+    let watch_pending = Rc::clone(&pending_slot);
+    let source = meridian_loop::readable(fd, move || {
+        let cb = watch_cb.lock().ok().and_then(|mut g| g.take());
+        let Some(pending) = watch_pending.borrow_mut().take() else {
+            if let Some(cb) = cb {
+                cb();
+            }
+            return false;
+        };
+        finish_v9_acquire(&watch_weak, generation, pending, cb, first_or_resized);
+        false
+    });
+    if let Ok(source) = source {
+        live.pending_v9_acquire = Some(PendingLegacyWatch {
+            _source: source,
+            released: cb_slot,
+        });
+        drop(live);
+        fire_callbacks(canceled);
+        return;
+    }
+    let cb = cb_slot.lock().ok().and_then(|mut g| g.take());
+    drop(live);
+    fire_callbacks(canceled);
+    if let Some(pending) = pending_slot.borrow_mut().take() {
+        finish_v9_acquire(&weak, generation, pending, cb, first_or_resized);
+    } else if let Some(cb) = cb {
+        cb();
+    }
+}
+
+fn finish_v9_acquire(
+    weak: &Weak<RefCell<LiveFrame>>,
+    generation: u64,
+    mut pending: PendingV9Present,
+    cb: Option<ReleaseCallback>,
+    first_or_resized: bool,
+) {
+    let mut released = ReleaseGuard::new(cb);
+    let Some(rc) = weak.upgrade() else {
+        return;
+    };
+    let mut live = rc.borrow_mut();
+    if live.v9_generation != generation {
+        return;
+    }
+    live.pending_v9_acquire = None;
+    let Some(slot_id) = live.compositor_slot.as_ref().map(|(id, _)| *id) else {
+        return;
+    };
+    let Some(display) = live.display.clone() else {
+        return;
+    };
+    #[cfg_attr(
+        not(feature = "own-drawing"),
+        expect(
+            irrefutable_let_patterns,
+            reason = "only Compositor variant exists without own-drawing"
+        )
+    )]
+    let Canvases::Compositor(manager) = display.0.globals.canvases.clone() else {
+        return;
+    };
+    let target = live
+        .surface
+        .as_ref()
+        .and_then(|id| display.canvas_for(id))
+        .or_else(|| display.single_canvas())
+        .filter(|(_, canvas)| canvas.version() >= 9);
+    let Some((surface, canvas)) = target else {
+        pending.released = released.take();
+        let canceled = live.queue_pending_v9(pending);
+        display.0.heard.borrow_mut().changed = true;
+        drop(live);
+        fire_callbacks(canceled);
+        display.flush();
+        display.tell();
+        return;
+    };
+    if let Err(error) = commit_v9_now(
+        live,
+        &display,
+        &manager,
+        &surface,
+        &canvas,
+        slot_id,
+        &pending,
+        (None, 0),
+        &mut released,
+        true,
+        first_or_resized,
+        Vec::new(),
+    ) {
+        tracing::warn!("cannot present waited frame: {error}");
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "commits v9 image presentation with resolved acquire and release sync"
+)]
+fn commit_v9_now(
+    mut live: std::cell::RefMut<'_, LiveFrame>,
+    display: &Display,
+    manager: &MeridianCanvasManagerV1,
+    surface: &WlSurface,
+    canvas: &MeridianCanvasV1,
+    slot_id: ImageId,
+    pending: &PendingV9Present,
+    (acq_tl, acq_pt): (Option<MeridianCanvasTimelineV1>, u64),
+    released: &mut ReleaseGuard,
+    commit_now: bool,
+    first_or_resized: bool,
+    mut callbacks: Vec<ReleaseCallback>,
+) -> Result<(), FrameError> {
+    let (rel_tl, rel_pt) =
+        match attach_release_sync(&mut live, manager, &pending.slot_release, released) {
+            Ok(sync) => sync,
+            Err(error) => {
+                drop(live);
+                fire_callbacks(callbacks);
+                return Err(error);
+            }
+        };
     let split = |pt: u64| ((pt >> 32) as u32, pt as u32);
     let (acq_hi, acq_lo) = split(acq_pt);
     let (rel_hi, rel_lo) = split(rel_pt);
-    for rect in damage {
+    for rect in &pending.damage {
         if rect.width > 0 && rect.height > 0 {
             canvas.damage_image(slot_id.0, rect.x, rect.y, rect.width, rect.height);
         }
     }
     canvas.present_image(
         slot_id.0,
-        source_id.0,
+        pending.source_id.0,
         acq_tl.as_ref(),
         acq_hi,
         acq_lo,
@@ -1863,16 +2287,28 @@ fn present_compositor(
         rel_hi,
         rel_lo,
     );
-    surface.commit();
-    live.size = Some(size);
+    if commit_now {
+        surface.commit();
+    }
+    let prev_fallback = match released.take() {
+        Some(cb) => live.v9_fallback_release.replace(cb),
+        None => live.v9_fallback_release.take(),
+    };
+    if let Some(cb) = prev_fallback {
+        callbacks.push(cb);
+    }
+    live.size = Some(pending.size);
     if first_or_resized {
         display.0.heard.borrow_mut().changed = true;
     }
     drop(live);
-    display.flush();
-    if first_or_resized {
-        display.tell();
+    if commit_now {
+        display.flush();
+        if first_or_resized {
+            display.tell();
+        }
     }
+    fire_callbacks(callbacks);
     Ok(())
 }
 
@@ -1897,9 +2333,9 @@ fn attach_acquire_sync(
     live: &mut LiveFrame,
     manager: &MeridianCanvasManagerV1,
     acquire_sync_file: Option<OwnedFd>,
-) -> Result<(Option<MeridianCanvasTimelineV1>, u64), FrameError> {
+) -> Result<AcquireSync, FrameError> {
     let Some(fd) = acquire_sync_file else {
-        return Ok((None, 0));
+        return Ok(AcquireSync::None);
     };
     if live.compositor_acquire.is_none()
         && let Some(dev) = live.drm_device()
@@ -1908,12 +2344,12 @@ fn attach_acquire_sync(
         live.compositor_acquire = CompositorTimeline::new(&dev, manager, &display.0.handle);
     }
     let Some(acq) = live.compositor_acquire.as_mut() else {
-        return Ok((None, 0));
+        return Ok(AcquireSync::WaitFd(fd));
     };
     acq.next_point += 1;
     let pt = acq.next_point;
     acq.syncobj.signal_after(pt, fd.as_fd())?;
-    Ok((Some(acq.proxy.clone()), pt))
+    Ok(AcquireSync::Timeline(acq.proxy.clone(), pt))
 }
 
 fn attach_release_sync(
@@ -1933,9 +2369,6 @@ fn attach_release_sync(
         *rel_guard = CompositorTimeline::new(&dev, manager, &display.0.handle);
     }
     let Some(rel) = rel_guard.as_mut() else {
-        if let Some(cb) = released.take() {
-            cb();
-        }
         return Ok((None, 0));
     };
     rel.next_point += 1;
@@ -1954,11 +2387,7 @@ fn attach_release_sync(
         source.keep();
         Ok((Some(rel.proxy.clone()), pt))
     } else {
-        if let Ok(mut guard) = cb_slot.lock()
-            && let Some(cb) = guard.take()
-        {
-            cb();
-        }
+        released.0 = cb_slot.lock().ok().and_then(|mut g| g.take());
         Ok((None, 0))
     }
 }
@@ -2188,14 +2617,19 @@ impl Display {
             own: None,
             compositor: None,
             compositor_slot: None,
-            pending_v9_source: None,
+            pending_v9: None,
+            v9_generation: 0,
+            pending_v9_acquire: None,
+            v9_fallback_release: None,
             legacy_present: None,
             legacy_generation: 0,
             pending_legacy_watch: None,
             shm_staging: None,
             pushed_slots: HashMap::new(),
+            pushed_slot_use: 0,
+            active_pushed_slot: None,
             pushed_slot_epoch: 0,
-            ephemeral_slot: None,
+            retired_slots: Vec::new(),
             drm_device: None,
             compositor_acquire: None,
             surface: None,
@@ -2873,5 +3307,293 @@ mod tests {
             })));
         }
         assert!(fired.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn attach_acquire_sync_preserves_fence_fd_without_drm_device() {
+        use std::{fs::File, io::Write, os::unix::net::UnixStream};
+        use wayland_client::{Connection, Proxy};
+
+        let (client, _server) = UnixStream::pair().expect("socket pair");
+        let connection = Connection::from_socket(client).expect("wayland connection");
+        let manager = super::MeridianCanvasManagerV1::inert(connection.backend().downgrade());
+        let sink = super::FrameSink::headless();
+        let (read_fd, write_fd) = rustix::pipe::pipe().expect("pipe");
+        let mut writer = File::from(write_fd);
+
+        let mut live = sink.0.borrow_mut();
+        let kept_sync =
+            super::attach_acquire_sync(&mut live, &manager, Some(read_fd)).expect("acquire sync");
+        assert!(
+            writer.write_all(b"1").is_ok(),
+            "acquire sync fd must stay open when no drm syncobj device is available"
+        );
+        drop(kept_sync);
+    }
+
+    #[test]
+    fn attach_release_sync_defers_callback_without_drm_device() {
+        use std::{
+            cell::RefCell,
+            os::unix::net::UnixStream,
+            sync::{
+                Arc,
+                atomic::{AtomicBool, Ordering},
+            },
+        };
+        use wayland_client::{Connection, Proxy};
+
+        let (client, _server) = UnixStream::pair().expect("socket pair");
+        let connection = Connection::from_socket(client).expect("wayland connection");
+        let manager = super::MeridianCanvasManagerV1::inert(connection.backend().downgrade());
+        let sink = super::FrameSink::headless();
+        let fired = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&fired);
+        let mut guard = super::ReleaseGuard::new(Some(Box::new(move || {
+            flag.store(true, Ordering::SeqCst);
+        })));
+        let slot_release = RefCell::new(None);
+
+        let mut live = sink.0.borrow_mut();
+        let _rel = super::attach_release_sync(&mut live, &manager, &slot_release, &mut guard)
+            .expect("release sync");
+        assert!(
+            !fired.load(Ordering::SeqCst),
+            "release callback must not run before presentation when drm_device is None"
+        );
+        drop(live);
+        drop(guard);
+        assert!(fired.load(Ordering::SeqCst));
+    }
+
+    fn test_connection() -> (wayland_client::Connection, std::os::unix::net::UnixStream) {
+        let (client, server) = std::os::unix::net::UnixStream::pair().expect("socket pair");
+        let connection = wayland_client::Connection::from_socket(client).expect("connection");
+        (connection, server)
+    }
+
+    fn inert_slot(connection: &wayland_client::Connection, id: u32) -> super::FrameSlot {
+        use wayland_client::Proxy;
+
+        super::FrameSlot(super::FrameSlotInner::Compositor {
+            id: meridian_canvas::ImageId(id),
+            size: (64, 64),
+            object: super::MeridianCanvasImageV1::inert(connection.backend().downgrade()),
+            buffer: None,
+            release: std::rc::Rc::new(std::cell::RefCell::new(None)),
+            connection: connection.clone(),
+        })
+    }
+
+    fn test_cached_slot(
+        connection: &wayland_client::Connection,
+        id: u32,
+        last_used: u64,
+        in_flight: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    ) -> super::CachedPushedSlot {
+        super::CachedPushedSlot {
+            width: 64,
+            height: 64,
+            fourcc: drm_fourcc::DrmFourcc::Nv12 as u32,
+            modifier: 0,
+            encoding: super::ColorEncoding::LIMITED_BT709,
+            plane_ids: vec![(0, u64::from(id))],
+            slot: inert_slot(connection, id),
+            last_used,
+            in_flight,
+        }
+    }
+
+    fn flag_callback() -> (
+        std::sync::Arc<std::sync::atomic::AtomicBool>,
+        super::ReleaseCallback,
+    ) {
+        let fired = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = std::sync::Arc::clone(&fired);
+        let cb: super::ReleaseCallback = Box::new(move || {
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+        (fired, cb)
+    }
+
+    #[test]
+    fn pending_v9_preserves_sync_until_superseded_or_cleared() {
+        use std::{cell::RefCell, fs::File, io::Write, rc::Rc, sync::atomic::Ordering};
+
+        let sink = super::FrameSink::headless();
+        let (read_one, pipe_one) = rustix::pipe::pipe().expect("pipe one");
+        let mut tx_one = File::from(pipe_one);
+        let (fired_one, cb_one) = flag_callback();
+        let pending_one = super::PendingV9Present {
+            source_id: meridian_canvas::ImageId(1),
+            size: (64, 64),
+            slot_release: Rc::new(RefCell::new(None)),
+            damage: Vec::new(),
+            acquire_sync_file: Some(read_one),
+            released: Some(cb_one),
+        };
+
+        let canceled = sink.0.borrow_mut().queue_pending_v9(pending_one);
+        super::fire_callbacks(canceled);
+        assert!(!fired_one.load(Ordering::SeqCst));
+        assert!(tx_one.write_all(b"1").is_ok());
+
+        let (read_two, pipe_two) = rustix::pipe::pipe().expect("pipe two");
+        let mut tx_two = File::from(pipe_two);
+        let (fired_two, cb_two) = flag_callback();
+        let pending_two = super::PendingV9Present {
+            source_id: meridian_canvas::ImageId(2),
+            size: (128, 64),
+            slot_release: Rc::new(RefCell::new(None)),
+            damage: Vec::new(),
+            acquire_sync_file: Some(read_two),
+            released: Some(cb_two),
+        };
+        let canceled = sink.0.borrow_mut().queue_pending_v9(pending_two);
+        super::fire_callbacks(canceled);
+        assert!(fired_one.load(Ordering::SeqCst));
+        assert!(!fired_two.load(Ordering::SeqCst));
+        assert!(tx_two.write_all(b"1").is_ok());
+
+        sink.clear();
+        assert!(fired_two.load(Ordering::SeqCst));
+        assert!(sink.0.borrow().pending_v9.is_none());
+    }
+
+    #[test]
+    fn retired_ephemeral_slots_stay_alive_until_released() {
+        use std::sync::atomic::Ordering;
+
+        let (connection, _server) = test_connection();
+        let sink = super::FrameSink::headless();
+        let (fired_one, cb_one) = flag_callback();
+        let (fired_two, cb_two) = flag_callback();
+        let (done_one, wrapped_one) = super::wrap_release(cb_one);
+        let (done_two, wrapped_two) = super::wrap_release(cb_two);
+
+        {
+            let mut live = sink.0.borrow_mut();
+            live.retire_slot(done_one, inert_slot(&connection, 1));
+            live.retire_slot(done_two, inert_slot(&connection, 2));
+            assert_eq!(live.retired_slots.len(), 2);
+        }
+
+        wrapped_one();
+        assert!(fired_one.load(Ordering::SeqCst));
+        {
+            let mut live = sink.0.borrow_mut();
+            live.prune_retired_slots();
+            assert_eq!(live.retired_slots.len(), 1);
+        }
+
+        wrapped_two();
+        assert!(fired_two.load(Ordering::SeqCst));
+        {
+            let mut live = sink.0.borrow_mut();
+            live.prune_retired_slots();
+            assert!(live.retired_slots.is_empty());
+        }
+    }
+
+    #[test]
+    fn pushed_slots_evict_lru_without_dropping_active_or_in_flight() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+
+        let (connection, _server) = test_connection();
+        let sink = super::FrameSink::headless();
+        let in_flight_one = Arc::new(AtomicBool::new(false));
+        let mut live = sink.0.borrow_mut();
+        for key in 0..super::MAX_PUSHED_DMABUF_SLOTS as u64 {
+            let flag = (key == 1).then(|| Arc::clone(&in_flight_one));
+            live.insert_pushed_slot(
+                key,
+                test_cached_slot(&connection, key as u32 + 1, key + 1, flag),
+            );
+        }
+        live.active_pushed_slot = Some(0);
+
+        live.insert_pushed_slot(16, test_cached_slot(&connection, 17, 100, None));
+        assert_eq!(live.pushed_slots.len(), super::MAX_PUSHED_DMABUF_SLOTS);
+        assert!(live.pushed_slots.contains_key(&0));
+        assert!(live.pushed_slots.contains_key(&1));
+        assert!(!live.pushed_slots.contains_key(&2));
+        assert!(live.pushed_slots.contains_key(&16));
+
+        for (&key, cached) in &mut live.pushed_slots {
+            if key != 0 && key != 1 {
+                cached.in_flight = Some(Arc::new(AtomicBool::new(false)));
+            }
+        }
+        live.insert_pushed_slot(17, test_cached_slot(&connection, 18, 101, None));
+        assert!(live.pushed_slots.contains_key(&0));
+        assert!(!live.pushed_slots.contains_key(&1));
+        assert_eq!(live.retired_slots.len(), 1);
+
+        in_flight_one.store(true, Ordering::Release);
+        live.prune_retired_slots();
+        assert!(live.retired_slots.is_empty());
+    }
+
+    #[test]
+    fn wait_v9_acquire_defers_until_fence_readable_or_clear() {
+        use std::{cell::RefCell, rc::Rc, sync::atomic::Ordering, time::Duration};
+
+        let mut loop_ = meridian_loop::Loop::new().expect("event loop");
+        let sink = super::FrameSink::headless();
+
+        let (read_one, write_one) = rustix::pipe::pipe().expect("pipe one");
+        let (fired_one, cb_one) = flag_callback();
+        let pending_one = super::PendingV9Present {
+            source_id: meridian_canvas::ImageId(1),
+            size: (64, 64),
+            slot_release: Rc::new(RefCell::new(None)),
+            damage: Vec::new(),
+            acquire_sync_file: None,
+            released: None,
+        };
+        let mut guard_one = super::ReleaseGuard::new(Some(cb_one));
+        super::wait_v9_acquire(
+            &sink.0,
+            sink.0.borrow_mut(),
+            read_one,
+            pending_one,
+            &mut guard_one,
+            true,
+            Vec::new(),
+        );
+        loop_.turn(Some(Duration::from_millis(10))).expect("turn");
+        assert!(!fired_one.load(Ordering::SeqCst));
+        sink.clear();
+        assert!(fired_one.load(Ordering::SeqCst));
+        drop(write_one);
+
+        let (read_two, write_two) = rustix::pipe::pipe().expect("pipe two");
+        let (fired_two, cb_two) = flag_callback();
+        let pending_two = super::PendingV9Present {
+            source_id: meridian_canvas::ImageId(2),
+            size: (64, 64),
+            slot_release: Rc::new(RefCell::new(None)),
+            damage: Vec::new(),
+            acquire_sync_file: None,
+            released: None,
+        };
+        let mut guard_two = super::ReleaseGuard::new(Some(cb_two));
+        super::wait_v9_acquire(
+            &sink.0,
+            sink.0.borrow_mut(),
+            read_two,
+            pending_two,
+            &mut guard_two,
+            true,
+            Vec::new(),
+        );
+        assert!(!fired_two.load(Ordering::SeqCst));
+        drop(write_two);
+        loop_.turn(Some(Duration::from_millis(50))).expect("turn");
+        assert!(fired_two.load(Ordering::SeqCst));
+        assert!(sink.0.borrow().pending_v9_acquire.is_none());
     }
 }
