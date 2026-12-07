@@ -276,7 +276,7 @@ fn pq(encoded: f64) -> f64 {
     const C1: f64 = 0.835_937_5;
     const C2: f64 = 18.851_562_5;
     const C3: f64 = 18.6875;
-    let p = encoded.max(0.0).powf(1.0 / M2);
+    let p = encoded.clamp(0.0, 1.0).powf(1.0 / M2);
     ((p - C1).max(0.0) / (C2 - C3 * p)).powf(1.0 / M1)
 }
 
@@ -404,5 +404,194 @@ mod tests {
     fn without_room_above_reference_white_light_is_cut_at_the_peak() {
         let shown = eased(DVec3::new(2.0, 1.0, 0.5), 10.0, 1.0);
         assert!(close(shown.x, 1.0) && close(shown.y, 0.5), "{shown:?}");
+    }
+
+    fn pq_conversion() -> Conversion {
+        let source = Description {
+            transfer: TransferFunction::St2084Pq,
+            primaries: NamedPrimaries::Bt2020.primaries(),
+            named: Some(NamedPrimaries::Bt2020),
+            luminances: TransferFunction::St2084Pq.default_luminances(),
+            peak: Some(10_000.0),
+        };
+        Conversion::between(&source, &OUTPUT).expect("PQ conversion")
+    }
+
+    #[test]
+    fn pq_clamps_out_of_range_inputs() {
+        assert!(close(pq(0.0), 0.0));
+        assert!(close(pq(1.0), 1.0));
+        for encoded in [1.9922_f64, 2.0, 100.0] {
+            let light = pq(encoded);
+            assert!(
+                light.is_finite() && close(light, 1.0),
+                "pq({encoded}) = {light}"
+            );
+        }
+        let conversion = pq_conversion();
+        let converted = conversion.apply([1.0, 1.0, 1.0, 0.5]);
+        assert!(
+            converted.iter().all(|channel| channel.is_finite()),
+            "non-finite converted PQ color: {converted:?}"
+        );
+        assert!(close(f64::from(converted[0]), 0.5), "{converted:?}");
+    }
+
+    fn read_fp16_4x4(
+        renderer: &mut meridian_vulkan::Renderer,
+        texture: &meridian_vulkan::Texture,
+    ) -> Vec<[f32; 4]> {
+        renderer
+            .read_halves(
+                texture,
+                meridian_vulkan::Region {
+                    x: 0,
+                    y: 0,
+                    width: 4,
+                    height: 4,
+                },
+            )
+            .expect("readback")
+            .halves()
+            .expect("half floats")
+    }
+
+    #[test]
+    fn pq_shader_clamps_out_of_range_fp16_texels() {
+        use drm_fourcc::DrmFourcc;
+        use glam::Mat3;
+        use meridian_vulkan::Standard;
+
+        use crate::gpu::programs::rounded_texture_converted;
+
+        let mut gpu = crate::gpu::testing::Gpu::any().expect("a GPU");
+        let source_tex = crate::gpu::texture_of(
+            &mut gpu.renderer,
+            "pq-source",
+            DrmFourcc::Abgr16161616f,
+            (4, 4),
+        )
+        .expect("FP16 source texture");
+        let target_tex = crate::gpu::texture_of(
+            &mut gpu.renderer,
+            "pq-target",
+            DrmFourcc::Abgr16161616f,
+            (4, 4),
+        )
+        .expect("FP16 target texture");
+
+        let to_clip = [[0.5, 0.0], [0.0, 0.5], [-1.0, -1.0]];
+        let rects = [[0.0, 0.0, 4.0, 4.0]];
+        let mut fill = gpu.renderer.frame(&source_tex, (4, 4)).expect("fill frame");
+        fill.solid(to_clip, &rects, [1.0, 1.0, 1.0, 0.5], false);
+        fill.finish().expect("fill finish");
+
+        let conversion = pq_conversion();
+        let params = rounded_texture_converted::Params {
+            to_shape: Mat3::IDENTITY.to_cols_array_2d(),
+            shape_size: [-1.0, -1.0],
+            radii: [0.0; 4],
+            fade: [0.0; 4],
+            tf: conversion.transfer.0,
+            tf_power: conversion.transfer.1,
+            source_lum: conversion.source,
+            output_lum: conversion.output,
+            to_output: conversion.to_output(),
+        };
+        let standard = Standard {
+            matrix: to_clip,
+            tex_matrix: [[0.25, 0.0], [0.0, 0.25], [0.0, 0.0]],
+            alpha: 1.0,
+            ..Standard::default()
+        };
+        let mut draw = gpu.renderer.frame(&target_tex, (4, 4)).expect("draw frame");
+        draw.effect(
+            &rounded_texture_converted::SHADER,
+            &params,
+            Some(&source_tex),
+            standard,
+            &rects,
+            false,
+        )
+        .expect("PQ draw");
+        draw.finish().expect("draw finish");
+
+        for pixel in read_fp16_4x4(&mut gpu.renderer, &target_tex) {
+            assert!(
+                pixel.iter().all(|channel| channel.is_finite()),
+                "non-finite PQ shader pixel: {pixel:?}"
+            );
+            assert!(
+                (pixel[0] - 0.5).abs() < 0.02,
+                "expected clamped white at half alpha, got {pixel:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn colr_sector_center_produces_finite_color() {
+        use drm_fourcc::DrmFourcc;
+        use meridian_vulkan::Standard;
+
+        use crate::gpu::programs::colr_fill;
+
+        let mut gpu = crate::gpu::testing::Gpu::any().expect("a GPU");
+        let clips = crate::gpu::texture(&mut gpu.renderer, "sector-clips", (4, 4)).expect("clips");
+        let target = crate::gpu::texture_of(
+            &mut gpu.renderer,
+            "sector-target",
+            DrmFourcc::Abgr16161616f,
+            (4, 4),
+        )
+        .expect("FP16 target");
+
+        let mut colors = [[0.0; 4]; 32];
+        colors[0] = [1.0, 0.0, 0.0, 1.0];
+        colors[1] = [0.0, 0.0, 1.0, 1.0];
+        let mut offsets = [[0.0; 4]; 8];
+        offsets[0] = [0.0, 1.0, 0.0, 0.0];
+        let params = colr_fill::Params {
+            area: [4.0, 4.0],
+            origin: [0.0, 0.0],
+            clipped: [4.0, 4.0],
+            clip_count: 0.0,
+            kind: 3.0,
+            extend: 0.0,
+            across: [1.0, 0.0, 0.0, 0.0],
+            down: [0.0, 1.0, 0.0, 0.0],
+            geometry: [2.5, 2.5, 0.0, 360.0],
+            stop_count: 2.0,
+            offsets,
+            colors,
+            ..colr_fill::Params::default()
+        };
+        let standard = Standard {
+            matrix: [[0.5, 0.0], [0.0, 0.5], [-1.0, -1.0]],
+            tex_matrix: [[0.25, 0.0], [0.0, 0.25], [0.0, 0.0]],
+            alpha: 1.0,
+            ..Standard::default()
+        };
+        let mut draw = gpu.renderer.frame(&target, (4, 4)).expect("draw frame");
+        draw.effect(
+            &colr_fill::SHADER,
+            &params,
+            Some(&clips),
+            standard,
+            &[[0.0, 0.0, 4.0, 4.0]],
+            false,
+        )
+        .expect("colr_fill draw");
+        draw.finish().expect("draw finish");
+
+        let pixels = read_fp16_4x4(&mut gpu.renderer, &target);
+        let center = pixels[2 * 4 + 2];
+        assert!(
+            center.iter().all(|channel| channel.is_finite()),
+            "non-finite sector center pixel: {center:?}"
+        );
+        assert!(
+            (center[0] - 1.0).abs() < 0.02 && (center[3] - 1.0).abs() < 0.02,
+            "unexpected sector center pixel: {center:?}"
+        );
     }
 }

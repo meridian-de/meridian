@@ -124,7 +124,7 @@ vec4 brush(vec2 pixel) {
     } else {
         vec2 off = p - geometry.xy;
         // Counter-clockwise on the font's grid, up being up.
-        float turned = degrees(atan(off.y, off.x));
+        float turned = off == vec2(0.0) ? 0.0 : degrees(atan(off.y, off.x));
         float clockwise = mod(360.0 - turned, 360.0);
         float sector = geometry.w - geometry.z;
         t = sector != 0.0 ? (clockwise - geometry.z) / sector : 0.0;

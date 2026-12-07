@@ -24,7 +24,7 @@ float pq(float e) {
     const float c1 = 0.8359375;
     const float c2 = 18.8515625;
     const float c3 = 18.6875;
-    float p = pow(max(e, 0.0), 1.0 / m2);
+    float p = pow(clamp(e, 0.0, 1.0), 1.0 / m2);
     return pow(max(p - c1, 0.0) / (c2 - c3 * p), 1.0 / m1);
 }
 
