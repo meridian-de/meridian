@@ -206,19 +206,19 @@ impl Mp4Index {
             match &header.kind {
                 b"moov" => {
                     let bytes = boxes::read_box_bytes(reader, header)?;
-                    let (parsed_tracks, parsed_defaults) = parse::parse_moov(&bytes)?;
+                    let (parsed_tracks, parsed_defaults) = parse::parse_moov(&bytes, limit)?;
                     tracks = parsed_tracks;
                     defaults = parsed_defaults;
                     seen_moov = true;
                     pending_moof_bytes = 0;
                     for (moof_offset, moof_bytes) in pending_moofs.drain(..) {
-                        parse::parse_moof(&moof_bytes, moof_offset, &mut tracks, &defaults)?;
+                        parse::parse_moof(&moof_bytes, moof_offset, limit, &mut tracks, &defaults)?;
                     }
                 }
                 b"moof" => {
                     let bytes = boxes::read_box_bytes(reader, header)?;
                     if seen_moov {
-                        parse::parse_moof(&bytes, header.start, &mut tracks, &defaults)?;
+                        parse::parse_moof(&bytes, header.start, limit, &mut tracks, &defaults)?;
                     } else {
                         pending_moof_bytes = pending_moof_bytes.saturating_add(bytes.len());
                         if pending_moof_bytes > MAX_PENDING_MOOF_BYTES {
@@ -865,5 +865,190 @@ mod tests {
         length_prefixed_to_annex_b(&[0, 0, 0, 0, 0, 0, 0, 2, 0x65, 0x01], 4, &mut out)
             .expect("zero-length padding skipped");
         assert_eq!(out, [0, 0, 0, 1, 0x65, 0x01]);
+    }
+
+    fn build_uniform_stsz_video_track(
+        track_id: u32,
+        uniform_size: u32,
+        sample_count: u32,
+    ) -> Vec<u8> {
+        let identity = [0x0001_0000, 0, 0, 0, 0x0001_0000, 0, 0, 0, 0x4000_0000];
+        let mut avc_cfg = vec![1, 0x64, 0, 0x1f, 0xff, 0xe1];
+        avc_cfg.extend_from_slice(&2u16.to_be_bytes());
+        avc_cfg.extend_from_slice(&[0x67, 0x64]);
+        avc_cfg.push(1);
+        avc_cfg.extend_from_slice(&2u16.to_be_bytes());
+        avc_cfg.extend_from_slice(&[0x68, 0xeb]);
+        let mut visual = vec![0u8; 24];
+        visual.extend_from_slice(&640u16.to_be_bytes());
+        visual.extend_from_slice(&480u16.to_be_bytes());
+        visual.extend_from_slice(&[0u8; 50]);
+        visual.extend_from_slice(&box_of(*b"avcC", &avc_cfg));
+        let sample_desc = full_box(
+            *b"stsd",
+            0,
+            0,
+            &[1u32.to_be_bytes().as_slice(), &box_of(*b"avc1", &visual)].concat(),
+        );
+        let chunk_map = full_box(
+            *b"stsc",
+            0,
+            0,
+            &[
+                1u32.to_be_bytes(),
+                1u32.to_be_bytes(),
+                sample_count.to_be_bytes(),
+                1u32.to_be_bytes(),
+            ]
+            .concat(),
+        );
+        let size_box = full_box(
+            *b"stsz",
+            0,
+            0,
+            &[uniform_size.to_be_bytes(), sample_count.to_be_bytes()].concat(),
+        );
+        let offset_box = full_box(
+            *b"stco",
+            0,
+            0,
+            &[1u32.to_be_bytes(), 0u32.to_be_bytes()].concat(),
+        );
+        let stbl = box_of(
+            *b"stbl",
+            &[sample_desc, chunk_map, size_box, offset_box].concat(),
+        );
+        let minf = box_of(*b"minf", &stbl);
+        let mut mdhd = vec![0u8; 8];
+        mdhd.extend_from_slice(&90_000u32.to_be_bytes());
+        mdhd.extend_from_slice(&0u32.to_be_bytes());
+        mdhd.extend_from_slice(&[0u8; 4]);
+        let mdhd = full_box(*b"mdhd", 0, 0, &mdhd);
+        let mut hdlr = vec![0u8; 4];
+        hdlr.extend_from_slice(b"vide");
+        hdlr.extend_from_slice(&[0u8; 12]);
+        let hdlr = full_box(*b"hdlr", 0, 0, &hdlr);
+        let mdia = box_of(*b"mdia", &[mdhd, hdlr, minf].concat());
+        box_of(
+            *b"trak",
+            &[tkhd_with_matrix(track_id, identity, 640, 480), mdia].concat(),
+        )
+    }
+
+    #[test]
+    fn rejects_excessive_track_count_in_moov() {
+        let identity = [0x0001_0000, 0, 0, 0, 0x0001_0000, 0, 0, 0, 0x4000_0000];
+        let mut moov_children = build_uniform_stsz_video_track(1, 4, 0);
+        for id in 2..=65u32 {
+            let mdhd = full_box(*b"mdhd", 0, 0, &[0u8; 16]);
+            let mut hdlr = vec![0u8; 4];
+            hdlr.extend_from_slice(b"meta");
+            hdlr.extend_from_slice(&[0u8; 12]);
+            let mdia = box_of(*b"mdia", &[mdhd, full_box(*b"hdlr", 0, 0, &hdlr)].concat());
+            let trak = box_of(
+                *b"trak",
+                &[tkhd_with_matrix(id, identity, 0, 0), mdia].concat(),
+            );
+            moov_children.extend_from_slice(&trak);
+        }
+        let moov = box_of(*b"moov", &moov_children);
+        assert!(matches!(
+            Mp4Index::parse(&mut Cursor::new(moov)),
+            Err(Mp4Error::Limit(_))
+        ));
+    }
+
+    #[test]
+    fn rejects_uniform_stsz_exceeding_file_length() {
+        let ftyp = box_of(*b"ftyp", b"isom\0\0\x02\0isom");
+        let moov = box_of(*b"moov", &build_uniform_stsz_video_track(1, 1024, 10_000));
+        let bytes = [ftyp, moov].concat();
+        assert!(matches!(
+            Mp4Index::parse(&mut Cursor::new(bytes)),
+            Err(Mp4Error::Malformed(_))
+        ));
+    }
+
+    #[test]
+    fn rejects_flagless_trun_amplifying_samples_beyond_file() {
+        let ftyp = box_of(*b"ftyp", b"iso5\0\0\x02\0iso5");
+        let moov = build_fragmented_moov();
+
+        let tfhd_zero = full_box(*b"tfhd", 0, 0, &1u32.to_be_bytes());
+        let trun_zero = full_box(*b"trun", 0, 0, &10_000u32.to_be_bytes());
+        let moof_zero = box_of(
+            *b"moof",
+            &box_of(*b"traf", &[tfhd_zero, trun_zero].concat()),
+        );
+        let zero_bytes = [ftyp.clone(), moov.clone(), moof_zero].concat();
+        assert!(matches!(
+            Mp4Index::parse(&mut Cursor::new(zero_bytes)),
+            Err(Mp4Error::Malformed(_))
+        ));
+
+        let tfhd_sized = full_box(
+            *b"tfhd",
+            0,
+            0x0010,
+            &[1u32.to_be_bytes(), 64u32.to_be_bytes()].concat(),
+        );
+        let trun_sized = full_box(*b"trun", 0, 0, &10_000u32.to_be_bytes());
+        let moof_sized = box_of(
+            *b"moof",
+            &box_of(*b"traf", &[tfhd_sized, trun_sized].concat()),
+        );
+        let sized_bytes = [ftyp, moov, moof_sized].concat();
+        assert!(matches!(
+            Mp4Index::parse(&mut Cursor::new(sized_bytes)),
+            Err(Mp4Error::Malformed(_))
+        ));
+    }
+
+    #[test]
+    fn skips_sample_materialization_for_non_media_tracks() {
+        let identity = [0x0001_0000, 0, 0, 0, 0x0001_0000, 0, 0, 0, 0x4000_0000];
+        let video_trak = build_uniform_stsz_video_track(1, 4, 0);
+        let size_box = full_box(
+            *b"stsz",
+            0,
+            0,
+            &[1024u32.to_be_bytes(), 1_000_000u32.to_be_bytes()].concat(),
+        );
+        let chunk_map = full_box(
+            *b"stsc",
+            0,
+            0,
+            &[
+                1u32.to_be_bytes(),
+                1u32.to_be_bytes(),
+                1_000_000u32.to_be_bytes(),
+                1u32.to_be_bytes(),
+            ]
+            .concat(),
+        );
+        let offset_box = full_box(
+            *b"stco",
+            0,
+            0,
+            &[1u32.to_be_bytes(), 0u32.to_be_bytes()].concat(),
+        );
+        let stbl = box_of(*b"stbl", &[chunk_map, size_box, offset_box].concat());
+        let minf = box_of(*b"minf", &stbl);
+        let mdhd = full_box(*b"mdhd", 0, 0, &[0u8; 16]);
+        let mut hdlr = vec![0u8; 4];
+        hdlr.extend_from_slice(b"meta");
+        hdlr.extend_from_slice(&[0u8; 12]);
+        let mdia = box_of(
+            *b"mdia",
+            &[mdhd, full_box(*b"hdlr", 0, 0, &hdlr), minf].concat(),
+        );
+        let other_trak = box_of(
+            *b"trak",
+            &[tkhd_with_matrix(2, identity, 0, 0), mdia].concat(),
+        );
+        let moov = box_of(*b"moov", &[video_trak, other_trak].concat());
+        let index = Mp4Index::parse(&mut Cursor::new(moov)).expect("non-media track skipped");
+        assert_eq!(index.video.samples.len(), 0);
+        assert!(index.audio.is_none());
     }
 }

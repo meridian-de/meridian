@@ -13,8 +13,12 @@ use super::{
     boxes::Cursor,
 };
 
+// Matches mkv::MAX_TRACKS; covers multi-angle, multi-audio, and subtitle tracks.
+const MAX_TRACKS: usize = 64;
 /// Maximum samples indexed per track (~9 hours at 60 fps).
 const MAX_TRACK_SAMPLES: usize = 2_000_000;
+// Caps aggregate indexed samples across video and audio tracks to bound memory.
+const MAX_TOTAL_SAMPLES: usize = MAX_TRACK_SAMPLES * 2;
 /// Maximum codec configuration payload (64 KiB).
 const MAX_CONFIG_BYTES: usize = 64 << 10;
 /// Maximum descriptor nesting depth in `esds` to prevent stack overflow.
@@ -71,14 +75,21 @@ pub(crate) struct RawSample {
 
 pub(crate) fn parse_moov(
     body: &[u8],
+    file_len: u64,
 ) -> Result<(Vec<ParsedTrack>, HashMap<u32, TrexDefaults>), Mp4Error> {
     let mut cursor = Cursor::new(body);
     let mut tracks = Vec::new();
     let mut defaults = HashMap::new();
+    let mut track_count = 0usize;
+    let mut total_samples = 0usize;
     while let Some((kind, child)) = cursor.next_child()? {
         match &kind {
             b"trak" => {
-                if let Some(track) = parse_trak(child)? {
+                if track_count >= MAX_TRACKS {
+                    return Err(Mp4Error::Limit("track count exceeds limit"));
+                }
+                track_count += 1;
+                if let Some(track) = parse_trak(child, file_len, &mut total_samples)? {
                     tracks.push(track);
                 }
             }
@@ -113,7 +124,11 @@ fn parse_mvex(body: &[u8], defaults: &mut HashMap<u32, TrexDefaults>) -> Result<
     Ok(())
 }
 
-fn parse_trak(body: &[u8]) -> Result<Option<ParsedTrack>, Mp4Error> {
+fn parse_trak(
+    body: &[u8],
+    file_len: u64,
+    total_samples: &mut usize,
+) -> Result<Option<ParsedTrack>, Mp4Error> {
     let mut cursor = Cursor::new(body);
     let mut id = 0u32;
     let mut orientation = Orientation::Normal;
@@ -128,7 +143,10 @@ fn parse_trak(body: &[u8]) -> Result<Option<ParsedTrack>, Mp4Error> {
     let Some(mdia) = mdia else {
         return Ok(None);
     };
-    let (timescale, kind, stbl_samples) = parse_mdia(mdia)?;
+    let (timescale, kind, stbl_samples) = parse_mdia(mdia, file_len, total_samples)?;
+    if matches!(kind, TrackKind::Other) {
+        return Ok(None);
+    }
     let next_decode_time = stbl_samples.last().map_or(0, |s| {
         (s.dts.max(0) as u64).saturating_add(u64::from(s.duration))
     });
@@ -191,7 +209,11 @@ pub(crate) fn orientation_from_matrix(matrix: [i32; 9]) -> Orientation {
     }
 }
 
-fn parse_mdia(body: &[u8]) -> Result<(u32, TrackKind, Vec<RawSample>), Mp4Error> {
+fn parse_mdia(
+    body: &[u8],
+    file_len: u64,
+    total_samples: &mut usize,
+) -> Result<(u32, TrackKind, Vec<RawSample>), Mp4Error> {
     let mut cursor = Cursor::new(body);
     let mut timescale = 0u32;
     let mut handler = [0u8; 4];
@@ -220,7 +242,7 @@ fn parse_mdia(body: &[u8]) -> Result<(u32, TrackKind, Vec<RawSample>), Mp4Error>
     let Some(stbl) = stbl else {
         return Ok((timescale, TrackKind::Other, Vec::new()));
     };
-    parse_stbl(stbl, handler, timescale)
+    parse_stbl(stbl, handler, timescale, file_len, total_samples)
 }
 
 fn parse_mdhd(body: &[u8]) -> Result<u32, Mp4Error> {
@@ -258,6 +280,8 @@ fn parse_stbl(
     body: &[u8],
     handler: [u8; 4],
     timescale: u32,
+    file_len: u64,
+    total_samples: &mut usize,
 ) -> Result<(u32, TrackKind, Vec<RawSample>), Mp4Error> {
     let mut cursor = Cursor::new(body);
     let mut track_kind = TrackKind::Other;
@@ -275,7 +299,15 @@ fn parse_stbl(
             _ => {}
         }
     }
-    let samples = build_stbl_samples(&table, matches!(track_kind, TrackKind::Audio(_)))?;
+    if matches!(track_kind, TrackKind::Other) {
+        return Ok((timescale, track_kind, Vec::new()));
+    }
+    let next_total = total_samples
+        .checked_add(table.sample_count)
+        .filter(|&count| count <= MAX_TOTAL_SAMPLES)
+        .ok_or(Mp4Error::Limit("total track sample count exceeds limit"))?;
+    let samples = build_stbl_samples(&table, matches!(track_kind, TrackKind::Audio(_)), file_len)?;
+    *total_samples = next_total;
     Ok((timescale, track_kind, samples))
 }
 
@@ -671,9 +703,31 @@ fn read_table_count(cursor: &mut Cursor<'_>, entry_bytes: usize) -> Result<usize
     Ok(count)
 }
 
-fn build_stbl_samples(table: &SampleTable, all_sync: bool) -> Result<Vec<RawSample>, Mp4Error> {
+fn sample_byte_total(table: &SampleTable) -> Result<u64, Mp4Error> {
+    if table.uniform_size != 0 {
+        u64::try_from(table.sample_count)
+            .ok()
+            .and_then(|count| count.checked_mul(u64::from(table.uniform_size)))
+            .ok_or(Mp4Error::Malformed("sample byte total overflow"))
+    } else {
+        table
+            .sizes
+            .iter()
+            .try_fold(0u64, |acc, &size| acc.checked_add(u64::from(size)))
+            .ok_or(Mp4Error::Malformed("sample byte total overflow"))
+    }
+}
+
+fn build_stbl_samples(
+    table: &SampleTable,
+    all_sync: bool,
+    file_len: u64,
+) -> Result<Vec<RawSample>, Mp4Error> {
     if table.sample_count == 0 {
         return Ok(Vec::new());
+    }
+    if sample_byte_total(table)? > file_len {
+        return Err(Mp4Error::Malformed("sample sizes exceed file length"));
     }
     let durations = expand_runs(&table.stts, table.sample_count, 0);
     let cts_offsets = expand_runs(&table.ctts, table.sample_count, 0);
@@ -759,13 +813,14 @@ fn compute_sample_offsets(table: &SampleTable) -> Result<Vec<u64>, Mp4Error> {
 pub(crate) fn parse_moof(
     body: &[u8],
     moof_offset: u64,
+    file_len: u64,
     tracks: &mut [ParsedTrack],
     defaults: &HashMap<u32, TrexDefaults>,
 ) -> Result<(), Mp4Error> {
     let mut cursor = Cursor::new(body);
     while let Some((kind, child)) = cursor.next_child()? {
         if &kind == b"traf" {
-            parse_traf(child, moof_offset, tracks, defaults)?;
+            parse_traf(child, moof_offset, file_len, tracks, defaults)?;
         }
     }
     Ok(())
@@ -779,9 +834,26 @@ struct Tfhd {
     default_flags: Option<u32>,
 }
 
+#[derive(Clone, Copy)]
+struct FragOffsets {
+    base: u64,
+    running: u64,
+    file_len: u64,
+}
+
+struct TrunBounds {
+    count: usize,
+    flags: u32,
+    remaining: usize,
+    default_size: u32,
+    offset: u64,
+    file_len: u64,
+}
+
 fn parse_traf(
     body: &[u8],
     moof_offset: u64,
+    file_len: u64,
     tracks: &mut [ParsedTrack],
     defaults: &HashMap<u32, TrexDefaults>,
 ) -> Result<(), Mp4Error> {
@@ -800,9 +872,13 @@ fn parse_traf(
     let Some(tfhd) = tfhd else {
         return Ok(());
     };
+    let mut total_samples: usize = tracks.iter().map(|t| t.stbl_samples.len()).sum();
     let Some(track) = tracks.iter_mut().find(|t| t.id == tfhd.track_id) else {
         return Ok(());
     };
+    if matches!(track.kind, TrackKind::Other) {
+        return Ok(());
+    }
     let trex = defaults.get(&tfhd.track_id).copied().unwrap_or_default();
     let base_offset = tfhd.base_data_offset.unwrap_or(moof_offset);
     if let Some(decode_time) = tfdt {
@@ -810,7 +886,12 @@ fn parse_traf(
     }
     let mut running_offset = base_offset;
     for trun in truns {
-        running_offset = parse_trun(trun, &tfhd, trex, base_offset, running_offset, track)?;
+        let offsets = FragOffsets {
+            base: base_offset,
+            running: running_offset,
+            file_len,
+        };
+        running_offset = parse_trun(trun, &tfhd, trex, offsets, track, &mut total_samples)?;
     }
     Ok(())
 }
@@ -861,29 +942,118 @@ fn parse_tfdt(body: &[u8]) -> Result<u64, Mp4Error> {
     }
 }
 
-fn parse_trun(
-    body: &[u8],
-    tfhd: &Tfhd,
-    trex: TrexDefaults,
-    base_offset: u64,
-    running_offset: u64,
-    track: &mut ParsedTrack,
-) -> Result<u64, Mp4Error> {
-    let mut cursor = Cursor::new(body);
-    let (version, flags) = cursor.full_box()?;
-    let count = checked_count(cursor.u32()?)?;
-    if track.stbl_samples.len().saturating_add(count) > MAX_TRACK_SAMPLES {
+fn check_trun_bounds(
+    bounds: &TrunBounds,
+    track_samples: usize,
+    total_samples: usize,
+) -> Result<usize, Mp4Error> {
+    if track_samples
+        .checked_add(bounds.count)
+        .is_none_or(|n| n > MAX_TRACK_SAMPLES)
+    {
         return Err(Mp4Error::Limit(
             "fragmented track sample count exceeds limit",
         ));
     }
+    let next_total = total_samples
+        .checked_add(bounds.count)
+        .filter(|&n| n <= MAX_TOTAL_SAMPLES)
+        .ok_or(Mp4Error::Limit("total track sample count exceeds limit"))?;
+    let entry_fields = usize::from(bounds.flags & 0x0100 != 0)
+        + usize::from(bounds.flags & 0x0200 != 0)
+        + usize::from(bounds.flags & 0x0400 != 0)
+        + usize::from(bounds.flags & 0x0800 != 0);
+    let needed = bounds
+        .count
+        .checked_mul(entry_fields * 4)
+        .ok_or(Mp4Error::Malformed("fragment run size overflow"))?;
+    if needed > bounds.remaining {
+        return Err(Mp4Error::Malformed("truncated fragment run"));
+    }
+    if bounds.count > 0 && (bounds.flags & 0x0200) == 0 {
+        if bounds.default_size == 0 {
+            return Err(Mp4Error::Malformed("fragment run has zero sample size"));
+        }
+        let total_bytes = u64::try_from(bounds.count)
+            .ok()
+            .and_then(|n| n.checked_mul(u64::from(bounds.default_size)))
+            .ok_or(Mp4Error::Malformed("fragment sample byte total overflow"))?;
+        if total_bytes > bounds.file_len
+            || bounds
+                .offset
+                .checked_add(total_bytes)
+                .is_none_or(|end| end > bounds.file_len)
+        {
+            return Err(Mp4Error::Malformed("fragment samples exceed file length"));
+        }
+    }
+    Ok(next_total)
+}
+
+struct TrunEntry {
+    duration: u32,
+    size: u32,
+    flags: u32,
+    cts: i64,
+}
+
+fn read_trun_entry(
+    cursor: &mut Cursor<'_>,
+    version: u8,
+    flags: u32,
+    defaults: (u32, u32, u32),
+) -> Result<TrunEntry, Mp4Error> {
+    let duration = if flags & 0x0100 != 0 {
+        cursor.u32()?
+    } else {
+        defaults.0
+    };
+    let size = if flags & 0x0200 != 0 {
+        cursor.u32()?
+    } else {
+        defaults.1
+    };
+    let sample_flags = if flags & 0x0400 != 0 {
+        cursor.u32()?
+    } else {
+        defaults.2
+    };
+    let cts = if flags & 0x0800 != 0 {
+        if version == 0 {
+            i64::from(cursor.u32()?)
+        } else {
+            i64::from(cursor.i32()?)
+        }
+    } else {
+        0
+    };
+    Ok(TrunEntry {
+        duration,
+        size,
+        flags: sample_flags,
+        cts,
+    })
+}
+
+fn parse_trun(
+    body: &[u8],
+    tfhd: &Tfhd,
+    trex: TrexDefaults,
+    offsets: FragOffsets,
+    track: &mut ParsedTrack,
+    total_samples: &mut usize,
+) -> Result<u64, Mp4Error> {
+    let mut cursor = Cursor::new(body);
+    let (version, flags) = cursor.full_box()?;
+    let count = checked_count(cursor.u32()?)?;
     let mut offset = if flags & 0x0001 != 0 {
         let rel = cursor.i32()?;
-        base_offset
+        offsets
+            .base
             .checked_add_signed(i64::from(rel))
             .ok_or(Mp4Error::Malformed("negative fragment sample offset"))?
     } else {
-        running_offset
+        offsets.running
     };
     let first_flags = if flags & 0x0004 != 0 {
         Some(cursor.u32()?)
@@ -893,58 +1063,63 @@ fn parse_trun(
     let default_duration = tfhd.default_duration.unwrap_or(trex.sample_duration);
     let default_size = tfhd.default_size.unwrap_or(trex.sample_size);
     let default_flags = tfhd.default_flags.unwrap_or(trex.sample_flags);
+    let next_total = check_trun_bounds(
+        &TrunBounds {
+            count,
+            flags,
+            remaining: cursor.remaining(),
+            default_size,
+            offset,
+            file_len: offsets.file_len,
+        },
+        track.stbl_samples.len(),
+        *total_samples,
+    )?;
+    track.stbl_samples.reserve(count);
     let is_audio = matches!(track.kind, TrackKind::Audio(_));
     for index in 0..count {
-        let duration = if flags & 0x0100 != 0 {
-            cursor.u32()?
-        } else {
-            default_duration
-        };
-        let size = if flags & 0x0200 != 0 {
-            cursor.u32()?
-        } else {
-            default_size
-        };
-        let sample_flags = if flags & 0x0400 != 0 {
-            cursor.u32()?
-        } else if index == 0 {
+        let fallback_flags = if index == 0 {
             first_flags.unwrap_or(default_flags)
         } else {
             default_flags
         };
-        let cts = if flags & 0x0800 != 0 {
-            if version == 0 {
-                i64::from(cursor.u32()?)
-            } else {
-                i64::from(cursor.i32()?)
-            }
-        } else {
-            0
-        };
+        let entry = read_trun_entry(
+            &mut cursor,
+            version,
+            flags,
+            (default_duration, default_size, fallback_flags),
+        )?;
+        let end = offset
+            .checked_add(u64::from(entry.size))
+            .ok_or(Mp4Error::Malformed("fragment sample offset overflow"))?;
+        if entry.size > 0 && end > offsets.file_len {
+            return Err(Mp4Error::Malformed("fragment samples exceed file length"));
+        }
         let dts = i64::try_from(track.next_decode_time).unwrap_or(i64::MAX);
-        let pts = dts.saturating_add(cts);
+        let pts = dts.saturating_add(entry.cts);
         let has_flags = (flags & 0x0400) != 0
             || (index == 0 && first_flags.is_some())
             || tfhd.default_flags.is_some()
             || trex.sample_flags != 0;
-        let non_sync = (sample_flags & 0x0001_0000) != 0;
-        let depends_on_others = (sample_flags & 0x0300_0000) == 0x0100_0000;
+        let non_sync = (entry.flags & 0x0001_0000) != 0;
+        let depends_on_others = (entry.flags & 0x0300_0000) == 0x0100_0000;
         let keyframe = is_audio
             || (has_flags && !non_sync && !depends_on_others)
             || (!has_flags && index == 0);
         track.stbl_samples.push(RawSample {
             offset,
-            size,
+            size: entry.size,
             dts,
             pts,
-            duration,
+            duration: entry.duration,
             keyframe,
         });
-        track.next_decode_time = track.next_decode_time.saturating_add(u64::from(duration));
-        offset = offset
-            .checked_add(u64::from(size))
-            .ok_or(Mp4Error::Malformed("fragment sample offset overflow"))?;
+        track.next_decode_time = track
+            .next_decode_time
+            .saturating_add(u64::from(entry.duration));
+        offset = end;
     }
+    *total_samples = next_total;
     Ok(offset)
 }
 
