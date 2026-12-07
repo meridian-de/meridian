@@ -102,8 +102,7 @@ impl Swapchain {
         let gbm = device
             .allocator()
             .ok_or(KmsError::Missing("an allocator on the card"))?;
-        let mut slots = Vec::with_capacity(SLOTS);
-        for _ in 0..SLOTS {
+        Self::new_gpu_slots(device, size, fourcc, |_| {
             let bo = match modifiers {
                 Some(modifiers) => gbm.create_buffer_object_with_modifiers2::<()>(
                     size.0,
@@ -126,24 +125,38 @@ impl Swapchain {
                 .card()
                 .add_planar_framebuffer(&bo, flags)
                 .map_err(|error| KmsError::Call("making a framebuffer", error))?;
-            slots.push(Slot {
+            Ok(Slot {
                 memory: Memory::Gpu(bo),
                 framebuffer,
                 state: State::Free,
                 drawn: 0,
-            });
-        }
-        let modifier = match slots.first().map(|slot| &slot.memory) {
-            Some(Memory::Gpu(bo)) => u64::from(bo.modifier()),
-            _ => MOD_INVALID,
-        };
-        Ok(Self {
+            })
+        })
+    }
+
+    fn new_gpu_slots(
+        device: &Device,
+        size: (u32, u32),
+        fourcc: u32,
+        mut make_slot: impl FnMut(usize) -> Result<Slot, KmsError>,
+    ) -> Result<Self, KmsError> {
+        let mut swapchain = Self {
             device: device.clone(),
             size,
-            format: Format { fourcc, modifier },
-            slots,
+            format: Format {
+                fourcc,
+                modifier: MOD_INVALID,
+            },
+            slots: Vec::with_capacity(SLOTS),
             frames: 0,
-        })
+        };
+        for index in 0..SLOTS {
+            swapchain.slots.push(make_slot(index)?);
+        }
+        if let Some(Memory::Gpu(bo)) = swapchain.slots.first().map(|slot| &slot.memory) {
+            swapchain.format.modifier = u64::from(bo.modifier());
+        }
+        Ok(swapchain)
     }
 
     /// Dumb buffers of `size` in XRGB8888, which every card shows, for
@@ -398,5 +411,80 @@ impl Drop for Swapchain {
                 tracing::warn!("a display buffer in memory stays: {error}");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{fs::File, os::fd::OwnedFd, path::PathBuf};
+
+    use super::*;
+
+    fn test_device() -> Option<Device> {
+        let mut cards: Vec<PathBuf> = std::fs::read_dir("/dev/dri")
+            .ok()?
+            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+            .filter(|path| {
+                path.file_name().is_some_and(|name| {
+                    let name = name.to_string_lossy();
+                    name.starts_with("card") && name[4..].chars().all(|c| c.is_ascii_digit())
+                })
+            })
+            .collect();
+        cards.sort();
+        let path = cards.into_iter().next()?;
+        let file = File::options().read(true).write(true).open(path).ok()?;
+        Device::new(OwnedFd::from(file)).ok()
+    }
+
+    #[test]
+    fn partial_gpu_swapchain_failure_destroys_earlier_framebuffers() {
+        let Some(device) = test_device() else {
+            return;
+        };
+        let fourcc = DrmFourcc::Xrgb8888 as u32;
+        let gbm = device.allocator().expect("card allocator");
+        let mut first_fb = None;
+
+        let result = Swapchain::new_gpu_slots(&device, (64, 64), fourcc, |index| {
+            if index > 0 {
+                return Err(KmsError::Missing("simulated slot allocation failure"));
+            }
+            let bo = gbm
+                .create_buffer_object::<()>(
+                    64,
+                    64,
+                    DrmFourcc::Xrgb8888,
+                    BufferObjectFlags::SCANOUT | BufferObjectFlags::RENDERING,
+                )
+                .expect("slot 0 bo");
+            let flags = match bo.modifier() {
+                DrmModifier::Invalid => FbCmd2Flags::empty(),
+                _ if device.caps().modifiers => FbCmd2Flags::MODIFIERS,
+                _ => FbCmd2Flags::empty(),
+            };
+            let framebuffer = device
+                .card()
+                .add_planar_framebuffer(&bo, flags)
+                .expect("slot 0 framebuffer");
+            first_fb = Some(framebuffer);
+            Ok(Slot {
+                memory: Memory::Gpu(bo),
+                framebuffer,
+                state: State::Free,
+                drawn: 0,
+            })
+        });
+
+        assert!(result.is_err());
+        let fb0 = first_fb.expect("slot 0 framebuffer was created");
+        let leaked = device.card().get_framebuffer(fb0).is_ok();
+        if leaked {
+            let _ = device.card().destroy_framebuffer(fb0);
+        }
+        assert!(
+            !leaked,
+            "partial Swapchain::new failure leaked slot 0 DRM framebuffer"
+        );
     }
 }
