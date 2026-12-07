@@ -195,6 +195,34 @@ pub(crate) struct OwnDrawing {
     canvases: RefCell<Vec<Weak<OwnCanvas>>>,
 }
 
+fn clip_damage_regions(
+    damage: &[crate::image::DamageRect],
+    (width, height): (u32, u32),
+) -> Vec<Region> {
+    let max_x = i64::from(width);
+    let max_y = i64::from(height);
+    damage
+        .iter()
+        .filter_map(|rect| {
+            if rect.width <= 0 || rect.height <= 0 {
+                return None;
+            }
+            let x0 = i64::from(rect.x).clamp(0, max_x);
+            let y0 = i64::from(rect.y).clamp(0, max_y);
+            let x1 = (i64::from(rect.x) + i64::from(rect.width)).clamp(0, max_x);
+            let y1 = (i64::from(rect.y) + i64::from(rect.height)).clamp(0, max_y);
+            let w = u32::try_from(x1 - x0).ok()?;
+            let h = u32::try_from(y1 - y0).ok()?;
+            (w > 0 && h > 0).then(|| Region {
+                x: u32::try_from(x0).unwrap_or(0),
+                y: u32::try_from(y0).unwrap_or(0),
+                width: w,
+                height: h,
+            })
+        })
+        .collect()
+}
+
 impl OwnDrawing {
     /// Opens the GPU of DRM node `node`, the one the compositor draws
     /// with, or the software device without it, drawing canvases into
@@ -467,32 +495,24 @@ impl OwnDrawing {
             .image(meridian_canvas::ImageId(slot))
             .filter(|img| img.texture.size() == (width, height) && !img.texture.is_shared())
             .map(|img| img.texture.clone());
-        let regions: Vec<Region> = damage
-            .iter()
-            .filter_map(|rect| {
-                let x = u32::try_from(rect.x.max(0)).ok()?;
-                let y = u32::try_from(rect.y.max(0)).ok()?;
-                let w = u32::try_from(rect.width.max(0)).ok()?;
-                let h = u32::try_from(rect.height.max(0)).ok()?;
-                (w > 0 && h > 0).then_some(Region {
-                    x,
-                    y,
-                    width: w,
-                    height: h,
-                })
-            })
-            .collect();
         if let Some(texture) = existing
-            && !regions.is_empty()
+            && !damage.is_empty()
         {
+            let regions = clip_damage_regions(damage, (width, height));
+            if regions.is_empty() {
+                return Ok(());
+            }
             self.renderer
                 .borrow_mut()
                 .upload(&texture, pixels, stride as usize, &regions)?;
-            let buf_damage = damage
+            let buf_damage = regions
                 .iter()
-                .filter(|r| r.width > 0 && r.height > 0)
-                .map(|r| {
-                    Rectangle::<i32, Buffer>::new((r.x, r.y).into(), (r.width, r.height).into())
+                .filter_map(|r| {
+                    let x = i32::try_from(r.x).ok()?;
+                    let y = i32::try_from(r.y).ok()?;
+                    let w = i32::try_from(r.width).ok()?;
+                    let h = i32::try_from(r.height).ok()?;
+                    Some(Rectangle::<i32, Buffer>::new((x, y).into(), (w, h).into()))
                 })
                 .collect();
             self.resources
@@ -1240,5 +1260,226 @@ mod tests {
             alpha(&continuous, 66, 39),
             alpha(&simple, 66, 39)
         );
+    }
+
+    fn run_compositor_stub(mut stream: std::os::unix::net::UnixStream) {
+        use std::io::{Read, Write};
+
+        let mut header = [0_u8; 8];
+        let mut payload = Vec::new();
+        while stream.read_exact(&mut header).is_ok() {
+            let object = u32::from_ne_bytes([header[0], header[1], header[2], header[3]]);
+            let word = u32::from_ne_bytes([header[4], header[5], header[6], header[7]]);
+            let size = (word >> 16) as usize;
+            let opcode = word & 0xFFFF;
+            if size < 8 {
+                break;
+            }
+            payload.resize(size - 8, 0);
+            if stream.read_exact(&mut payload).is_err() {
+                break;
+            }
+            if object == 1 && opcode == 1 && payload.len() >= 4 {
+                let reg = u32::from_ne_bytes([payload[0], payload[1], payload[2], payload[3]]);
+                let iface = "wl_compositor";
+                let str_len = iface.len() + 1;
+                let padded = (str_len + 3) & !3;
+                let msg_size = u32::try_from(8 + 4 + 4 + padded + 4).expect("global size");
+                let mut msg = Vec::with_capacity(msg_size as usize);
+                msg.extend_from_slice(&reg.to_ne_bytes());
+                msg.extend_from_slice(&(msg_size << 16).to_ne_bytes());
+                msg.extend_from_slice(&1_u32.to_ne_bytes());
+                msg.extend_from_slice(&u32::try_from(str_len).expect("str len").to_ne_bytes());
+                msg.extend_from_slice(iface.as_bytes());
+                msg.resize(msg.len() + (padded - iface.len()), 0);
+                msg.extend_from_slice(&4_u32.to_ne_bytes());
+                let _ = stream.write_all(&msg);
+            } else if object == 1 && opcode == 0 && payload.len() >= 4 {
+                let cb = u32::from_ne_bytes([payload[0], payload[1], payload[2], payload[3]]);
+                let mut reply = Vec::with_capacity(24);
+                reply.extend_from_slice(&cb.to_ne_bytes());
+                reply.extend_from_slice(&(12_u32 << 16).to_ne_bytes());
+                reply.extend_from_slice(&0_u32.to_ne_bytes());
+                reply.extend_from_slice(&1_u32.to_ne_bytes());
+                reply.extend_from_slice(&((12_u32 << 16) | 1).to_ne_bytes());
+                reply.extend_from_slice(&cb.to_ne_bytes());
+                let _ = stream.write_all(&reply);
+            }
+        }
+    }
+
+    struct JoinOnDrop(Option<std::thread::JoinHandle<()>>);
+
+    impl Drop for JoinOnDrop {
+        fn drop(&mut self) {
+            if let Some(handle) = self.0.take() {
+                let _ = handle.join();
+            }
+        }
+    }
+
+    struct DrawingHarness {
+        drawing: OwnDrawing,
+        _queue: wayland_client::EventQueue<Heard>,
+        _connection: Connection,
+        _server: JoinOnDrop,
+    }
+
+    impl DrawingHarness {
+        fn new() -> Self {
+            let (client, server_sock) =
+                std::os::unix::net::UnixStream::pair().expect("socket pair");
+            let server = std::thread::spawn(move || run_compositor_stub(server_sock));
+            let connection = Connection::from_socket(client).expect("wayland connection");
+            let (globals, queue) =
+                wayland_client::globals::registry_queue_init::<Heard>(&connection)
+                    .expect("registry init");
+            let handle = queue.handle();
+            let compositor: WlCompositor = globals
+                .bind(&handle, 4..=4, ())
+                .expect("wl_compositor global");
+            let bound = Bound {
+                compositor,
+                shm: None,
+                dmabuf: None,
+                fractional: None,
+                viewporter: None,
+                effects: None,
+                syncobj: None,
+                presentation: None,
+            };
+            let drawing = OwnDrawing::open(None, bound, &[], handle).expect("own drawing");
+            Self {
+                drawing,
+                _queue: queue,
+                _connection: connection,
+                _server: JoinOnDrop(Some(server)),
+            }
+        }
+
+        fn read_slot(&self, slot: u32, (width, height): (u32, u32)) -> Vec<u8> {
+            let texture = self
+                .drawing
+                .resources
+                .borrow()
+                .image(meridian_canvas::ImageId(slot))
+                .expect("slot image")
+                .texture
+                .clone();
+            self.drawing
+                .renderer
+                .borrow_mut()
+                .read(
+                    &texture,
+                    Region {
+                        x: 0,
+                        y: 0,
+                        width,
+                        height,
+                    },
+                )
+                .expect("read slot")
+                .stored()
+                .expect("stored pixels")
+                .to_vec()
+        }
+    }
+
+    fn fill_strided(
+        (width, height): (u32, u32),
+        stride: u32,
+        pixel: impl Fn(u32, u32) -> [u8; 4],
+    ) -> Vec<u8> {
+        let mut buf = vec![0xEE_u8; (stride * height) as usize];
+        for y in 0..height {
+            for x in 0..width {
+                let offset = (y * stride + x * 4) as usize;
+                buf[offset..offset + 4].copy_from_slice(&pixel(x, y));
+            }
+        }
+        buf
+    }
+
+    fn pixel_at(pixels: &[u8], width: u32, x: u32, y: u32) -> [u8; 4] {
+        let offset = ((y * width + x) * 4) as usize;
+        [
+            pixels[offset],
+            pixels[offset + 1],
+            pixels[offset + 2],
+            pixels[offset + 3],
+        ]
+    }
+
+    #[test]
+    fn upload_slot_pixels_clips_negative_overflowing_and_out_of_bounds_damage() {
+        use crate::image::DamageRect;
+
+        let rect = |x, y, width, height| DamageRect {
+            x,
+            y,
+            width,
+            height,
+        };
+        let harness = DrawingHarness::new();
+        let size = (16, 16);
+        let stride = 80;
+        let sentinel = [0x10_u8, 0x20, 0x30, 0xFF];
+        let base = fill_strided(size, stride, |_, _| sentinel);
+        let patterned = fill_strided(size, stride, |x, y| [x as u8, y as u8, 0xCC, 0xFF]);
+        let red = fill_strided(size, stride, |_, _| [0x00, 0x00, 0xFF, 0xFF]);
+
+        harness.drawing.create_image_slot(1);
+        harness
+            .drawing
+            .upload_slot_pixels(1, size, stride, &base, &[])
+            .expect("initial full upload");
+
+        // Negative origin (-4, -2, 10, 8) clips to (0..6, 0..6).
+        harness
+            .drawing
+            .upload_slot_pixels(1, size, stride, &patterned, &[rect(-4, -2, 10, 8)])
+            .expect("negative origin upload");
+        let after_neg = harness.read_slot(1, size);
+        assert_eq!(pixel_at(&after_neg, 16, 0, 0), [0, 0, 0xCC, 0xFF]);
+        assert_eq!(pixel_at(&after_neg, 16, 5, 5), [5, 5, 0xCC, 0xFF]);
+        assert_eq!(
+            pixel_at(&after_neg, 16, 6, 0),
+            sentinel,
+            "negative origin must not shift upload rightward past x=6"
+        );
+        assert_eq!(
+            pixel_at(&after_neg, 16, 0, 6),
+            sentinel,
+            "negative origin must not shift upload downward past y=6"
+        );
+
+        // Fully out-of-bounds rects (negative, past extent, and i32 overflow) must skip upload.
+        let oob = [
+            rect(-10, -10, 4, 4),
+            rect(20, 20, 4, 4),
+            rect(i32::MAX - 2, 0, 10, 10),
+        ];
+        harness
+            .drawing
+            .upload_slot_pixels(1, size, stride, &red, &oob)
+            .expect("out-of-bounds damage upload");
+        let after_oob = harness.read_slot(1, size);
+        assert_eq!(
+            pixel_at(&after_oob, 16, 0, 0),
+            [0, 0, 0xCC, 0xFF],
+            "fully out-of-bounds damage must not overwrite (0, 0)"
+        );
+        assert_eq!(pixel_at(&after_oob, 16, 15, 15), sentinel);
+
+        // Overflowing extent (12, 14, 10, 10) clips to (12..16, 14..16).
+        harness
+            .drawing
+            .upload_slot_pixels(1, size, stride, &patterned, &[rect(12, 14, 10, 10)])
+            .expect("overflowing extent upload");
+        let after_edge = harness.read_slot(1, size);
+        assert_eq!(pixel_at(&after_edge, 16, 12, 14), [12, 14, 0xCC, 0xFF]);
+        assert_eq!(pixel_at(&after_edge, 16, 15, 15), [15, 15, 0xCC, 0xFF]);
+        assert_eq!(pixel_at(&after_edge, 16, 11, 14), sentinel);
+        assert_eq!(pixel_at(&after_edge, 16, 12, 13), sentinel);
     }
 }
