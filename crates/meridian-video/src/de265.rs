@@ -36,7 +36,7 @@ struct Api {
     push_nal: unsafe extern "C" fn(*mut Context, *const c_void, c_int, i64, *mut c_void) -> c_int,
     flush_data: unsafe extern "C" fn(*mut Context) -> c_int,
     decode: unsafe extern "C" fn(*mut Context, *mut c_int) -> c_int,
-    next_picture: unsafe extern "C" fn(*mut Context) -> *const Image,
+    peek_next_picture: unsafe extern "C" fn(*mut Context) -> *const Image,
     release_next_picture: unsafe extern "C" fn(*mut Context),
     is_ok: unsafe extern "C" fn(c_int) -> c_int,
     error_text: unsafe extern "C" fn(c_int) -> *const c_char,
@@ -104,7 +104,7 @@ fn load_api() -> Result<Api, De265Error> {
             push_nal: *library.get(b"de265_push_NAL\0").map_err(failed)?,
             flush_data: *library.get(b"de265_flush_data\0").map_err(failed)?,
             decode: *library.get(b"de265_decode\0").map_err(failed)?,
-            next_picture: *library.get(b"de265_get_next_picture\0").map_err(failed)?,
+            peek_next_picture: *library.get(b"de265_peek_next_picture\0").map_err(failed)?,
             release_next_picture: *library
                 .get(b"de265_release_next_picture\0")
                 .map_err(failed)?,
@@ -201,10 +201,9 @@ impl De265 {
     pub fn picture(&mut self) -> Result<Option<De265Picture<'_>>, De265Error> {
         let mut more = 1;
         loop {
-            // SAFETY: the context is this one's; a picture it hands out is
-            // released before the next is asked for, the one returned
-            // borrowing this.
-            let image = unsafe { (self.api.next_picture)(self.context.as_ptr()) };
+            // SAFETY: the context is this one's; peeking keeps the head image
+            // alive until `De265Picture::drop` releases it before another call.
+            let image = unsafe { (self.api.peek_next_picture)(self.context.as_ptr()) };
             if let Some(image) = NonNull::new(image.cast_mut()) {
                 return Ok(Some(De265Picture {
                     decoder: self,
@@ -306,5 +305,71 @@ impl Drop for De265Picture<'_> {
     fn drop(&mut self) {
         // SAFETY: the picture released is the next one, this.
         unsafe { (self.decoder.api.release_next_picture)(self.decoder.context.as_ptr()) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const REORDERED_STREAM: &[(&[u8], i64)] = &[
+        (
+            &[
+                0x40, 0x01, 0x0c, 0x01, 0xff, 0xff, 0x01, 0x60, 0x00, 0x00, 0x03, 0x00, 0x90, 0x00,
+                0x00, 0x03, 0x00, 0x00, 0x03, 0x00, 0x1e, 0x95, 0x90, 0x09,
+            ],
+            0,
+        ),
+        (
+            &[
+                0x42, 0x01, 0x01, 0x01, 0x60, 0x00, 0x00, 0x03, 0x00, 0x90, 0x00, 0x00, 0x03, 0x00,
+                0x00, 0x03, 0x00, 0x1e, 0xa0, 0x20, 0x81, 0x05, 0x96, 0x56, 0x49, 0x24, 0xca, 0xf0,
+                0x16, 0x80, 0x80, 0x00, 0x00, 0x03, 0x00, 0x80, 0x00, 0x00, 0x0f, 0x04,
+            ],
+            0,
+        ),
+        (&[0x44, 0x01, 0xc1, 0x72, 0xb4, 0x22, 0x40], 0),
+        (
+            &[
+                0x28, 0x01, 0xaf, 0x08, 0x60, 0xf9, 0x2a, 0x5c, 0xf3, 0x65, 0x62, 0xe8,
+            ],
+            0,
+        ),
+        (
+            &[
+                0x02, 0x01, 0xd0, 0x19, 0x5f, 0x84, 0x31, 0x84, 0x10, 0xfb, 0x8c,
+            ],
+            30,
+        ),
+        (
+            &[0x02, 0x01, 0xe0, 0x44, 0x97, 0xe1, 0x84, 0x90, 0xc5, 0x60],
+            20,
+        ),
+        (
+            &[
+                0x00, 0x01, 0xe0, 0x24, 0xff, 0xfa, 0x2c, 0x29, 0x80, 0xc8, 0x20,
+            ],
+            10,
+        ),
+    ];
+
+    #[test]
+    fn flush_drains_every_queued_bframe_picture_in_order() {
+        if !available() {
+            return;
+        }
+        let mut decoder = De265::new().expect("libde265 opens");
+        for &(unit, pts) in REORDERED_STREAM {
+            decoder.push_pts(unit, pts).expect("NAL accepted");
+        }
+        decoder.flush().expect("flush accepted");
+
+        let mut decoded_pts = Vec::new();
+        while let Some(picture) = decoder.picture().expect("decode succeeds") {
+            let planes = picture.planes();
+            assert_eq!((planes.luma.width, planes.luma.height), (64, 64));
+            decoded_pts.push(picture.pts());
+        }
+        assert_eq!(decoded_pts, [0, 10, 20, 30]);
     }
 }
