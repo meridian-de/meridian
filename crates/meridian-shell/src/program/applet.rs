@@ -408,7 +408,7 @@ impl<M: Clone + 'static> Applet<M> {
         let id = text(part, "id").to_owned();
         Some(match text(part, "type") {
             "row" => self.row(part),
-            "slider" => self.slider(part),
+            "slider" => self.slider(part)?,
             "progress" => progress(
                 level(part).map_or(paint::ACCENT, Level::fill),
                 number(part, "value", 0.0) as f32,
@@ -514,30 +514,13 @@ impl<M: Clone + 'static> Applet<M> {
         row(shown).spacing(ROW_SPACING).into()
     }
 
-    fn slider(&self, part: &Value) -> View<M> {
+    fn slider(&self, part: &Value) -> Option<View<M>> {
         let id = text(part, "id").to_owned();
-        let (least, most) = (number(part, "min", 0.0), number(part, "max", 1.0));
-        let step = number(part, "step", 0.01).max(0.0);
-        let span = most - least;
-        let value = self
-            .sliding
-            .get(&id)
-            .map_or_else(|| number(part, "value", 0.0), |slid| slid.value);
-        let share = if span > 0.0 {
-            (value - least) / span
-        } else {
-            0.0
-        };
+        let spec = SliderSpec::parse(part, self.sliding.get(&id).map(|slid| slid.value))?;
         let wrap = Rc::clone(&self.wrap);
-        slider(share as f32, move |share, held| {
-            let value = least + f64::from(share) * span;
-            let value = if step > 0.0 {
-                (least + ((value - least) / step).round() * step).clamp(least, most)
-            } else {
-                value
-            };
-            wrap(Event::Slid(id.clone(), value, held))
-        })
+        Some(slider(spec.share, move |share, held| {
+            wrap(Event::Slid(id.clone(), spec.value_at(share), held))
+        }))
     }
 
     fn image(&self, path: &Path) -> View<M> {
@@ -760,4 +743,107 @@ fn text<'a>(part: &'a Value, key: &str) -> &'a str {
 
 fn number(part: &Value, key: &str, fallback: f64) -> f64 {
     part.get(key).and_then(Value::as_f64).unwrap_or(fallback)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct SliderSpec {
+    least: f64,
+    most: f64,
+    span: f64,
+    step: f64,
+    share: f32,
+}
+
+impl SliderSpec {
+    fn parse(part: &Value, sliding: Option<f64>) -> Option<Self> {
+        let least = number(part, "min", 0.0);
+        let most = number(part, "max", 1.0);
+        let step = number(part, "step", 0.01);
+        let span = most - least;
+        let value = sliding.unwrap_or_else(|| number(part, "value", 0.0));
+        if !(least.is_finite()
+            && most.is_finite()
+            && span.is_finite()
+            && least < most
+            && step.is_finite()
+            && step >= 0.0
+            && value.is_finite())
+        {
+            return None;
+        }
+        let share = ((value - least) / span).clamp(0.0, 1.0) as f32;
+        Some(Self {
+            least,
+            most,
+            span,
+            step,
+            share,
+        })
+    }
+
+    fn value_at(self, share: f32) -> f64 {
+        let share = if share.is_finite() {
+            f64::from(share).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let raw = self.least + share * self.span;
+        let value = if self.step > 0.0 {
+            self.least + ((raw - self.least) / self.step).round() * self.step
+        } else {
+            raw
+        };
+        if value.is_finite() {
+            value.clamp(self.least, self.most)
+        } else {
+            raw.clamp(self.least, self.most)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::SliderSpec;
+
+    #[test]
+    fn slider_spec_drops_inverted_empty_negative_step_or_non_finite_ranges() {
+        for invalid in [
+            json!({"type": "slider", "id": "x", "min": 2}),
+            json!({"type": "slider", "id": "x", "min": 1, "max": 1}),
+            json!({"type": "slider", "id": "x", "min": 0, "max": 1, "step": -0.1}),
+            json!({"type": "slider", "id": "x", "min": -1e308, "max": 1e308}),
+        ] {
+            assert!(
+                SliderSpec::parse(&invalid, None).is_none(),
+                "should drop {invalid}"
+            );
+        }
+        let valid = json!({"type": "slider", "id": "x", "min": 0, "max": 1});
+        assert!(SliderSpec::parse(&valid, Some(f64::NAN)).is_none());
+        assert!(SliderSpec::parse(&valid, Some(f64::INFINITY)).is_none());
+    }
+
+    #[test]
+    fn slider_spec_quantizes_and_clamps_valid_ranges() {
+        let part = json!({
+            "type": "slider",
+            "id": "vol",
+            "min": 10.0,
+            "max": 20.0,
+            "step": 2.5,
+            "value": 15.0
+        });
+        let spec = SliderSpec::parse(&part, None).expect("valid slider");
+        assert!((spec.share - 0.5).abs() < 1e-6);
+        assert!((spec.value_at(0.3) - 12.5).abs() < 1e-6);
+        assert!((spec.value_at(1.5) - 20.0).abs() < 1e-6);
+        assert!((spec.value_at(f32::NAN) - 10.0).abs() < 1e-6);
+
+        let continuous = json!({"type": "slider", "id": "c", "step": 0.0, "value": 5.0});
+        let spec = SliderSpec::parse(&continuous, None).expect("continuous slider");
+        assert!((spec.share - 1.0).abs() < 1e-6);
+        assert!((spec.value_at(0.25) - 0.25).abs() < 1e-6);
+    }
 }

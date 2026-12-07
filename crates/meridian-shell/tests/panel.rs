@@ -3438,6 +3438,35 @@ fn an_applet_that_is_a_program_shows_its_card() {
 }
 
 #[test]
+fn an_applet_card_drops_sliders_with_invalid_bounds_without_panicking() {
+    let (panel, folder) = with_applet(
+        "badslider",
+        "echo '{\"label\": \"Card\", \"card\": {\"widgets\": [{\"type\": \"slider\", \
+         \"id\": \"bad\", \"min\": 2}, {\"type\": \"buttons\", \
+         \"buttons\": [{\"id\": \"go\", \"label\": \"Go\"}]}]}}'\n\
+         while read -r line; do echo \"$line\" >> events; done\n",
+    );
+    let events = folder.join("events");
+    wait_until("the applet running", || !read(&events).is_empty());
+    let compositor = panel.session.compositor();
+    compositor.click(30, 16);
+    wait_until("its card", || panel.menu_top(30).is_some());
+    let top = panel.menu_top(30).expect("a card");
+    let (left, right) = panel.card_ends(top + 30);
+    compositor.click(left.midpoint(right), top + 30);
+    compositor.settle();
+    let bus = panel.session.session_bus();
+    let connection = bus.connect();
+    assert!(
+        bus.has_owner(&connection, "org.meridian.Shell"),
+        "meridian-shell crashed on invalid slider"
+    );
+    wait_until("the button heard", || {
+        read(&events).contains("{\"event\":\"card\",\"id\":\"go\"}")
+    });
+}
+
+#[test]
 fn an_applet_that_is_a_program_shows_its_card_without_widgets_it_does_not_know() {
     let (panel, folder) = with_applet(
         "future",
