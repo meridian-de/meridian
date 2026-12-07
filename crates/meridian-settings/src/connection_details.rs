@@ -4,7 +4,11 @@
 //! password, and a QR code a phone joins it from; and forgetting it.
 
 use meridian_i18n::tr;
-use std::{collections::HashMap, rc::Rc};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet, VecDeque},
+    rc::Rc,
+};
 
 use meridian_toolkit::{
     Align, Image, Insets, View, Widget, WidgetInput, WidgetLayout, WidgetLook, column, combo_row,
@@ -30,6 +34,72 @@ const PRIVATE_ADDRESSES: [&str; 3] = ["permanent", "stable", "random"];
 const WIDTH: f32 = 440.0;
 
 type Settings = HashMap<String, Properties>;
+type Edit = Box<dyn FnOnce(&mut Settings)>;
+
+thread_local! {
+    static EDITS: Rc<EditQueue> = Rc::default();
+}
+
+#[derive(Default)]
+struct EditQueue {
+    pending: RefCell<HashMap<String, VecDeque<Edit>>>,
+    running: RefCell<HashSet<String>>,
+}
+
+impl EditQueue {
+    fn enqueue<F, Fut>(self: &Rc<Self>, path: String, edit: Edit, apply: F)
+    where
+        F: Fn(String, Vec<Edit>) -> Fut + 'static,
+        Fut: Future<Output = ()> + 'static,
+    {
+        self.pending
+            .borrow_mut()
+            .entry(path.clone())
+            .or_default()
+            .push_back(edit);
+        if !self.running.borrow_mut().insert(path.clone()) {
+            return;
+        }
+        let queue = Rc::clone(self);
+        meridian_loop::spawn(async move {
+            loop {
+                let batch: Vec<Edit> = queue
+                    .pending
+                    .borrow_mut()
+                    .remove(&path)
+                    .map(|edits| edits.into_iter().collect())
+                    .unwrap_or_default();
+                if batch.is_empty() {
+                    queue.running.borrow_mut().remove(&path);
+                    return;
+                }
+                apply(path.clone(), batch).await;
+            }
+        });
+    }
+}
+
+async fn apply_edits(connection: &Connection, path: &str, edits: Vec<Edit>) {
+    let mut settings = saved(connection, path).await;
+    if settings.is_empty() {
+        return;
+    }
+    for edit in edits {
+        edit(&mut settings);
+    }
+    if let Err(error) = connection
+        .call_method(
+            Some(SERVICE),
+            path,
+            Some(CONNECTION),
+            "Update",
+            &(settings,),
+        )
+        .await
+    {
+        tracing::warn!("{CONNECTION}.Update failed: {error}");
+    }
+}
 
 /// Where a connection is in use now, to read how from.
 #[derive(Clone)]
@@ -275,18 +345,13 @@ impl Details {
             return;
         };
         let path = self.path.clone();
-        meridian_loop::spawn(async move {
-            let mut settings = saved(&connection, &path).await;
-            if settings.is_empty() {
-                return;
-            }
-            change(&mut settings);
-            meridian_loop::bus::call(
-                &connection,
-                (SERVICE, &path, CONNECTION),
-                "Update",
-                (settings,),
-            );
+        EDITS.with(|queue| {
+            queue.enqueue(path, Box::new(change), move |path, edits| {
+                let connection = connection.clone();
+                async move {
+                    apply_edits(&connection, &path, edits).await;
+                }
+            });
         });
     }
 
@@ -631,5 +696,93 @@ mod tests {
         assert_eq!(band(2437), tr!("band-ghz", band = "2.4"));
         assert_eq!(band(5180), tr!("band-ghz", band = "5"));
         assert_eq!(band(6115), tr!("band-ghz", band = "6"));
+    }
+
+    struct FakeStore {
+        stored: std::cell::RefCell<Settings>,
+        in_flight: std::cell::Cell<usize>,
+        max_in_flight: std::cell::Cell<usize>,
+    }
+
+    impl FakeStore {
+        async fn apply(self: Rc<Self>, edits: Vec<Edit>, on_read: Option<Box<dyn FnOnce()>>) {
+            let active = self.in_flight.get() + 1;
+            self.in_flight.set(active);
+            self.max_in_flight.set(self.max_in_flight.get().max(active));
+            let mut snapshot = self.stored.borrow().clone();
+            meridian_loop::yield_now().await;
+            if let Some(on_read) = on_read {
+                on_read();
+            }
+            for edit in edits {
+                edit(&mut snapshot);
+            }
+            meridian_loop::yield_now().await;
+            *self.stored.borrow_mut() = snapshot;
+            self.in_flight.set(self.in_flight.get() - 1);
+        }
+    }
+
+    #[test]
+    fn overlapping_connection_edits_preserve_all_changes() {
+        let mut running = meridian_loop::Loop::new().expect("a loop");
+        let mut initial = Settings::new();
+        put(&mut initial, "connection", "autoconnect", owned(true));
+        put(&mut initial, "connection", "metered", owned(0i32));
+        let store = Rc::new(FakeStore {
+            stored: std::cell::RefCell::new(initial),
+            in_flight: std::cell::Cell::new(0),
+            max_in_flight: std::cell::Cell::new(0),
+        });
+        let queue = Rc::new(EditQueue::default());
+        let path = "/org/freedesktop/NetworkManager/Settings/1".to_owned();
+        let mid_flight_sent = Rc::new(std::cell::Cell::new(false));
+
+        let enqueue_one = |edit: Edit| {
+            let store = Rc::clone(&store);
+            let queue_for_hook = Rc::clone(&queue);
+            let sent = Rc::clone(&mid_flight_sent);
+            queue.enqueue(path.clone(), edit, move |path, edits| {
+                let store_for_hook = Rc::clone(&store);
+                let queue_for_hook = Rc::clone(&queue_for_hook);
+                let hook = (!sent.replace(true)).then(|| {
+                    Box::new(move || {
+                        let store_inner = Rc::clone(&store_for_hook);
+                        queue_for_hook.enqueue(
+                            path,
+                            Box::new(|settings| {
+                                put(
+                                    settings,
+                                    "802-11-wireless",
+                                    "assigned-mac-address",
+                                    owned("random"),
+                                );
+                            }),
+                            move |_, edits| Rc::clone(&store_inner).apply(edits, None),
+                        );
+                    }) as Box<dyn FnOnce()>
+                });
+                Rc::clone(&store).apply(edits, hook)
+            });
+        };
+
+        enqueue_one(Box::new(|settings| {
+            put(settings, "connection", "autoconnect", owned(false));
+        }));
+        enqueue_one(Box::new(|settings| {
+            put(settings, "connection", "metered", owned(1i32));
+        }));
+
+        let _ = running.settle();
+        let saved = store.stored.borrow();
+        let connection = saved.get("connection").expect("connection section");
+        assert_eq!(get::<bool>(connection, "autoconnect"), Some(false));
+        assert_eq!(get::<i32>(connection, "metered"), Some(1));
+        let wireless = saved.get("802-11-wireless").expect("wireless section");
+        assert_eq!(
+            get::<String>(wireless, "assigned-mac-address").as_deref(),
+            Some("random")
+        );
+        assert_eq!(store.max_in_flight.get(), 1);
     }
 }
