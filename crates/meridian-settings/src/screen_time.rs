@@ -3,11 +3,13 @@
 //! compositor writes them down in a keyfile, a group to a day.
 
 use jiff::civil;
+use meridian_desktop::Icon;
 use meridian_i18n::tr;
 use meridian_time::Written;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
+    rc::Rc,
 };
 
 use meridian_config::groups::Privacy;
@@ -34,7 +36,13 @@ const BAR_RADIUS: f32 = 6.0;
 const WEEK_PADDING: f32 = 12.0;
 const APP_BAR: f32 = 120.0;
 
-type Day = BTreeMap<String, u64>;
+pub type Day = BTreeMap<String, u64>;
+
+#[derive(Clone)]
+pub struct AppInfo {
+    name: Option<String>,
+    icon: Option<Icon>,
+}
 
 #[derive(Clone)]
 pub enum Message {
@@ -43,11 +51,17 @@ pub enum Message {
     Cancel,
     Choose(String),
     Read,
+    Loaded(u64, Rc<BTreeMap<String, Day>>),
+    AppsLoaded(Rc<[(String, AppInfo)]>),
 }
 
 struct ScreenTime {
+    sender: Sender<Shown>,
     file: PathBuf,
-    days: BTreeMap<String, Day>,
+    reads: u64,
+    days: Rc<BTreeMap<String, Day>>,
+    apps: HashMap<String, AppInfo>,
+    loading: HashSet<String>,
     chosen: String,
     asking: bool,
     _following: Option<meridian_toolkit::Task>,
@@ -58,13 +72,7 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
         .join("meridian")
         .join("screen-time");
     let following = follow(&file, sender);
-    Box::new(ScreenTime {
-        days: read(&file),
-        file,
-        chosen: day_name(today(), 0),
-        asking: false,
-        _following: following,
-    })
+    Box::new(ScreenTime::new(file, sender, following))
 }
 
 fn follow(file: &Path, sender: &Sender<Shown>) -> Option<meridian_toolkit::Task> {
@@ -103,7 +111,18 @@ impl Page for ScreenTime {
             }
             Message::Cancel => self.asking = false,
             Message::Choose(day) => self.chosen.clone_from(day),
-            Message::Read => self.days = read(&self.file),
+            Message::Read => self.reload(),
+            Message::Loaded(reads, days) if *reads == self.reads => {
+                self.days = Rc::clone(days);
+                self.load_missing_apps();
+            }
+            Message::Loaded(..) => {}
+            Message::AppsLoaded(loaded) => {
+                for (app, info) in loaded.iter() {
+                    self.loading.remove(app);
+                    self.apps.insert(app.clone(), info.clone());
+                }
+            }
         }
     }
 
@@ -157,6 +176,70 @@ impl Page for ScreenTime {
 }
 
 impl ScreenTime {
+    fn new(
+        file: PathBuf,
+        sender: &Sender<Shown>,
+        following: Option<meridian_toolkit::Task>,
+    ) -> Self {
+        let mut page = Self {
+            sender: sender.clone(),
+            file,
+            reads: 0,
+            days: Rc::default(),
+            apps: HashMap::new(),
+            loading: HashSet::new(),
+            chosen: day_name(today(), 0),
+            asking: false,
+            _following: following,
+        };
+        page.reload();
+        page
+    }
+
+    fn reload(&mut self) {
+        self.reads += 1;
+        let reads = self.reads;
+        let file = self.file.clone();
+        let sender = self.sender.clone();
+        meridian_loop::spawn(async move {
+            let Ok(days) = meridian_loop::off_thread(move || read(&file)).await else {
+                return;
+            };
+            sender.send(Shown::ScreenTime(Message::Loaded(reads, Rc::new(days))));
+        });
+    }
+
+    fn load_missing_apps(&mut self) {
+        let missing: Vec<String> = self
+            .days
+            .values()
+            .flat_map(BTreeMap::iter)
+            .filter(|&(app, &seconds)| app.as_str() != TOTAL && seconds >= 60)
+            .filter(|&(app, _)| !self.apps.contains_key(app) && self.loading.insert(app.clone()))
+            .map(|(app, _)| app.clone())
+            .collect();
+        if missing.is_empty() {
+            return;
+        }
+        let sender = self.sender.clone();
+        meridian_loop::spawn(async move {
+            let Ok(loaded) = meridian_loop::off_thread(move || {
+                missing
+                    .into_iter()
+                    .map(|app| {
+                        let info = resolve_app(&app);
+                        (app, info)
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .await
+            else {
+                return;
+            };
+            sender.send(Shown::ScreenTime(Message::AppsLoaded(Rc::from(loaded))));
+        });
+    }
+
     fn week(&self) -> View<Shown> {
         let today = today();
         let shown: Vec<String> = (0..DAYS_SHOWN)
@@ -251,7 +334,7 @@ impl ScreenTime {
             .into_iter()
             .map(|(app, seconds)| {
                 let share = seconds as f32 / longest as f32;
-                app_row(app, seconds, share)
+                app_row(app, self.apps.get(app), seconds, share)
             })
             .collect();
         let content = (!rows.is_empty()).then(|| card_list(rows));
@@ -262,16 +345,23 @@ impl ScreenTime {
     }
 }
 
-fn app_row(app: &str, seconds: u64, share: f32) -> View<Shown> {
+fn resolve_app(app: &str) -> AppInfo {
     let entry = meridian_desktop::apps::find(app);
-    let (name, named) = app_name_and_icon(app, entry.as_ref());
-    let icon = named.map_or_else(
+    let (name, icon) = app_name_and_icon(app, entry.as_ref());
+    AppInfo { name, icon }
+}
+
+fn app_row(app: &str, info: Option<&AppInfo>, seconds: u64, share: f32) -> View<Shown> {
+    let icon = info.and_then(|info| info.icon.as_ref()).map_or_else(
         || icon("application-x-executable", 32.0).into(),
-        |named| desktop_icon(&named, 32.0),
+        |named| desktop_icon(named, 32.0),
     );
+    let title = info
+        .and_then(|info| info.name.clone())
+        .unwrap_or_else(|| app.to_owned());
     // Uses one neutral color at any duration because bars compare apps, with no alarm meaning.
     let bar = level_bar(share, 1.0).min_size(APP_BAR, 0.0);
-    list_row(name.unwrap_or_else(|| app.to_owned()))
+    list_row(title)
         .prefix(icon)
         .suffix(bar)
         .suffix(
@@ -331,5 +421,89 @@ fn describe(seconds: u64) -> String {
             hours = &hours.to_string(),
             minutes = &minutes.to_string()
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use meridian_toolkit::{App, Body, Context, Page as ToolkitPage, testing::AppDriver};
+
+    use super::{ScreenTime, Shown, Ui, day_name, today};
+    use crate::window::Page;
+
+    struct DayHarness {
+        page: ScreenTime,
+        ui: Ui,
+    }
+
+    impl App for DayHarness {
+        type Message = Shown;
+
+        fn update(&mut self, message: Self::Message) {
+            self.page.update(&self.ui, &message);
+        }
+
+        fn body(&self, _cx: &Context) -> Body<Self::Message> {
+            Body::page(ToolkitPage::new(self.page.day()))
+        }
+    }
+
+    #[test]
+    fn repainting_screen_time_day_does_not_read_app_metadata_from_disk() {
+        let app_id = format!("org.example.ScreenTimeCache{}", std::process::id());
+        let cache_dir = meridian_dirs::cache_home().join("meridian").join("apps");
+        let kept_ini = cache_dir.join(format!("{app_id}.ini"));
+        let _ = std::fs::remove_file(&kept_ini);
+
+        let day = day_name(today(), 0);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file = dir.path().join("screen-time");
+        std::fs::write(&file, format!("[{day}]\ntotal=120\n{app_id}=120\n"))
+            .expect("screen-time file");
+
+        let mut app = AppDriver::new(|sender| DayHarness {
+            page: ScreenTime::new(file.clone(), &sender, None),
+            ui: Ui::default(),
+        });
+        app.run_until("initial screen-time load", |driver| {
+            driver.with(|harness| harness.page.apps.contains_key(&app_id))
+        });
+        assert!(app.shows(&app_id));
+
+        std::fs::create_dir_all(&cache_dir).expect("apps cache dir");
+        std::fs::write(&kept_ini, "[App]\nName=Late Disk Name\n").expect("late kept file");
+        app.send(Shown::Refresh);
+        let read_during_view = app.shows("Late Disk Name");
+        let _ = std::fs::remove_file(&kept_ini);
+
+        assert!(
+            !read_during_view,
+            "ScreenTime::day must read cached app metadata instead of hitting disk during view()"
+        );
+    }
+
+    #[test]
+    fn screen_time_loads_days_and_app_metadata_off_thread() {
+        let app_id = format!("org.example.ScreenTimeAsync{}", std::process::id());
+        let cache_dir = meridian_dirs::cache_home().join("meridian").join("apps");
+        let kept_ini = cache_dir.join(format!("{app_id}.ini"));
+        std::fs::create_dir_all(&cache_dir).expect("apps cache dir");
+        std::fs::write(&kept_ini, "[App]\nName=Async Kept App\n").expect("kept file");
+
+        let day = day_name(today(), 0);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file = dir.path().join("screen-time");
+        std::fs::write(&file, format!("[{day}]\ntotal=180\n{app_id}=180\n"))
+            .expect("screen-time file");
+
+        let mut app = AppDriver::new(|sender| DayHarness {
+            page: ScreenTime::new(file.clone(), &sender, None),
+            ui: Ui::default(),
+        });
+        app.run_until("async kept app shown", |driver| {
+            driver.shows("Async Kept App")
+        });
+        let _ = std::fs::remove_file(&kept_ini);
+        assert!(app.shows("Async Kept App"));
     }
 }

@@ -3,13 +3,37 @@
 //! after the app is removed: a keyfile and a copy of the icon each, in the
 //! user's cache.
 
-use std::path::{Path, PathBuf};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+    sync::{LazyLock, Mutex, PoisonError},
+};
 
 use meridian_desktop::{DesktopEntry, Icon, KeyFile};
 
 const GROUP: &str = "App";
 /// The size the icon is looked up at, for one of its larger files.
 const ICON_SIZE: u32 = 64;
+
+static WRITING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
+
+struct InFlight(String);
+
+impl InFlight {
+    fn start(file: &str) -> Option<Self> {
+        let mut writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+        writing
+            .insert(file.to_owned())
+            .then(|| Self(file.to_owned()))
+    }
+}
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        let mut writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+        writing.remove(&self.0);
+    }
+}
 
 /// An app's name and icon, as they were kept.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,25 +44,31 @@ pub struct Kept {
 }
 
 /// Keeps the name and icon of `app` under `id`, the id it is listed by,
-/// unless they are kept already, the icon as it is now. The files are
-/// written on a thread of their own.
+/// unless they are kept already, the icon as it is now. The lookup and
+/// writes run on a worker thread.
 pub fn keep(id: &str, app: &DesktopEntry) {
     let Some(file) = file_name(id) else {
         return;
     };
+    let Some(guard) = InFlight::start(&file) else {
+        return;
+    };
     let name = app.name();
-    let icon = app.icon().and_then(icon_file);
-    if kept(id).is_some_and(|kept| kept.name == name && kept.is_of(icon.as_deref())) {
+    let icon = app.icon();
+    meridian_loop::spawn_off_thread(move || {
+        keep_in(&folder(), &file, &name, icon);
+        drop(guard);
+    });
+}
+
+fn keep_in(dir: &Path, file: &str, name: &str, icon: Option<Icon>) {
+    let icon = icon.and_then(icon_file);
+    if read(dir, file).is_some_and(|kept| kept.name == name && kept.is_of(icon.as_deref())) {
         return;
     }
-    meridian_loop::spawn(async move {
-        let _ = meridian_loop::off_thread(move || {
-            if let Err(error) = write(&folder(), &file, &name, icon.as_deref()) {
-                tracing::warn!("cannot keep the name and icon of {file}: {error}");
-            }
-        })
-        .await;
-    });
+    if let Err(error) = write(dir, file, name, icon.as_deref()) {
+        tracing::warn!("cannot keep the name and icon of {file}: {error}");
+    }
 }
 
 impl Kept {
@@ -172,5 +202,48 @@ mod tests {
         assert_eq!(file_name("../escape"), None);
         assert_eq!(file_name("a/b"), None);
         assert_eq!(file_name(".desktop"), None);
+    }
+
+    #[test]
+    fn keep_runs_off_thread_without_requiring_a_main_loop() {
+        let dir = std::env::temp_dir().join(format!("meridian-apps-off-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let icon = dir.join("source.svg");
+        std::fs::write(&icon, "<svg/>").expect("icon file");
+
+        let id = format!("org.example.OffThread{}", std::process::id());
+        let mut keyfile = KeyFile::new();
+        keyfile.set_string("Desktop Entry", "Name", "OffThread");
+        keyfile.set_string("Desktop Entry", "Icon", &icon.to_string_lossy());
+        let entry = DesktopEntry::of(
+            format!("{id}.desktop"),
+            &dir.join(format!("{id}.desktop")),
+            keyfile,
+        )
+        .expect("desktop entry");
+
+        let cache = folder();
+        let _ = std::fs::remove_file(cache.join(format!("{id}.ini")));
+        let _ = std::fs::remove_file(cache.join(format!("{id}.svg")));
+
+        keep(&id, &entry);
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        let mut saved = None;
+        while std::time::Instant::now() < deadline {
+            if let Some(found) = kept(&id) {
+                saved = Some(found);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+
+        let _ = std::fs::remove_file(cache.join(format!("{id}.ini")));
+        let _ = std::fs::remove_file(cache.join(format!("{id}.svg")));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let saved = saved.expect("keep writes metadata asynchronously on worker thread");
+        assert_eq!(saved.name, "OffThread");
+        assert_eq!(saved.icon, Some(cache.join(format!("{id}.svg"))));
     }
 }

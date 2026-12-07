@@ -3,7 +3,10 @@
 //! brings approved.
 
 use meridian_i18n::tr;
-use std::{path::Path, rc::Rc};
+use std::{
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 
 use meridian_applets::{
     program,
@@ -239,8 +242,7 @@ impl Sources {
         meridian_loop::spawn(async move {
             let shown = async {
                 let changes = sources::changes(&sources::clone_folder(&name), &commit).await?;
-                std::fs::create_dir_all(&into).map_err(ShowError::Folder)?;
-                std::fs::write(&path, changes).map_err(ShowError::Folder)?;
+                write_diff_file(path, changes).await?;
                 opened.await.map_err(ShowError::Open)
             };
             if let Err(error) = shown.await {
@@ -411,6 +413,19 @@ async fn left_out(name: &str, folder: &Path, commit: &str) -> Result<Vec<String>
     Ok(read)
 }
 
+async fn write_diff_file(path: PathBuf, diff: String) -> Result<(), ShowError> {
+    meridian_loop::off_thread(move || {
+        meridian_files::write_whole(
+            &path,
+            diff.as_bytes(),
+            meridian_files::WriteOptions::PRIVATE,
+        )
+    })
+    .await
+    .map_err(|_| ShowError::Folder(std::io::Error::other("diff write worker panicked")))?
+    .map_err(ShowError::Folder)
+}
+
 #[derive(Debug, thiserror::Error)]
 enum ShowError {
     #[error(transparent)]
@@ -490,4 +505,55 @@ fn update_question(source: &str, newest: &str, update: &Update, left: &[String])
         Shown::Sources(Message::ShowChanges(source.to_owned(), newest.to_owned())),
     ));
     asked
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::{ShowError, write_diff_file};
+
+    #[test]
+    fn write_diff_file_saves_privately_off_thread_and_reports_io_errors() {
+        let mut event_loop = meridian_loop::Loop::new().expect("event loop");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let nested = dir.path().join("meridian-settings");
+        let path = nested.join("source-abc1234.diff");
+        let written = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let slot = std::rc::Rc::clone(&written);
+        let target = path.clone();
+        meridian_loop::spawn(async move {
+            *slot.borrow_mut() = Some(write_diff_file(target, "diff --git\n".to_owned()).await);
+        });
+        event_loop.turn_until(|| written.borrow().is_some());
+        assert!(written.borrow().as_ref().expect("write result").is_ok());
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("diff content"),
+            "diff --git\n"
+        );
+        let dir_mode = std::fs::metadata(&nested)
+            .expect("nested dir metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        let file_mode = std::fs::metadata(&path)
+            .expect("diff file metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(dir_mode, 0o700);
+        assert_eq!(file_mode, 0o600);
+
+        let blocked = path.join("child.diff");
+        let failed = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let slot = std::rc::Rc::clone(&failed);
+        meridian_loop::spawn(async move {
+            *slot.borrow_mut() = Some(write_diff_file(blocked, "x".to_owned()).await);
+        });
+        event_loop.turn_until(|| failed.borrow().is_some());
+        assert!(matches!(
+            failed.borrow().as_ref().expect("error result"),
+            Err(ShowError::Folder(_))
+        ));
+    }
 }
