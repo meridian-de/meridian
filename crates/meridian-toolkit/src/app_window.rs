@@ -50,6 +50,7 @@ pub(crate) const TOOLBAR_SPACING: f32 = 8.0;
 /// beside it, gets before the actions leave for the window menu.
 pub(crate) const MIDDLE_LEAST: f32 = 240.0;
 const TITLE_SIDES: f32 = 14.0;
+const SUBTITLE_CAPSULE: f32 = 43.0;
 pub(crate) const INSET: f32 = 5.0;
 /// Room before the window's buttons on the panel's top row.
 pub(crate) const PANEL_SIDES: f32 = 13.0;
@@ -134,6 +135,8 @@ pub enum AppWindowMessage {
     /// The toolbar of the page of this title, as above, left these of its
     /// actions out for want of room, by their place among them.
     ActionsLeftOut(String, Vec<usize>),
+    /// The toolbar of the page of this title measured this tall.
+    ToolbarSized(String, f32),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -853,6 +856,7 @@ pub struct AppWindow {
     scale: f32,
     output: Option<crate::Output>,
     left_out: HashMap<String, Vec<usize>>,
+    toolbar_heights: HashMap<String, f32>,
     toast: Option<ActiveToast>,
     toast_gen: u64,
     tell_not_opened: NotOpened,
@@ -981,6 +985,24 @@ impl<M: 'static> Dispatch<M> {
                 let run = Rc::clone(run);
                 view.run_mut().sized = Some(Rc::new(move |width, height| {
                     run(AppWindowMessage::Sized(width, height));
+                }));
+                view
+            }
+        }
+    }
+
+    fn attach_toolbar_size(&self, mut view: View<M>, title: String) -> View<M> {
+        match self {
+            Self::Tell(told) => {
+                let told = Rc::clone(told);
+                view.on_sized(move |_, height| {
+                    told(AppWindowMessage::ToolbarSized(title.clone(), height))
+                })
+            }
+            Self::Run(run) => {
+                let run = Rc::clone(run);
+                view.run_mut().sized = Some(Rc::new(move |_, height| {
+                    run(AppWindowMessage::ToolbarSized(title.clone(), height));
                 }));
                 view
             }
@@ -1402,6 +1424,10 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         // in as on the panel's top row.
         let inset = self.window.inset();
         let toolbar = self.window.toolbar_height();
+        let toolbar_key = page.title.clone().unwrap_or_default();
+        let has_subtitle =
+            page.title.is_some() && page.subtitle.as_deref().is_some_and(|s| !s.is_empty());
+        let bar_clearance = self.window.toolbar_height_for(&toolbar_key, has_subtitle);
         let docked_start = !start;
         let start = start.then(|| self.start()).flatten();
         let left = if start.is_some() {
@@ -1458,7 +1484,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
                 ..Insets::default()
             })
             .shrink_limit(MIDDLE_LEAST);
-        let bar = crate::centered_row(
+        let mut bar = crate::centered_row(
             Self::lane(leading, Align::Start),
             middle,
             Self::lane(trailing, Align::End),
@@ -1472,6 +1498,8 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         .window_handle()
         .align(Align::Fill, Align::Start)
         .key("toolbar");
+        bar.layout.padding = Insets::y(inset);
+        let bar = self.told.attach_toolbar_size(bar, toolbar_key);
         let bar = match page.toolbar_hidden {
             None => Some(bar),
             Some(false) => Some(bar.animate(SLIDE)),
@@ -1482,80 +1510,91 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         } else {
             0.0
         };
-        let sticky_over = page.sticky_overlay.map(|sticky| {
-            sticky.align(Align::Fill, Align::Start).margin(Insets {
-                top: toolbar,
-                ..Insets::default()
-            })
-        });
         let bottom_corner = if self.end_on_info {
             crate::view::CornerClearance::None
         } else {
             crate::view::CornerClearance::Scaled(meridian_style::WINDOW_RADIUS)
         };
-        let (body, pinned_over) = if page.scrolled {
-            let content = Self::scrolled(
-                page.content,
-                page.title,
-                toolbar,
-                below,
-                bottom_corner,
-                page.pinned,
-            );
-            let content = match page.placed {
-                Some(placed) => content.on_placed(move |at| placed(at)),
-                None => content,
-            };
-            (content, sticky_over)
-        } else if page.under_toolbar {
-            let content = match page.placed {
-                Some(placed) => page.content.on_placed(move |at| placed(at)),
-                None => page.content,
-            };
-            let pinned_view = page.pinned.map(|pinned| {
-                pinned.align(Align::Fill, Align::Start).margin(Insets {
-                    top: toolbar,
-                    ..Insets::default()
-                })
-            });
-            let pinned = match (pinned_view, sticky_over) {
-                (Some(p), Some(s)) => Some(crate::overlay![p, s].into()),
-                (p, s) => p.or(s),
-            };
-            (content, pinned)
-        } else {
-            let content = match page.placed {
-                Some(placed) => page.content.on_placed(move |at| placed(at)),
-                None => page.content,
-            };
-            let stacked: View<M> = match page.pinned {
-                Some(pinned) => {
-                    crate::column![pinned.align(Align::Fill, Align::Start), content.expand(),]
-                        .into()
-                }
-                None => content,
-            };
-            (
-                stacked.margin(Insets {
-                    top: if page.toolbar_hidden == Some(true) {
-                        0.0
-                    } else {
-                        toolbar
-                    },
-                    bottom: below,
-                    ..Insets::default()
-                }),
-                sticky_over,
-            )
-        };
         let background = page
             .background
             .map_or(paint::WINDOW, crate::view::Paint::Color);
-        let shown: View<M> = crate::overlay![body.expand(), ..pinned_over, ..bar, ..page.pill]
-            .expand()
-            .clip()
-            .background(background)
-            .into();
+        let placed = |view: View<M>| match page.placed {
+            Some(placed) => view.on_placed(move |at| placed(at)),
+            None => view,
+        };
+        let shown: View<M> =
+            if !page.scrolled && !page.under_toolbar && page.toolbar_hidden.is_none() {
+                let stacked =
+                    Self::stack_with_pinned(page.pinned, placed(page.content)).margin(Insets {
+                        bottom: below,
+                        ..Insets::default()
+                    });
+                let below_bar: View<M> = match page.sticky_overlay {
+                    Some(sticky) => {
+                        crate::overlay![stacked.expand(), sticky.align(Align::Fill, Align::Start)]
+                            .into()
+                    }
+                    None => stacked,
+                };
+                let bar = bar.expect("static visible toolbar");
+                crate::overlay![
+                    crate::column![bar, below_bar.expand()].expand(),
+                    ..page.pill
+                ]
+                .expand()
+                .clip()
+                .background(background)
+                .into()
+            } else {
+                let sticky_over = page.sticky_overlay.map(|sticky| {
+                    sticky.align(Align::Fill, Align::Start).margin(Insets {
+                        top: bar_clearance,
+                        ..Insets::default()
+                    })
+                });
+                let (body, pinned_over) = if page.scrolled {
+                    let content = placed(Self::scrolled(
+                        page.content,
+                        page.title,
+                        bar_clearance,
+                        below,
+                        bottom_corner,
+                        page.pinned,
+                    ));
+                    (content, sticky_over)
+                } else if page.under_toolbar {
+                    let pinned_view = page.pinned.map(|pinned| {
+                        pinned.align(Align::Fill, Align::Start).margin(Insets {
+                            top: bar_clearance,
+                            ..Insets::default()
+                        })
+                    });
+                    let pinned = match (pinned_view, sticky_over) {
+                        (Some(p), Some(s)) => Some(crate::overlay![p, s].into()),
+                        (p, s) => p.or(s),
+                    };
+                    (placed(page.content), pinned)
+                } else {
+                    let stacked = Self::stack_with_pinned(page.pinned, placed(page.content));
+                    (
+                        stacked.margin(Insets {
+                            top: if page.toolbar_hidden == Some(true) {
+                                0.0
+                            } else {
+                                bar_clearance
+                            },
+                            bottom: below,
+                            ..Insets::default()
+                        }),
+                        sticky_over,
+                    )
+                };
+                crate::overlay![body.expand(), ..pinned_over, ..bar, ..page.pill]
+                    .expand()
+                    .clip()
+                    .background(background)
+                    .into()
+            };
         match back.filter(|_| matches!(back_shortcuts, BackShortcuts::Bind)) {
             Some(back) => shown
                 .shortcut("Escape", back.clone())
@@ -1776,32 +1815,47 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         [faded_shade(out, away).key("info shade"), panel.key("info")]
     }
 
+    fn stack_with_pinned(pinned: Option<View<M>>, content: View<M>) -> View<M> {
+        match pinned {
+            Some(pinned) => {
+                crate::column![pinned.align(Align::Fill, Align::Start), content.expand()].into()
+            }
+            None => content,
+        }
+    }
+
     #[track_caller]
     fn title(title: Option<String>, subtitle: Option<String>) -> View<M> {
         let Some(title) = title else {
             return empty();
         };
-        let content: View<M> = match subtitle.filter(|sub| !sub.is_empty()) {
-            Some(sub) => crate::column![
+        let (content, room): (View<M>, Insets) = match subtitle.filter(|sub| !sub.is_empty()) {
+            Some(sub) => (
+                crate::column![
+                    label(title)
+                        .font(Font::HEADING)
+                        .ellipsize()
+                        .align(Align::Center, Align::Center),
+                    label(sub)
+                        .font(Font::SMALL)
+                        .opacity(meridian_style::DIM)
+                        .ellipsize()
+                        .align(Align::Center, Align::Center),
+                ]
+                .align(Align::Center, Align::Center)
+                .into(),
+                Insets::xy(TITLE_SIDES, navigation::CAPSULE_ROOM),
+            ),
+            None => (
                 label(title)
                     .font(Font::HEADING)
                     .ellipsize()
-                    .align(Align::Center, Align::Center),
-                label(sub)
-                    .font(Font::SMALL)
-                    .opacity(meridian_style::DIM)
-                    .ellipsize()
-                    .align(Align::Center, Align::Center),
-            ]
-            .align(Align::Center, Align::Center)
-            .into(),
-            None => label(title)
-                .font(Font::HEADING)
-                .ellipsize()
-                .align(Align::Center, Align::Center)
-                .into(),
+                    .align(Align::Center, Align::Center)
+                    .into(),
+                Insets::x(TITLE_SIDES),
+            ),
         };
-        navigation::pill(content, Insets::x(TITLE_SIDES))
+        navigation::pill(content, room)
     }
 
     /// `content` of the page titled `title` scrolled under the toolbar,
@@ -1902,6 +1956,7 @@ impl AppWindow {
             scale: 1.0,
             output: None,
             left_out: HashMap::new(),
+            toolbar_heights: HashMap::new(),
             toast: None,
             toast_gen: 0,
             tell_not_opened,
@@ -2134,6 +2189,23 @@ impl AppWindow {
                 self.left_out.insert(title, actions);
                 changed
             }
+            AppWindowMessage::ToolbarSized(title, height) => {
+                if !height.is_finite() || height <= 0.0 {
+                    return false;
+                }
+                let base = self.toolbar_height();
+                let effective = height.ceil().max(base);
+                let previous = self.toolbar_heights.get(&title).copied().unwrap_or(base);
+                if (effective - previous).abs() < 0.5 {
+                    return false;
+                }
+                if (effective - base).abs() < 0.5 {
+                    self.toolbar_heights.remove(&title);
+                } else {
+                    self.toolbar_heights.insert(title, effective);
+                }
+                true
+            }
             AppWindowMessage::Open(uri) => {
                 if let Some(display) = &self.display {
                     let not_opened = Rc::clone(&self.tell_not_opened);
@@ -2217,6 +2289,18 @@ impl AppWindow {
 
     fn toolbar_height(&self) -> f32 {
         navigation::capsule_height() + 2.0 * self.inset()
+    }
+
+    fn toolbar_height_for(&self, title: &str, has_subtitle: bool) -> f32 {
+        let base = self.toolbar_height();
+        if let Some(&measured) = self.toolbar_heights.get(title) {
+            return measured.max(base);
+        }
+        if has_subtitle {
+            base.max(SUBTITLE_CAPSULE + 2.0 * self.inset())
+        } else {
+            base
+        }
     }
 
     /// Whether the window is too narrow for a panel beside its page.
@@ -2823,17 +2907,19 @@ mod tests {
         );
         let root = drawn(surface.into_root(), 800.0, 600.0);
 
+        let (toolbar, _, _) = find_key(&root, Key::of("toolbar")).expect("toolbar node");
         let (pinned, _, pinned_y) = find_key(&root, Key::of("pinned")).expect("pinned node");
         let (content, _, content_y) = find_key(&root, Key::of("content")).expect("content node");
 
         assert!(
-            (pinned_y - TOOLBAR).abs() < 0.5,
-            "pinned starts right below toolbar: {pinned_y}"
+            (pinned_y - toolbar.place.height).abs() < 0.5,
+            "pinned starts right below toolbar: {pinned_y} vs {}",
+            toolbar.place.height
         );
         assert!(
-            (content_y - (TOOLBAR + pinned.place.height)).abs() < 0.5,
+            (content_y - (toolbar.place.height + pinned.place.height)).abs() < 0.5,
             "content starts below pinned without overlap: {content_y} vs {}",
-            TOOLBAR + pinned.place.height
+            toolbar.place.height + pinned.place.height
         );
         let expected_bottom = 600.0 - (navigation::PILL + navigation::PILL_BOTTOM);
         assert!(
@@ -4216,5 +4302,120 @@ mod tests {
         let list_labels = labels_of(&drawn(list_surface.into_root(), 480.0, 600.0));
         assert!(list_labels.contains(&back_label));
         assert!(list_labels.iter().any(|l| l == "Pin"));
+    }
+
+    fn lay_out_at_text_scale<M: 'static>(
+        view: View<M>,
+        width: f32,
+        height: f32,
+        scale: f64,
+    ) -> crate::tree::Node<M> {
+        let mut typesetter = meridian_text::Typesetter::default();
+        typesetter.follow_session("", scale);
+        let mut root = crate::tree::Node::new(view);
+        root.allocate_root(
+            crate::tree::Place {
+                x: 0.0,
+                y: 0.0,
+                width,
+                height,
+            },
+            &mut typesetter,
+        );
+        root
+    }
+
+    fn assert_subtitle_clearance<M>(root: &crate::tree::Node<M>, scale: f64, scrolled: bool) {
+        let (bar, _, _) = find_key(root, Key::of("toolbar")).expect("toolbar");
+        let (title, _, title_y) = find_key(root, Key::of("title")).expect("title pill");
+        let (pinned, _, pinned_y) = find_key(root, Key::of("pinned")).expect("pinned");
+        let (_, _, content_y) = find_key(root, Key::of("content")).expect("content");
+        let title_text = &title.children[0];
+
+        assert!(
+            title_text.place.y >= navigation::CAPSULE_ROOM - 0.5
+                && title.place.height
+                    >= title_text.place.height + 2.0 * navigation::CAPSULE_ROOM - 0.5,
+            "scale={scale} scrolled={scrolled}: subtitle pill lacks vertical inset: pill_h={} text_h={} text_y={}",
+            title.place.height,
+            title_text.place.height,
+            title_text.place.y
+        );
+        assert!(
+            title_y >= INSET - 0.5
+                && bar.place.height >= title_y + title.place.height + INSET - 0.5,
+            "scale={scale} scrolled={scrolled}: subtitle pill overflows toolbar inset: bar_h={} title_y={} title_h={}",
+            bar.place.height,
+            title_y,
+            title.place.height
+        );
+        assert!(
+            pinned_y >= bar.place.height - 0.5,
+            "scale={scale} scrolled={scrolled}: pinned header ({pinned_y}) overlaps toolbar ({})",
+            bar.place.height
+        );
+        assert!(
+            content_y >= pinned_y + pinned.place.height - 0.5,
+            "scale={scale} scrolled={scrolled}: content ({content_y}) overlaps pinned ({} + {})",
+            pinned_y,
+            pinned.place.height
+        );
+    }
+
+    #[test]
+    fn page_subtitle_pill_and_toolbar_clear_pinned_and_content_across_text_scales() {
+        let _loop = meridian_loop::Loop::new().expect("loop");
+        let pending = Rc::new(RefCell::new(Vec::<AppWindowMessage>::new()));
+        let push = Rc::clone(&pending);
+        let run: Rc<dyn Fn(AppWindowMessage)> = Rc::new(move |msg| push.borrow_mut().push(msg));
+        let mut win = AppWindow::on_run(None, About::default(), &run);
+
+        let plain = win.managed_window(
+            "plain",
+            WindowOptions::default(),
+            Body::page(
+                Page::new(empty::<()>().expand().key("content"))
+                    .title("Processes")
+                    .pinned(Some(empty().min_size(0.0, 40.0).key("pinned"))),
+            ),
+            Rc::clone(&run),
+            Rc::new(|| {}),
+            1.0,
+        );
+        let plain_root = lay_out_at_text_scale(plain.into_root(), 800.0, 600.0, 1.0);
+        let (plain_bar, _, _) = find_key(&plain_root, Key::of("toolbar")).expect("toolbar");
+        let (_, _, plain_pinned_y) = find_key(&plain_root, Key::of("pinned")).expect("pinned");
+        assert!((plain_bar.place.height - TOOLBAR).abs() < 0.5);
+        assert!((plain_pinned_y - TOOLBAR).abs() < 0.5);
+
+        for scale in [1.0_f64, 1.5_f64] {
+            for scrolled in [false, true] {
+                let build = |win: &AppWindow| {
+                    let page = if scrolled {
+                        Page::scrolled(empty::<()>().min_size(0.0, 1200.0).key("content"))
+                    } else {
+                        Page::new(empty::<()>().expand().key("content"))
+                    }
+                    .title("Processes")
+                    .subtitle("142 running")
+                    .pinned(Some(empty().min_size(0.0, 40.0).key("pinned")));
+                    win.managed_window(
+                        "sub",
+                        WindowOptions::default(),
+                        Body::page(page),
+                        Rc::clone(&run),
+                        Rc::new(|| {}),
+                        1.0,
+                    )
+                };
+                let mut root = lay_out_at_text_scale(build(&win).into_root(), 800.0, 600.0, scale);
+                root.tell_laid_out(&mut Vec::new());
+                let msgs: Vec<_> = pending.borrow_mut().drain(..).collect();
+                if msgs.into_iter().any(|msg| win.update_changed(msg)) {
+                    root = lay_out_at_text_scale(build(&win).into_root(), 800.0, 600.0, scale);
+                }
+                assert_subtitle_clearance(&root, scale, scrolled);
+            }
+        }
     }
 }
