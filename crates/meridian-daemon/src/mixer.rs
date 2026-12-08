@@ -566,17 +566,73 @@ struct ClientEntry {
     sandboxed: Option<String>,
 }
 
+#[derive(Default)]
+struct DeviceParams {
+    routes: Vec<Route>,
+    route_seq: Option<i32>,
+    profiles: Vec<Profile>,
+    profile_seq: Option<i32>,
+    profile: Option<i32>,
+    next_seq: i32,
+}
+
+impl DeviceParams {
+    fn next_seq(&mut self) -> i32 {
+        self.next_seq = self.next_seq.wrapping_add(1);
+        if self.next_seq == 0 {
+            self.next_seq = 1;
+        }
+        self.next_seq
+    }
+
+    fn prepare_enum(&mut self, kind: ParamType) -> (i32, bool) {
+        let seq = self.next_seq();
+        let cleared = match kind {
+            ParamType::Route => {
+                let had = !self.routes.is_empty();
+                self.routes.clear();
+                self.route_seq = None;
+                had
+            }
+            ParamType::EnumProfile => {
+                let had = !self.profiles.is_empty();
+                self.profiles.clear();
+                self.profile_seq = None;
+                had
+            }
+            _ => false,
+        };
+        (seq, cleared)
+    }
+
+    fn apply_route(&mut self, seq: i32, route: Route) {
+        if self.route_seq != Some(seq) {
+            self.routes.clear();
+            self.route_seq = Some(seq);
+        }
+        self.routes.retain(|kept| kept.device != route.device);
+        self.routes.push(route);
+    }
+
+    fn apply_profile_choice(&mut self, seq: i32, profile: Profile) {
+        if self.profile_seq != Some(seq) {
+            self.profiles.clear();
+            self.profile_seq = Some(seq);
+        }
+        self.profiles.retain(|kept| kept.index != profile.index);
+        self.profiles.push(profile);
+    }
+}
+
 struct DeviceEntry {
     proxy: Device,
     _listener: DeviceListener,
-    routes: Vec<Route>,
-    profiles: Vec<Profile>,
-    profile: Option<i32>,
+    params: DeviceParams,
 }
 
 impl DeviceEntry {
     fn profiles(&self) -> Profiles {
-        offered(&self.profiles, self.profile)
+        offered(&self.params.profiles, self.params.profile)
     }
 }
 
@@ -659,6 +715,7 @@ impl Graph {
             |(device, profile_device)| {
                 let device = self.devices.get(&device)?;
                 let route = device
+                    .params
                     .routes
                     .iter()
                     .find(|route| route.device == profile_device)?;
@@ -1036,9 +1093,7 @@ fn adopt(graph: &Rc<RefCell<Graph>>, registry: &RegistryRc, global: &GlobalObjec
                 DeviceEntry {
                     proxy,
                     _listener: listener,
-                    routes: Vec::new(),
-                    profiles: Vec::new(),
-                    profile: None,
+                    params: DeviceParams::default(),
                 },
             );
         }
@@ -1192,16 +1247,19 @@ fn follow_device(proxy: &Device, id: u32, graph: Weak<RefCell<Graph>>) -> Device
             let Some(device) = graph.devices.get_mut(&id) else {
                 return;
             };
+            let mut cleared = false;
             for kind in [ParamType::Route, ParamType::EnumProfile, ParamType::Profile] {
                 if readable(info.params(), kind) {
-                    if kind == ParamType::EnumProfile {
-                        device.profiles.clear();
-                    }
-                    device.proxy.enum_params(0, Some(kind), 0, u32::MAX);
+                    let (seq, emptied) = device.params.prepare_enum(kind);
+                    cleared |= emptied;
+                    device.proxy.enum_params(seq, Some(kind), 0, u32::MAX);
                 }
             }
+            if cleared {
+                graph.changed.post();
+            }
         })
-        .param(move |_seq, kind, _index, _next, pod| {
+        .param(move |seq, kind, _index, _next, pod| {
             let Some(object) = object_of(pod) else {
                 return;
             };
@@ -1217,17 +1275,15 @@ fn follow_device(proxy: &Device, id: u32, graph: Weak<RefCell<Graph>>) -> Device
                     let Some(route) = Route::from_param(&object) else {
                         return;
                     };
-                    device.routes.retain(|kept| kept.device != route.device);
-                    device.routes.push(route);
+                    device.params.apply_route(seq, route);
                 }
                 ParamType::EnumProfile => {
                     let Some(profile) = Profile::from_param(&object) else {
                         return;
                     };
-                    device.profiles.retain(|kept| kept.index != profile.index);
-                    device.profiles.push(profile);
+                    device.params.apply_profile_choice(seq, profile);
                 }
-                ParamType::Profile => device.profile = Profile::current(&object),
+                ParamType::Profile => device.params.profile = Profile::current(&object),
                 _ => return,
             }
             graph.changed.post();
@@ -1354,5 +1410,49 @@ mod tests {
         assert!(!is_audio_input("Audio/Sink"));
         assert!(!is_audio_input("Stream/Output/Audio"));
         assert!(!is_audio_input(""));
+    }
+
+    fn test_route(index: i32, device: i32) -> Route {
+        Route {
+            index,
+            device,
+            volume: Volume {
+                muted: false,
+                channels: vec![1.0],
+                positions: Vec::new(),
+            },
+        }
+    }
+
+    #[test]
+    fn device_routes_drop_stale_entries_on_reenumeration_and_seq_change() {
+        let mut params = DeviceParams::default();
+        let (seq1, cleared) = params.prepare_enum(ParamType::Route);
+        assert!(!cleared);
+        params.apply_route(seq1, test_route(0, 0));
+        params.apply_route(seq1, test_route(1, 1));
+        assert_eq!(
+            params.routes.iter().map(|r| r.device).collect::<Vec<_>>(),
+            [0, 1]
+        );
+
+        let (seq2, cleared) = params.prepare_enum(ParamType::Route);
+        assert!(cleared);
+        assert!(params.routes.is_empty());
+        params.apply_route(seq2, test_route(2, 2));
+        assert_eq!(
+            params.routes.iter().map(|r| r.device).collect::<Vec<_>>(),
+            [2]
+        );
+
+        let (seq3, _) = params.prepare_enum(ParamType::Route);
+        let (seq4, _) = params.prepare_enum(ParamType::Route);
+        assert_ne!(seq3, seq4);
+        params.apply_route(seq3, test_route(2, 2));
+        params.apply_route(seq4, test_route(3, 3));
+        assert_eq!(
+            params.routes.iter().map(|r| r.device).collect::<Vec<_>>(),
+            [3]
+        );
     }
 }
