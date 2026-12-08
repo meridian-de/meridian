@@ -462,10 +462,6 @@ pub fn sps_size(unit: &[u8]) -> Result<(u32, u32), H265Error> {
     Ok((width, height))
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "the fields of a parameter set, read one after another as they are coded"
-)]
 fn read_sps(bits: &mut Bits<'_>) -> Result<Option<Sps>, H265Error> {
     let vps_id = get!(bits.read(4)) as u8;
     let sub_layers_minus1 = get!(sub_layers(bits, "sps_max_sub_layers_minus1")?);
@@ -479,22 +475,7 @@ fn read_sps(bits: &mut Bits<'_>) -> Result<Option<Sps>, H265Error> {
     let width = get!(bits.golomb());
     let height = get!(bits.golomb());
     let crop = if get!(bits.bit()) == 1 {
-        let left = get!(bits.golomb());
-        let right = get!(bits.golomb());
-        let top = get!(bits.golomb());
-        let bottom = get!(bits.golomb());
-        let crop_w = left
-            .checked_add(right)
-            .and_then(|sum| sum.checked_mul(2))
-            .ok_or(H265Error::OutOfRange("conformance_window"))?;
-        let crop_h = top
-            .checked_add(bottom)
-            .and_then(|sum| sum.checked_mul(2))
-            .ok_or(H265Error::OutOfRange("conformance_window"))?;
-        if crop_w >= width || crop_h >= height {
-            return Err(H265Error::OutOfRange("conformance_window"));
-        }
-        Some([left, right, top, bottom])
+        Some(get!(read_conformance_window(bits, width, height)?))
     } else {
         None
     };
@@ -527,41 +508,13 @@ fn read_sps(bits: &mut Bits<'_>) -> Result<Option<Sps>, H265Error> {
     let amp = get!(bits.bit()) == 1;
     let sao = get!(bits.bit()) == 1;
     let pcm = if get!(bits.bit()) == 1 {
-        let luma_bits_minus1 = get!(bits.read(4)) as u8;
-        let chroma_bits_minus1 = get!(bits.read(4)) as u8;
-        let log2_min_size_minus3 = get!(bits.golomb()) as u8;
-        let log2_diff_size = get!(bits.golomb()) as u8;
-        Some(Pcm {
-            luma_bits_minus1,
-            chroma_bits_minus1,
-            log2_min_size_minus3,
-            log2_diff_size,
-            loop_filter_disabled: get!(bits.bit()) == 1,
-        })
+        Some(get!(read_pcm(bits)))
     } else {
         None
     };
-    let set_count = get!(bits.golomb()) as usize;
-    if set_count > 64 {
-        return Ok(None);
-    }
-    let mut short_term_sets = Vec::with_capacity(set_count);
-    for index in 0..set_count {
-        let set = get!(short_term_set(bits, index, set_count, &short_term_sets)?);
-        short_term_sets.push(set);
-    }
-    let long_term_present = get!(bits.bit()) == 1;
-    let (mut long_term_poc_lsb, mut long_term_used) = (Vec::new(), Vec::new());
-    if long_term_present {
-        let count = get!(bits.golomb());
-        if count > 32 {
-            return Ok(None);
-        }
-        for _ in 0..count {
-            long_term_poc_lsb.push(get!(bits.read(u32::from(log2_max_poc_lsb_minus4) + 4)));
-            long_term_used.push(get!(bits.bit()) == 1);
-        }
-    }
+    let short_term_sets = get!(read_short_term_sets(bits)?);
+    let (long_term_present, long_term_poc_lsb, long_term_used) =
+        get!(read_long_term_refs(bits, log2_max_poc_lsb_minus4));
     let temporal_mvp = get!(bits.bit()) == 1;
     let strong_intra = get!(bits.bit()) == 1;
     let signal = if bits.bit() == Some(1) {
@@ -601,6 +554,75 @@ fn read_sps(bits: &mut Bits<'_>) -> Result<Option<Sps>, H265Error> {
         strong_intra,
         signal,
     }))
+}
+
+fn read_conformance_window(
+    bits: &mut Bits<'_>,
+    width: u32,
+    height: u32,
+) -> Result<Option<[u32; 4]>, H265Error> {
+    let left = get!(bits.golomb());
+    let right = get!(bits.golomb());
+    let top = get!(bits.golomb());
+    let bottom = get!(bits.golomb());
+    let crop_w = left
+        .checked_add(right)
+        .and_then(|sum| sum.checked_mul(2))
+        .ok_or(H265Error::OutOfRange("conformance_window"))?;
+    let crop_h = top
+        .checked_add(bottom)
+        .and_then(|sum| sum.checked_mul(2))
+        .ok_or(H265Error::OutOfRange("conformance_window"))?;
+    if crop_w >= width || crop_h >= height {
+        return Err(H265Error::OutOfRange("conformance_window"));
+    }
+    Ok(Some([left, right, top, bottom]))
+}
+
+fn read_pcm(bits: &mut Bits<'_>) -> Option<Pcm> {
+    let luma_bits_minus1 = bits.read(4)? as u8;
+    let chroma_bits_minus1 = bits.read(4)? as u8;
+    let log2_min_size_minus3 = bits.golomb()? as u8;
+    let log2_diff_size = bits.golomb()? as u8;
+    Some(Pcm {
+        luma_bits_minus1,
+        chroma_bits_minus1,
+        log2_min_size_minus3,
+        log2_diff_size,
+        loop_filter_disabled: bits.bit()? == 1,
+    })
+}
+
+fn read_short_term_sets(bits: &mut Bits<'_>) -> Result<Option<Vec<ShortTermSet>>, H265Error> {
+    let set_count = get!(bits.golomb()) as usize;
+    if set_count > 64 {
+        return Ok(None);
+    }
+    let mut short_term_sets = Vec::with_capacity(set_count);
+    for index in 0..set_count {
+        let set = get!(short_term_set(bits, index, set_count, &short_term_sets)?);
+        short_term_sets.push(set);
+    }
+    Ok(Some(short_term_sets))
+}
+
+fn read_long_term_refs(
+    bits: &mut Bits<'_>,
+    log2_max_poc_lsb_minus4: u8,
+) -> Option<(bool, Vec<u32>, Vec<bool>)> {
+    let present = bits.bit()? == 1;
+    let (mut poc_lsb, mut used) = (Vec::new(), Vec::new());
+    if present {
+        let count = bits.golomb()?;
+        if count > 32 {
+            return None;
+        }
+        for _ in 0..count {
+            poc_lsb.push(bits.read(u32::from(log2_max_poc_lsb_minus4) + 4)?);
+            used.push(bits.bit()? == 1);
+        }
+    }
+    Some((present, poc_lsb, used))
 }
 
 /// Refuses coding and transform block sizes out of 7.4.3.2.1's ranges, the

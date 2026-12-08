@@ -220,6 +220,11 @@ struct Encoded {
     refines: bool,
 }
 
+struct PickedEncode {
+    picture: Result<(Took, u64), EncodeError>,
+    refines: bool,
+}
+
 struct GreetingsLately {
     since: Instant,
     answered: u32,
@@ -1025,32 +1030,21 @@ impl Active {
         Ok(())
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "dispatches newest, unhidden, recovery, trial, and refinement encodes"
-    )]
-    fn encode_due(&mut self, newest: Option<Frame>) -> Option<Encoded> {
-        if self.hidden == Some(0) {
-            if let Some(mut frame) = newest {
-                let fence = frame.fence.take();
-                if let Some((serial, ..)) =
-                    self.kept_frame
-                        .replace((frame.serial, frame.image, frame.shown, fence))
-                {
-                    self.source.release(serial);
-                }
-                self.dirty_while_hidden = true;
+    fn stash_hidden(&mut self, newest: Option<Frame>) {
+        if let Some(mut frame) = newest {
+            let fence = frame.fence.take();
+            if let Some((serial, ..)) =
+                self.kept_frame
+                    .replace((frame.serial, frame.image, frame.shown, fence))
+            {
+                self.source.release(serial);
             }
-            return None;
+            self.dirty_while_hidden = true;
         }
-        let Some(encoder) = self.encoder.as_mut() else {
-            if let Some(frame) = newest {
-                self.source.release(frame.serial);
-            }
-            return None;
-        };
-        if newest.is_none()
-            && let Some((number, sent)) = self.last_sent
+    }
+
+    fn report_unconfirmed_loss(&mut self) {
+        if let Some((number, sent)) = self.last_sent
             && self.good.is_none_or(|good| good < number)
             && sent.elapsed() >= UNCONFIRMED_FOR
         {
@@ -1059,12 +1053,37 @@ impl Active {
                 ..Report::default()
             });
         }
-        let mut plan = self.recovery.plan();
-        let now = Instant::now();
-        let period = Duration::from_secs(1) / self.pictures_a_second.max(1);
-        let mut refines = false;
-        let started = Instant::now();
-        let picture = if let Some(mut frame) = newest {
+    }
+
+    fn encode_kept(
+        &mut self,
+        plan: &Plan,
+        changed_at: Option<(Instant, Duration)>,
+        refines: bool,
+    ) -> Option<Result<(Took, u64), EncodeError>> {
+        let encoder = self.encoder.as_mut()?;
+        let (_, image, shown, fence) = self.kept_frame.as_mut()?;
+        let fence = fence.take();
+        if let Some((at, period)) = changed_at {
+            self.refinement.changed(at, period, self.pictures_a_second);
+        }
+        let told_us = clock_us();
+        let took = encoder.encode(*image, fence, *shown, Some(plan), || {});
+        if refines {
+            self.refinement.refined(Instant::now());
+        }
+        Some(took.map(|took| (took, told_us)))
+    }
+
+    fn pick_encode(
+        &mut self,
+        newest: Option<Frame>,
+        plan: &mut Plan,
+        now: Instant,
+        period: Duration,
+    ) -> Option<PickedEncode> {
+        if let Some(mut frame) = newest {
+            let encoder = self.encoder.as_mut()?;
             self.dirty_while_hidden = false;
             let told_us = clock_us() - frame.told.elapsed().as_micros() as u64;
             let fence = frame.fence.take();
@@ -1072,76 +1091,101 @@ impl Active {
                 .kept_frame
                 .replace((frame.serial, frame.image, frame.shown, None));
             let source = &self.source;
-            let took = encoder.encode(frame.image, fence, frame.shown, Some(&plan), || {
+            let took = encoder.encode(frame.image, fence, frame.shown, Some(plan), || {
                 if let Some((serial, ..)) = held {
                     source.release(serial);
                 }
             });
             self.refinement
                 .changed(frame.told, period, self.pictures_a_second);
-            took.map(|took| (took, told_us))
-        } else if self.dirty_while_hidden
-            && let Some((_, image, shown, fence)) = &mut self.kept_frame
-        {
+            return Some(PickedEncode {
+                picture: took.map(|took| (took, told_us)),
+                refines: false,
+            });
+        }
+        if self.dirty_while_hidden && self.kept_frame.is_some() {
             self.dirty_while_hidden = false;
-            let fence = fence.take();
-            self.refinement.changed(now, period, self.pictures_a_second);
-            let told_us = clock_us();
-            encoder
-                .encode(*image, fence, *shown, Some(&plan), || {})
-                .map(|took| (took, told_us))
-        } else if self.recovery.needs_a_picture()
-            && let Some((_, image, shown, fence)) = &mut self.kept_frame
-        {
+            return self
+                .encode_kept(plan, Some((now, period)), false)
+                .map(|picture| PickedEncode {
+                    picture,
+                    refines: false,
+                });
+        }
+        if self.recovery.needs_a_picture() && self.kept_frame.is_some() {
             // Gone around from an older picture, it may come out coarser.
-            let fence = fence.take();
-            self.refinement.changed(now, period, self.pictures_a_second);
-            let told_us = clock_us();
-            encoder
-                .encode(*image, fence, *shown, Some(&plan), || {})
-                .map(|took| (took, told_us))
-        } else if self.to_try > 0
+            return self
+                .encode_kept(plan, Some((now, period)), false)
+                .map(|picture| PickedEncode {
+                    picture,
+                    refines: false,
+                });
+        }
+        if self.to_try > 0
             && self
                 .last_trial
                 .is_none_or(|at| now.duration_since(at) >= period)
-            && let Some((_, image, shown, fence)) = &mut self.kept_frame
+            && self.kept_frame.is_some()
         {
             if !self.trial_key_sent {
-                plan = Recovery::plan_on_its_own();
+                *plan = Recovery::plan_on_its_own();
                 self.trial_key_sent = true;
             }
-            let fence = fence.take();
-            self.refinement.changed(now, period, self.pictures_a_second);
-            let told_us = clock_us();
-            encoder
-                .encode(*image, fence, *shown, Some(&plan), || {})
-                .map(|took| (took, told_us))
-        } else if self.hidden.is_none()
-            && self.refinement.is_due(now)
-            && let Some((_, image, shown, fence)) = &mut self.kept_frame
-        {
-            refines = true;
-            let fence = fence.take();
-            let told_us = clock_us();
-            let took = encoder.encode(*image, fence, *shown, Some(&plan), || {});
-            self.refinement.refined(Instant::now());
-            took.map(|took| (took, told_us))
-        } else {
+            return self
+                .encode_kept(plan, Some((now, period)), false)
+                .map(|picture| PickedEncode {
+                    picture,
+                    refines: false,
+                });
+        }
+        if self.hidden.is_none() && self.refinement.is_due(now) && self.kept_frame.is_some() {
+            return self
+                .encode_kept(plan, None, true)
+                .map(|picture| PickedEncode {
+                    picture,
+                    refines: true,
+                });
+        }
+        None
+    }
+
+    fn fail_encoding(&mut self, error: &EncodeError) {
+        // A GPU failing ends this stream, said why, and the next starts on a
+        // fresh encoder.
+        tracing::warn!("cannot encode for {}: {error}", self.address);
+        let why = format!("the PC cannot encode: {error}");
+        self.control.send(&Message::Bye(why.clone()));
+        self.ended = Some((why, Instant::now()));
+        self.encoder = None;
+    }
+
+    fn encode_due(&mut self, newest: Option<Frame>) -> Option<Encoded> {
+        if self.hidden == Some(0) {
+            self.stash_hidden(newest);
             return None;
-        };
+        }
+        if self.encoder.is_none() {
+            if let Some(frame) = newest {
+                self.source.release(frame.serial);
+            }
+            return None;
+        }
+        if newest.is_none() {
+            self.report_unconfirmed_loss();
+        }
+        let mut plan = self.recovery.plan();
+        let now = Instant::now();
+        let period = Duration::from_secs(1) / self.pictures_a_second.max(1);
+        let started = Instant::now();
+        let PickedEncode { picture, refines } = self.pick_encode(newest, &mut plan, now, period)?;
         let (took, told_us) = match picture {
             Ok(picture) => picture,
-            // A GPU failing ends this stream, said why, and the next starts on a
-            // new encoder.
             Err(error) => {
-                tracing::warn!("cannot encode for {}: {error}", self.address);
-                let why = format!("the PC cannot encode: {error}");
-                self.control.send(&Message::Bye(why.clone()));
-                self.ended = Some((why, Instant::now()));
-                self.encoder = None;
+                self.fail_encoding(&error);
                 return None;
             }
         };
+        let encoder = self.encoder.as_ref()?;
         let (width, height) = encoder.picture();
         // From when the frame was drawn, as a refinement waits for nothing.
         let from = took.fenced.map_or(started, |fenced| fenced.max(started));

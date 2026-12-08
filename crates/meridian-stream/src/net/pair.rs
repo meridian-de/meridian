@@ -212,14 +212,72 @@ enum Trying {
     Wrong(Instant),
 }
 
+struct PairingHost<'a> {
+    socket: &'a UdpSocket,
+    identity: &'a Identity,
+    failures: u32,
+    message: Vec<u8>,
+    read_out: Vec<u8>,
+}
+
+impl PairingHost<'_> {
+    fn handle_noise_1(
+        &mut self,
+        from: SocketAddr,
+        spake: Spake2<Ed25519Group>,
+        theirs: &[u8],
+        bytes: &[u8],
+    ) -> Result<Option<Trying>, PairError> {
+        let Ok(key) = spake.finish(theirs) else {
+            return Ok(None);
+        };
+        let key = Zeroizing::new(key);
+        let Ok(key) = <&[u8; 32]>::try_from(key.as_slice()) else {
+            return Ok(None);
+        };
+        let mut noise = secure::handshake(PAIRING, &self.identity.private, Some(key), false)?;
+        // Here is where a wrong code first shows.
+        if noise.read_message(bytes, &mut self.read_out).is_err() {
+            self.failures += 1;
+            if tell_wrong(self.socket, from, self.failures)? {
+                return Err(PairError::TooMany);
+            }
+            return Ok(Some(Trying::Wrong(Instant::now())));
+        }
+        let written = noise.write_message(this_machine().as_bytes(), &mut self.message)?;
+        let second = datagram(STEP_NOISE_2, &self.message[..written]);
+        self.socket.send_to(&second, from)?;
+        Ok(Some(Trying::Noise(Box::new(noise), second, None)))
+    }
+
+    fn finish_noise_3(
+        &mut self,
+        from: SocketAddr,
+        mut noise: Box<HandshakeState>,
+        bytes: &[u8],
+    ) -> Result<Option<String>, PairError> {
+        let Ok(named) = noise.read_message(bytes, &mut self.read_out) else {
+            return Ok(None);
+        };
+        let name = String::from_utf8_lossy(&self.read_out[..named]).into_owned();
+        let name = meridian_paired::clean_name(&name);
+        let client_key = noise.get_remote_static().ok_or(PairError::Wrong)?.to_vec();
+        let channel = Channel::new(*noise)?;
+        let mut sealed = Vec::new();
+        channel.seal(DONE, &mut sealed)?;
+        let done = datagram(STEP_DONE, &sealed);
+        self.identity
+            .remember(List::Devices, &client_key, &name, None)?;
+        self.socket.send_to(&done, from)?;
+        linger(self.socket, from, &done, &mut self.read_out)?;
+        Ok(Some(name))
+    }
+}
+
 /// Waits for a client to pair with `code`, on this PC: what it is called.
 ///
 /// # Errors
 /// When the tries run out or nobody comes within `patience`.
-#[expect(
-    clippy::too_many_lines,
-    reason = "SPAKE2 + Noise pairing state machine"
-)]
 pub fn with_client(
     socket: &UdpSocket,
     identity: &Identity,
@@ -228,10 +286,14 @@ pub fn with_client(
     knock: Option<SocketAddr>,
 ) -> Result<String, PairError> {
     let started = Instant::now();
-    let mut failures = 0;
+    let mut host = PairingHost {
+        socket,
+        identity,
+        failures: 0,
+        message: vec![0; secure::NOISE_MESSAGE],
+        read_out: vec![0; secure::NOISE_MESSAGE],
+    };
     let mut buffer = vec![0; secure::NOISE_MESSAGE];
-    let mut message = vec![0; secure::NOISE_MESSAGE];
-    let mut read_out = vec![0; secure::NOISE_MESSAGE];
     // One client is dealt with at a time; another has to wait for its try.
     let mut peer: Option<(SocketAddr, Trying)> = None;
     let mut heard = started;
@@ -251,19 +313,8 @@ pub fn with_client(
         {
             socket.send_to(&[wire::KNOCK], knock)?;
         }
-        let (length, from) = match socket.recv_from(&mut buffer) {
-            Ok(got) => got,
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::WouldBlock
-                        | io::ErrorKind::TimedOut
-                        | io::ErrorKind::ConnectionRefused
-                ) =>
-            {
-                continue;
-            }
-            Err(error) => return Err(error.into()),
+        let Some((length, from)) = recv_datagram(socket, &mut buffer)? else {
+            continue;
         };
         let Some((step, bytes)) = read(&buffer[..length]) else {
             continue;
@@ -289,50 +340,41 @@ pub fn with_client(
                 peer = Some((address, Trying::Wrong(since)));
             }
             (STEP_NOISE_1, Some((_, Trying::Spake(spake, theirs, _)))) => {
-                let Ok(key) = spake.finish(&theirs) else {
-                    continue;
-                };
-                let key = Zeroizing::new(key);
-                let Ok(key) = <&[u8; 32]>::try_from(key.as_slice()) else {
-                    continue;
-                };
-                let mut noise = secure::handshake(PAIRING, &identity.private, Some(key), false)?;
-                // Here is where a wrong code first shows.
-                if noise.read_message(bytes, &mut read_out).is_err() {
-                    failures += 1;
-                    if tell_wrong(socket, from, failures)? {
-                        return Err(PairError::TooMany);
-                    }
-                    peer = Some((from, Trying::Wrong(Instant::now())));
-                    continue;
+                if let Some(next) = host.handle_noise_1(from, *spake, &theirs, bytes)? {
+                    peer = Some((from, next));
                 }
-                let written = noise.write_message(this_machine().as_bytes(), &mut message)?;
-                let second = datagram(STEP_NOISE_2, &message[..written]);
-                socket.send_to(&second, from)?;
-                peer = Some((from, Trying::Noise(Box::new(noise), second, None)));
             }
             (STEP_NOISE_1, Some((address, Trying::Noise(noise, second, done)))) => {
                 socket.send_to(&second, from)?;
                 peer = Some((address, Trying::Noise(noise, second, done)));
             }
-            (STEP_NOISE_3, Some((_, Trying::Noise(mut noise, _, None)))) => {
-                let Ok(named) = noise.read_message(bytes, &mut read_out) else {
-                    continue;
-                };
-                let name = String::from_utf8_lossy(&read_out[..named]).into_owned();
-                let name = meridian_paired::clean_name(&name);
-                let client_key = noise.get_remote_static().ok_or(PairError::Wrong)?.to_vec();
-                let channel = Channel::new(*noise)?;
-                let mut sealed = Vec::new();
-                channel.seal(DONE, &mut sealed)?;
-                let done = datagram(STEP_DONE, &sealed);
-                identity.remember(List::Devices, &client_key, &name, None)?;
-                socket.send_to(&done, from)?;
-                linger(socket, from, &done, &mut buffer)?;
-                return Ok(name);
+            (STEP_NOISE_3, Some((_, Trying::Noise(noise, _, None)))) => {
+                if let Some(name) = host.finish_noise_3(from, noise, bytes)? {
+                    return Ok(name);
+                }
             }
             (_, kept) => peer = kept,
         }
+    }
+}
+
+fn recv_datagram(
+    socket: &UdpSocket,
+    buffer: &mut [u8],
+) -> Result<Option<(usize, SocketAddr)>, PairError> {
+    match socket.recv_from(buffer) {
+        Ok(got) => Ok(Some(got)),
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::WouldBlock
+                    | io::ErrorKind::TimedOut
+                    | io::ErrorKind::ConnectionRefused
+            ) =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(error.into()),
     }
 }
 

@@ -1639,19 +1639,39 @@ impl VideoDecoder {
         )
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one run of barriers around a copy, in the order they happen"
-    )]
-    fn record_copying(&mut self, slot: usize, output: usize) -> Result<(), GpuError> {
-        let device = &self.gpu.device;
-        let layout = self.layout;
-        let (image, layer, resting) = if let Some(apart) = &self.slots.apart {
+    fn copy_source(&self, slot: usize) -> (vk::Image, u32, vk::ImageLayout) {
+        if let Some(apart) = &self.slots.apart {
             (apart.image, 0, vk::ImageLayout::VIDEO_DECODE_DST_KHR)
         } else {
             let (image, layer) = self.slots.image_and_layer(slot);
             (image, layer, vk::ImageLayout::VIDEO_DECODE_DPB_KHR)
+        }
+    }
+
+    fn handover_barrier(&self, target: vk::Buffer) -> vk::BufferMemoryBarrier2<'static> {
+        let (from_stage, from_access) = if self.converting.is_some() {
+            (
+                vk::PipelineStageFlags2::COMPUTE_SHADER,
+                vk::AccessFlags2::SHADER_WRITE,
+            )
+        } else {
+            (
+                vk::PipelineStageFlags2::COPY,
+                vk::AccessFlags2::TRANSFER_WRITE,
+            )
         };
+        vk::BufferMemoryBarrier2::default()
+            .src_stage_mask(from_stage)
+            .src_access_mask(from_access)
+            .src_queue_family_index(self.gpu.family)
+            .dst_queue_family_index(vk::QUEUE_FAMILY_FOREIGN_EXT)
+            .buffer(target)
+            .size(vk::WHOLE_SIZE)
+    }
+
+    fn record_copying(&mut self, slot: usize, output: usize) -> Result<(), GpuError> {
+        let device = &self.gpu.device;
+        let (image, layer, resting) = self.copy_source(slot);
         let picture_range = color_range().base_array_layer(layer);
         let readable = vk::ImageMemoryBarrier2::default()
             .src_stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
@@ -1661,47 +1681,22 @@ impl VideoDecoder {
             .new_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL)
             .image(image)
             .subresource_range(picture_range);
-        let plane = |aspect, at: u32, row: u32, divisor: u32| {
-            vk::BufferImageCopy::default()
-                .buffer_offset(u64::from(at))
-                .buffer_row_length(row)
-                .image_subresource(
-                    vk::ImageSubresourceLayers::default()
-                        .aspect_mask(aspect)
-                        .base_array_layer(layer)
-                        .layer_count(1),
-                )
-                .image_offset(vk::Offset3D {
-                    x: (layout.offset.0 / divisor).cast_signed(),
-                    y: (layout.offset.1 / divisor).cast_signed(),
-                    z: 0,
-                })
-                .image_extent(vk::Extent3D {
-                    width: layout.shown.0 / divisor,
-                    height: layout.shown.1 / divisor,
-                    depth: 1,
-                })
-        };
-        // Rows are told in texels: a sample of luma, a pair of chroma's.
-        let regions = [
-            plane(
-                vk::ImageAspectFlags::PLANE_0,
-                0,
-                layout.stride / layout.bytes,
-                1,
-            ),
-            plane(
-                vk::ImageAspectFlags::PLANE_1,
-                layout.chroma_at,
-                layout.stride / (2 * layout.bytes),
-                2,
-            ),
-        ];
+        let regions = plane_copy_regions(self.layout, layer);
         let target = self.outputs[output].buffer;
         let copied_to = self
             .converting
             .as_ref()
             .map_or(target, |(nv12, _)| nv12.buffer);
+        // The compositor reads the buffer next, and the slot may be referred
+        // to or decoded over.
+        let handed_over = self.handover_barrier(target);
+        let back = vk::ImageMemoryBarrier2::default()
+            .src_stage_mask(vk::PipelineStageFlags2::COPY)
+            .dst_stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
+            .old_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL)
+            .new_layout(resting)
+            .image(image)
+            .subresource_range(picture_range);
         let commands = self.copying.begin()?;
         // SAFETY: the commands are recording on the family that copies and
         // computes, and all they refer to lives through the run.
@@ -1730,33 +1725,6 @@ impl VideoDecoder {
                 );
                 to_rgb.record(commands, output);
             }
-            // The compositor reads the buffer next, and the slot may be
-            // referred to or decoded over.
-            let (from_stage, from_access) = if self.converting.is_some() {
-                (
-                    vk::PipelineStageFlags2::COMPUTE_SHADER,
-                    vk::AccessFlags2::SHADER_WRITE,
-                )
-            } else {
-                (
-                    vk::PipelineStageFlags2::COPY,
-                    vk::AccessFlags2::TRANSFER_WRITE,
-                )
-            };
-            let handed_over = vk::BufferMemoryBarrier2::default()
-                .src_stage_mask(from_stage)
-                .src_access_mask(from_access)
-                .src_queue_family_index(self.gpu.family)
-                .dst_queue_family_index(vk::QUEUE_FAMILY_FOREIGN_EXT)
-                .buffer(target)
-                .size(vk::WHOLE_SIZE);
-            let back = vk::ImageMemoryBarrier2::default()
-                .src_stage_mask(vk::PipelineStageFlags2::COPY)
-                .dst_stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
-                .old_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL)
-                .new_layout(resting)
-                .image(image)
-                .subresource_range(picture_range);
             device.cmd_pipeline_barrier2(
                 commands,
                 &vk::DependencyInfo::default()
@@ -1773,6 +1741,45 @@ impl VideoDecoder {
             &[self.timeline.at(self.value, stage)],
         )
     }
+}
+
+fn plane_copy_regions(layout: Layout, layer: u32) -> [vk::BufferImageCopy; 2] {
+    let plane = |aspect, at: u32, row: u32, divisor: u32| {
+        vk::BufferImageCopy::default()
+            .buffer_offset(u64::from(at))
+            .buffer_row_length(row)
+            .image_subresource(
+                vk::ImageSubresourceLayers::default()
+                    .aspect_mask(aspect)
+                    .base_array_layer(layer)
+                    .layer_count(1),
+            )
+            .image_offset(vk::Offset3D {
+                x: (layout.offset.0 / divisor).cast_signed(),
+                y: (layout.offset.1 / divisor).cast_signed(),
+                z: 0,
+            })
+            .image_extent(vk::Extent3D {
+                width: layout.shown.0 / divisor,
+                height: layout.shown.1 / divisor,
+                depth: 1,
+            })
+    };
+    // Rows are told in texels: a sample of luma, a pair of chroma's.
+    [
+        plane(
+            vk::ImageAspectFlags::PLANE_0,
+            0,
+            layout.stride / layout.bytes,
+            1,
+        ),
+        plane(
+            vk::ImageAspectFlags::PLANE_1,
+            layout.chroma_at,
+            layout.stride / (2 * layout.bytes),
+            2,
+        ),
+    ]
 }
 
 impl Drop for VideoDecoder {

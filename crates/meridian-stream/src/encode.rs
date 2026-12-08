@@ -139,6 +139,14 @@ pub struct Asked {
 /// has.
 const BEST_LEVEL: u32 = u32::MAX;
 
+#[derive(Clone, Copy)]
+struct FrameGeometry {
+    from_panel: Transform,
+    size: (u32, u32),
+    picture: (u32, u32),
+    range: Range,
+}
+
 impl Encoder {
     /// An encoder of `images` on the GPU numbered `device`, falling back from
     /// Vulkan Video H.265 to Vulkan Video H.264 to openh264 on the CPU within
@@ -147,10 +155,6 @@ impl Encoder {
     /// # Errors
     /// When the GPU does not take the images, or no accepted codec encodes at
     /// their size.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "codec fallback chain from Vulkan H.265 to H.264 to openh264"
-    )]
     pub fn new(device: u64, images: &[Planes], asked: Asked) -> Result<Self, EncodeError> {
         let first = images.first().ok_or(EncodeError::NoImage(0))?;
         let size = (first.width, first.height);
@@ -175,6 +179,12 @@ impl Encoder {
             kept: asked.kept,
             quality_level: if asked.sharper { BEST_LEVEL } else { 0 },
         };
+        let geometry = FrameGeometry {
+            from_panel,
+            size,
+            picture,
+            range: asked.range,
+        };
         let mut gpu_error = None;
         for (bit, codec) in [
             (wire::CODEC_H265, nal::Codec::H265),
@@ -184,45 +194,7 @@ impl Encoder {
                 continue;
             }
             match VideoEncoder::new_codec(&gpu, codec, picture, settings) {
-                Ok(encoder) => {
-                    tracing::info!(
-                        "encoding {:?} on the GPU at {picture:?}, quality level {} of {}",
-                        encoder.codec,
-                        encoder.quality_level(),
-                        encoder.quality_levels(),
-                    );
-                    let mut sets = nal::ParameterSets::default();
-                    sets.hear(nal::Codec::H265, &encoder.parameter_sets());
-                    let sets = sets
-                        .pps
-                        .as_deref()
-                        .zip(sets.sps.as_deref())
-                        .filter(|_| encoder.codec == nal::Codec::H265)
-                        .and_then(|(pps, sps)| {
-                            Some((h265::parse_pps(pps).ok()?, h265::parse_sps(sps).ok()?))
-                        });
-                    let mut converter = Converter::new(&gpu, encoder.coded, encoder.depth)?;
-                    if let Some(map) = encoder.delta_map() {
-                        converter.work_out_deltas(map)?;
-                    }
-                    let depth = encoder.depth;
-                    return Ok(Self {
-                        place: place::place(from_panel, size, None, picture)
-                            .by(MATRIX)
-                            .in_range(asked.range, depth),
-                        converter,
-                        commands: Commands::new(&gpu, gpu.family)?,
-                        fence: SyncFile::new(&gpu)?,
-                        images: imported,
-                        backend: Backend::Gpu {
-                            converted: Timeline::new(&gpu)?,
-                            frames: 0,
-                            encoder,
-                            sets,
-                        },
-                        gpu,
-                    });
-                }
+                Ok(encoder) => return Self::with_gpu(gpu, imported, geometry, encoder),
                 Err(error) => {
                     tracing::info!("not encoding {codec:?} on the GPU: {error}");
                     gpu_error = Some(error);
@@ -230,39 +202,95 @@ impl Encoder {
             }
         }
         if asked.codecs & wire::CODEC_H264 != 0 {
-            let bits = match asked.rate {
-                Rate::Bits(bits) => bits,
-                Rate::Constant => MIN_START_FOR_CHECK,
-            };
-            let encoder = Openh264::new_bitrate(picture, bits, asked.pictures)?;
-            let coded = (
-                picture.0.next_multiple_of(16),
-                picture.1.next_multiple_of(16),
-            );
-            let converter = Converter::new(&gpu, coded, Depth::Eight)?;
-            let readable = Readable::new(
-                &gpu,
-                (coded.0 * coded.1 * 3 / 2) as usize,
-                vk::BufferUsageFlags::TRANSFER_DST,
-            )?;
-            tracing::info!("encoding H.264 on the CPU through openh264 at {picture:?}");
-            return Ok(Self {
-                place: place::place(from_panel, size, None, picture)
-                    .by(MATRIX)
-                    .in_range(asked.range, Depth::Eight),
-                converter,
-                commands: Commands::new(&gpu, gpu.family)?,
-                fence: SyncFile::new(&gpu)?,
-                images: imported,
-                backend: Backend::Cpu {
-                    readable,
-                    encoder,
-                    order: 0,
-                },
-                gpu,
-            });
+            return Self::with_cpu(gpu, imported, geometry, asked);
         }
         Err(gpu_error.map_or(EncodeError::NoCodec, EncodeError::Gpu))
+    }
+
+    fn with_gpu(
+        gpu: Rc<Gpu>,
+        images: Vec<Imported>,
+        geometry: FrameGeometry,
+        encoder: VideoEncoder,
+    ) -> Result<Self, EncodeError> {
+        tracing::info!(
+            "encoding {:?} on the GPU at {:?}, quality level {} of {}",
+            encoder.codec,
+            geometry.picture,
+            encoder.quality_level(),
+            encoder.quality_levels(),
+        );
+        let mut sets = nal::ParameterSets::default();
+        sets.hear(nal::Codec::H265, &encoder.parameter_sets());
+        let sets = sets
+            .pps
+            .as_deref()
+            .zip(sets.sps.as_deref())
+            .filter(|_| encoder.codec == nal::Codec::H265)
+            .and_then(|(pps, sps)| Some((h265::parse_pps(pps).ok()?, h265::parse_sps(sps).ok()?)));
+        let mut converter = Converter::new(&gpu, encoder.coded, encoder.depth)?;
+        if let Some(map) = encoder.delta_map() {
+            converter.work_out_deltas(map)?;
+        }
+        let depth = encoder.depth;
+        Ok(Self {
+            place: place::place(geometry.from_panel, geometry.size, None, geometry.picture)
+                .by(MATRIX)
+                .in_range(geometry.range, depth),
+            converter,
+            commands: Commands::new(&gpu, gpu.family)?,
+            fence: SyncFile::new(&gpu)?,
+            images,
+            backend: Backend::Gpu {
+                converted: Timeline::new(&gpu)?,
+                frames: 0,
+                encoder,
+                sets,
+            },
+            gpu,
+        })
+    }
+
+    fn with_cpu(
+        gpu: Rc<Gpu>,
+        images: Vec<Imported>,
+        geometry: FrameGeometry,
+        asked: Asked,
+    ) -> Result<Self, EncodeError> {
+        let bits = match asked.rate {
+            Rate::Bits(bits) => bits,
+            Rate::Constant => MIN_START_FOR_CHECK,
+        };
+        let encoder = Openh264::new_bitrate(geometry.picture, bits, asked.pictures)?;
+        let coded = (
+            geometry.picture.0.next_multiple_of(16),
+            geometry.picture.1.next_multiple_of(16),
+        );
+        let converter = Converter::new(&gpu, coded, Depth::Eight)?;
+        let readable = Readable::new(
+            &gpu,
+            (coded.0 * coded.1 * 3 / 2) as usize,
+            vk::BufferUsageFlags::TRANSFER_DST,
+        )?;
+        tracing::info!(
+            "encoding H.264 on the CPU through openh264 at {:?}",
+            geometry.picture
+        );
+        Ok(Self {
+            place: place::place(geometry.from_panel, geometry.size, None, geometry.picture)
+                .by(MATRIX)
+                .in_range(geometry.range, Depth::Eight),
+            converter,
+            commands: Commands::new(&gpu, gpu.family)?,
+            fence: SyncFile::new(&gpu)?,
+            images,
+            backend: Backend::Cpu {
+                readable,
+                encoder,
+                order: 0,
+            },
+            gpu,
+        })
     }
 
     /// Whether this machine encodes one of `codecs` as large as a display of
