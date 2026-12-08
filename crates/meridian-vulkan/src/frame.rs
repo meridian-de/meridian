@@ -524,32 +524,30 @@ unsafe fn push_sets(
             .offset(base + offset as u64)
             .range(range as u64)]
     });
-    let mut writes = Vec::with_capacity(3);
+    let mut writes = [vk::WriteDescriptorSet::default(); 3];
+    let mut count = 0;
     if let Some(images) = &images {
-        writes.push(
-            vk::WriteDescriptorSet::default()
-                .dst_binding(TEXTURE)
-                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
-                .image_info(images),
-        );
+        writes[count] = vk::WriteDescriptorSet::default()
+            .dst_binding(TEXTURE)
+            .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+            .image_info(images);
+        count += 1;
     }
     if let Some(buffers) = &buffers {
-        writes.push(
-            vk::WriteDescriptorSet::default()
-                .dst_binding(PARAMS)
-                .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
-                .buffer_info(buffers),
-        );
+        writes[count] = vk::WriteDescriptorSet::default()
+            .dst_binding(PARAMS)
+            .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
+            .buffer_info(buffers);
+        count += 1;
     }
     if let Some(seconds) = &seconds {
-        writes.push(
-            vk::WriteDescriptorSet::default()
-                .dst_binding(SECOND)
-                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
-                .image_info(seconds),
-        );
+        writes[count] = vk::WriteDescriptorSet::default()
+            .dst_binding(SECOND)
+            .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+            .image_info(seconds);
+        count += 1;
     }
-    if !writes.is_empty() {
+    if count > 0 {
         // SAFETY: as the caller promises; the writes live through the call.
         unsafe {
             renderer.push.cmd_push_descriptor_set(
@@ -557,7 +555,7 @@ unsafe fn push_sets(
                 vk::PipelineBindPoint::GRAPHICS,
                 renderer.pipelines.layout_of(ycbcr),
                 0,
-                &writes,
+                &writes[..count],
             );
         }
     }
