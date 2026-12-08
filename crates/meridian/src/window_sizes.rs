@@ -1,6 +1,7 @@
 //! How large each app's last window was, and whether it was maximized, kept
-//! across restarts: a window opens that large, wherever new windows open,
-//! and maximized when that one was and no other window of the app is open.
+//! across restarts (scoped by `xdg-toplevel-tag` when set): a window opens that
+//! large, wherever new windows open, and maximized when that one was and no
+//! other window with the same key is open.
 
 use std::{
     collections::HashMap,
@@ -17,8 +18,8 @@ use crate::{
     window::{Window, WindowId},
 };
 
-/// Caps remembered app entries so clients changing `app_id` cannot grow memory
-/// or the persisted `window-sizes` file without bound.
+/// Caps remembered entries so clients changing `app_id` or tag cannot grow
+/// memory or the persisted `window-sizes` file without bound.
 const MAX_APPS: usize = 512;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -144,14 +145,25 @@ pub(crate) fn valid_group_name(app: &str) -> bool {
             .any(|ch| ch.is_control() || matches!(ch, '[' | ']'))
 }
 
+fn kept_key(app: &str, tag: &str) -> Option<String> {
+    if !valid_group_name(app) {
+        return None;
+    }
+    if tag.is_empty() {
+        return Some(app.to_owned());
+    }
+    valid_group_name(tag).then(|| format!("{app}:{tag}"))
+}
+
 fn kept_app(window: &Window) -> Option<String> {
-    let app = window.app_id();
-    (window.x11().is_none()
-        && window.parent().is_none()
-        && !window.modal()
-        && !window.picture_in_picture
-        && valid_group_name(&app))
-    .then_some(app)
+    if window.x11().is_some()
+        || window.parent().is_some()
+        || window.modal()
+        || window.picture_in_picture
+    {
+        return None;
+    }
+    kept_key(&window.app_id(), &window.tag())
 }
 
 impl State {
@@ -215,17 +227,15 @@ impl State {
         else {
             return;
         };
-        let as_last = kept_app(window).is_some_and(|app| {
-            let open = self
-                .shell
-                .windows
-                .iter()
-                .any(|other| other.id != id && other.mapped && other.app_id() == app);
+        let as_last = kept_app(window).is_some_and(|key| {
+            let open = self.shell.windows.iter().any(|other| {
+                other.id != id && other.mapped && kept_app(other).as_deref() == Some(key.as_str())
+            });
             !open
                 && self
                     .shell
                     .window_sizes
-                    .get(&app)
+                    .get(&key)
                     .is_some_and(|kept| kept.maximized)
         });
         if as_last || self.ruled_maximized(id) {
@@ -303,5 +313,46 @@ mod tests {
         assert!(sizes.get("org.example.App0").is_some());
         assert!(sizes.get("org.example.App1").is_none());
         assert!(sizes.get("org.example.Newest").is_some());
+    }
+
+    #[test]
+    fn kept_key_scopes_valid_tags_and_rejects_invalid_ones() {
+        assert_eq!(
+            kept_key("org.example.App", "").as_deref(),
+            Some("org.example.App")
+        );
+        assert_eq!(
+            kept_key("org.example.App", "inspector").as_deref(),
+            Some("org.example.App:inspector")
+        );
+        assert_eq!(
+            kept_key("org.example.App", "main window").as_deref(),
+            Some("org.example.App:main window")
+        );
+        assert_eq!(kept_key("org.example.App", "bad]tag"), None);
+        assert_eq!(kept_key("org.example.App", "bad[tag"), None);
+        assert_eq!(kept_key("org.example.App", "bad\ntag"), None);
+        assert_eq!(kept_key("org.example.App", "bad\0tag"), None);
+        assert_eq!(kept_key("", "inspector"), None);
+        assert_eq!(kept_key("bad]app", "inspector"), None);
+
+        let mut written = KeyFile::new();
+        let key = kept_key("org.example.App", "inspector").expect("tagged key");
+        written.set_integer(&key, "width", 420);
+        written.set_integer(&key, "height", 310);
+        written.set_boolean(&key, "maximized", false);
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("window-sizes");
+        written.save(&path).expect("keyfile saved");
+
+        let loaded = WindowSizes::load(Some(path));
+        assert_eq!(
+            loaded.get(&key),
+            Some(&Kept {
+                size: Some(Size::from((420, 310))),
+                maximized: false,
+            })
+        );
     }
 }

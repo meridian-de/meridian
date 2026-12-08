@@ -5,7 +5,7 @@
 use crate::support;
 use std::path::Path;
 
-use meridian::control::{Request, Switch};
+use meridian::control::{Request, Switch, WindowInfo};
 
 use support::{Session, Solid, frame, solid::Running, wait_until};
 
@@ -18,8 +18,13 @@ fn kept() -> Solid {
     Solid::new("kept", 0xFF0000).size(300, 200)
 }
 
-fn placed(session: &Session, at: (i32, i32), size: (i32, i32)) -> (Running, meridian::WindowId) {
-    let (client, window) = session.open_window(kept());
+fn placed_window(
+    session: &Session,
+    client: Solid,
+    at: (i32, i32),
+    size: (i32, i32),
+) -> (Running, meridian::WindowId) {
+    let (client, window) = session.open_window(client);
     session.move_window(window.id, at.0, at.1);
     session.request(Request::Resize {
         window: window.id,
@@ -28,6 +33,26 @@ fn placed(session: &Session, at: (i32, i32), size: (i32, i32)) -> (Running, meri
     });
     session.settle();
     (client, window.id)
+}
+
+fn placed(session: &Session, at: (i32, i32), size: (i32, i32)) -> (Running, meridian::WindowId) {
+    placed_window(session, kept(), at, size)
+}
+
+fn open_next(
+    session: &Session,
+    client: Solid,
+    seen: &[meridian::WindowId],
+) -> (Running, WindowInfo) {
+    let running = session.open(client);
+    session.wait_count(seen.len() + 1);
+    session.settle();
+    let window = session
+        .windows()
+        .into_iter()
+        .find(|window| !seen.contains(&window.id))
+        .expect("opened window");
+    (running, window)
 }
 
 fn close(session: &Session, client: Running, id: meridian::WindowId) {
@@ -255,4 +280,106 @@ fn an_app_id_that_cannot_be_a_keyfile_group_is_not_kept() {
         frame(&reloaded.window(window.id)),
         centred(&reloaded, (500, 390))
     );
+}
+
+#[test]
+fn tagged_windows_of_one_app_keep_separate_sizes_across_restarts() {
+    let folder = tempfile::tempdir().expect("temp dir");
+    let file = folder.path().join("window-sizes");
+    let session = remembering(&file);
+
+    let (client, id) = placed_window(&session, kept(), (80, 60), (500, 390));
+    close(&session, client, id);
+    let (client, id) = placed_window(&session, kept().tagged("inspector"), (80, 60), (420, 310));
+    close(&session, client, id);
+    let (client, id) = placed_window(&session, kept().tagged("palette"), (80, 60), (360, 280));
+    close(&session, client, id);
+    wait_until(|| file.exists(), "window sizes written");
+    drop(session);
+
+    let written = std::fs::read_to_string(&file).expect("read window sizes");
+    assert!(written.contains("[kept]\n"), "missing untagged:\n{written}");
+    assert!(
+        written.contains("[kept:inspector]\n"),
+        "missing inspector:\n{written}"
+    );
+    assert!(
+        written.contains("[kept:palette]\n"),
+        "missing palette:\n{written}"
+    );
+
+    let reloaded = remembering(&file);
+    let (_main, main) = reloaded.open_window(kept());
+    assert_eq!(
+        frame(&reloaded.window(main.id)),
+        centred(&reloaded, (500, 390))
+    );
+
+    let (_inspector, inspector) = open_next(&reloaded, kept().tagged("inspector"), &[main.id]);
+    assert_eq!(frame(&inspector), centred(&reloaded, (420, 310)));
+
+    let (_palette, palette) = open_next(
+        &reloaded,
+        kept().tagged("palette"),
+        &[main.id, inspector.id],
+    );
+    assert_eq!(frame(&palette), centred(&reloaded, (360, 280)));
+}
+
+#[test]
+fn a_tagged_window_does_not_block_maximizing_an_untagged_window_or_vice_versa() {
+    let folder = tempfile::tempdir().expect("temp dir");
+    let session = remembering(&folder.path().join("window-sizes"));
+
+    let (client, id) = placed_window(&session, kept(), (60, 50), (420, 300));
+    session.maximize(id, Switch::On);
+    session.settle();
+    close(&session, client, id);
+
+    let (client, id) = placed_window(&session, kept().tagged("tools"), (60, 50), (360, 280));
+    session.maximize(id, Switch::On);
+    session.settle();
+    close(&session, client, id);
+
+    let (_tools, tools) = session.open_window(kept().tagged("tools"));
+    let (_main, main) = open_next(&session, kept(), &[tools.id]);
+    let (_second_tools, second_tools) =
+        open_next(&session, kept().tagged("tools"), &[tools.id, main.id]);
+
+    let (width, height) = session.size;
+    let maximized = (8, 8, width - 16, height - 16);
+    assert_eq!(frame(&session.window(tools.id)), maximized);
+    assert_eq!(frame(&session.window(main.id)), maximized);
+    assert_eq!(frame(&second_tools), centred(&session, (360, 280)));
+}
+
+#[test]
+fn a_window_with_an_invalid_tag_is_not_kept_and_keeps_the_untagged_size_intact() {
+    let folder = tempfile::tempdir().expect("temp dir");
+    let file = folder.path().join("window-sizes");
+    let session = remembering(&file);
+
+    let (client, id) = placed(&session, (100, 80), (500, 390));
+    close(&session, client, id);
+    wait_until(|| file.exists(), "kept written");
+
+    let (client, id) = placed_window(&session, kept().tagged("bad]tag"), (100, 80), (460, 350));
+    close(&session, client, id);
+
+    let (client, reopened_bad) = session.open_window(kept().tagged("bad]tag"));
+    assert_eq!(
+        frame(&session.window(reopened_bad.id)),
+        centred(&session, (300, 240))
+    );
+    close(&session, client, reopened_bad.id);
+
+    let (_client, reopened_main) = session.open_window(kept());
+    assert_eq!(
+        frame(&session.window(reopened_main.id)),
+        centred(&session, (500, 390))
+    );
+    drop(session);
+
+    let written = std::fs::read_to_string(&file).expect("read window sizes");
+    assert!(!written.contains("bad]tag"), "unexpected group:\n{written}");
 }

@@ -7,8 +7,10 @@ cascade instead, down and across from the window in use; a cascaded window that
 would cross the display's edge opens in the middle after all.
 
 Meridian remembers each app's last window size, and whether it was maximized,
-across openings and restarts. A window opens at that size, and maximized when
-the last one was and no other window of the app is open. Where it was is never
+across openings and restarts; windows that set an `xdg-toplevel-tag` keep their
+own size and maximized state separately from untagged windows and other tags of
+the same app. A window opens at that size, and maximized when the last one
+matching it was and no other matching window is open. Where it was is never
 kept. Dialogs, picture-in-picture windows and X11 windows keep nothing, and a
 kept size never goes past what the window allows.
 
