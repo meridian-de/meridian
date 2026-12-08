@@ -626,6 +626,15 @@ pub(super) fn lay_out_cells<M>(
         _ => (0, rows),
     };
     let wanted = first * lazy.laid_columns..(last * lazy.laid_columns).min(lazy.count);
+    let win_bits = window.map(|(axis, start, end)| (axis, start.to_bits(), end.to_bits()));
+    if !lazy.rebuild
+        && lazy.laid_raised == lazy.raised
+        && lazy.built.len() == wanted.len()
+        && lazy.built.iter().all(|at| wanted.contains(at))
+    {
+        lazy.laid_window = win_bits;
+        return;
+    }
     let (mut kept, left): (Vec<_>, Vec<_>) = lazy
         .built
         .drain(..)
@@ -654,7 +663,7 @@ pub(super) fn lay_out_cells<M>(
         lazy.built.push(at);
         children.push(node);
     }
-    lazy.laid_window = window.map(|(axis, start, end)| (axis, start.to_bits(), end.to_bits()));
+    lazy.laid_window = win_bits;
     lazy.laid_raised = lazy.raised;
 }
 
@@ -676,29 +685,41 @@ pub(super) fn lay_out_rows<M>(
         Some((Axis::Down, start, end)) => lazy.visible_range(start, end),
         _ => 0..lazy.count,
     };
-    let (mut kept, left): (Vec<_>, Vec<_>) = lazy
-        .built
-        .drain(..)
-        .zip(children.drain(..))
-        .partition(|(at, _)| wanted.contains(at));
-    kept.sort_by_key(|(at, _)| *at);
-    dropped.extend(left.into_iter().map(|(_, node)| node));
-    let rebuild = std::mem::take(&mut lazy.rebuild);
-    let mut kept = kept.into_iter().peekable();
-    for at in wanted {
-        let mut node = match kept.next_if(|(index, _)| *index == at) {
-            Some((_, mut node)) => {
-                if rebuild {
-                    node.update((lazy.build)(at), dropped);
-                }
-                node
+    let same_rows = !lazy.rebuild
+        && lazy.built.len() == wanted.len()
+        && lazy.built.iter().all(|at| wanted.contains(at));
+    if same_rows {
+        for (slot, child) in children.iter_mut().enumerate() {
+            if let Some(&at) = lazy.built.get(slot) {
+                let h = child.measure(Axis::Down, Some(width), typesetter).1;
+                lazy.set_height(at, h);
             }
-            None => Node::new((lazy.build)(at)),
-        };
-        let h = node.measure(Axis::Down, Some(width), typesetter).1;
-        lazy.set_height(at, h);
-        lazy.built.push(at);
-        children.push(node);
+        }
+    } else {
+        let (mut kept, left): (Vec<_>, Vec<_>) = lazy
+            .built
+            .drain(..)
+            .zip(children.drain(..))
+            .partition(|(at, _)| wanted.contains(at));
+        kept.sort_by_key(|(at, _)| *at);
+        dropped.extend(left.into_iter().map(|(_, node)| node));
+        let rebuild = std::mem::take(&mut lazy.rebuild);
+        let mut kept = kept.into_iter().peekable();
+        for at in wanted {
+            let mut node = match kept.next_if(|(index, _)| *index == at) {
+                Some((_, mut node)) => {
+                    if rebuild {
+                        node.update((lazy.build)(at), dropped);
+                    }
+                    node
+                }
+                None => Node::new((lazy.build)(at)),
+            };
+            let h = node.measure(Axis::Down, Some(width), typesetter).1;
+            lazy.set_height(at, h);
+            lazy.built.push(at);
+            children.push(node);
+        }
     }
     if let Some(&first) = lazy.built.first() {
         let mut y = lazy.offset_of(first);
@@ -736,5 +757,145 @@ impl<M> Node<M> {
             self.measured.clear();
         }
         resized
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::Cell, rc::Rc};
+
+    use meridian_text::Typesetter;
+
+    use super::*;
+    use crate::{
+        Widget, WidgetLayout,
+        view::{empty, lazy_grid, lazy_list},
+    };
+
+    #[test]
+    fn lay_out_cells_skips_rebuild_within_same_row_range() {
+        let builds = Rc::new(Cell::new(0usize));
+        let count = Rc::clone(&builds);
+        let view = lazy_grid(4, 40, (40.0, 40.0), move |at| {
+            count.set(count.get() + 1);
+            empty::<()>().min_size(40.0, 40.0).key(at)
+        });
+        let mut node = Node::new(view.into());
+        let Shown::LazyGrid(lazy) = &mut node.shown else {
+            unreachable!("lazy grid");
+        };
+        lazy.laid_columns = 4;
+
+        let win1 = Some((Axis::Down, 0.0, 80.0));
+        lay_out_cells(lazy, &mut node.children, &mut node.dropped, win1);
+        assert_eq!(lazy.built, vec![0, 1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(builds.get(), 8);
+        let children_ptr = node.children.as_ptr();
+        let built_ptr = lazy.built.as_ptr();
+
+        // Sub-row shift within rows 0..2 keeps the same cells without draining.
+        let win2 = Some((Axis::Down, 10.0, 75.0));
+        lay_out_cells(lazy, &mut node.children, &mut node.dropped, win2);
+        assert_eq!(node.children.as_ptr(), children_ptr);
+        assert_eq!(lazy.built.as_ptr(), built_ptr);
+        assert_eq!(builds.get(), 8);
+        assert!(node.dropped.is_empty());
+        assert_eq!(
+            lazy.laid_window,
+            Some((Axis::Down, 10.0_f32.to_bits(), 75.0_f32.to_bits()))
+        );
+
+        // Changing raised reorders the raised cell to the end.
+        lazy.raised = Some(2);
+        lay_out_cells(lazy, &mut node.children, &mut node.dropped, win2);
+        assert_eq!(lazy.built.last(), Some(&2));
+        assert_eq!(lazy.laid_raised, Some(2));
+
+        // Setting rebuild invokes the cell builder for kept cells.
+        lazy.rebuild = true;
+        lay_out_cells(lazy, &mut node.children, &mut node.dropped, win2);
+        assert!(!lazy.rebuild);
+        assert_eq!(builds.get(), 16);
+
+        // Shifting into a different row range builds the newly visible row and drops the old one.
+        let win3 = Some((Axis::Down, 40.0, 120.0));
+        lay_out_cells(lazy, &mut node.children, &mut node.dropped, win3);
+        assert_eq!(lazy.built, vec![4, 5, 6, 7, 8, 9, 10, 11]);
+        assert_eq!(node.dropped.len(), 4);
+    }
+
+    #[test]
+    fn lay_out_rows_skips_drain_within_same_row_range() {
+        let builds = Rc::new(Cell::new(0usize));
+        let count = Rc::clone(&builds);
+        let view = lazy_list(30, 40.0, move |at| {
+            count.set(count.get() + 1);
+            empty::<()>().min_size(100.0, 40.0).key(at)
+        });
+        let mut node = Node::new(view.into());
+        let mut typesetter = Typesetter::default();
+        let Shown::LazyList(lazy) = &mut node.shown else {
+            unreachable!("lazy list");
+        };
+
+        let win1 = Some((Axis::Down, 0.0, 80.0));
+        lay_out_rows(
+            lazy,
+            &mut node.children,
+            &mut node.dropped,
+            win1,
+            200.0,
+            &mut typesetter,
+        );
+        let initial_built = lazy.built.clone();
+        let initial_builds = builds.get();
+        let children_ptr = node.children.as_ptr();
+        let built_ptr = lazy.built.as_ptr();
+
+        // Small shift keeping the same visible_range preserves Vec buffers and skips rebuild.
+        let win2 = Some((Axis::Down, 5.0, 75.0));
+        lay_out_rows(
+            lazy,
+            &mut node.children,
+            &mut node.dropped,
+            win2,
+            200.0,
+            &mut typesetter,
+        );
+        assert_eq!(lazy.built, initial_built);
+        assert_eq!(node.children.as_ptr(), children_ptr);
+        assert_eq!(lazy.built.as_ptr(), built_ptr);
+        assert_eq!(builds.get(), initial_builds);
+        assert!(node.dropped.is_empty());
+        assert_eq!(
+            lazy.laid_window,
+            Some((Axis::Down, 5.0_f32.to_bits(), 75.0_f32.to_bits()))
+        );
+
+        // Explicit rebuild re-invokes builder on all visible rows.
+        lazy.rebuild = true;
+        lay_out_rows(
+            lazy,
+            &mut node.children,
+            &mut node.dropped,
+            win2,
+            200.0,
+            &mut typesetter,
+        );
+        assert!(!lazy.rebuild);
+        assert_eq!(builds.get(), initial_builds * 2);
+
+        // Moving into a later row range updates built rows and drops scrolled-off rows.
+        let win3 = Some((Axis::Down, 400.0, 480.0));
+        lay_out_rows(
+            lazy,
+            &mut node.children,
+            &mut node.dropped,
+            win3,
+            200.0,
+            &mut typesetter,
+        );
+        assert_ne!(lazy.built, initial_built);
+        assert!(!node.dropped.is_empty());
     }
 }
