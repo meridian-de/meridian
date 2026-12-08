@@ -20,7 +20,7 @@ use crate::geometry::{Buffer, Physical, Point, Rectangle, Size, Transform};
 
 pub use damage::{Drawn, Tracker};
 pub use draw::{affine, instances, projection, sampling_matrix, texture_matrix};
-pub use draw::{draw, draw_into, pass, pass_over};
+pub use draw::{draw, draw_into, pass, pass_over, record_into};
 pub use pixels::Pixels;
 
 /// What an element draws from that its owner keeps until the frames

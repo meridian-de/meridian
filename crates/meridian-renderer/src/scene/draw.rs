@@ -58,6 +58,21 @@ pub fn draw(
     Ok(())
 }
 
+fn draw_frame<'r>(
+    renderer: &'r mut Renderer,
+    target: &Texture,
+    elements: Vec<Element<Texture>>,
+    size: Size<i32, Physical>,
+    transform: Transform,
+    clear: [f32; 4],
+) -> Result<vulkan::Frame<'r>, VulkanError> {
+    let mut tracker = Tracker::default();
+    let drawn = tracker.frame(elements, size, 0, clear);
+    let mut frame = renderer.frame(target, target.size())?;
+    draw(&mut frame, &drawn, size, transform, clear)?;
+    Ok(frame)
+}
+
 /// Draws `elements`, topmost first, into all of `target` from nothing, as
 /// an output `size` large turned by `transform` shows them, cleared to
 /// `clear` where no element covers it opaque: a picture drawn once, not an
@@ -73,11 +88,25 @@ pub fn draw_into(
     transform: Transform,
     clear: [f32; 4],
 ) -> Result<Ended, VulkanError> {
-    let mut tracker = Tracker::default();
-    let drawn = tracker.frame(elements, size, 0, clear);
-    let mut frame = renderer.frame(target, target.size())?;
-    draw(&mut frame, &drawn, size, transform, clear)?;
-    frame.finish()
+    draw_frame(renderer, target, elements, size, transform, clear)?.finish()
+}
+
+/// Records `elements`, topmost first, into all of `target` from nothing, as
+/// an output `size` large turned by `transform` shows them, cleared to
+/// `clear` where no element covers it opaque, batched into the renderer's
+/// open submission.
+///
+/// # Errors
+/// When the GPU fails to take a draw.
+pub fn record_into(
+    renderer: &mut Renderer,
+    target: &Texture,
+    elements: Vec<Element<Texture>>,
+    size: Size<i32, Physical>,
+    transform: Transform,
+    clear: [f32; 4],
+) -> Result<(), VulkanError> {
+    draw_frame(renderer, target, elements, size, transform, clear)?.record()
 }
 
 /// Draws all of `target` with `shader`, from all of `from` when it samples
@@ -1273,5 +1302,63 @@ mod tests {
             rounded_rect_uncut(&rounded_rect::SHADER, &block, cropped, unit, matching).is_none()
         );
         assert!(rounded_rect_uncut(&rounded_rect::SHADER, &block, whole, unit, matching).is_some());
+    }
+
+    #[test]
+    fn record_into_matches_draw_into_when_flushed() {
+        let mut gpu = gpu();
+        let size = Size::from((32, 24));
+        let drawn_target = gpu
+            .renderer
+            .create_texture(ABGR, (32, 24), "draw-into")
+            .expect("target");
+        let recorded_target = gpu
+            .renderer
+            .create_texture(ABGR, (32, 24), "record-into")
+            .expect("target");
+        let elements = vec![Element::new(
+            Id::new(),
+            rect(4, 4, 20, 12),
+            Draw::Solid([0.8, 0.2, 0.4, 1.0]),
+        )];
+        let clear = [0.1, 0.2, 0.3, 1.0];
+        draw_into(
+            &mut gpu.renderer,
+            &drawn_target,
+            elements.clone(),
+            size,
+            Transform::Normal,
+            clear,
+        )
+        .expect("draw_into");
+        record_into(
+            &mut gpu.renderer,
+            &recorded_target,
+            elements,
+            size,
+            Transform::Normal,
+            clear,
+        )
+        .expect("record_into");
+        gpu.renderer.flush().expect("flush");
+        let region = Region {
+            x: 0,
+            y: 0,
+            width: 32,
+            height: 24,
+        };
+        let expected = gpu
+            .renderer
+            .read(&drawn_target, region)
+            .expect("read drawn")
+            .rgba()
+            .expect("drawn copy ends");
+        let actual = gpu
+            .renderer
+            .read(&recorded_target, region)
+            .expect("read recorded")
+            .rgba()
+            .expect("recorded copy ends");
+        assert_eq!(actual, expected);
     }
 }
