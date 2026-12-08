@@ -117,9 +117,9 @@ impl Client {
     pub fn while_stopped<R>(&self, during: impl FnOnce() -> R) -> R {
         let pid = rustix::process::Pid::from_child(&self.process.0);
         rustix::process::kill_process(pid, rustix::process::Signal::STOP).expect("the signal sent");
-        let done = during();
-        rustix::process::kill_process(pid, rustix::process::Signal::CONT).expect("the signal sent");
-        done
+        let _resume = Resume(pid);
+        wait_until_stopped(pid);
+        during()
     }
 
     /// Asks it to stop, as the session would.
@@ -130,6 +130,28 @@ impl Client {
         )
         .expect("the signal sent");
         self.wait()
+    }
+}
+
+struct Resume(rustix::process::Pid);
+
+impl Drop for Resume {
+    fn drop(&mut self) {
+        let _ = rustix::process::kill_process(self.0, rustix::process::Signal::CONT);
+    }
+}
+
+fn wait_until_stopped(pid: rustix::process::Pid) {
+    loop {
+        match rustix::process::waitpid(Some(pid), rustix::process::WaitOptions::UNTRACED) {
+            Ok(Some((_, status))) => {
+                assert!(status.stopped(), "client exited instead of stopping");
+                return;
+            }
+            Ok(None) => unreachable!("blocking waitpid returned None"),
+            Err(rustix::io::Errno::INTR) => {}
+            Err(error) => panic!("waiting for client to stop failed: {error}"),
+        }
     }
 }
 
@@ -146,4 +168,37 @@ fn spawn_with_connection(command: &mut Command, compositor: &Compositor) -> io::
     drop(connection);
     drop(handing_down);
     child
+}
+
+#[cfg(test)]
+mod tests {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    use super::*;
+
+    fn proc_state(pid: u32) -> char {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).expect("read proc stat");
+        let after_comm = stat.rsplit_once(") ").expect("comm delimiter").1;
+        after_comm.chars().next().expect("process state")
+    }
+
+    #[test]
+    fn while_stopped_waits_for_child_stop_and_resumes_on_panic() {
+        let mut command = Command::new("sh");
+        command.args(["-c", "echo ready; while :; do :; done"]);
+        let client = Client::start(command, None);
+        client.wait_for("ready");
+        let pid = client.id();
+
+        for round in 0..50 {
+            let state = client.while_stopped(|| proc_state(pid));
+            assert_eq!(state, 'T', "round {round}: child was not stopped yet");
+        }
+
+        let panicked = catch_unwind(AssertUnwindSafe(|| {
+            client.while_stopped(|| panic!("stop guard check"));
+        }));
+        assert!(panicked.is_err());
+        wait_until("child resumed after panic", || proc_state(pid) != 'T');
+    }
 }

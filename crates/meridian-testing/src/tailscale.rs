@@ -6,8 +6,11 @@ use std::{
     io::{BufRead, BufReader, Read, Write},
     os::unix::net::{UnixListener, UnixStream},
     path::PathBuf,
-    sync::{Arc, Mutex},
-    thread,
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread::{self, JoinHandle},
 };
 
 use crate::Session;
@@ -35,6 +38,8 @@ impl Shared {
 pub struct Tailscaled {
     path: PathBuf,
     shared: Arc<Mutex<Shared>>,
+    stopping: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
 }
 
 impl Tailscaled {
@@ -56,7 +61,15 @@ impl Tailscaled {
         operator: bool,
         held: Option<Vec<UnixStream>>,
     ) -> Self {
-        let path = session.runtime().join("tailscaled.sock");
+        Self::bind_at(
+            session.runtime().join("tailscaled.sock"),
+            status,
+            operator,
+            held,
+        )
+    }
+
+    fn bind_at(path: PathBuf, status: &str, operator: bool, held: Option<Vec<UnixStream>>) -> Self {
         let listener = UnixListener::bind(&path).expect("the socket bound");
         let user = std::env::var("USER").unwrap_or_default();
         let shared = Arc::new(Mutex::new(Shared {
@@ -69,8 +82,13 @@ impl Tailscaled {
             ..Shared::default()
         }));
         let serving = Arc::clone(&shared);
-        thread::spawn(move || {
+        let stopping = Arc::new(AtomicBool::new(false));
+        let accept_stopping = Arc::clone(&stopping);
+        let thread = thread::spawn(move || {
             for stream in listener.incoming() {
+                if accept_stopping.load(Ordering::Acquire) {
+                    break;
+                }
                 let Ok(stream) = stream else {
                     return;
                 };
@@ -78,7 +96,12 @@ impl Tailscaled {
                 thread::spawn(move || answer(stream, &shared));
             }
         });
-        Self { path, shared }
+        Self {
+            path,
+            shared,
+            stopping,
+            thread: Some(thread),
+        }
     }
 
     /// Answers with `status` from now on, and tells those watching.
@@ -117,8 +140,15 @@ impl Tailscaled {
 
 impl Drop for Tailscaled {
     fn drop(&mut self) {
+        self.stopping.store(true, Ordering::Release);
+        let _ = UnixStream::connect(&self.path);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
         let _ = std::fs::remove_file(&self.path);
-        self.shared.lock().expect("not poisoned").watchers.clear();
+        let mut shared = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
+        shared.watchers.clear();
+        shared.held = None;
     }
 }
 
@@ -186,4 +216,25 @@ fn answer(stream: UnixStream, shared: &Mutex<Shared>) {
         "HTTP/1.0 200 OK\r\nContent-Length: {}\r\n\r\n{reply}",
         reply.len()
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dropping_tailscaled_stops_its_accept_thread() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let socket = dir.path().join("tailscaled.sock");
+        let server = Tailscaled::bind_at(socket.clone(), "{}", false, None);
+        let shared = Arc::downgrade(&server.shared);
+        assert!(shared.strong_count() >= 2);
+        drop(server);
+        assert_eq!(
+            shared.strong_count(),
+            0,
+            "accept thread still holds Tailscaled shared state after drop"
+        );
+        assert!(!socket.exists());
+    }
 }
