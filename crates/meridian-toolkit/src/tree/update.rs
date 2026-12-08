@@ -119,7 +119,7 @@ impl<M> Node<M> {
             stuck: None,
             glide: None,
             dropped: Vec::new(),
-            measured: Vec::new(),
+            measured: VecDeque::new(),
             laid_in: None,
             restless: false,
             touched_within: false,

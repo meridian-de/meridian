@@ -7,6 +7,7 @@ mod update;
 
 use std::{
     any::Any,
+    collections::VecDeque,
     panic::Location,
     rc::Rc,
     time::{Duration, Instant},
@@ -718,7 +719,7 @@ pub(crate) struct Node<M> {
     pub(crate) dropped: Vec<Node<M>>,
     /// Its measures since it or what is in it last changed, the surface's
     /// width 0 where no view in it is shaped by that.
-    pub(crate) measured: Vec<Measured>,
+    pub(crate) measured: VecDeque<Measured>,
     pub(crate) laid_in: Option<[u32; 3]>,
     pub(crate) restless: bool,
     pub(crate) touched_within: bool,

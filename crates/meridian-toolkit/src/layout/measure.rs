@@ -78,9 +78,9 @@ impl<M> Node<M> {
             measure = (measure.0.min(cut), measure.1.min(cut));
         }
         if self.measured.len() == MEASURES {
-            self.measured.remove(0);
+            self.measured.pop_front();
         }
-        self.measured.push((axis, for_size, surface, measure));
+        self.measured.push_back((axis, for_size, surface, measure));
         measure
     }
 
@@ -530,5 +530,56 @@ impl<M> Node<M> {
             lines.natural.fill(natural);
         }
         lines
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use meridian_text::Typesetter;
+
+    use super::*;
+    use crate::label;
+
+    #[test]
+    fn measure_cache_evicts_oldest_entry_in_fifo_order_at_cap() {
+        let mut typesetter = Typesetter::default();
+        let mut node = Node::<()>::new(
+            label("one two three four five six seven eight nine ten")
+                .wrap()
+                .into(),
+        );
+        let widths = [80.0_f32, 120.0, 160.0, 200.0];
+        let mut cached_160 = (0.0, 0.0);
+        for width in widths {
+            let got = node.measure(Axis::Down, Some(width), &mut typesetter);
+            if (width - 160.0).abs() < f32::EPSILON {
+                cached_160 = got;
+            }
+        }
+        assert_eq!(node.measured.len(), MEASURES);
+        let stored = |node: &Node<()>| -> Vec<Option<f32>> {
+            node.measured
+                .iter()
+                .map(|&(_, given, _, _)| given)
+                .collect()
+        };
+        assert_eq!(
+            stored(&node),
+            vec![Some(80.0), Some(120.0), Some(160.0), Some(200.0)]
+        );
+
+        let _ = node.measure(Axis::Down, Some(240.0), &mut typesetter);
+        assert_eq!(node.measured.len(), MEASURES);
+        assert_eq!(
+            stored(&node),
+            vec![Some(120.0), Some(160.0), Some(200.0), Some(240.0)]
+        );
+
+        let hit = node.measure(Axis::Down, Some(160.0), &mut typesetter);
+        assert_eq!(hit, cached_160);
+        assert_eq!(
+            stored(&node),
+            vec![Some(120.0), Some(160.0), Some(200.0), Some(240.0)]
+        );
     }
 }
