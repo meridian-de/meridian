@@ -196,7 +196,7 @@ pub(super) struct Center {
     buttons: HashMap<String, Placed>,
     surface_placed: Option<Placed>,
     card_placed: Option<Placed>,
-    shooting: Option<Timer>,
+    shooting: Option<meridian_loop::Task>,
     _connecting: Vec<meridian_loop::Task>,
     _following: [config::Following; 8],
     held: Option<HeldSlider>,
@@ -590,12 +590,20 @@ impl Bars {
                     return;
                 };
                 self.menu_closed();
-                // Of the display the bar is on once the card is gone, and
-                // the picture of it the compositor fades out after it too.
-                self.center.shooting = Some(self.sender.after(
-                    motion::lingers(CARD_FADE),
-                    Message::Center(Event::Shoot(open.output)),
-                ));
+                // Wait for the closed card to unmap on the compositor and finish
+                // fading before freezing the display for the screenshot tool.
+                let wayland = Rc::clone(&self.shell.wayland);
+                let sender = self.sender.clone();
+                let wait = motion::settles(CARD_FADE);
+                self.center.shooting = Some(meridian_loop::Task::start(async move {
+                    wayland.caught_up().await;
+                    wayland.caught_up().await;
+                    if !wait.is_zero() {
+                        meridian_loop::sleep(wait).await;
+                    }
+                    wayland.caught_up().await;
+                    sender.send(Message::Center(Event::Shoot(open.output)));
+                }));
             }
             Event::Shoot(output) => {
                 self.center.shooting = None;

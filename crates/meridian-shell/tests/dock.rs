@@ -2146,8 +2146,9 @@ fn an_icon_taken_up_grown_shrinks_as_it_goes() {
     };
     let mut widths = Vec::new();
     wait_until("the icon back to its size at rest", || {
-        widths.push(across(&dock.screenshot()));
-        widths.last().is_some_and(|&width| width <= rest.width + 2)
+        let width = across(&dock.screenshot());
+        widths.push(width);
+        width > 0 && width <= rest.width + 2
     });
     compositor.release();
     assert!(
@@ -2790,11 +2791,20 @@ fn the_system_monitor_in_the_dock_opens_its_card() {
     let dock = Dock::start_with(Dock::builder().config::<groups::Dock>(|dock| {
         dock.applets = list(&["apps", "separator", "system-monitor"]);
     }));
-    pause(1000);
-    dock.settle();
     let (_, right) = dock.plate_ends();
     dock.click((right - 30, dock.dock_centre().1));
     wait_until("its card", || dock.card_width() > 0);
+    // Wait until the second sample has added the blue CPU section before
+    // recording the settled card bounds.
+    wait_until("CPU reading on the card", || {
+        let image = dock.screenshot();
+        (dock.usable().y..dock.usable_bottom() - 10).any(|y| {
+            (0..dock.width).any(|x| {
+                let [red, green, blue] = image.pixel(x, y);
+                blue > green.saturating_add(25) && blue > red.saturating_add(50)
+            })
+        })
+    });
     dock.settle();
     // Its size, kept as the readings go on.
     let size = || {

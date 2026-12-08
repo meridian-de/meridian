@@ -30,7 +30,7 @@ const ON_CARD: [Resource; 5] = [
     Resource::Network,
 ];
 const VALUE_FONT: Font = Font::HEADING.tabular();
-/// As wide as the card is at least, inside its padding.
+/// As wide as the card is, inside its padding.
 const CARD_WIDTH: f32 = 300.0;
 const CARD_COLUMN_SPACING: f32 = 18.0;
 const CARD_ROW_SPACING: f32 = 16.0;
@@ -291,6 +291,7 @@ pub fn card<M: 'static>(style: &Style, history: &VecDeque<Sample>) -> View<M> {
         .grid_spacing(CARD_COLUMN_SPACING, CARD_ROW_SPACING)
         .grid_homogeneous(true, false)
         .min_size(CARD_WIDTH, 0.0)
+        .max_width(CARD_WIDTH)
         .into()
 }
 
