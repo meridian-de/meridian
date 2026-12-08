@@ -131,20 +131,31 @@ struct Resize {
 }
 
 impl Resize {
-    fn between(from: Placing, to: Placing, spot: Spot) -> Self {
+    fn between(from: Placing, to: Placing, spot: Spot) -> Option<Self> {
+        let positive_finite = |value: f64| value > 0.0 && value.is_finite();
+        if !positive_finite(from.scale.0)
+            || !positive_finite(from.scale.1)
+            || !to.scale.0.is_finite()
+            || !to.scale.1.is_finite()
+        {
+            return None;
+        }
         let times = (to.scale.0 / from.scale.0, to.scale.1 / from.scale.1);
+        if !times.0.is_finite() || !times.1.is_finite() {
+            return None;
+        }
         let logical = (
             to.offset.0 - times.0 * from.offset.0,
             to.offset.1 - times.1 * from.offset.1,
         );
-        Self {
+        Some(Self {
             times,
             by: (
                 spot.origin.x * (1.0 - times.0) + spot.scale.x * logical.0,
                 spot.origin.y * (1.0 - times.1) + spot.scale.y * logical.1,
             ),
             logical,
-        }
+        })
     }
 
     fn exact(&self, rect: Rectangle<f64, Physical>) -> Rectangle<f64, Physical> {
@@ -755,10 +766,8 @@ impl Building<'_, '_> {
             return None;
         }
         let seen = placing.within(&seen);
-        Some((
-            seen,
-            Resize::between(seen, placing.within(group), self.spot),
-        ))
+        let resize = Resize::between(seen, placing.within(group), self.spot)?;
+        Some((seen, resize))
     }
 
     fn placed(
@@ -3899,5 +3908,139 @@ mod tests {
             &[255, 0, 0, 255],
             "rotated group inside clipped parent was culled"
         );
+    }
+
+    fn zero_scale_animated_model(now: Instant) -> Model {
+        let ancestor = Group {
+            scale: At { x: 0.0, y: 1.0 },
+            ..Group::default()
+        };
+        let child = Group {
+            scale: At { x: 0.5, y: 0.5 },
+            ..Group::default()
+        };
+        let rect = Filled {
+            rect: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 80.0,
+                height: 60.0,
+            },
+            radii: [8.0; 4],
+            color: [1.0, 0.0, 0.0, 1.0],
+            bottom: None,
+            border: None,
+        };
+        let mut model = tree(
+            vec![
+                meridian_canvas::Edit::Node {
+                    id: node_id(2),
+                    node: NodeData::Group(ancestor),
+                },
+                meridian_canvas::Edit::Node {
+                    id: node_id(3),
+                    node: NodeData::Group(child),
+                },
+                meridian_canvas::Edit::Node {
+                    id: node_id(4),
+                    node: NodeData::Rectangle(rect),
+                },
+                meridian_canvas::Edit::Children {
+                    group: node_id(3),
+                    children: vec![node_id(4)],
+                },
+                meridian_canvas::Edit::Children {
+                    group: node_id(2),
+                    children: vec![node_id(3)],
+                },
+            ],
+            vec![node_id(2)],
+        );
+        let mut bytes = Vec::new();
+        meridian_canvas::Edit::Animate(meridian_canvas::Animation {
+            node: node_id(3),
+            channel: Channel::Scale,
+            target: [1.0, 1.0, 0.0, 0.0],
+            velocity: None,
+            curve: meridian_canvas::Curve::Spring { response: 1.0 },
+            cookie: 0,
+        })
+        .write(&mut bytes);
+        model.apply(&bytes, now, model::Pace::default());
+        model
+    }
+
+    #[test]
+    fn zero_scale_ancestor_disables_resize_without_nan() {
+        let mut gpu = Gpu::any().expect("a GPU");
+        let drawing = (Glyphs::default(), Icons::default(), RefCell::default());
+        let now = Instant::now();
+        let mut model = zero_scale_animated_model(now);
+
+        let later = now + std::time::Duration::from_millis(50);
+        let content = &model.tree.get(node_id(3)).expect("child group").data;
+        let NodeData::Group(animated) = model.shown(node_id(3), content, later).into_owned() else {
+            panic!("expected child group");
+        };
+
+        let resources = Resources::default();
+        let mut layers = Layers::default();
+        let mut shapes = Shapes::default();
+        let bounds = Rectangle::from_size(Size::from(DISPLAY));
+        let building = Building {
+            canvas: &model,
+            resources: &resources,
+            layers: &mut layers,
+            shapes: &mut shapes,
+            glass: Vec::new(),
+            renderer: &mut gpu.renderer,
+            spot: at_one(),
+            painting: painting_at(later, &drawing),
+            bounds,
+            surface: bounds,
+            spinning: false,
+            cuts: Vec::new(),
+            clips: Vec::new(),
+            stuck: Vec::new(),
+            reach: Reach::new(&model, later),
+        };
+        for ancestor_scale in [(0.0, 1.0), (1.0, 0.0)] {
+            let placing = Placing {
+                offset: (0.0, 0.0),
+                scale: ancestor_scale,
+            };
+            assert!(
+                building.resize(node_id(3), &animated, placing).is_none(),
+                "zero-scale ancestor {ancestor_scale:?} must not produce a resize transform"
+            );
+        }
+        drop(building);
+
+        let drawn = elements(
+            &mut model,
+            &resources,
+            &mut gpu.renderer,
+            at_one(),
+            painting_at(later, &drawing),
+        );
+        assert!(drawn.is_empty());
+    }
+
+    #[test]
+    fn resize_between_rejects_non_positive_and_non_finite_scales() {
+        let placing = |scale| Placing {
+            offset: (0.0, 0.0),
+            scale,
+        };
+        assert!(Resize::between(placing((0.0, 1.0)), placing((0.0, 1.0)), at_one()).is_none());
+        assert!(Resize::between(placing((-1.0, 1.0)), placing((1.0, 1.0)), at_one()).is_none());
+        assert!(Resize::between(placing((f64::NAN, 1.0)), placing((1.0, 1.0)), at_one()).is_none());
+        assert!(
+            Resize::between(placing((1.0, 1.0)), placing((f64::INFINITY, 1.0)), at_one()).is_none()
+        );
+        assert!(Resize::between(placing((1e-300, 1.0)), placing((1e20, 1.0)), at_one()).is_none());
+        let collapsed =
+            Resize::between(placing((1.0, 1.0)), placing((0.0, 0.5)), at_one()).expect("finite");
+        assert!(collapsed.times.0.abs() < 1e-12 && (collapsed.times.1 - 0.5).abs() < 1e-12);
     }
 }
