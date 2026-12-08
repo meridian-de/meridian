@@ -231,10 +231,14 @@ impl Requests<ZwpIdleInhibitorV1> for Inhibitor {
     }
 
     fn destroyed(&self, state: &mut State, _client: ClientId, resource: &ZwpIdleInhibitorV1) {
+        if self.0.is_alive() && state.on_screen(&self.0) {
+            state.idle.held = Some(Instant::now());
+        }
         state
             .idle
             .inhibitors
             .retain(|inhibitor| inhibitor != resource);
+        state.tell_idle();
     }
 }
 

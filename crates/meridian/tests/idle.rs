@@ -1,5 +1,8 @@
 use crate::support;
-use std::{thread, time::Duration};
+use std::{
+    thread,
+    time::{Duration, Instant},
+};
 
 use meridian::control::{KeyAction, PointerAction, Request, Switch, WindowInfo};
 use wayland_client::Proxy;
@@ -103,14 +106,7 @@ fn input_idle_ignores_inhibitors() {
         .wait_for("idle", |heard| *heard == Idleness::Idled);
 }
 
-#[test]
-fn letting_go_of_the_inhibitor_lets_idle_come() {
-    let session = Session::start();
-    let (client, _window) = inhibitor(&session);
-    let watcher = watching(&session, false);
-    thread::sleep(QUIET);
-    assert!(!idled(&watcher));
-
+fn destroy_inhibitor(client: &solid::Running) {
     let Heard::HoldingIdle(inhibitor) = client.heard().wait_for("the inhibitor", |heard| {
         matches!(heard, Heard::HoldingIdle(_))
     }) else {
@@ -124,9 +120,67 @@ fn letting_go_of_the_inhibitor_lets_idle_come() {
     wayland_client::Connection::from_backend(backend)
         .flush()
         .expect("the inhibitor let go of");
+}
+
+#[test]
+fn letting_go_of_the_inhibitor_lets_idle_come() {
+    let session = Session::start();
+    let (client, _window) = inhibitor(&session);
+    let watcher = watching(&session, false);
+    thread::sleep(QUIET);
+    assert!(!idled(&watcher));
+
+    destroy_inhibitor(&client);
     watcher
         .heard()
         .wait_for("idle once let go of", |heard| *heard == Idleness::Idled);
+}
+
+#[test]
+fn destroying_an_active_surface_inhibitor_waits_a_full_idle_timeout() {
+    let session = Session::start();
+    let (client, _window) = inhibitor(&session);
+    let watcher = watch(session.connect(), 600, false);
+    thread::sleep(Duration::from_millis(450));
+    assert!(!idled(&watcher));
+
+    let released_at = Instant::now();
+    destroy_inhibitor(&client);
+    watcher
+        .heard()
+        .wait_for("idle after active inhibitor destroyed", |heard| {
+            *heard == Idleness::Idled
+        });
+    let elapsed = released_at.elapsed();
+    assert!(
+        elapsed >= Duration::from_millis(500),
+        "idle fired {elapsed:?} after destroying an active 600ms inhibitor"
+    );
+}
+
+#[test]
+fn destroying_a_hidden_surface_inhibitor_does_not_extend_idle_timeout() {
+    let session = Session::start();
+    let (client, window) = inhibitor(&session);
+    session.minimize(window.id, Switch::On);
+    session.settle();
+
+    let watcher = watch(session.connect(), 600, false);
+    thread::sleep(Duration::from_millis(450));
+    assert!(!idled(&watcher));
+
+    let released_at = Instant::now();
+    destroy_inhibitor(&client);
+    watcher
+        .heard()
+        .wait_for("idle after hidden inhibitor destroyed", |heard| {
+            *heard == Idleness::Idled
+        });
+    let elapsed = released_at.elapsed();
+    assert!(
+        elapsed < Duration::from_millis(450),
+        "destroying a hidden inhibitor extended idle wait to {elapsed:?}"
+    );
 }
 
 #[test]
