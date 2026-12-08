@@ -45,6 +45,9 @@ pub(crate) fn unlaid<M>(node: &Node<M>) -> (f32, f32) {
 }
 
 pub(crate) fn solid<M>(node: &Node<M>, parent: Frame, found: &mut Vec<Bounds>) {
+    if !node.holds.solid {
+        return;
+    }
     let frame = parent.of(node);
     if node.handlers.solid() {
         let (left, top) = (frame.x.floor(), frame.y.floor());
@@ -859,5 +862,39 @@ fn hit<M>(
         (Hit::Blocked, None) => Hit::Blocked,
         (Hit::Missed, None) if node.handlers.solid() && covers => Hit::Blocked,
         (Hit::Missed, None) => Hit::Missed,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        WidgetInput, WidgetLayout,
+        draw::drawn,
+        view::{View, empty, label},
+    };
+
+    #[test]
+    fn solid_skips_non_solid_subtrees_and_finds_nested_solid_nodes() {
+        let plain: Node<()> = drawn(crate::column![label("a"), empty()], 200.0, 100.0);
+        assert!(!plain.holds.solid);
+        let mut found = Vec::new();
+        solid(&plain, Frame::SURFACE, &mut found);
+        assert!(found.is_empty());
+
+        let nested: View<()> = crate::column![
+            empty().min_size(200.0, 20.0),
+            crate::row![
+                empty().min_size(30.0, 40.0),
+                empty().min_size(50.0, 40.0).input_region(),
+            ],
+        ]
+        .into();
+        let root = drawn(nested, 200.0, 100.0);
+        assert!(root.holds.solid);
+        assert!(!root.children[0].holds.solid);
+        assert!(root.children[1].holds.solid);
+        solid(&root, Frame::SURFACE, &mut found);
+        assert_eq!(found, vec![(30, 20, 50, 40)]);
     }
 }

@@ -204,6 +204,8 @@ impl<M> Node<M> {
             height_for_width,
             live_aspect: self.layout.aspect_fit.is_some()
                 && matches!(self.shown, Shown::Picture(Pictured::Live { .. })),
+            solid: self.handlers.solid(),
+            expands: [false; 2],
         }
     }
 

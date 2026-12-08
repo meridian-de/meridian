@@ -527,6 +527,8 @@ pub(crate) struct Holds {
     pub(crate) direct_pointer: bool,
     pub(crate) height_for_width: bool,
     pub(crate) live_aspect: bool,
+    pub(crate) solid: bool,
+    pub(crate) expands: [bool; 2],
 }
 
 impl Holds {
@@ -551,6 +553,11 @@ impl Holds {
             direct_pointer: self.direct_pointer || other.direct_pointer,
             height_for_width: self.height_for_width || other.height_for_width,
             live_aspect: self.live_aspect || other.live_aspect,
+            solid: self.solid || other.solid,
+            expands: [
+                self.expands[0] || other.expands[0],
+                self.expands[1] || other.expands[1],
+            ],
         }
     }
 }
@@ -862,19 +869,30 @@ impl<M> Node<M> {
         self.sent.subtree_clean = false;
     }
 
-    pub(crate) fn sum(&mut self) {
-        self.holds = self
+    fn computed_holds(&self) -> Holds {
+        let mut holds = self
             .children
             .iter()
             .fold(self.holds_itself(), |holds, child| holds.with(child.holds));
+        for axis in 0..2 {
+            let child_expands = holds.expands[axis];
+            let own = self.layout.expand[axis].unwrap_or(child_expands);
+            let alternate = self
+                .shapes
+                .as_ref()
+                .is_some_and(|shapes| shapes.other.0.expand[axis].unwrap_or(child_expands));
+            holds.expands[axis] = own || alternate;
+        }
+        holds
+    }
+
+    pub(crate) fn sum(&mut self) {
+        self.holds = self.computed_holds();
     }
 
     #[cfg(debug_assertions)]
     pub(crate) fn sums_cover(&self) -> bool {
-        let afresh = self
-            .children
-            .iter()
-            .fold(self.holds_itself(), |holds, child| holds.with(child.holds));
+        let afresh = self.computed_holds();
         let covers = |kept: bool, held: bool| kept || !held;
         covers(self.holds.asks, afresh.asks)
             && covers(self.holds.anchors, afresh.anchors)
@@ -891,6 +909,9 @@ impl<M> Node<M> {
             && covers(self.holds.submenu, afresh.submenu)
             && covers(self.holds.direct_pointer, afresh.direct_pointer)
             && covers(self.holds.height_for_width, afresh.height_for_width)
+            && covers(self.holds.solid, afresh.solid)
+            && covers(self.holds.expands[0], afresh.expands[0])
+            && covers(self.holds.expands[1], afresh.expands[1])
             && self.children.iter().all(Self::sums_cover)
     }
 
@@ -1708,5 +1729,48 @@ mod tests {
             })
             .expect("spawn thread");
         handle.join().expect("deep tree did not overflow stack");
+    }
+
+    #[test]
+    fn holds_tracks_solid_and_per_axis_expands_with_blocking() {
+        use crate::{WidgetInput, WidgetLayout, view::empty};
+
+        let plain = super::Node::<()>::new(crate::column![label("a"), empty()].into());
+        assert!(!plain.holds.solid);
+        assert_eq!(plain.holds.expands, [false, false]);
+        assert!(plain.sums_cover());
+
+        let nested_solid =
+            super::Node::<()>::new(crate::column![crate::row![empty().input_region()]].into());
+        assert!(nested_solid.holds.solid);
+        assert!(nested_solid.children[0].holds.solid);
+        assert!(nested_solid.sums_cover());
+
+        let blocked_both =
+            super::Node::<()>::new(crate::column![empty().expand()].no_expand().into());
+        assert_eq!(blocked_both.holds.expands, [false, false]);
+        assert_eq!(blocked_both.children[0].holds.expands, [true, true]);
+        assert!(blocked_both.sums_cover());
+
+        let width_only =
+            super::Node::<()>::new(crate::column![empty().expand()].expand_width().into());
+        assert_eq!(width_only.holds.expands, [true, false]);
+        assert!(width_only.sums_cover());
+
+        let height_only =
+            super::Node::<()>::new(crate::column![empty().expand()].expand_height().into());
+        assert_eq!(height_only.holds.expands, [false, true]);
+        assert!(height_only.sums_cover());
+
+        let mut alt = super::Node::<()>::new(crate::view::with_alternate(
+            empty().no_expand(),
+            crate::view::When::Below(500.0),
+            empty().expand_width(),
+        ));
+        assert_eq!(alt.holds.expands, [true, false]);
+        assert!(alt.sums_cover());
+        alt.swap_shape();
+        assert_eq!(alt.holds.expands, [true, false]);
+        assert!(alt.sums_cover());
     }
 }

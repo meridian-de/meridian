@@ -392,8 +392,10 @@ impl<M> Node<M> {
     }
 
     pub(super) fn expands(&self, axis: Axis) -> bool {
-        self.layout.expand[index(axis)]
-            .unwrap_or_else(|| self.children.iter().any(|child| child.expands(axis)))
+        let at = index(axis);
+        self.layout.expand[at].unwrap_or_else(|| {
+            self.holds.expands[at] && self.children.iter().any(|child| child.expands(axis))
+        })
     }
 
     pub(super) fn distribute(
@@ -626,5 +628,32 @@ mod tests {
             stored(&node),
             vec![Some(120.0), Some(160.0), Some(200.0), Some(240.0)]
         );
+    }
+
+    #[test]
+    fn expands_respects_holds_and_explicit_false_blocking_per_axis() {
+        use crate::{WidgetLayout, view::empty};
+
+        let plain = Node::<()>::new(crate::column![label("a"), empty()].into());
+        assert!(!plain.expands(Axis::Across));
+        assert!(!plain.expands(Axis::Down));
+
+        let nested = Node::<()>::new(crate::column![crate::row![empty().expand_width()]].into());
+        assert!(nested.expands(Axis::Across));
+        assert!(!nested.expands(Axis::Down));
+
+        let width_blocks_height =
+            Node::<()>::new(crate::column![empty().expand()].expand_width().into());
+        assert!(width_blocks_height.expands(Axis::Across));
+        assert!(!width_blocks_height.expands(Axis::Down));
+
+        let height_blocks_width =
+            Node::<()>::new(crate::column![empty().expand()].expand_height().into());
+        assert!(!height_blocks_width.expands(Axis::Across));
+        assert!(height_blocks_width.expands(Axis::Down));
+
+        let blocked = Node::<()>::new(crate::column![empty().expand()].no_expand().into());
+        assert!(!blocked.expands(Axis::Across));
+        assert!(!blocked.expands(Axis::Down));
     }
 }
