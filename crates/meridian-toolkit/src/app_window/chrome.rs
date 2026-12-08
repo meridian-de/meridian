@@ -110,10 +110,8 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             Some(placed) => page.content.on_placed(move |at| placed(at)),
             None => page.content,
         };
-        let stacked = Self::stack_with_pinned(page.pinned, content).margin(Insets {
-            bottom: below,
-            ..Insets::default()
-        });
+        let stacked =
+            add_vertical_margin(Self::stack_with_pinned(page.pinned, content), 0.0, below);
         let below_bar: View<M> = match page.sticky_overlay {
             Some(sticky) => {
                 crate::overlay![stacked.expand(), sticky.align(Align::Fill, Align::Start)].into()
@@ -149,10 +147,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             None => view,
         };
         let sticky_over = page.sticky_overlay.map(|sticky| {
-            sticky.align(Align::Fill, Align::Start).margin(Insets {
-                top: bar_clearance,
-                ..Insets::default()
-            })
+            add_vertical_margin(sticky.align(Align::Fill, Align::Start), bar_clearance, 0.0)
         });
         let (body, pinned_over) = if page.scrolled {
             let content = placed(Self::scrolled(
@@ -166,10 +161,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             (content, sticky_over)
         } else if page.under_toolbar {
             let pinned_view = page.pinned.map(|pinned| {
-                pinned.align(Align::Fill, Align::Start).margin(Insets {
-                    top: bar_clearance,
-                    ..Insets::default()
-                })
+                add_vertical_margin(pinned.align(Align::Fill, Align::Start), bar_clearance, 0.0)
             });
             let pinned = match (pinned_view, sticky_over) {
                 (Some(p), Some(s)) => Some(crate::overlay![p, s].into()),
@@ -183,14 +175,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             } else {
                 bar_clearance
             };
-            (
-                stacked.margin(Insets {
-                    top,
-                    bottom: below,
-                    ..Insets::default()
-                }),
-                sticky_over,
-            )
+            (add_vertical_margin(stacked, top, below), sticky_over)
         };
         crate::overlay![body.expand(), ..pinned_over, ..bar, ..page.pill]
             .expand()
@@ -212,10 +197,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         let content = if top.is_some() {
             content
         } else {
-            content.margin(Insets {
-                top: PANEL_TOP,
-                ..Insets::default()
-            })
+            add_vertical_margin(content, PANEL_TOP, 0.0)
         };
         let panel: View<M> = crate::column![..top, content.expand()]
             .fixed_width(width)
@@ -498,6 +480,16 @@ impl<M: Clone + 'static> Chrome<'_, M> {
     }
 }
 
+fn add_vertical_margin<M>(mut view: View<M>, top: f32, bottom: f32) -> View<M> {
+    view.layout.margin.top += top;
+    view.layout.margin.bottom += bottom;
+    if let Some(alt) = &mut view.alternate {
+        alt.layout.margin.top += top;
+        alt.layout.margin.bottom += bottom;
+    }
+    view
+}
+
 fn clear_panel_scroll_corners<M>(view: &mut View<M>, at_top: bool, at_bottom: bool) {
     let is_default = |corner| {
         matches!(
@@ -556,4 +548,84 @@ fn faded_shade<M: Clone>(shown: bool, away: Sink<M>) -> View<M> {
     scrim_sink(Some(away))
         .opacity(if shown { 1.0 } else { 0.0 })
         .enabled(shown)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        About, Body, WindowOptions, draw::drawn, navigation::PillAction, tree::Node, view::Key,
+    };
+
+    fn noop_run() -> Rc<dyn Fn(AppWindowMessage)> {
+        Rc::new(|_| {})
+    }
+
+    fn find_key<M>(node: &Node<M>, target: Key) -> Option<(&Node<M>, f32, f32)> {
+        if node.key == Some(target) {
+            return Some((node, node.place.x, node.place.y));
+        }
+        for child in &node.children {
+            if let Some((found, x, y)) = find_key(child, target) {
+                return Some((found, node.place.x + x, node.place.y + y));
+            }
+        }
+        None
+    }
+
+    fn layout_page(page: Page<()>) -> Node<()> {
+        let _loop = meridian_loop::Loop::new().expect("loop");
+        let win = AppWindow::on_run(None, About::default(), &noop_run());
+        let surface = win.managed_window(
+            "main",
+            WindowOptions::default(),
+            Body::page(page),
+            noop_run(),
+            Rc::new(|| {}),
+            1.0,
+        );
+        drawn(surface.into_root(), 800.0, 600.0)
+    }
+
+    fn assert_margins(root: &Node<()>, expected_bottom_clearance: f32) {
+        let (toolbar, _, _) = find_key(root, Key::of("toolbar")).expect("toolbar node");
+        let (content, x, y) = find_key(root, Key::of("content")).expect("content node");
+        let right = 800.0 - (x + content.place.width);
+        let top = y - toolbar.place.height;
+        let bottom = 600.0 - (y + content.place.height);
+        assert!((x - 16.0).abs() < 0.5, "left margin lost: {x}");
+        assert!((right - 16.0).abs() < 0.5, "right margin lost: {right}");
+        assert!((top - 16.0).abs() < 0.5, "top margin lost: {top}");
+        assert!(
+            (bottom - (16.0 + expected_bottom_clearance)).abs() < 0.5,
+            "bottom margin mismatch: {bottom} vs {}",
+            16.0 + expected_bottom_clearance
+        );
+    }
+
+    #[test]
+    fn static_page_body_preserves_content_margins() {
+        let plain = layout_page(
+            Page::new(empty().expand().margin(Insets::all(16.0)).key("content")).title("Logs"),
+        );
+        assert_margins(&plain, 0.0);
+
+        let with_pill = layout_page(
+            Page::new(empty().expand().margin(Insets::all(16.0)).key("content"))
+                .title("Logs")
+                .action_pill([PillAction::new("user-trash-symbolic", "Delete", Some(()))]),
+        );
+        assert_margins(&with_pill, navigation::PILL + navigation::PILL_BOTTOM);
+    }
+
+    #[test]
+    fn overlay_page_body_preserves_content_margins() {
+        let root = layout_page(
+            Page::new(empty().expand().margin(Insets::all(16.0)).key("content"))
+                .title("Logs")
+                .toolbar_hidden(false)
+                .action_pill([PillAction::new("user-trash-symbolic", "Delete", Some(()))]),
+        );
+        assert_margins(&root, navigation::PILL + navigation::PILL_BOTTOM);
+    }
 }
