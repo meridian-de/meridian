@@ -1,6 +1,6 @@
 use parley::Layout;
 
-use crate::{Font, Set, Typesetter, set::Kept};
+use crate::{Font, Set, Typesetter, cache::MAX_CACHED_TEXT_BYTES, set::Kept};
 
 pub(crate) const ELLIPSIS: &str = "\u{2026}";
 
@@ -8,6 +8,11 @@ impl Typesetter {
     /// `text` in `font`, a line for each of its lines, none wrapped: a
     /// line wider than `width` is cut at the end and ends in an ellipsis.
     pub fn set(&mut self, text: &str, font: &Font, width: Option<f32>) -> Set {
+        if width.is_none()
+            && let Some(cached) = self.sets.get(text, font)
+        {
+            return cached.clone();
+        }
         let mut set = Set::default();
         let mut at = 0;
         for line in text.split('\n') {
@@ -17,6 +22,9 @@ impl Typesetter {
             };
             set.add(&laid, kept, at);
             at += line.len() + 1;
+        }
+        if width.is_none() && text.len() <= MAX_CACHED_TEXT_BYTES {
+            self.sets.insert(text, font, set.clone());
         }
         set
     }
@@ -39,7 +47,7 @@ impl Typesetter {
     /// How wide the ellipsis ending a line cut short is in `font`: all a
     /// line with anything in it takes when it is cut to no room.
     pub fn ellipsis(&mut self, font: &Font) -> f32 {
-        self.lay_out(ELLIPSIS, font, None).width()
+        self.set(ELLIPSIS, font, None).width
     }
 
     pub(crate) fn fitted(

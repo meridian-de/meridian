@@ -8,29 +8,91 @@ const VS16_EMOJI: char = '\u{FE0F}';
 const ZWJ: char = '\u{200D}';
 const KEYCAP_END: char = '\u{20E3}';
 
-pub(crate) fn presentation_ranges(text: &str) -> Vec<Range<usize>> {
+// Covers all single emoji including multi-codepoint ZWJ and tag sequences without heap allocation.
+const INLINE_CHARS: usize = 16;
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Presentation {
+    None,
+    Whole,
+    Ranges(Vec<Range<usize>>),
+}
+
+pub(crate) fn presentation(text: &str) -> Presentation {
     if text.is_ascii() {
-        return Vec::new();
+        return Presentation::None;
     }
-    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let mut inline = [(0_usize, '\0'); INLINE_CHARS];
+    let mut count = 0;
+    let mut overflow: Option<Vec<(usize, char)>> = None;
+    for pair in text.char_indices() {
+        if let Some(vec) = overflow.as_mut() {
+            vec.push(pair);
+        } else if count < INLINE_CHARS {
+            inline[count] = pair;
+            count += 1;
+        } else {
+            let mut vec = Vec::with_capacity(INLINE_CHARS * 2);
+            vec.extend_from_slice(&inline);
+            vec.push(pair);
+            overflow = Some(vec);
+        }
+    }
+    let chars: &[(usize, char)] = overflow.as_deref().unwrap_or(&inline[..count]);
+    scan_presentation(text.len(), chars)
+}
+
+fn scan_presentation(text_len: usize, chars: &[(usize, char)]) -> Presentation {
     let mut ranges: Vec<Range<usize>> = Vec::new();
+    let mut first: Option<Range<usize>> = None;
     let mut at = 0;
     while at < chars.len() {
-        let (next, emoji) = cluster(&chars, at);
+        let (next, emoji) = cluster(chars, at);
         if emoji {
             let start = chars[at].0;
-            let end = chars.get(next).map_or(text.len(), |&(byte, _)| byte);
-            if let Some(last) = ranges.last_mut()
-                && last.end == start
-            {
-                last.end = end;
-            } else {
-                ranges.push(start..end);
-            }
+            let end = chars.get(next).map_or(text_len, |&(byte, _)| byte);
+            record_range(&mut first, &mut ranges, start..end);
         }
         at = next;
     }
-    ranges
+    if !ranges.is_empty() {
+        Presentation::Ranges(ranges)
+    } else if let Some(range) = first {
+        if range.start == 0 && range.end == text_len {
+            Presentation::Whole
+        } else {
+            Presentation::Ranges(vec![range])
+        }
+    } else {
+        Presentation::None
+    }
+}
+
+fn record_range(
+    first: &mut Option<Range<usize>>,
+    ranges: &mut Vec<Range<usize>>,
+    range: Range<usize>,
+) {
+    if !ranges.is_empty() {
+        if let Some(last) = ranges.last_mut()
+            && last.end == range.start
+        {
+            last.end = range.end;
+        } else {
+            ranges.push(range);
+        }
+        return;
+    }
+    let Some(prev) = first.as_mut() else {
+        *first = Some(range);
+        return;
+    };
+    if prev.end == range.start {
+        prev.end = range.end;
+    } else {
+        ranges.push(prev.clone());
+        ranges.push(range);
+    }
 }
 
 fn cluster(chars: &[(usize, char)], start: usize) -> (usize, bool) {
@@ -218,13 +280,14 @@ const fn is_default_emoji(c: char) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::presentation_ranges;
+    use super::{Presentation, presentation};
 
     fn slices(text: &str) -> Vec<&str> {
-        presentation_ranges(text)
-            .into_iter()
-            .map(|r| &text[r])
-            .collect()
+        match presentation(text) {
+            Presentation::None => Vec::new(),
+            Presentation::Whole => vec![text],
+            Presentation::Ranges(ranges) => ranges.into_iter().map(|r| &text[r]).collect(),
+        }
     }
 
     #[test]
@@ -249,5 +312,35 @@ mod tests {
         assert!(slices("a\u{FE0F}").is_empty());
         assert_eq!(slices("b\u{1F3FB}"), vec!["\u{1F3FB}"]);
         assert!(slices("12345 # *").is_empty());
+    }
+
+    #[test]
+    fn presentation_classifies_none_whole_and_ranges_inline_and_heap() {
+        assert_eq!(presentation(""), Presentation::None);
+        assert_eq!(presentation("plain ascii"), Presentation::None);
+        assert_eq!(presentation("caf\u{00E9}"), Presentation::None);
+        assert_eq!(presentation("\u{2764}\u{FE0E}"), Presentation::None);
+        assert_eq!(presentation(&"caf\u{00E9} ".repeat(6)), Presentation::None);
+
+        assert_eq!(presentation("\u{1F600}"), Presentation::Whole);
+        assert_eq!(presentation("\u{2764}\u{FE0F}"), Presentation::Whole);
+        assert_eq!(
+            presentation("\u{1F469}\u{200D}\u{2695}\u{FE0F}"),
+            Presentation::Whole
+        );
+        assert_eq!(presentation(&"\u{1F600}".repeat(20)), Presentation::Whole);
+
+        assert_eq!(
+            presentation("hi \u{1F600} ok"),
+            Presentation::Ranges(std::iter::once(3..7).collect())
+        );
+        let long_mixed = "prefix longer than sixteen \u{1F600} end";
+        let emoji_start = long_mixed.find('\u{1F600}').expect("emoji offset");
+        assert_eq!(
+            presentation(long_mixed),
+            Presentation::Ranges(
+                std::iter::once(emoji_start..emoji_start + '\u{1F600}'.len_utf8()).collect()
+            )
+        );
     }
 }

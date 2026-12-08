@@ -24,6 +24,11 @@ const SANS: &[FontFamilyName<'static>] = &[
     FontFamilyName::Generic(GenericFamily::Emoji),
 ];
 
+const EMOJI_SANS: &[FontFamilyName<'static>] = &[
+    FontFamilyName::Generic(GenericFamily::Emoji),
+    FontFamilyName::Generic(GenericFamily::SansSerif),
+];
+
 pub(crate) const MONOSPACE: &[FontFamilyName<'static>] = &[
     FontFamilyName::Generic(GenericFamily::Monospace),
     FontFamilyName::Generic(GenericFamily::SansSerif),
@@ -49,15 +54,15 @@ pub struct StyleSpan {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Font {
     families: Cow<'static, [FontFamilyName<'static>]>,
-    stack: Cow<'static, [FontFamilyName<'static>]>,
-    interface: bool,
+    pub(crate) stack: Cow<'static, [FontFamilyName<'static>]>,
+    pub(crate) interface: bool,
     pub(crate) weight: FontWeight,
     pub(crate) style: FontStyle,
     pub(crate) width: FontWidth,
-    size: f32,
+    pub(crate) size: f32,
     pub(crate) variations: Vec<FontVariation>,
-    features: Vec<FontFeature>,
-    tabular: bool,
+    pub(crate) features: Vec<FontFeature>,
+    pub(crate) tabular: bool,
 }
 
 impl Font {
@@ -403,9 +408,18 @@ fn family(name: &str) -> FontFamilyName<'static> {
     )
 }
 
+fn emoji_first(stack: &[FontFamilyName<'static>]) -> Vec<FontFamilyName<'static>> {
+    let emoji = FontFamilyName::Generic(GenericFamily::Emoji);
+    let mut out = Vec::with_capacity(stack.len() + 1);
+    out.push(emoji.clone());
+    out.extend(stack.iter().filter(|&family| *family != emoji).cloned());
+    out
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SessionFonts {
     interface: Cow<'static, [FontFamilyName<'static>]>,
+    emoji_interface: Cow<'static, [FontFamilyName<'static>]>,
     ratio: f32,
     scale: f32,
 }
@@ -414,6 +428,7 @@ impl Default for SessionFonts {
     fn default() -> Self {
         Self {
             interface: Cow::Borrowed(SANS),
+            emoji_interface: Cow::Borrowed(EMOJI_SANS),
             ratio: 1.0,
             scale: 1.0,
         }
@@ -434,9 +449,11 @@ impl SessionFonts {
                 ..Self::default()
             }
         } else {
+            let emoji_interface = Cow::Owned(emoji_first(&chosen.stack));
             Self {
                 ratio: chosen.size / Font::BODY.size,
                 interface: chosen.stack,
+                emoji_interface,
                 scale,
             }
         }
@@ -448,6 +465,19 @@ impl SessionFonts {
         } else {
             (&font.stack, font.size * self.scale)
         }
+    }
+
+    pub(crate) fn emoji_stack_for<'a>(
+        &'a self,
+        font: &'a Font,
+    ) -> Cow<'a, [FontFamilyName<'static>]> {
+        if font.interface {
+            return Cow::Borrowed(&self.emoji_interface);
+        }
+        if font.stack.first() == Some(&FontFamilyName::Generic(GenericFamily::Emoji)) {
+            return Cow::Borrowed(&font.stack);
+        }
+        Cow::Owned(emoji_first(&font.stack))
     }
 }
 
@@ -739,5 +769,40 @@ mod tests {
         assert_eq!(index, run.font.index);
         assert_eq!(data, run.font.data.data(), "the bytes laid out with");
         assert_eq!(typesetter.source(&run.font), Some((path, index)), "kept");
+    }
+
+    #[test]
+    fn session_fonts_emoji_stack_borrows_interface_and_prepends_emoji() {
+        let emoji = FontFamilyName::Generic(GenericFamily::Emoji);
+        let sans = FontFamilyName::Generic(GenericFamily::SansSerif);
+        let mono = FontFamilyName::Generic(GenericFamily::Monospace);
+        let body = Font::BODY;
+        let monospace = Font::MONOSPACE;
+
+        let default_session = SessionFonts::default();
+        let borrowed = default_session.emoji_stack_for(&body);
+        assert!(matches!(borrowed, Cow::Borrowed(_)));
+        assert_eq!(borrowed.as_ref(), &[emoji.clone(), sans.clone()]);
+
+        let custom = SessionFonts::from_interface("Inter 11", 1.0);
+        let custom_borrowed = custom.emoji_stack_for(&body);
+        assert!(matches!(custom_borrowed, Cow::Borrowed(_)));
+        assert_eq!(custom_borrowed.first(), Some(&emoji));
+        assert_eq!(
+            custom_borrowed
+                .iter()
+                .filter(|family| **family == emoji)
+                .count(),
+            1
+        );
+
+        let owned = custom.emoji_stack_for(&monospace);
+        assert!(matches!(owned, Cow::Owned(_)));
+        assert_eq!(owned.as_ref(), &[emoji.clone(), mono, sans]);
+
+        let emoji_font = Font::from_description("emoji 11");
+        let already_emoji = custom.emoji_stack_for(&emoji_font);
+        assert!(matches!(already_emoji, Cow::Borrowed(_)));
+        assert_eq!(already_emoji.first(), Some(&emoji));
     }
 }

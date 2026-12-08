@@ -1,6 +1,7 @@
 //! Text shaped and laid out with the session's fonts into runs of glyphs,
 //! each run one face at one size, for a renderer to draw.
 
+mod cache;
 mod editable;
 mod elide;
 mod emoji;
@@ -11,9 +12,8 @@ mod wrap;
 use std::{borrow::Cow, collections::HashMap, path::PathBuf};
 
 use parley::{
-    Alignment, AlignmentOptions, FontContext, FontFamily, FontFamilyName, FontFeatures, FontStyle,
-    FontVariations, GenericFamily, Layout, LayoutContext, OverflowWrap, RangedBuilder,
-    StyleProperty,
+    Alignment, AlignmentOptions, FontContext, FontFamily, FontFeatures, FontStyle, FontVariations,
+    Layout, LayoutContext, OverflowWrap, RangedBuilder, StyleProperty,
 };
 
 pub use editable::Editable;
@@ -22,6 +22,7 @@ pub use parley::{FontData, FontWeight as Weight, fontique::Blob};
 pub use set::{Glyph, Run, Set, Spot};
 pub use wrap::{Breaks, Justify};
 
+use cache::SetCache;
 use font::{MONOSPACE, SessionFonts};
 use set::Kept;
 
@@ -33,6 +34,7 @@ pub struct Typesetter {
     layouts: LayoutContext<()>,
     sources: HashMap<u64, Option<(PathBuf, u32)>>,
     session: SessionFonts,
+    sets: SetCache,
 }
 
 impl std::fmt::Debug for Typesetter {
@@ -50,6 +52,7 @@ impl Default for Typesetter {
             layouts: LayoutContext::new(),
             sources: HashMap::new(),
             session: SessionFonts::default(),
+            sets: SetCache::default(),
         }
     }
 }
@@ -65,6 +68,7 @@ impl Typesetter {
             return false;
         }
         self.session = session;
+        self.sets.clear();
         true
     }
 
@@ -132,12 +136,24 @@ impl Typesetter {
         spans: &[StyleSpan],
     ) -> Layout<()> {
         let (stack, size) = self.session.of(font);
+        let presentation = emoji::presentation(line);
+        let has_monospace_span = spans.iter().any(|span| span.monospace);
+        let emoji_stack = match &presentation {
+            emoji::Presentation::None => None,
+            emoji::Presentation::Whole | emoji::Presentation::Ranges(_) => {
+                Some(self.session.emoji_stack_for(font))
+            }
+        };
+        let default_stack = match (&presentation, emoji_stack.as_deref()) {
+            (emoji::Presentation::Whole, Some(emoji_stack)) if !has_monospace_span => emoji_stack,
+            _ => stack,
+        };
         let features = font.features();
         let mut builder = self
             .layouts
             .ranged_builder(&mut self.fonts, line, 1.0, true);
         builder.push_default(StyleProperty::FontFamily(FontFamily::List(Cow::Borrowed(
-            stack,
+            default_stack,
         ))));
         builder.push_default(StyleProperty::FontSize(size));
         builder.push_default(StyleProperty::FontWeight(font.weight));
@@ -154,7 +170,23 @@ impl Typesetter {
             Breaks::BetweenWords => OverflowWrap::Normal,
         }));
         push_style_spans(&mut builder, line, spans);
-        push_emoji_fallback(&mut builder, line, stack);
+        match (presentation, emoji_stack.as_deref()) {
+            (emoji::Presentation::Whole, Some(emoji_stack)) if has_monospace_span => {
+                builder.push(
+                    StyleProperty::FontFamily(FontFamily::List(Cow::Borrowed(emoji_stack))),
+                    0..line.len(),
+                );
+            }
+            (emoji::Presentation::Ranges(ranges), Some(emoji_stack)) => {
+                for range in ranges {
+                    builder.push(
+                        StyleProperty::FontFamily(FontFamily::List(Cow::Borrowed(emoji_stack))),
+                        range,
+                    );
+                }
+            }
+            _ => {}
+        }
         let mut layout = builder.build(line);
         layout.set_alignment(alignment, AlignmentOptions::default());
         layout.break_all_lines(width);
@@ -181,27 +213,6 @@ fn push_style_spans(builder: &mut RangedBuilder<'_, ()>, line: &str, spans: &[St
                 start..end,
             );
         }
-    }
-}
-
-fn push_emoji_fallback(
-    builder: &mut RangedBuilder<'_, ()>,
-    line: &str,
-    stack: &[FontFamilyName<'static>],
-) {
-    let emoji_ranges = emoji::presentation_ranges(line);
-    if emoji_ranges.is_empty() {
-        return;
-    }
-    let emoji_family = FontFamilyName::Generic(GenericFamily::Emoji);
-    let mut emoji_stack = Vec::with_capacity(stack.len() + 1);
-    emoji_stack.push(emoji_family.clone());
-    emoji_stack.extend(stack.iter().filter(|&f| *f != emoji_family).cloned());
-    for range in emoji_ranges {
-        builder.push(
-            StyleProperty::FontFamily(FontFamily::List(Cow::Borrowed(&emoji_stack))),
-            range,
-        );
     }
 }
 
@@ -267,5 +278,37 @@ mod tests {
             digits.runs.iter().all(|run| !is_color(run)),
             "plain ASCII digits and symbols must stay on the text font"
         );
+    }
+
+    #[test]
+    fn typesetter_set_caches_invalidates_on_session_change_and_matches_ellipsis() {
+        let mut typesetter = Typesetter::default();
+        let sample = "Hello \u{1F600}";
+        let first = typesetter.set(sample, &Font::BODY, None);
+        assert!(typesetter.sets.get(sample, &Font::BODY).is_some());
+        let cached = typesetter.set(sample, &Font::BODY, None);
+        let fresh = Typesetter::default().set(sample, &Font::BODY, None);
+
+        assert!((cached.width - fresh.width).abs() < f32::EPSILON);
+        assert!((cached.height - fresh.height).abs() < f32::EPSILON);
+        assert_eq!(cached.runs.len(), fresh.runs.len());
+        for (a, b) in cached.runs.iter().zip(&fresh.runs) {
+            assert_eq!(a.glyphs, b.glyphs);
+        }
+
+        let ellipsis = typesetter.ellipsis(&Font::BODY);
+        let uncached_ellipsis = typesetter
+            .lay_out(elide::ELLIPSIS, &Font::BODY, None)
+            .width();
+        assert!((ellipsis - uncached_ellipsis).abs() < f32::EPSILON);
+        assert!(typesetter.sets.get(elide::ELLIPSIS, &Font::BODY).is_some());
+
+        assert!(typesetter.follow_session("Sans 11", 1.5));
+        assert!(typesetter.sets.get(sample, &Font::BODY).is_none());
+        let scaled = typesetter.set(sample, &Font::BODY, None);
+        assert!(scaled.width > first.width);
+
+        assert!(typesetter.follow_session("Serif 11", 1.5));
+        assert!(typesetter.sets.get(sample, &Font::BODY).is_none());
     }
 }
