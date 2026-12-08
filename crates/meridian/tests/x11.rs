@@ -1141,6 +1141,157 @@ fn a_large_copy_crosses_to_x11_in_chunks() {
     });
 }
 
+fn wait_selection_notify(
+    connection: &x11rb::rust_connection::RustConnection,
+    requestor: u32,
+    expected_property: u32,
+) {
+    use x11rb::{connection::Connection as _, protocol::Event};
+    let mut got = None;
+    wait_until("selection notify", || {
+        while let Some(event) = connection.poll_for_event().expect("poll x11 events") {
+            if let Event::SelectionNotify(notify) = event
+                && notify.requestor == requestor
+                && notify.property == expected_property
+            {
+                got = Some(notify.property);
+            }
+        }
+        got.is_some()
+    });
+}
+
+fn start_incr_request(
+    session: &Session,
+    class: x11rb::protocol::xproto::WindowClass,
+) -> (
+    Copier,
+    x11rb::rust_connection::RustConnection,
+    u32,
+    (u32, u32, u32),
+) {
+    use x11rb::{
+        connection::Connection as _,
+        protocol::xproto::{ConnectionExt as _, CreateWindowAux, EventMask},
+    };
+    x11_window_in_front(session);
+    let copier = Copier::new(session.compositor());
+    copier.copy(&long_text(100 << 10));
+    wait_until("the text offered to X11 apps", || {
+        x11_clipboard_held(session)
+    });
+    let (connection, screen) = x11_connection(session);
+    let root = connection.setup().roots[screen].root;
+    let atom = |name: &[u8]| {
+        connection
+            .intern_atom(false, name)
+            .expect("intern atom")
+            .reply()
+            .expect("intern atom reply")
+            .atom
+    };
+    let (clipboard, utf8, paste) = (atom(b"CLIPBOARD"), atom(b"UTF8_STRING"), atom(b"PASTE"));
+    let window = connection.generate_id().expect("window id");
+    connection
+        .create_window(
+            0,
+            window,
+            root,
+            0,
+            0,
+            10,
+            10,
+            0,
+            class,
+            0,
+            &CreateWindowAux::new(),
+        )
+        .expect("create requestor window");
+    connection.flush().expect("flush create");
+    if class == x11rb::protocol::xproto::WindowClass::INPUT_OUTPUT {
+        wait_until("WM selects client events on managed window", || {
+            let mask = connection
+                .get_window_attributes(window)
+                .expect("get_window_attributes")
+                .reply()
+                .expect("attributes reply")
+                .all_event_masks;
+            mask.contains(EventMask::FOCUS_CHANGE)
+        });
+    }
+    connection
+        .convert_selection(window, clipboard, utf8, paste, x11rb::CURRENT_TIME)
+        .expect("convert_selection");
+    connection.flush().expect("flush convert_selection");
+    wait_selection_notify(&connection, window, paste);
+    (copier, connection, window, (clipboard, utf8, paste))
+}
+
+#[test]
+fn chunked_selection_preserves_managed_window_focus_event_mask() {
+    use x11rb::protocol::xproto::{ConnectionExt as _, EventMask, WindowClass};
+    let session = Session::builder().x11().start();
+    let (_copier, connection, window, _) = start_incr_request(&session, WindowClass::INPUT_OUTPUT);
+    let mask = connection
+        .get_window_attributes(window)
+        .expect("get_window_attributes")
+        .reply()
+        .expect("attributes reply")
+        .all_event_masks;
+    assert!(
+        mask.contains(EventMask::FOCUS_CHANGE | EventMask::PROPERTY_CHANGE),
+        "INCR transfer stripped managed client event mask: {mask:?}"
+    );
+}
+
+#[test]
+fn evicting_a_chunked_selection_restores_the_requestor_event_mask() {
+    use x11rb::{
+        connection::Connection as _,
+        protocol::xproto::{ConnectionExt as _, EventMask, WindowClass},
+    };
+    let session = Session::builder().x11().start();
+    let (copier, connection, window, (clipboard, utf8, _paste)) =
+        start_incr_request(&session, WindowClass::INPUT_ONLY);
+    let during = connection
+        .get_window_attributes(window)
+        .expect("get_window_attributes")
+        .reply()
+        .expect("attributes reply")
+        .all_event_masks;
+    assert!(
+        during.contains(EventMask::PROPERTY_CHANGE | EventMask::STRUCTURE_NOTIFY),
+        "expected INCR mask during chunked transfer, got {during:?}"
+    );
+
+    let paste_small = connection
+        .intern_atom(false, b"PASTE_SMALL")
+        .expect("intern PASTE_SMALL")
+        .reply()
+        .expect("PASTE_SMALL reply")
+        .atom;
+    copier.copy("small");
+    session.compositor().settle();
+    connection
+        .convert_selection(window, clipboard, utf8, paste_small, x11rb::CURRENT_TIME)
+        .expect("convert_selection small");
+    connection.flush().expect("flush small convert_selection");
+    wait_selection_notify(&connection, window, paste_small);
+
+    wait_until(
+        "unmanaged requestor event mask restored to NO_EVENT",
+        || {
+            connection
+                .get_window_attributes(window)
+                .expect("get_window_attributes")
+                .reply()
+                .expect("attributes reply")
+                .all_event_masks
+                == EventMask::NO_EVENT
+        },
+    );
+}
+
 #[test]
 fn an_x11_window_takes_the_title_its_app_gives_it() {
     let session = Session::builder().x11().start();

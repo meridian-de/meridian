@@ -26,7 +26,12 @@ use x11rb::{
     wrapper::ConnectionExt as _,
 };
 
-use super::{Failed, Handled, WmEvent, atoms::Atoms, properties::answer};
+use super::{
+    Failed, Handled, WmEvent,
+    atoms::Atoms,
+    properties::answer,
+    windows::{Windows, client_events},
+};
 use crate::selection::MAX_TYPES;
 
 /// The most of a selection put in one property; larger ones go in chunks
@@ -137,6 +142,14 @@ impl Selections {
     /// Requestors done with, whose windows the manager stops listening to.
     pub fn take_released(&mut self) -> Vec<XWindow> {
         std::mem::take(&mut self.released)
+            .into_iter()
+            .filter(|window| {
+                !self
+                    .outgoing
+                    .get(window)
+                    .is_some_and(|outgoing| outgoing.chunked)
+            })
+            .collect()
     }
 
     /// The window a drag between X11 and Wayland apps is offered from.
@@ -519,11 +532,7 @@ impl Selections {
                         return Err(Failed::Refused(format!("no pipe for a selection: {error}")));
                     }
                 };
-                if let Some(stale) = self.outgoing.remove(&request.requestor)
-                    && !stale.chunked
-                {
-                    refuse(conn, &stale.request)?;
-                }
+                self.give_up_outgoing(conn, request.requestor)?;
                 self.outgoing.insert(
                     request.requestor,
                     Outgoing {
@@ -616,14 +625,14 @@ impl Selections {
     }
 
     /// Moves every transfer on as far as its pipe lets it.
-    pub fn pump(&mut self, conn: &RustConnection, atoms: &Atoms) -> Handled {
-        let windows: Vec<XWindow> = self.incoming.keys().copied().collect();
-        for window in windows {
+    pub fn pump(&mut self, conn: &RustConnection, atoms: &Atoms, windows: &Windows) -> Handled {
+        let windows_in: Vec<XWindow> = self.incoming.keys().copied().collect();
+        for window in windows_in {
             self.pump_incoming(conn, atoms, window)?;
         }
         let requestors: Vec<XWindow> = self.outgoing.keys().copied().collect();
         for requestor in requestors {
-            self.pump_outgoing(conn, atoms, requestor)?;
+            self.pump_outgoing(conn, atoms, windows, requestor)?;
         }
         Ok(())
     }
@@ -689,6 +698,7 @@ impl Selections {
         &mut self,
         conn: &RustConnection,
         atoms: &Atoms,
+        windows: &Windows,
         requestor: XWindow,
     ) -> Handled {
         let Some(outgoing) = self.outgoing.get_mut(&requestor) else {
@@ -746,8 +756,7 @@ impl Selections {
             // requestor deleted the one before.
             conn.change_window_attributes(
                 request.requestor,
-                &ChangeWindowAttributesAux::new()
-                    .event_mask(EventMask::PROPERTY_CHANGE | EventMask::STRUCTURE_NOTIFY),
+                &ChangeWindowAttributesAux::new().event_mask(incr_mask(windows, request.requestor)),
             )?;
             conn.change_property32(
                 PropMode::REPLACE,
@@ -966,6 +975,15 @@ fn giving_way(
 ) -> Option<XWindow> {
     let (window, last) = moved.into_iter().min_by_key(|&(_, last)| last)?;
     (now.duration_since(last) > stalled).then_some(window)
+}
+
+fn incr_mask(windows: &Windows, requestor: XWindow) -> EventMask {
+    let base = EventMask::PROPERTY_CHANGE | EventMask::STRUCTURE_NOTIFY;
+    if windows.is_client(requestor) {
+        base | client_events()
+    } else {
+        base
+    }
 }
 
 fn pipe() -> rustix::io::Result<(OwnedFd, OwnedFd)> {

@@ -515,7 +515,7 @@ impl Wm {
                 Err(mpsc::TryRecvError::Disconnected) => return Ok(false),
             }
         }
-        let pumped = self.selections.pump(&self.conn, &self.atoms);
+        let pumped = self.selections.pump(&self.conn, &self.atoms, &self.windows);
         settle(pumped)?;
         self.release_requestors()?;
         self.conn.flush()?;
