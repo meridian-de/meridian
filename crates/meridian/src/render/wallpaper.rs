@@ -162,6 +162,64 @@ pub fn forget(output: &Output) {
     }
 }
 
+/// Whether `output` needs an idle frosted-wallpaper step under `frost`.
+pub fn needs_frosted(renderer: &Renderer, output: &Output, frost: bool) -> bool {
+    let Some(drawn) = output.user_data().get::<ThreadBound<RefCell<Drawn>>>() else {
+        return false;
+    };
+    let drawn = drawn.borrow();
+    if !frost {
+        return drawn
+            .backing
+            .as_ref()
+            .is_some_and(|(_, blurred)| blurred.is_some());
+    }
+    let painted = drawn
+        .now
+        .as_ref()
+        .is_some_and(|(_, _, texture)| texture.on(renderer.device()));
+    painted
+        && drawn
+            .backing
+            .as_ref()
+            .is_none_or(|(_, blurred)| blurred.is_none())
+}
+
+/// Precomputes the blurred overview wallpaper for `output` when `frost` is on
+/// and its wallpaper is already painted on `renderer`'s device, or clears any
+/// cached blur when `frost` is off. Returns whether a blur pass was recorded.
+///
+/// # Errors
+/// When the GPU refuses to blur the wallpaper.
+pub fn warm_frosted(
+    renderer: &mut Renderer,
+    output: &Output,
+    frost: bool,
+) -> Result<bool, VulkanError> {
+    let mut drawn = drawn_of(output).borrow_mut();
+    if !frost {
+        if let Some((_, blurred)) = &mut drawn.backing {
+            *blurred = None;
+        }
+        return Ok(false);
+    }
+    let Some(texture) = drawn
+        .now
+        .as_ref()
+        .map(|(_, _, texture)| texture)
+        .filter(|texture| texture.on(renderer.device()))
+        .cloned()
+    else {
+        return Ok(false);
+    };
+    let (_, blurred) = drawn.backing.get_or_insert_with(|| (Vec::new(), None));
+    if blurred.is_some() {
+        return Ok(false);
+    }
+    *blurred = Some((Id::new(), super::glass::frosted(renderer, &texture)?));
+    Ok(true)
+}
+
 /// An output's wallpaper as painted for its size and place in a layout
 /// spanning `bounds`, shown at `scale`, and over it, while `fading` is
 /// some, the wallpaper as it was that much.
@@ -465,5 +523,88 @@ mod tests {
         let (src, dest) = placed(Placement::Tiled, (100, 50).into(), target(400.0, 300.0));
         assert_eq!(src, Rectangle::from_size((400.0, 300.0).into()));
         assert_eq!(dest, target(400.0, 300.0));
+    }
+
+    #[test]
+    fn warm_frosted_blurs_once_reuses_in_backing_and_clears_when_off() {
+        use crate::outputs::{Mode, PhysicalProperties, Subpixel};
+
+        let mut renderer = renderer::open(None, false).expect("software Vulkan renderer");
+        let output = Output::new(
+            "TEST-WARM".to_owned(),
+            PhysicalProperties {
+                size: (0, 0).into(),
+                subpixel: Subpixel::Unknown,
+                make: String::new(),
+                model: String::new(),
+                serial_number: String::new(),
+            },
+        );
+        let mode = Mode {
+            size: (64, 48).into(),
+            refresh: 60_000,
+        };
+        output.add_mode(mode);
+        output.set_preferred(mode);
+        output.change_current_state(Some(mode), Some(Transform::Normal), None, None);
+
+        assert!(!needs_frosted(&renderer, &output, true));
+        assert!(!warm_frosted(&mut renderer, &output, true).expect("unpainted warm"));
+
+        let uploaded = Uploaded::default();
+        let wallpaper = Wallpaper::default();
+        let bounds = Rectangle::from_size((64, 48).into());
+        let painted_elements = elements(
+            &mut renderer,
+            &uploaded,
+            &output,
+            Scale::from(1.0),
+            &wallpaper,
+            None,
+            bounds,
+            None,
+        )
+        .expect("paint wallpaper");
+        assert_eq!(painted_elements.len(), 1);
+        assert!(needs_frosted(&renderer, &output, true));
+
+        assert!(warm_frosted(&mut renderer, &output, true).expect("first warm"));
+        renderer.flush().expect("flush warmed blur");
+        assert!(!needs_frosted(&renderer, &output, true));
+        assert!(!warm_frosted(&mut renderer, &output, true).expect("second warm idempotent"));
+
+        let warmed = backing(
+            &mut renderer,
+            &uploaded,
+            true,
+            &output,
+            &wallpaper,
+            None,
+            bounds,
+            2,
+        )
+        .expect("backing after warm")
+        .expect("backing present");
+        let frosted_id = warmed.frosted.expect("frosted texture present").0;
+        let repeated = backing(
+            &mut renderer,
+            &uploaded,
+            true,
+            &output,
+            &wallpaper,
+            None,
+            bounds,
+            2,
+        )
+        .expect("repeated backing")
+        .expect("backing present");
+        assert_eq!(repeated.frosted.expect("frosted kept").0, frosted_id);
+
+        assert!(needs_frosted(&renderer, &output, false));
+        assert!(!warm_frosted(&mut renderer, &output, false).expect("clear blur"));
+        assert!(!needs_frosted(&renderer, &output, false));
+        assert!(needs_frosted(&renderer, &output, true));
+        assert!(warm_frosted(&mut renderer, &output, true).expect("re-warm after clear"));
+        renderer.flush().expect("flush re-warmed blur");
     }
 }

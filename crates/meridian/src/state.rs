@@ -118,6 +118,7 @@ pub struct State {
     early_frame: bool,
     pub backend: Backend,
     gpu_recovery: Recovery,
+    idle_warming: frame::IdleWarming,
     pub(crate) dmabuf_imports: crate::dmabuf::Preimported,
     icon_wake: meridian_renderer::icon::Wake,
     pub shell: Shell,
@@ -767,6 +768,7 @@ fn attach_wallpaper_channel(
             {
                 state.shell.show_wallpaper(Some(uri), picture);
                 state.theme_fade_wallpaper_shown();
+                state.idle_warming.arm(Instant::now());
             }
         })
         .map_err(|error| anyhow::anyhow!("listening for wallpapers: {error}"))?;
@@ -879,9 +881,11 @@ impl State {
         let priority = start_priority(config);
         let shortcut_inhibitors = crate::seat::shortcuts_inhibit::ShortcutInhibitors::new(&handle);
         let shm_reader = crate::shm::Reader::start(&handle);
+        let idle_warming = frame::IdleWarming::new(backend.warms_on_idle(), Instant::now());
         let mut state = Self {
             backend,
             gpu_recovery: Recovery::default(),
+            idle_warming,
             icon_wake,
             selections: crate::selection::Selections::default(),
             toplevels: Toplevels::new(&dh),
@@ -1193,6 +1197,7 @@ impl State {
                 self.tell_buffer_preferences();
                 self.captures.refresh_constraints(self.backend.gpu());
                 self.gpu_recovery.on_recovered();
+                self.idle_warming.arm(now);
                 self.queue_frame();
                 tracing::info!(renderer = %self.backend.gpu().describe(), "GPU renderer recovered");
                 true
@@ -1241,6 +1246,7 @@ impl State {
             self.timed_wake,
             self.shell.gauge_due,
             self.gpu_recovery.retry_at(),
+            self.warm_due(),
         ];
         let deadline = [due, most.map(|most| now + most)]
             .into_iter()
@@ -1308,6 +1314,9 @@ impl State {
             && self.backend.takes_frame(self.shell.performance.draws(now))
         {
             self.frame();
+        }
+        if !self.stopped.get() {
+            self.step_idle_warming(Instant::now());
         }
         self.flush();
         Ok(())

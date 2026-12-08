@@ -77,6 +77,10 @@ impl Backend {
         }
     }
 
+    pub fn warms_on_idle(&self) -> bool {
+        !matches!(self, Self::Headless(_))
+    }
+
     /// Whether the device's vibration motor is there to be felt.
     pub fn has_motor(&self) -> bool {
         matches!(self, Self::Tty(tty) if tty.motor.is_some())

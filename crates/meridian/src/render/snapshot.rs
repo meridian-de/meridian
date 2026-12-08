@@ -317,7 +317,7 @@ pub fn workspace(
     }
     painter.wallpaper(output, shell, bounds);
     let elements = painter.finished();
-    scene::draw_into(renderer, target, elements, size, Transform::Normal, CLEAR)?;
+    scene::record_into(renderer, target, elements, size, Transform::Normal, CLEAR)?;
     Ok(())
 }
 
