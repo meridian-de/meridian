@@ -1649,7 +1649,9 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         } else {
             panel
         };
+        let page_key = page.key;
         let page = self.page(page, !docked, None, true, narrow);
+        let page = crossfade_keyed_page(page, page_key, "sidebar-page-stack");
         let page = if narrow && !out {
             self.told
                 .attach_edge_swipe(page, SWIPE_EDGE, Self::swipe_message)
@@ -1657,11 +1659,12 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             page
         };
         crate::overlay![
-            page.margin(Insets {
-                left: left_room,
-                ..Insets::default()
-            })
-            .key("page"),
+            crate::overlay![page]
+                .margin(Insets {
+                    left: left_room,
+                    ..Insets::default()
+                })
+                .key("page"),
             faded_shade(out, away).key("shade"),
             panel.key("sidebar"),
         ]
@@ -4027,6 +4030,73 @@ mod tests {
             )),
             "clearing Body::info while open slides sidebar out horizontally"
         );
+    }
+
+    #[test]
+    fn body_sidebar_crossfades_keyed_detail_page_in_wide_and_narrow_modes() {
+        let _loop = meridian_loop::Loop::new().expect("loop");
+        let style = meridian_style::Style::new(meridian_style::Choices::default());
+
+        for (width, with_info, mode) in [(1100.0, true, "wide"), (480.0, false, "narrow")] {
+            let mut win = AppWindow::on_run(None, About::default(), &noop_run());
+            win.update(AppWindowMessage::Sized(width, 600.0));
+
+            let build = |win: &mut AppWindow, page_key: &'static str| {
+                let mut body = Body::sidebar(
+                    empty().min_size(100.0, 200.0),
+                    Page::new(label(page_key)).key(page_key),
+                );
+                if with_info {
+                    body = body.info(empty().min_size(180.0, 200.0));
+                }
+                win.managed_window(
+                    "main",
+                    WindowOptions::default(),
+                    body,
+                    noop_run(),
+                    Rc::new(|| {}),
+                    1.0,
+                )
+                .into_root()
+                .styled_in(&style)
+            };
+
+            let mut node = crate::tree::Node::new(build(&mut win, "one"));
+            let mut typesetter = meridian_text::Typesetter::default();
+            let mut ids = crate::draw::Ids::default();
+            let mut draw_next = |node: &mut crate::tree::Node<&'static str>,
+                                 next: Option<View<&'static str>>| {
+                let mut gone = Vec::new();
+                if let Some(view) = next {
+                    node.update(view, &mut gone);
+                }
+                node.allocate_root(
+                    crate::tree::Place {
+                        x: 0.0,
+                        y: 0.0,
+                        width,
+                        height: 600.0,
+                    },
+                    &mut typesetter,
+                );
+                let mut edits = Vec::new();
+                crate::draw::drawn_with(node, &mut typesetter, &mut ids, &mut edits);
+                edits
+            };
+
+            let _ = draw_next(&mut node, None);
+            let switched = draw_next(&mut node, Some(build(&mut win, "two")));
+            assert!(
+                switched.iter().any(|edit| matches!(
+                    edit,
+                    meridian_canvas::Edit::Animate(meridian_canvas::Animation {
+                        channel: meridian_canvas::Channel::Opacity,
+                        ..
+                    })
+                )),
+                "changing Page::key must crossfade Body::sidebar detail page in {mode} mode"
+            );
+        }
     }
 
     #[test]
