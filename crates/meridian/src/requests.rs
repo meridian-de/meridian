@@ -491,16 +491,11 @@ impl State {
                 .map(|window| window.id)
                 .collect()
         };
-        let pattern = |pattern: &str| regex::Regex::new(pattern).ok();
         match matching {
             WindowMatch::Focused => self.focused().into_iter().collect(),
             WindowMatch::Id(id) => vec![*id],
-            WindowMatch::App(app) => pattern(app).map_or_else(Vec::new, |app| {
-                in_focus_order(&|window| app.is_match(&window.app_id()))
-            }),
-            WindowMatch::Title(title) => pattern(title).map_or_else(Vec::new, |title| {
-                in_focus_order(&|window| title.is_match(&window.title()))
-            }),
+            WindowMatch::App(app) => in_focus_order(&|window| app.is_match(&window.app_id())),
+            WindowMatch::Title(title) => in_focus_order(&|window| title.is_match(&window.title())),
             WindowMatch::Pid(pid) => in_focus_order(&|window| self.pid_of(window) == *pid),
         }
     }

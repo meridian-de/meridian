@@ -6,7 +6,9 @@ mod socket;
 pub(crate) mod text;
 
 use std::{
+    collections::VecDeque,
     os::unix::{fs::OpenOptionsExt, net::UnixStream},
+    sync::{Mutex, OnceLock},
     time::Duration,
 };
 
@@ -185,14 +187,88 @@ pub enum Fake {
     Away(bool),
 }
 
+// Holds Unicode app-id and title expressions while blocking quantifier blowups.
+const MAX_PATTERN_SIZE: usize = 256 << 10;
+// Bounds lazy DFA cache memory per compiled control-socket window pattern.
+const MAX_PATTERN_DFA_SIZE: usize = 256 << 10;
+// Keeps recent queries compiled without letting cache memory grow unbounded.
+const MAX_CACHED_PATTERNS: usize = 32;
+
+/// A compiled regular expression for matching a window's app ID or title.
+#[derive(Debug, Clone)]
+pub struct Pattern(regex::Regex);
+
+impl Pattern {
+    /// Compiles `pattern` within the control-socket size bounds, reusing a
+    /// cached compilation when the same source was compiled recently.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`regex::Error`] when `pattern` is invalid or exceeds the size
+    /// limit.
+    pub fn compile(pattern: &str) -> Result<Self, regex::Error> {
+        static CACHE: OnceLock<Mutex<VecDeque<Pattern>>> = OnceLock::new();
+        let cache = CACHE.get_or_init(|| Mutex::new(VecDeque::with_capacity(MAX_CACHED_PATTERNS)));
+        if let Some(hit) = lookup_cached(cache, pattern) {
+            return Ok(hit);
+        }
+        let compiled = Self(
+            regex::RegexBuilder::new(pattern)
+                .size_limit(MAX_PATTERN_SIZE)
+                .dfa_size_limit(MAX_PATTERN_DFA_SIZE)
+                .build()?,
+        );
+        insert_cached(cache, &compiled);
+        Ok(compiled)
+    }
+
+    pub fn as_str(&self) -> &str {
+        self.0.as_str()
+    }
+
+    pub fn is_match(&self, text: &str) -> bool {
+        self.0.is_match(text)
+    }
+}
+
+fn lookup_cached(cache: &Mutex<VecDeque<Pattern>>, pattern: &str) -> Option<Pattern> {
+    let mut entries = cache.lock().expect("pattern cache");
+    let index = entries.iter().position(|entry| entry.as_str() == pattern)?;
+    let hit = entries.remove(index)?;
+    entries.push_back(hit.clone());
+    Some(hit)
+}
+
+fn insert_cached(cache: &Mutex<VecDeque<Pattern>>, pattern: &Pattern) {
+    let mut entries = cache.lock().expect("pattern cache");
+    if entries
+        .iter()
+        .any(|entry| entry.as_str() == pattern.as_str())
+    {
+        return;
+    }
+    if entries.len() >= MAX_CACHED_PATTERNS {
+        entries.pop_front();
+    }
+    entries.push_back(pattern.clone());
+}
+
+impl PartialEq for Pattern {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl Eq for Pattern {}
+
 /// Which windows a request is about.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WindowMatch {
     Focused,
     Id(WindowId),
     /// A regular expression the app ID has a match of.
-    App(String),
-    Title(String),
+    App(Pattern),
+    Title(Pattern),
     Pid(i32),
 }
 

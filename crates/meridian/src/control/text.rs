@@ -7,7 +7,7 @@ use std::{path::PathBuf, time::Duration};
 use serde_json::{Value, json};
 
 use super::{
-    Action, Fake, KeyAction, LayoutSwitch, PlugMode, PointerAction, Request, Response,
+    Action, Fake, KeyAction, LayoutSwitch, Pattern, PlugMode, PointerAction, Request, Response,
     SearchSignal, Shot, StyleAsk, StyleKind, StyleSide, Switch, TouchAction, WindowMatch,
     WorkspaceTarget, notation,
 };
@@ -170,9 +170,9 @@ pub fn parse(
 }
 
 fn window_match(word: &str) -> Option<Result<WindowMatch, ParseError>> {
-    let regex = |pattern: &str, matching: fn(String) -> WindowMatch| {
-        regex::Regex::new(pattern)
-            .map(|_| matching(pattern.to_owned()))
+    let regex = |pattern: &str, matching: fn(Pattern) -> WindowMatch| {
+        Pattern::compile(pattern)
+            .map(matching)
             .map_err(|error| format!("{word} is no pattern: {error}").into())
     };
     if let Ok(id) = word.parse() {
@@ -769,7 +769,7 @@ mod tests {
         match matching {
             WindowMatch::Focused => vec![WindowId(7)],
             WindowMatch::Id(id) => vec![*id],
-            WindowMatch::App(app) if app == "foot" => vec![WindowId(9)],
+            WindowMatch::App(app) if app.as_str() == "foot" => vec![WindowId(9)],
             _ => Vec::new(),
         }
     }
@@ -1058,7 +1058,7 @@ mod tests {
         assert_eq!(
             requests("window title:^Inbox"),
             [Request::Windows(Some(WindowMatch::Title(
-                "^Inbox".to_owned()
+                Pattern::compile("^Inbox").expect("valid pattern")
             )))]
         );
         assert_eq!(
@@ -1066,6 +1066,37 @@ mod tests {
             [Request::Windows(Some(WindowMatch::Pid(41)))]
         );
         assert!(mistake("window app:(").starts_with("app:( is no pattern"));
+    }
+
+    #[test]
+    fn oversized_window_match_pattern_is_rejected() {
+        let app_error = mistake("window app:a{100000}");
+        assert!(
+            app_error.starts_with("app:a{100000} is no pattern"),
+            "{app_error}"
+        );
+        let title_error = mistake("window title:a{100000}");
+        assert!(
+            title_error.starts_with("title:a{100000} is no pattern"),
+            "{title_error}"
+        );
+    }
+
+    #[test]
+    fn unicode_and_cached_window_match_patterns_compile_and_match() {
+        let parsed = requests(r"window title:(?i)^[\w\s-]+$");
+        let [Request::Windows(Some(WindowMatch::Title(pattern)))] = parsed.as_slice() else {
+            panic!("expected compiled title pattern: {parsed:?}");
+        };
+        assert!(pattern.is_match("Inbox 2026"));
+        assert!(!pattern.is_match("Inbox/2026"));
+        for index in 0..40 {
+            let source = format!("^app-{index}$");
+            let compiled = Pattern::compile(&source).expect("bounded pattern");
+            assert!(compiled.is_match(&format!("app-{index}")));
+            let repeated = Pattern::compile(&source).expect("cached pattern");
+            assert_eq!(compiled, repeated);
+        }
     }
 
     #[test]
