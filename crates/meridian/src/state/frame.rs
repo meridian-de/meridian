@@ -177,7 +177,7 @@ impl State {
         self.shell.find_covering();
         self.tell_covered_layers();
         let now = Instant::now();
-        self.last_frame = now;
+        self.last_frame = advance_frame_grid(self.last_frame, now, self.refresh());
         let scale = self
             .shell
             .outputs
@@ -642,6 +642,29 @@ fn frame_asked_by(asked: Option<Instant>, now: Instant) -> bool {
     asked.is_some_and(|at| at <= now)
 }
 
+// Resets the fallback refresh grid after an idle gap so resuming from idle
+// anchors a fresh phase at now while multi-refresh stalls stay locked.
+const GRID_RESET_PERIODS: u128 = 8;
+
+fn advance_frame_grid(last_frame: Instant, now: Instant, period: Duration) -> Instant {
+    let period_ns = period.as_nanos();
+    if period_ns == 0 {
+        return now;
+    }
+    let elapsed = now.saturating_duration_since(last_frame);
+    let steps = elapsed.as_nanos() / period_ns;
+    if steps == 0 || steps >= GRID_RESET_PERIODS {
+        return now;
+    }
+    let Some(advance) = steps
+        .checked_mul(period_ns)
+        .and_then(|ns| u64::try_from(ns).ok())
+    else {
+        return now;
+    };
+    last_frame + Duration::from_nanos(advance)
+}
+
 fn passes_by(
     passes: &[(meridian_vulkan::Pass, Duration)],
     key: impl Fn(&meridian_vulkan::Pass) -> Option<String>,
@@ -680,5 +703,40 @@ mod tests {
             now.checked_sub(Duration::from_millis(2)),
             now
         ));
+    }
+
+    #[test]
+    fn headless_frame_grid_does_not_drift_under_late_wakeups() {
+        let period = Duration::from_nanos(1_000_000_000_000 / 144_000);
+        let jitter = Duration::from_micros(400);
+        let start = Instant::now();
+        let mut last_frame = start;
+        let mut woken = start;
+
+        for _ in 0..100 {
+            let due = last_frame + period;
+            woken = due + jitter;
+            last_frame = advance_frame_grid(last_frame, woken, period);
+        }
+
+        let elapsed = woken.duration_since(start);
+        let expected = period * 100 + jitter;
+        assert!(
+            elapsed.abs_diff(expected) < Duration::from_micros(50),
+            "100 frames drifted: elapsed {elapsed:?} vs expected {expected:?}"
+        );
+
+        let stalled_at = last_frame + period * 3 + Duration::from_millis(1);
+        let after_stall = advance_frame_grid(last_frame, stalled_at, period);
+        assert_eq!(after_stall, last_frame + period * 3);
+
+        let after_idle = stalled_at + period * 20;
+        assert_eq!(
+            advance_frame_grid(after_stall, after_idle, period),
+            after_idle
+        );
+
+        let early = after_idle + Duration::from_millis(1);
+        assert_eq!(advance_frame_grid(after_idle, early, period), early);
     }
 }
