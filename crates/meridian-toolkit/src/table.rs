@@ -476,10 +476,6 @@ fn tree_cell<M: 'static>(content: View<M>, info: TreeRow<M>) -> View<M> {
 }
 
 impl<M: 'static> From<Table<M>> for View<M> {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "assembles header, lazy rows, and scroll container"
-    )]
     fn from(table: Table<M>) -> Self {
         let Table {
             site,
@@ -499,10 +495,6 @@ impl<M: 'static> From<Table<M>> for View<M> {
             resized,
             scroll_insets,
         } = table;
-        let resizable: Vec<bool> = columns
-            .iter()
-            .map(|column| column.resizable && column.width.is_some())
-            .collect();
         let cells: Rc<[CellSpec]> = columns
             .iter()
             .map(|column| CellSpec {
@@ -513,48 +505,23 @@ impl<M: 'static> From<Table<M>> for View<M> {
             })
             .collect();
         let widths: Rc<[Option<f32>]> = cells.iter().map(|spec| spec.width).collect();
-        let fill = widths.iter().position(Option::is_none);
-        let header = crate::row(columns.into_iter().enumerate().map(|(at, column)| {
-            let title = header_cell(at, column, sorted.as_ref());
-            let title = match &resized {
-                Some(resized) if resizable[at] => {
-                    let after_fill = fill.is_some_and(|fill| at > fill);
-                    edged(title, at, after_fill, Rc::clone(resized))
-                }
-                _ => title,
-            };
-            giving_way(title, at, &widths, fill_min_width)
-        }))
-        .role(Role::Group);
-        let header = if fill_min_width.is_some() {
-            header.leave_out_overflow()
-        } else {
-            header
-        }
-        .margin(Insets::x(crate::preferences::SIDEBAR_SIDES));
+        let header = table_header(
+            columns,
+            sorted.as_ref(),
+            resized.as_ref(),
+            &widths,
+            fill_min_width,
+        );
         let tree_for_keys = tree.clone();
         let rows = lazy_grid(1, row_count, (0.0, height), move |at| {
-            let row_cells = cells.iter().enumerate().map(|(column, spec)| {
-                let (align_x, align_y) = if spec.full_bleed {
-                    (Align::Fill, Align::Fill)
-                } else {
-                    (spec.align, Align::Center)
-                };
-                let mut content = cell(at, column).align(align_x, align_y);
-                if column == 0
-                    && let Some(tree) = &tree
-                {
-                    content = tree_cell(content, tree(at));
-                }
-                let cell = sized(content, spec.width, spec.padding);
-                giving_way(cell, column, &widths, fill_min_width)
-            });
-            let row_cells = crate::row(row_cells);
-            let row_cells = if fill_min_width.is_some() {
-                row_cells.leave_out_overflow()
-            } else {
-                row_cells
-            };
+            let row_cells = table_row_cells(
+                at,
+                &cells,
+                &widths,
+                fill_min_width,
+                cell.as_ref(),
+                tree.as_deref(),
+            );
             let is_chosen = chosen.as_ref().is_some_and(|chosen| chosen(at));
             let mut row = crate::overlay![row_cells]
                 .radius(crate::preferences::SIDEBAR_ITEM_RADIUS)
@@ -582,26 +549,7 @@ impl<M: 'static> From<Table<M>> for View<M> {
         .fit_columns(1, 1);
         let mut rows = body.into_iter().fold(rows, |rows, change| change(rows));
         if let (Some(at), Some(tree)) = (step_at.filter(|&at| at < row_count), tree_for_keys) {
-            rows = rows.on_key(move |keystroke| {
-                if !keystroke.pressed
-                    || keystroke.modifiers.control
-                    || keystroke.modifiers.alt
-                    || keystroke.modifiers.logo
-                {
-                    return None;
-                }
-                let want_open = match keystroke.keysym {
-                    Keysym::Right | Keysym::KP_Right => Some(true),
-                    Keysym::Left | Keysym::KP_Left => Some(false),
-                    _ => None,
-                }?;
-                let info = tree(at);
-                if info.expanded == Some(!want_open) {
-                    info.on_toggle
-                } else {
-                    None
-                }
-            });
+            rows = attach_tree_step_keys(rows, at, tree);
         }
         let rows = rows.margin(Insets::x(crate::preferences::SIDEBAR_SIDES));
         let scroller = if scroll_insets == (0.0, 0.0) {
@@ -616,6 +564,98 @@ impl<M: 'static> From<Table<M>> for View<M> {
         table.site = site;
         table
     }
+}
+
+fn table_header<M: 'static>(
+    columns: Vec<TableColumn<M>>,
+    sorted: Option<&(Option<Sorted>, SortHandler<M>)>,
+    resized: Option<&Resized<M>>,
+    widths: &[Option<f32>],
+    fill_min_width: Option<f32>,
+) -> View<M> {
+    let resizable: Vec<bool> = columns
+        .iter()
+        .map(|column| column.resizable && column.width.is_some())
+        .collect();
+    let fill = widths.iter().position(Option::is_none);
+    let header = crate::row(columns.into_iter().enumerate().map(|(at, column)| {
+        let title = header_cell(at, column, sorted);
+        let title = match resized {
+            Some(resized) if resizable[at] => {
+                let after_fill = fill.is_some_and(|fill| at > fill);
+                edged(title, at, after_fill, Rc::clone(resized))
+            }
+            _ => title,
+        };
+        giving_way(title, at, widths, fill_min_width)
+    }))
+    .role(Role::Group);
+    let header = if fill_min_width.is_some() {
+        header.leave_out_overflow()
+    } else {
+        header
+    };
+    header
+        .margin(Insets::x(crate::preferences::SIDEBAR_SIDES))
+        .into()
+}
+
+fn table_row_cells<M: 'static>(
+    at: usize,
+    cells: &[CellSpec],
+    widths: &[Option<f32>],
+    fill_min_width: Option<f32>,
+    cell: &dyn Fn(usize, usize) -> View<M>,
+    tree: Option<&dyn Fn(usize) -> TreeRow<M>>,
+) -> View<M> {
+    let row_cells = cells.iter().enumerate().map(|(column, spec)| {
+        let (align_x, align_y) = if spec.full_bleed {
+            (Align::Fill, Align::Fill)
+        } else {
+            (spec.align, Align::Center)
+        };
+        let mut content = cell(at, column).align(align_x, align_y);
+        if column == 0
+            && let Some(tree) = tree
+        {
+            content = tree_cell(content, tree(at));
+        }
+        let cell = sized(content, spec.width, spec.padding);
+        giving_way(cell, column, widths, fill_min_width)
+    });
+    let row_cells = crate::row(row_cells);
+    if fill_min_width.is_some() {
+        row_cells.leave_out_overflow().into()
+    } else {
+        row_cells.into()
+    }
+}
+
+fn attach_tree_step_keys<M: 'static>(
+    rows: LazyGrid<M>,
+    at: usize,
+    tree: RowTree<M>,
+) -> LazyGrid<M> {
+    rows.on_key(move |keystroke| {
+        if !keystroke.pressed
+            || keystroke.modifiers.control
+            || keystroke.modifiers.alt
+            || keystroke.modifiers.logo
+        {
+            return None;
+        }
+        let want_open = match keystroke.keysym {
+            Keysym::Right | Keysym::KP_Right => Some(true),
+            Keysym::Left | Keysym::KP_Left => Some(false),
+            _ => None,
+        }?;
+        let info = tree(at);
+        if info.expanded == Some(!want_open) {
+            info.on_toggle
+        } else {
+            None
+        }
+    })
 }
 
 impl<M: 'static> IntoView<M> for Table<M> {}

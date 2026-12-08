@@ -6,7 +6,7 @@ use std::{
     time::Instant,
 };
 
-use meridian_canvas::Point;
+use meridian_canvas::{Point, Transform};
 
 use super::{
     Departing, Expiry, Fitted, Holds, How, Lazy, LazyRows, Node, Place, Scrolled, Sent, Shapes,
@@ -14,7 +14,8 @@ use super::{
 };
 use crate::{
     entry::Field,
-    view::{Alternate, FormPart, Kind, Layout, Look, Pictured, View},
+    image::FrameSink,
+    view::{Alternate, FormPart, FrameFit, Kind, Layout, Look, Pictured, View},
 };
 
 impl<M> Node<M> {
@@ -304,7 +305,6 @@ impl<M> Node<M> {
         changed
     }
 
-    #[expect(clippy::too_many_lines, reason = "an update for each kind of view")]
     fn update_self(&mut self, view: View<M>, gone: &mut Vec<Self>) -> (bool, Option<Vec<View<M>>>) {
         self.site = view.site;
         let (kind, as_it_was) = self.unkept(view.kind);
@@ -342,201 +342,43 @@ impl<M> Node<M> {
             || cleared_tooltip
             || was_insensitive != self.handlers.insensitive()
             || was_popover_owned != self.popover.as_ref().is_some_and(|p| p.options.owned);
+        let (shown_changed, shown_dirty) = self.update_shown(shown, &children, gone);
+        changed |= shown_changed;
+        draw_dirty |= shown_dirty;
+        if draw_dirty {
+            self.sent.drawn_from = None;
+            self.sent.subtree_clean = false;
+        }
+        // A lazy grid's cells and a lazy list's rows are made as they are laid out.
+        let children = (!matches!(self.shown, Shown::LazyGrid(_) | Shown::LazyList(_))
+            && !as_it_was)
+            .then_some(children);
+        (changed, children)
+    }
+
+    fn update_shown(
+        &mut self,
+        shown: Shown<M>,
+        children: &[View<M>],
+        gone: &mut Vec<Self>,
+    ) -> (bool, bool) {
+        if let Some(pair) = update_stack(&mut self.shown, &shown, children) {
+            return pair;
+        }
         match (&mut self.shown, shown) {
-            (Shown::Label(text), Shown::Label(new)) => {
-                let reset = text.label.text != new.label.text
-                    || text.label.font != new.label.font
-                    || text.label.ellipsize != new.label.ellipsize
-                    || text.label.in_middle != new.label.in_middle
-                    || text.label.wrap != new.label.wrap
-                    || text.label.centred != new.label.centred
-                    || text.label.lines != new.label.lines
-                    || text.label.fitting.map(f32::to_bits) != new.label.fitting.map(f32::to_bits)
-                    || text.label.widest.map(f32::to_bits) != new.label.widest.map(f32::to_bits)
-                    || text.label.spans != new.label.spans;
-                if reset {
-                    *text = new;
-                    draw_dirty = true;
-                } else {
-                    draw_dirty |= text.label.color != new.label.color
-                        || text.label.links != new.label.links
-                        || text.label.selectable != new.label.selectable;
-                    text.label.color = new.label.color;
-                    text.label.links = new.label.links;
-                    if !new.label.selectable {
-                        text.selection = None;
-                    }
-                    text.label.selectable = new.label.selectable;
-                }
-                changed |= reset;
-            }
-            (Shown::Entry(field), Shown::Entry(new)) => {
-                changed |= field.redescribed(&new);
-                draw_dirty = true;
-            }
-            (Shown::Scroll(scrolled), Shown::Scroll(new)) => {
-                if new.scroll_to.is_none() {
-                    scrolled.applied_target = None;
-                }
-                let target_changed = new
-                    .scroll_to
-                    .is_some_and(|target| scrolled.applied_target != Some(target.generation));
-                let anchor_changed = scrolled.preserve_anchor != new.preserve_anchor;
-                let axis_changed = scrolled.axis != new.axis;
-                let scroll_changed = axis_changed
-                    || scrolled.grows != new.grows
-                    || scrolled.base_bar_start.to_bits() != new.base_bar_start.to_bits()
-                    || scrolled.bar_ends.1.to_bits() != new.bar_ends.1.to_bits()
-                    || target_changed
-                    || anchor_changed;
-                let covered_changed = scrolled.base_covered.to_bits() != new.base_covered.to_bits()
-                    || scrolled.covered_bottom.to_bits() != new.covered_bottom.to_bits()
-                    || scrolled.hide_scrollbar != new.hide_scrollbar
-                    || scrolled.cross_bleed.0.to_bits() != new.cross_bleed.0.to_bits()
-                    || scrolled.cross_bleed.1.to_bits() != new.cross_bleed.1.to_bits();
-                changed |= scroll_changed || covered_changed;
-                draw_dirty |= scroll_changed || covered_changed;
-                scrolled.axis = new.axis;
-                scrolled.grows = new.grows;
-                scrolled.base_bar_start = new.base_bar_start;
-                scrolled.bar_ends = (new.base_bar_start + scrolled.pinned_height, new.bar_ends.1);
-                scrolled.base_covered = new.base_covered;
-                scrolled.covered = new.base_covered + scrolled.pinned_height;
-                scrolled.covered_bottom = new.covered_bottom;
-                scrolled.scroll_to = new.scroll_to;
-                scrolled.preserve_anchor = new.preserve_anchor;
-                scrolled.hide_scrollbar = new.hide_scrollbar;
-                scrolled.cross_bleed = new.cross_bleed;
-                if !scrolled.preserve_anchor || axis_changed {
-                    scrolled.anchors.clear();
-                }
-                match (&mut scrolled.paged, new.paged) {
-                    (Some(paged), Some(new)) if paged.asked != new.asked => {
-                        paged.asked = new.asked;
-                        paged.turning = true;
-                        changed = true;
-                        draw_dirty = true;
-                    }
-                    (Some(_), Some(_)) => {}
-                    (paged, new) => {
-                        let flipped = paged.is_some() != new.is_some();
-                        changed |= flipped;
-                        draw_dirty |= flipped;
-                        *paged = new;
-                    }
-                }
-            }
-            (Shown::LazyGrid(lazy), Shown::LazyGrid(new)) => {
-                changed |= !lazy.lays_out_as(&new);
-                changed |= new.scroll_to.map(|(key, _)| key) != lazy.scrolled;
-                let built = std::mem::take(&mut lazy.built);
-                **lazy = Lazy {
-                    built,
-                    rebuild: true,
-                    laid_columns: lazy.laid_columns,
-                    scrolled: lazy.scrolled,
-                    band: lazy.band,
-                    laid_window: None,
-                    laid_raised: None,
-                    ..*new
-                };
-                draw_dirty = true;
-            }
-            (Shown::LazyList(lazy), Shown::LazyList(new)) => {
-                changed |= !lazy.lays_out_as(&new);
-                changed |= new.scroll_to.map(|(key, _)| key) != lazy.scrolled;
-                let built = std::mem::take(&mut lazy.built);
-                let mut heights = std::mem::take(&mut lazy.heights);
-                heights.resize(new.count, None);
-                **lazy = LazyRows {
-                    built,
-                    rebuild: true,
-                    scrolled: lazy.scrolled,
-                    heights,
-                    known_sum: 0.0,
-                    known_count: 0,
-                    laid_width: lazy.laid_width,
-                    laid_window: None,
-                    heights_changed: false,
-                    ..*new
-                };
-                lazy.recompute_known();
-                draw_dirty = true;
-            }
+            (Shown::Label(text), Shown::Label(new)) => update_label(text, *new),
+            (Shown::Entry(field), Shown::Entry(new)) => (field.redescribed(&new), true),
+            (Shown::Scroll(scrolled), Shown::Scroll(new)) => update_scroll(scrolled, &new),
+            (Shown::LazyGrid(lazy), Shown::LazyGrid(new)) => (update_lazy_grid(lazy, *new), true),
+            (Shown::LazyList(lazy), Shown::LazyList(new)) => (update_lazy_list(lazy, *new), true),
             // How a form's part is laid out is its form's fit to say.
             (Shown::Form(fitted), Shown::Form(new)) => {
-                if !fitted.same_part(new) {
+                if fitted.same_part(new) {
+                    (false, false)
+                } else {
                     *fitted = new;
-                    changed = true;
-                    draw_dirty = true;
+                    (true, true)
                 }
-            }
-            // Which of a stack by width shows is the layout's to say.
-            (
-                Shown::Stack {
-                    narrow: Some(below),
-                    crossfade,
-                    slide,
-                    ..
-                },
-                Shown::Stack {
-                    narrow: Some(new_below),
-                    crossfade: new_crossfade,
-                    slide: new_slide,
-                    ..
-                },
-            ) => {
-                let b_changed = below.to_bits() != new_below.to_bits();
-                changed |= b_changed;
-                draw_dirty |= b_changed || *crossfade != new_crossfade || *slide != new_slide;
-                *below = new_below;
-                *crossfade = new_crossfade;
-                *slide = new_slide;
-            }
-            // Which of a stack by its room shows is the layout's to say.
-            (
-                Shown::Stack {
-                    fits: true,
-                    crossfade,
-                    slide,
-                    ..
-                },
-                Shown::Stack {
-                    fits: true,
-                    crossfade: new_crossfade,
-                    slide: new_slide,
-                    ..
-                },
-            ) => {
-                draw_dirty |= *crossfade != new_crossfade || *slide != new_slide;
-                *crossfade = new_crossfade;
-                *slide = new_slide;
-            }
-            // An owned stack keeps its active child across updates while that child still exists.
-            (
-                Shown::Stack {
-                    owned: true,
-                    shown,
-                    crossfade,
-                    slide,
-                    ..
-                },
-                Shown::Stack {
-                    owned: true,
-                    shown: new_shown,
-                    crossfade: new_crossfade,
-                    slide: new_slide,
-                    ..
-                },
-            ) => {
-                if !children.iter().any(|child| child.key == Some(*shown)) {
-                    *shown = new_shown;
-                    changed = true;
-                    draw_dirty = true;
-                }
-                draw_dirty |= *crossfade != new_crossfade || *slide != new_slide;
-                *crossfade = new_crossfade;
-                *slide = new_slide;
             }
             (
                 Shown::Picture(Pictured::Live {
@@ -551,39 +393,22 @@ impl<M> Node<M> {
                     transform: new_transform,
                     ..
                 }),
-            ) => {
-                let current = oriented_size(new_sink.size(), new_transform);
-                let size_changed = self.layout.aspect_fit.is_some() && *measured != current;
-                let drawn_changed =
-                    *old_sink != new_sink || *old_fit != new_fit || *old_transform != new_transform;
-                *old_sink = new_sink;
-                *old_fit = new_fit;
-                *old_transform = new_transform;
-                if size_changed {
-                    *measured = current;
-                }
-                changed |= size_changed;
-                draw_dirty |= size_changed || drawn_changed;
-            }
+            ) => update_live_picture(
+                self.layout.aspect_fit.is_some(),
+                (old_sink, old_fit, old_transform, measured),
+                (new_sink, new_fit, new_transform),
+            ),
             (shown, new) => {
-                changed |= !shown.lays_out_as(&new);
-                draw_dirty |= !shown.drawn_as(&new);
+                let changed = !shown.lays_out_as(&new);
+                let mut dirty = !shown.drawn_as(&new);
                 *shown = new;
                 if matches!(self.shown, Shown::LazyGrid(_) | Shown::LazyList(_)) {
                     gone.append(&mut self.children);
-                    draw_dirty = true;
+                    dirty = true;
                 }
+                (changed, dirty)
             }
         }
-        if draw_dirty {
-            self.sent.drawn_from = None;
-            self.sent.subtree_clean = false;
-        }
-        // A lazy grid's cells and a lazy list's rows are made as they are laid out.
-        let children = (!matches!(self.shown, Shown::LazyGrid(_) | Shown::LazyList(_))
-            && !as_it_was)
-            .then_some(children);
-        (changed, children)
     }
 
     fn unkept(&mut self, kind: Kind<M>) -> (Kind<M>, bool) {
@@ -809,10 +634,204 @@ fn matched<M>(nodes: &[Node<M>], views: &[View<M>]) -> Vec<Option<usize>> {
     found
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "splits each Kind variant into Shown and children"
-)]
+fn update_label(text: &mut Text, new: Text) -> (bool, bool) {
+    let reset = text.label.text != new.label.text
+        || text.label.font != new.label.font
+        || text.label.ellipsize != new.label.ellipsize
+        || text.label.in_middle != new.label.in_middle
+        || text.label.wrap != new.label.wrap
+        || text.label.centred != new.label.centred
+        || text.label.lines != new.label.lines
+        || text.label.fitting.map(f32::to_bits) != new.label.fitting.map(f32::to_bits)
+        || text.label.widest.map(f32::to_bits) != new.label.widest.map(f32::to_bits)
+        || text.label.spans != new.label.spans;
+    if reset {
+        *text = new;
+        return (true, true);
+    }
+    let dirty = text.label.color != new.label.color
+        || text.label.links != new.label.links
+        || text.label.selectable != new.label.selectable;
+    text.label.color = new.label.color;
+    text.label.links = new.label.links;
+    if !new.label.selectable {
+        text.selection = None;
+    }
+    text.label.selectable = new.label.selectable;
+    (false, dirty)
+}
+
+// Which of a stack by width or room shows is the layout's to say;
+// an owned stack keeps its active child while that child still exists.
+fn update_stack<M>(
+    old: &mut Shown<M>,
+    new: &Shown<M>,
+    children: &[View<M>],
+) -> Option<(bool, bool)> {
+    let (
+        Shown::Stack {
+            shown,
+            narrow,
+            fits,
+            owned,
+            crossfade,
+            slide,
+            ..
+        },
+        Shown::Stack {
+            shown: new_shown,
+            narrow: new_narrow,
+            fits: new_fits,
+            owned: new_owned,
+            crossfade: new_crossfade,
+            slide: new_slide,
+            ..
+        },
+    ) = (old, new)
+    else {
+        return None;
+    };
+    let changed = match (
+        &mut *narrow,
+        *new_narrow,
+        *fits && *new_fits,
+        *owned && *new_owned,
+    ) {
+        (Some(below), Some(new_below), _, _) => {
+            let changed = below.to_bits() != new_below.to_bits();
+            *below = new_below;
+            changed
+        }
+        (_, _, true, _) => false,
+        (_, _, _, true) => {
+            let changed = !children.iter().any(|child| child.key == Some(*shown));
+            if changed {
+                *shown = *new_shown;
+            }
+            changed
+        }
+        _ => return None,
+    };
+    let dirty = changed || *crossfade != *new_crossfade || *slide != *new_slide;
+    *crossfade = *new_crossfade;
+    *slide = *new_slide;
+    Some((changed, dirty))
+}
+
+fn update_live_picture(
+    has_aspect_fit: bool,
+    (old_sink, old_fit, old_transform, measured): (
+        &mut FrameSink,
+        &mut FrameFit,
+        &mut Transform,
+        &mut Option<(u32, u32)>,
+    ),
+    (new_sink, new_fit, new_transform): (FrameSink, FrameFit, Transform),
+) -> (bool, bool) {
+    let current = oriented_size(new_sink.size(), new_transform);
+    let size_changed = has_aspect_fit && *measured != current;
+    let drawn_changed =
+        *old_sink != new_sink || *old_fit != new_fit || *old_transform != new_transform;
+    *old_sink = new_sink;
+    *old_fit = new_fit;
+    *old_transform = new_transform;
+    if size_changed {
+        *measured = current;
+    }
+    (size_changed, size_changed || drawn_changed)
+}
+
+fn update_scroll(scrolled: &mut Scrolled, new: &Scrolled) -> (bool, bool) {
+    if new.scroll_to.is_none() {
+        scrolled.applied_target = None;
+    }
+    let target_changed = new
+        .scroll_to
+        .is_some_and(|target| scrolled.applied_target != Some(target.generation));
+    let anchor_changed = scrolled.preserve_anchor != new.preserve_anchor;
+    let axis_changed = scrolled.axis != new.axis;
+    let scroll_changed = axis_changed
+        || scrolled.grows != new.grows
+        || scrolled.base_bar_start.to_bits() != new.base_bar_start.to_bits()
+        || scrolled.bar_ends.1.to_bits() != new.bar_ends.1.to_bits()
+        || target_changed
+        || anchor_changed;
+    let covered_changed = scrolled.base_covered.to_bits() != new.base_covered.to_bits()
+        || scrolled.covered_bottom.to_bits() != new.covered_bottom.to_bits()
+        || scrolled.hide_scrollbar != new.hide_scrollbar
+        || scrolled.cross_bleed.0.to_bits() != new.cross_bleed.0.to_bits()
+        || scrolled.cross_bleed.1.to_bits() != new.cross_bleed.1.to_bits();
+    let mut changed = scroll_changed || covered_changed;
+    let mut dirty = changed;
+    scrolled.axis = new.axis;
+    scrolled.grows = new.grows;
+    scrolled.base_bar_start = new.base_bar_start;
+    scrolled.bar_ends = (new.base_bar_start + scrolled.pinned_height, new.bar_ends.1);
+    scrolled.base_covered = new.base_covered;
+    scrolled.covered = new.base_covered + scrolled.pinned_height;
+    scrolled.covered_bottom = new.covered_bottom;
+    scrolled.scroll_to = new.scroll_to;
+    scrolled.preserve_anchor = new.preserve_anchor;
+    scrolled.hide_scrollbar = new.hide_scrollbar;
+    scrolled.cross_bleed = new.cross_bleed;
+    if !scrolled.preserve_anchor || axis_changed {
+        scrolled.anchors.clear();
+    }
+    match (&mut scrolled.paged, new.paged) {
+        (Some(paged), Some(new)) if paged.asked != new.asked => {
+            paged.asked = new.asked;
+            paged.turning = true;
+            changed = true;
+            dirty = true;
+        }
+        (Some(_), Some(_)) => {}
+        (paged, new) => {
+            let flipped = paged.is_some() != new.is_some();
+            changed |= flipped;
+            dirty |= flipped;
+            *paged = new;
+        }
+    }
+    (changed, dirty)
+}
+
+fn update_lazy_grid<M>(lazy: &mut Lazy<M>, new: Lazy<M>) -> bool {
+    let changed = !lazy.lays_out_as(&new) || new.scroll_to.map(|(key, _)| key) != lazy.scrolled;
+    let built = std::mem::take(&mut lazy.built);
+    *lazy = Lazy {
+        built,
+        rebuild: true,
+        laid_columns: lazy.laid_columns,
+        scrolled: lazy.scrolled,
+        band: lazy.band,
+        laid_window: None,
+        laid_raised: None,
+        ..new
+    };
+    changed
+}
+
+fn update_lazy_list<M>(lazy: &mut LazyRows<M>, new: LazyRows<M>) -> bool {
+    let changed = !lazy.lays_out_as(&new) || new.scroll_to.map(|(key, _)| key) != lazy.scrolled;
+    let built = std::mem::take(&mut lazy.built);
+    let mut heights = std::mem::take(&mut lazy.heights);
+    heights.resize(new.count, None);
+    *lazy = LazyRows {
+        built,
+        rebuild: true,
+        scrolled: lazy.scrolled,
+        heights,
+        known_sum: 0.0,
+        known_count: 0,
+        laid_width: lazy.laid_width,
+        laid_window: None,
+        heights_changed: false,
+        ..new
+    };
+    lazy.recompute_known();
+    changed
+}
+
 fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
     match kind {
         Kind::Boxed(boxed) => (
@@ -870,71 +889,9 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
         Kind::Spinner => (Shown::Spinner, Vec::new()),
         Kind::Path(path) => (Shown::Path(*path), Vec::new()),
         Kind::Marquee(content, widest) => (Shown::Marquee(widest), vec![*content]),
-        Kind::Scroll(scroll) => {
-            let mut children = vec![*scroll.content];
-            if let Some(pinned) = scroll.pinned {
-                children.push(*pinned);
-            }
-            (
-                Shown::Scroll(Box::new(Scrolled::new(
-                    scroll.axis,
-                    scroll.grows,
-                    scroll.paged,
-                    (
-                        scroll.bar_ends.effective(),
-                        scroll.covered,
-                        scroll.covered_bottom,
-                    ),
-                    scroll.scroll_to,
-                    (
-                        scroll.preserve_anchor,
-                        scroll.hide_scrollbar,
-                        scroll.cross_bleed,
-                    ),
-                ))),
-                children,
-            )
-        }
-        Kind::LazyGrid(grid) => (
-            Shown::LazyGrid(Box::new(Lazy {
-                columns: grid.columns,
-                fit: grid.fit,
-                kept_width: grid.kept_width,
-                laid_columns: grid.columns,
-                scroll_to: grid.scroll_to,
-                scrolled: None,
-                count: grid.count,
-                cell: grid.cell,
-                spacing: grid.spacing,
-                build: grid.build,
-                built: Vec::new(),
-                rebuild: false,
-                band: None,
-                raised: grid.raised,
-                laid_window: None,
-                laid_raised: None,
-            })),
-            Vec::new(),
-        ),
-        Kind::LazyList(list) => (
-            Shown::LazyList(Box::new(LazyRows {
-                count: list.count,
-                estimated: list.estimated,
-                spacing: list.spacing,
-                scroll_to: list.scroll_to,
-                scrolled: None,
-                build: list.build,
-                built: Vec::new(),
-                rebuild: false,
-                heights: vec![None; list.count],
-                known_sum: 0.0,
-                known_count: 0,
-                laid_width: None,
-                laid_window: None,
-                heights_changed: false,
-            })),
-            Vec::new(),
-        ),
+        Kind::Scroll(scroll) => split_scroll(*scroll),
+        Kind::LazyGrid(grid) => (split_lazy_grid(*grid), Vec::new()),
+        Kind::LazyList(list) => (split_lazy_list(*list), Vec::new()),
         Kind::Label(label) => (
             Shown::Label(Box::new(Text {
                 font: label.font.clone(),
@@ -945,31 +902,97 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
             })),
             Vec::new(),
         ),
-        Kind::Entry(entry) => {
-            let mut field = Field::new(entry.text, entry.secret, entry.placeholder, entry.font);
-            field.color = entry.color;
-            field.revealed = entry.revealed;
-            field.owned_reveal = entry.owned_reveal;
-            field.read_only = entry.read_only;
-            field.natural_width = entry.natural_width;
-            field.digits = entry.digits;
-            field.centred = entry.centred;
-            field.lines = entry.lines;
-            field.submit_on_enter = entry.submit_on_enter;
-            field.kept = entry.kept;
-            field.completion = entry.completion;
-            field.focus_selects = entry.focus_selects;
-            field.line_numbers = entry.line_numbers;
-            field.highlights = entry.highlights;
-            field.active_highlight = entry.active_highlight;
-            field.spans = entry.spans;
-            field.complete();
-            (Shown::Entry(Box::new(field)), Vec::new())
-        }
+        Kind::Entry(entry) => (split_entry(*entry), Vec::new()),
         Kind::Empty => (Shown::Empty, Vec::new()),
         Kind::Kept(making) => (Shown::Overlay, vec![making.make().0]),
         Kind::Styled(_) => unreachable!("a view made in the style is made before it is shown"),
     }
+}
+
+fn split_scroll<M>(scroll: crate::view::Scroll<M>) -> (Shown<M>, Vec<View<M>>) {
+    let mut children = vec![*scroll.content];
+    if let Some(pinned) = scroll.pinned {
+        children.push(*pinned);
+    }
+    let scrolled = Scrolled::new(
+        scroll.axis,
+        scroll.grows,
+        scroll.paged,
+        (
+            scroll.bar_ends.effective(),
+            scroll.covered,
+            scroll.covered_bottom,
+        ),
+        scroll.scroll_to,
+        (
+            scroll.preserve_anchor,
+            scroll.hide_scrollbar,
+            scroll.cross_bleed,
+        ),
+    );
+    (Shown::Scroll(Box::new(scrolled)), children)
+}
+
+fn split_lazy_grid<M>(grid: crate::view::LazyGrid<M>) -> Shown<M> {
+    Shown::LazyGrid(Box::new(Lazy {
+        columns: grid.columns,
+        fit: grid.fit,
+        kept_width: grid.kept_width,
+        laid_columns: grid.columns,
+        scroll_to: grid.scroll_to,
+        scrolled: None,
+        count: grid.count,
+        cell: grid.cell,
+        spacing: grid.spacing,
+        build: grid.build,
+        built: Vec::new(),
+        rebuild: false,
+        band: None,
+        raised: grid.raised,
+        laid_window: None,
+        laid_raised: None,
+    }))
+}
+
+fn split_lazy_list<M>(list: crate::view::LazyList<M>) -> Shown<M> {
+    Shown::LazyList(Box::new(LazyRows {
+        count: list.count,
+        estimated: list.estimated,
+        spacing: list.spacing,
+        scroll_to: list.scroll_to,
+        scrolled: None,
+        build: list.build,
+        built: Vec::new(),
+        rebuild: false,
+        heights: vec![None; list.count],
+        known_sum: 0.0,
+        known_count: 0,
+        laid_width: None,
+        laid_window: None,
+        heights_changed: false,
+    }))
+}
+
+fn split_entry<M>(entry: crate::view::Entry) -> Shown<M> {
+    let mut field = Field::new(entry.text, entry.secret, entry.placeholder, entry.font);
+    field.color = entry.color;
+    field.revealed = entry.revealed;
+    field.owned_reveal = entry.owned_reveal;
+    field.read_only = entry.read_only;
+    field.natural_width = entry.natural_width;
+    field.digits = entry.digits;
+    field.centred = entry.centred;
+    field.lines = entry.lines;
+    field.submit_on_enter = entry.submit_on_enter;
+    field.kept = entry.kept;
+    field.completion = entry.completion;
+    field.focus_selects = entry.focus_selects;
+    field.line_numbers = entry.line_numbers;
+    field.highlights = entry.highlights;
+    field.active_highlight = entry.active_highlight;
+    field.spans = entry.spans;
+    field.complete();
+    Shown::Entry(Box::new(field))
 }
 
 fn oriented_size(

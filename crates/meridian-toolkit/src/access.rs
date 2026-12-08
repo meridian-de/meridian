@@ -443,10 +443,6 @@ impl Toggle {
     }
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "walks layout tree and synthesizes AccessKit nodes and terminal runs"
-)]
 fn walk<M>(
     node: &Node<M>,
     within: Within<'_>,
@@ -503,6 +499,30 @@ fn walk<M>(
     };
     let mut described = Described::new(role);
     describe(node, &mut described, insensitive);
+    apply_fallback_labels(node, role, access, within.row, flipped, &mut described);
+    let scale = f64::from(frame.scale);
+    described.set_bounds(Rect {
+        x0: f64::from(frame.x),
+        y0: f64::from(frame.y),
+        x1: f64::from(frame.x) + f64::from(node.place.width) * scale,
+        y1: f64::from(frame.y) + f64::from(node.place.height) * scale,
+    });
+    if let Some((_, build)) = access.and_then(|access| access.terminal.as_ref()) {
+        append_terminal_runs(build(), id, frame, &mut described, nodes, &mut children);
+    }
+    described.set_children(children);
+    nodes.push((id, described));
+    listed.push(id);
+}
+
+fn apply_fallback_labels<M>(
+    node: &Node<M>,
+    role: accesskit::Role,
+    access: Option<&Access<M>>,
+    row_name: Option<&str>,
+    flipped: Option<Toggle>,
+    described: &mut Described,
+) {
     // Named by its own words, not those of the popover it opens.
     if role == accesskit::Role::Button && described.label().is_none() {
         let mut words = String::new();
@@ -514,7 +534,7 @@ fn walk<M>(
     // A slider or a field in a row is called by the row's title.
     let set = access.is_some_and(|access| access.value.is_some())
         || matches!(node.shown, Shown::Entry(_));
-    if let Some(row) = within.row.filter(|_| set && described.label().is_none()) {
+    if let Some(row) = row_name.filter(|_| set && described.label().is_none()) {
         described.set_label(row);
     }
     // A field called nothing else is called what it asks for.
@@ -536,69 +556,67 @@ fn walk<M>(
             described.set_label(words);
         }
     }
-    let scale = f64::from(frame.scale);
-    described.set_bounds(Rect {
-        x0: f64::from(frame.x),
-        y0: f64::from(frame.y),
-        x1: f64::from(frame.x) + f64::from(node.place.width) * scale,
-        y1: f64::from(frame.y) + f64::from(node.place.height) * scale,
-    });
-    if let Some((_, build)) = access.and_then(|access| access.terminal.as_ref()) {
-        let terminal = build();
-        if let Some(name) = terminal.name {
-            described.set_label(name);
-        }
-        let run_count = terminal.runs.len().min(0x1_0000);
-        let run_id = |index: usize| {
-            AccessId((1_u64 << 63) | ((id.0 & 0x7fff_ffff_ffff) << 16) | (index as u64 & 0xffff))
-        };
-        let scale_f32 = scale as f32;
-        for (index, run) in terminal.runs.into_iter().take(run_count).enumerate() {
-            let child_id = run_id(index);
-            let mut run_node = Described::new(accesskit::Role::TextRun);
-            run_node.set_value(run.text);
-            let [rx, ry, rw, rh] = run.bounds;
-            run_node.set_bounds(Rect {
-                x0: f64::from(frame.x) + f64::from(rx) * scale,
-                y0: f64::from(frame.y) + f64::from(ry) * scale,
-                x1: f64::from(frame.x) + f64::from(rx + rw) * scale,
-                y1: f64::from(frame.y) + f64::from(ry + rh) * scale,
-            });
-            run_node.set_character_lengths(run.character_lengths);
-            run_node.set_character_positions(
-                run.character_positions
-                    .into_iter()
-                    .map(|p| p * scale_f32)
-                    .collect::<Vec<_>>(),
-            );
-            run_node.set_character_widths(
-                run.character_widths
-                    .into_iter()
-                    .map(|w| w * scale_f32)
-                    .collect::<Vec<_>>(),
-            );
-            nodes.push((child_id, run_node));
-            children.push(child_id);
-        }
-        if let Some((anchor, focus)) = terminal.selection
-            && anchor.run_index < run_count
-            && focus.run_index < run_count
-        {
-            described.set_text_selection(TextSelection {
-                anchor: TextPosition {
-                    node: run_id(anchor.run_index),
-                    character_index: anchor.character_index,
-                },
-                focus: TextPosition {
-                    node: run_id(focus.run_index),
-                    character_index: focus.character_index,
-                },
-            });
-        }
+}
+
+fn append_terminal_runs(
+    terminal: AccessibleTerminal,
+    id: AccessId,
+    frame: Frame,
+    described: &mut Described,
+    nodes: &mut Vec<(AccessId, Described)>,
+    children: &mut Vec<AccessId>,
+) {
+    if let Some(name) = terminal.name {
+        described.set_label(name);
     }
-    described.set_children(children);
-    nodes.push((id, described));
-    listed.push(id);
+    let scale = f64::from(frame.scale);
+    let run_count = terminal.runs.len().min(0x1_0000);
+    let run_id = |index: usize| {
+        AccessId((1_u64 << 63) | ((id.0 & 0x7fff_ffff_ffff) << 16) | (index as u64 & 0xffff))
+    };
+    let scale_f32 = scale as f32;
+    for (index, run) in terminal.runs.into_iter().take(run_count).enumerate() {
+        let child_id = run_id(index);
+        let mut run_node = Described::new(accesskit::Role::TextRun);
+        run_node.set_value(run.text);
+        let [rx, ry, rw, rh] = run.bounds;
+        run_node.set_bounds(Rect {
+            x0: f64::from(frame.x) + f64::from(rx) * scale,
+            y0: f64::from(frame.y) + f64::from(ry) * scale,
+            x1: f64::from(frame.x) + f64::from(rx + rw) * scale,
+            y1: f64::from(frame.y) + f64::from(ry + rh) * scale,
+        });
+        run_node.set_character_lengths(run.character_lengths);
+        run_node.set_character_positions(
+            run.character_positions
+                .into_iter()
+                .map(|p| p * scale_f32)
+                .collect::<Vec<_>>(),
+        );
+        run_node.set_character_widths(
+            run.character_widths
+                .into_iter()
+                .map(|w| w * scale_f32)
+                .collect::<Vec<_>>(),
+        );
+        nodes.push((child_id, run_node));
+        children.push(child_id);
+    }
+    if let Some((anchor, focus)) = terminal.selection
+        && anchor.run_index < run_count
+        && focus.run_index < run_count
+    {
+        described.set_text_selection(TextSelection {
+            anchor: TextPosition {
+                node: run_id(anchor.run_index),
+                character_index: anchor.character_index,
+            },
+            focus: TextPosition {
+                node: run_id(focus.run_index),
+                character_index: focus.character_index,
+            },
+        });
+    }
 }
 
 pub(crate) fn bind_handles<M>(node: &Node<M>, on_access: &Rc<dyn Fn()>, on_widget: &Rc<dyn Fn()>) {

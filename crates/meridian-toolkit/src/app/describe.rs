@@ -12,10 +12,6 @@ use crate::{
     view::{Axis, Key, Side},
 };
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "a surface shown starts with a field for all it is told"
-)]
 pub(super) fn describe<M: 'static>(
     display: &Display,
     asked: &async_channel::Sender<(Key, Request)>,
@@ -61,81 +57,108 @@ pub(super) fn describe<M: 'static>(
             }
             told.extend(going.told_gone.take());
         }
-        let parent_toplevel = match &described.role {
-            crate::app::Role::Window(options) => options.parent_window.and_then(|parent_key| {
-                shown
-                    .iter()
-                    .chain(kept.iter().flatten())
-                    .find(|candidate| candidate.key == parent_key)
-                    .and_then(|candidate| match &candidate.surface {
-                        Shell::Window { surface, .. } => Some(surface.toplevel()),
-                        _ => None,
-                    })
-            }),
-            _ => None,
-        };
-        let mut root = Node::new(described.root);
-        let Some(surface) = Shell::make(
-            display,
-            described.role,
-            described.copied,
-            &mut root,
-            typesetter,
-            described.hidden,
-            parent_toplevel,
-        ) else {
-            continue;
-        };
-        if let Some(made) = &described.made {
-            told.push(made(surface.showing().wl_surface().clone()));
+        if let Some(built) = make_shown(display, asked, described, shown, &kept, typesetter, told) {
+            made = true;
+            shown.push(built);
         }
-        if let Some(made) = &described.runs.made {
-            made(surface.showing().wl_surface().clone());
-        }
-        made = true;
-        let access = (!matches!(surface, Shell::Copy { .. }))
-            .then(|| access::Window::new(described.key, asked));
-        shown.push(Shown {
-            key: described.key,
-            surface,
-            root,
-            gone: Vec::new(),
-            fading: described.fading,
-            told_shown: described.shown,
-            drawn_once: false,
-            told_gone: described.gone,
-            told_output: described.output,
-            output: None,
-            told_output_info: described.output_info,
-            active_output: None,
-            told_scale: described.scale,
-            scale: None,
-            told_covered: described.covered,
-            covered: false,
-            told_behind: described.behind,
-            behind: None,
-            told_tint: described.tint,
-            tint: None,
-            tinting: None,
-            gauged: None,
-            told_close: described.close,
-            told_state: described.state,
-            state: None,
-            told_shortcuts: described.shortcuts,
-            runs: described.runs,
-            access,
-            access_keyboard: None,
-            access_stale: true,
-            access_pushed: std::rc::Rc::new(std::cell::Cell::new(false)),
-            handle_pushed: std::rc::Rc::new(std::cell::Cell::new(false)),
-            access_told: None,
-            leaving: None,
-            fading_out: false,
-            left: false,
-            hidden: described.hidden,
-            drawn: Drawn::default(),
-        });
     }
+    retire_removed(kept, shown, told);
+    shown.extend(leaving);
+    // Configured before this draw, as a layer shell client does, a surface
+    // shows with its first frame, not a turn of the main loop after the
+    // compositor arranged it.
+    if made {
+        display.roundtrip();
+    }
+}
+
+fn make_shown<M: 'static>(
+    display: &Display,
+    asked: &async_channel::Sender<(Key, Request)>,
+    described: Surface<M>,
+    shown: &[Shown<M>],
+    kept: &[Option<Shown<M>>],
+    typesetter: &mut Typesetter,
+    told: &mut Vec<M>,
+) -> Option<Shown<M>> {
+    let parent_toplevel = match &described.role {
+        crate::app::Role::Window(options) => options.parent_window.and_then(|parent_key| {
+            shown
+                .iter()
+                .chain(kept.iter().flatten())
+                .find(|candidate| candidate.key == parent_key)
+                .and_then(|candidate| match &candidate.surface {
+                    Shell::Window { surface, .. } => Some(surface.toplevel()),
+                    _ => None,
+                })
+        }),
+        _ => None,
+    };
+    let mut root = Node::new(described.root);
+    let surface = Shell::make(
+        display,
+        described.role,
+        described.copied,
+        &mut root,
+        typesetter,
+        described.hidden,
+        parent_toplevel,
+    )?;
+    if let Some(made) = &described.made {
+        told.push(made(surface.showing().wl_surface().clone()));
+    }
+    if let Some(made) = &described.runs.made {
+        made(surface.showing().wl_surface().clone());
+    }
+    let access =
+        (!matches!(surface, Shell::Copy { .. })).then(|| access::Window::new(described.key, asked));
+    Some(Shown {
+        key: described.key,
+        surface,
+        root,
+        gone: Vec::new(),
+        fading: described.fading,
+        told_shown: described.shown,
+        drawn_once: false,
+        told_gone: described.gone,
+        told_output: described.output,
+        output: None,
+        told_output_info: described.output_info,
+        active_output: None,
+        told_scale: described.scale,
+        scale: None,
+        told_covered: described.covered,
+        covered: false,
+        told_behind: described.behind,
+        behind: None,
+        told_tint: described.tint,
+        tint: None,
+        tinting: None,
+        gauged: None,
+        told_close: described.close,
+        told_state: described.state,
+        state: None,
+        told_shortcuts: described.shortcuts,
+        runs: described.runs,
+        access,
+        access_keyboard: None,
+        access_stale: true,
+        access_pushed: std::rc::Rc::new(std::cell::Cell::new(false)),
+        handle_pushed: std::rc::Rc::new(std::cell::Cell::new(false)),
+        access_told: None,
+        leaving: None,
+        fading_out: false,
+        left: false,
+        hidden: described.hidden,
+        drawn: Drawn::default(),
+    })
+}
+
+fn retire_removed<M: 'static>(
+    kept: Vec<Option<Shown<M>>>,
+    shown: &mut Vec<Shown<M>>,
+    told: &mut Vec<M>,
+) {
     for mut going in kept.into_iter().flatten() {
         let drawn = going.drawn.root.is_some() && !going.surface.closed();
         // Hidden, it was told gone as it hid, or never showed.
@@ -153,13 +176,6 @@ pub(super) fn describe<M: 'static>(
         } else if !hidden {
             told.extend(going.told_gone);
         }
-    }
-    shown.extend(leaving);
-    // Configured before this draw, as a layer shell client does, a surface
-    // shows with its first frame, not a turn of the main loop after the
-    // compositor arranged it.
-    if made {
-        display.roundtrip();
     }
 }
 

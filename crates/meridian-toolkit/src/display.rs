@@ -294,10 +294,6 @@ impl Display {
         Self::on(Connection::from_socket(stream)?)
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "binds Wayland globals and initializes display state"
-    )]
     fn on(connection: Connection) -> Result<Self, Error> {
         #[cfg_attr(
             not(feature = "own-drawing"),
@@ -315,26 +311,13 @@ impl Display {
         let manager: Option<MeridianCanvasManagerV1> = globals.bind(&handle, 1..=10, ()).ok();
         let shm: Option<WlShm> = globals.bind(&handle, 1..=1, ()).ok();
         let dmabuf: Option<ZwpLinuxDmabufV1> = globals.bind(&handle, 3..=5, ()).ok();
-        let mut heard = Heard::with_globals(&globals, &handle);
-        globals.contents().with_list(|listed| {
-            for global in listed {
-                if global.interface == WlSeat::interface().name {
-                    heard.bind_seat(globals.registry(), global.name, global.version, &handle);
-                } else if global.interface == WlOutput::interface().name {
-                    heard
-                        .outputs
-                        .bind(globals.registry(), global.name, global.version, &handle);
-                }
-            }
-        });
-        let compositor_feedback = if manager.is_some() {
+        let mut heard = bind_heard(&globals, &handle);
+        let compositor_feedback = manager.as_ref().and_then(|_| {
             dmabuf
                 .as_ref()
                 .filter(|dmabuf| dmabuf.version() >= 4)
                 .map(|dmabuf| dmabuf.get_default_feedback(&handle, ()))
-        } else {
-            None
-        };
+        });
         let canvases = if let Some(manager) = manager {
             Canvases::Compositor(manager)
         } else {
@@ -395,9 +378,14 @@ impl Display {
             canvases: RefCell::default(),
             dmabuf_feedback: RefCell::default(),
         }));
+        display.finish_init(compositor_feedback);
+        Ok(display)
+    }
+
+    fn finish_init(&self, compositor_feedback: Option<ZwpLinuxDmabufFeedbackV1>) {
         #[cfg(feature = "own-drawing")]
-        if let Canvases::Own(drawing) = &display.0.globals.canvases {
-            let weak = Rc::downgrade(&display.0);
+        if let Canvases::Own(drawing) = &self.0.globals.canvases {
+            let weak = Rc::downgrade(&self.0);
             drawing.wake_on_icons(move || {
                 if let Some(shared) = weak.upgrade() {
                     if let Canvases::Own(drawing) = &shared.globals.canvases {
@@ -408,21 +396,20 @@ impl Display {
             });
         }
         // The outputs' names and sizes, before anything is put on them.
-        display.roundtrip();
+        self.roundtrip();
         if let Some(feedback) = compositor_feedback {
             feedback.destroy();
         }
         {
-            let heard = display.0.heard.borrow();
+            let heard = self.0.heard.borrow();
             if let Some(main_device) = heard.main_device {
-                display.0.dmabuf_feedback.replace(Some(DmabufFeedback {
+                self.0.dmabuf_feedback.replace(Some(DmabufFeedback {
                     main_device,
                     tranches: heard.tranches.clone(),
                 }));
             }
         }
-        display.read_as_events_come();
-        Ok(display)
+        self.read_as_events_come();
     }
 
     pub(crate) fn shared(&self) -> &Shared {
@@ -993,6 +980,22 @@ fn connection_lost(error: &WaylandError) -> bool {
                 | std::io::ErrorKind::NotConnected
         ),
     }
+}
+
+fn bind_heard(globals: &GlobalList, handle: &QueueHandle<Heard>) -> Heard {
+    let mut heard = Heard::with_globals(globals, handle);
+    globals.contents().with_list(|listed| {
+        for global in listed {
+            if global.interface == WlSeat::interface().name {
+                heard.bind_seat(globals.registry(), global.name, global.version, handle);
+            } else if global.interface == WlOutput::interface().name {
+                heard
+                    .outputs
+                    .bind(globals.registry(), global.name, global.version, handle);
+            }
+        }
+    });
+    heard
 }
 
 #[cfg(feature = "own-drawing")]

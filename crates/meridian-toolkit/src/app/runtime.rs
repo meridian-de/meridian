@@ -94,10 +94,6 @@ impl<C: Component + 'static> Runtime<C> {
         }
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "runs input, updates, view description, commands, and drawing in one turn"
-    )]
     fn render(self: &Rc<Self>) {
         struct Rendering(Rc<std::cell::Cell<bool>>);
         impl Drop for Rendering {
@@ -109,6 +105,60 @@ impl<C: Component + 'static> Runtime<C> {
         let _rendering = Rendering(Rc::clone(&self.rendering));
         let state = &mut *self.state.borrow_mut();
         let now = Instant::now();
+        let (messages, wakes, more, used_by_touch) = self.take_input_turn(state, now);
+        let active_press = state
+            .shown
+            .iter()
+            .any(|shown| shown.drawn.has_active_presses());
+        let densified = state.follow_density(used_by_touch, active_press);
+        let mut changed = state.component.poll_internal();
+        changed |= densified;
+        for message in messages {
+            changed |= state.component.update_changed(message);
+        }
+        changed |= state.component.poll_internal();
+        if changed {
+            state.described = false;
+        }
+        if self.restyled.take() {
+            self.restyle(state);
+        } else if !state.described {
+            self.follow_choices(state, false);
+        }
+        let style = self.style.get();
+        let mut told = Vec::new();
+        if !state.described {
+            self.describe_and_bind(state, &style, &mut told);
+        }
+        self.command(state);
+        for carrying in state
+            .carrying
+            .iter_mut()
+            .filter(|carrying| carrying.lifted.answered())
+        {
+            carrying.follow();
+            carrying.draw(&self.display, &mut state.typesetter, &style);
+        }
+        let again = self.draw_due(state, &style, &mut told);
+        // After drawing, which marks what the pointer is on, and with the
+        // views as the component last described them.
+        let expiry = expire(state, now, &mut told);
+        self.sync_wake(wakes.into_iter().chain(expiry).min());
+        self.display.redraw_due();
+        let hid = leave(&mut state.shown, &mut told);
+        self.drawn(&state.shown);
+        let telling = !told.is_empty();
+        state.told.append(&mut told);
+        if again || more || hid || telling {
+            schedule(self);
+        }
+    }
+
+    fn take_input_turn(
+        &self,
+        state: &mut State<C>,
+        now: Instant,
+    ) -> (Vec<C::Message>, Vec<Instant>, bool, Option<bool>) {
         let mut messages = std::mem::take(&mut state.told);
         let mut wakes = Vec::new();
         let mut clips = Vec::new();
@@ -159,96 +209,55 @@ impl<C: Component + 'static> Runtime<C> {
         self.ask_display(clips, felt);
         // Taken after what the fingers did, which comes first.
         messages.append(&mut self.inbox.borrow_mut());
-        let active_press = state
-            .shown
-            .iter()
-            .any(|shown| shown.drawn.has_active_presses());
-        let densified = state.follow_density(used_by_touch, active_press);
-        let mut changed = state.component.poll_internal();
-        changed |= densified;
-        for message in messages {
-            changed |= state.component.update_changed(message);
+        (messages, wakes, more, used_by_touch)
+    }
+
+    fn describe_and_bind(&self, state: &mut State<C>, style: &Style, told: &mut Vec<C::Message>) {
+        state.described = true;
+        crate::density::describing(state.touch);
+        let cx = Context::of(style);
+        let mut surfaces = state.component.view(&cx);
+        for surface in &mut surfaces {
+            surface.in_style(style);
         }
-        changed |= state.component.poll_internal();
-        if changed {
-            state.described = false;
+        describe(
+            &self.display,
+            &self.asked,
+            &mut state.shown,
+            surfaces,
+            &mut state.typesetter,
+            told,
+        );
+        for shown in &state.shown {
+            let pushed = Rc::clone(&shown.access_pushed);
+            let active = shown.access.as_ref().map(access::Window::active);
+            let rendering = Rc::clone(&self.rendering);
+            let sender = self.sender.clone();
+            let on_access: Rc<dyn Fn()> = Rc::new(move || {
+                if !active
+                    .as_ref()
+                    .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire))
+                {
+                    return;
+                }
+                pushed.set(true);
+                if !rendering.get() {
+                    sender.wake();
+                }
+            });
+            let handle_pushed = Rc::clone(&shown.handle_pushed);
+            let rendering = Rc::clone(&self.rendering);
+            let sender = self.sender.clone();
+            let on_widget: Rc<dyn Fn()> = Rc::new(move || {
+                handle_pushed.set(true);
+                if !rendering.get() {
+                    sender.wake();
+                }
+            });
+            access::bind_handles(&shown.root, &on_access, &on_widget);
         }
-        if self.restyled.take() {
-            self.restyle(state);
-        } else if !state.described {
-            self.follow_choices(state, false);
-        }
-        let style = self.style.get();
-        let mut told = Vec::new();
-        if !state.described {
-            state.described = true;
-            crate::density::describing(state.touch);
-            let cx = Context::of(&style);
-            let mut surfaces = state.component.view(&cx);
-            for surface in &mut surfaces {
-                surface.in_style(&style);
-            }
-            describe(
-                &self.display,
-                &self.asked,
-                &mut state.shown,
-                surfaces,
-                &mut state.typesetter,
-                &mut told,
-            );
-            for shown in &state.shown {
-                let pushed = Rc::clone(&shown.access_pushed);
-                let active = shown.access.as_ref().map(access::Window::active);
-                let rendering = Rc::clone(&self.rendering);
-                let sender = self.sender.clone();
-                let on_access: Rc<dyn Fn()> = Rc::new(move || {
-                    if !active
-                        .as_ref()
-                        .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire))
-                    {
-                        return;
-                    }
-                    pushed.set(true);
-                    if !rendering.get() {
-                        sender.wake();
-                    }
-                });
-                let handle_pushed = Rc::clone(&shown.handle_pushed);
-                let rendering = Rc::clone(&self.rendering);
-                let sender = self.sender.clone();
-                let on_widget: Rc<dyn Fn()> = Rc::new(move || {
-                    handle_pushed.set(true);
-                    if !rendering.get() {
-                        sender.wake();
-                    }
-                });
-                access::bind_handles(&shown.root, &on_access, &on_widget);
-            }
-            let listed = state.component.subscriptions(&cx);
-            state.subscribed.follow(listed, &self.sender);
-        }
-        self.command(state);
-        for carrying in state
-            .carrying
-            .iter_mut()
-            .filter(|carrying| carrying.lifted.answered())
-        {
-            carrying.follow();
-            carrying.draw(&self.display, &mut state.typesetter, &style);
-        }
-        let again = self.draw_due(state, &style, &mut told);
-        // After drawing, which marks what the pointer is on, and with the
-        // views as the component last described them.
-        let expiry = expire(state, now, &mut told);
-        self.sync_wake(wakes.into_iter().chain(expiry).min());
-        self.display.redraw_due();
-        let hid = leave(&mut state.shown, &mut told);
-        self.drawn(&state.shown);
-        let telling = !told.is_empty();
-        state.told.append(&mut told);
-        if again || more || hid || telling {
-            schedule(self);
-        }
+        let listed = state.component.subscriptions(&cx);
+        state.subscribed.follow(listed, &self.sender);
     }
 
     fn command(&self, state: &mut State<C>) {

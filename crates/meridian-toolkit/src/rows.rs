@@ -1451,11 +1451,41 @@ fn disclosure_chevron<M>(expanded: bool) -> View<M> {
         .into()
 }
 
+fn expander_rows_body<M>(rows: Vec<View<M>>) -> Vec<View<M>> {
+    let mut body = Vec::with_capacity(rows.len() * 2);
+    for (at, row) in rows.into_iter().enumerate() {
+        body.push(
+            empty()
+                .min_size(0.0, 1.0)
+                .background(paint::LIST_SEPARATOR)
+                .hidden_from_access()
+                .key(("sep", at)),
+        );
+        body.push(
+            row.margin(Insets {
+                left: NESTED_INDENT,
+                ..Insets::default()
+            })
+            .key(("row", at)),
+        );
+    }
+    body
+}
+
+fn enable_suffix<M>(title: &str, enable: Option<(bool, M)>) -> Vec<View<M>> {
+    let mut suffixes = Vec::new();
+    if let Some((on, flipped)) = enable {
+        suffixes.push(
+            switch(on)
+                .on_press(flipped)
+                .accessible_name(title.to_owned())
+                .key("enable"),
+        );
+    }
+    suffixes
+}
+
 impl<M> From<ExpanderRow<M>> for View<M> {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "builds controlled and uncontrolled disclosure layouts"
-    )]
     fn from(expander_row: ExpanderRow<M>) -> Self {
         let ExpanderRow {
             mut column,
@@ -1468,17 +1498,9 @@ impl<M> From<ExpanderRow<M>> for View<M> {
             rows,
         } = expander_row;
         let enabled = enable.as_ref().is_none_or(|(on, _)| *on);
+        let mut suffixes = enable_suffix(&title, enable);
         if let Some((expanded, toggled)) = controlled {
             let expanded = expanded && enabled;
-            let mut suffixes: Vec<View<M>> = Vec::new();
-            if let Some((on, flipped)) = enable {
-                suffixes.push(
-                    switch(on)
-                        .on_press(flipped)
-                        .accessible_name(title.clone())
-                        .key("enable"),
-                );
-            }
             if enabled {
                 suffixes.push(disclosure_chevron(expanded));
             }
@@ -1494,25 +1516,8 @@ impl<M> From<ExpanderRow<M>> for View<M> {
             }
             let mut parts: Vec<View<M>> = vec![header.into()];
             if expanded {
-                let mut body = Vec::with_capacity(rows.len() * 2);
-                for (at, row) in rows.into_iter().enumerate() {
-                    body.push(
-                        empty()
-                            .min_size(0.0, 1.0)
-                            .background(paint::LIST_SEPARATOR)
-                            .hidden_from_access()
-                            .key(("sep", at)),
-                    );
-                    body.push(
-                        row.margin(Insets {
-                            left: NESTED_INDENT,
-                            ..Insets::default()
-                        })
-                        .key(("row", at)),
-                    );
-                }
                 parts.push(
-                    crate::column(body)
+                    crate::column(expander_rows_body(rows))
                         .clip()
                         .animate(Spring::SWIFT)
                         .collapse_transition()
@@ -1522,15 +1527,6 @@ impl<M> From<ExpanderRow<M>> for View<M> {
             }
             column.kind = View::from(crate::column(parts)).kind;
             return column;
-        }
-        let mut suffixes: Vec<View<M>> = Vec::new();
-        if let Some((on, flipped)) = enable {
-            suffixes.push(
-                switch(on)
-                    .on_press(flipped)
-                    .accessible_name(title.clone())
-                    .key("enable"),
-            );
         }
         let initial = default_expanded && enabled;
         if enabled {
@@ -1545,39 +1541,20 @@ impl<M> From<ExpanderRow<M>> for View<M> {
             .in_form()
             .key("header")
             .into();
-        if enabled {
-            header.handlers_mut().toggle_expand = true;
-            header = header
-                .hover_background(paint::LIST_ROW_HOVER)
-                .pressed_background(paint::LIST_ROW_PRESSED)
-                .color_transition(Spring::QUICK);
-        }
         if !enabled {
             column.kind = View::from(crate::column([header])).kind;
             return column;
         }
-        let mut body: Vec<View<M>> = Vec::new();
-        for (at, row) in rows.into_iter().enumerate() {
-            body.push(
-                empty()
-                    .min_size(0.0, 1.0)
-                    .background(paint::LIST_SEPARATOR)
-                    .hidden_from_access()
-                    .key(("sep", at)),
-            );
-            body.push(
-                row.margin(Insets {
-                    left: NESTED_INDENT,
-                    ..Insets::default()
-                })
-                .key(("row", at)),
-            );
-        }
+        header.handlers_mut().toggle_expand = true;
+        header = header
+            .hover_background(paint::LIST_ROW_HOVER)
+            .pressed_background(paint::LIST_ROW_PRESSED)
+            .color_transition(Spring::QUICK);
         let body_stack: View<M> = crate::view::owned_stack(
             initial,
             [
                 empty().key(false),
-                crate::column(body)
+                crate::column(expander_rows_body(rows))
                     .clip()
                     .animate(Spring::SWIFT)
                     .collapse_transition()

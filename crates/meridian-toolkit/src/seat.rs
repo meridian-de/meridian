@@ -475,7 +475,6 @@ impl Dispatch<ZwpPointerGesturePinchV1, Mutex<Option<WlSurface>>> for Heard {
 }
 
 impl Dispatch<WlPointer, Mutex<Pointing>> for Heard {
-    #[expect(clippy::too_many_lines, reason = "handles all wl_pointer events")]
     fn event(
         heard: &mut Self,
         pointer: &WlPointer,
@@ -517,26 +516,13 @@ impl Dispatch<WlPointer, Mutex<Pointing>> for Heard {
                 time,
                 axis: WEnum::Value(axis),
                 value,
-            } => {
-                pointing.time = Some((time, pointing.stamps.take()));
-                match axis {
-                    wl_pointer::Axis::HorizontalScroll => pointing.scrolled.0 += value as f32,
-                    wl_pointer::Axis::VerticalScroll => pointing.scrolled.1 += value as f32,
-                    _ => {}
+            } => match pointer_axis(heard, pointer, &mut pointing, time, axis, value) {
+                Some((when, input)) => {
+                    at = when;
+                    input
                 }
-                // Before frames, each event is one.
-                if pointer.version() >= 5 {
-                    return;
-                }
-                at = pointing
-                    .time
-                    .take()
-                    .map(|(time, stamped)| happened(time, stamped));
-                match pointing.take_scroll(heard.keys.modifiers()) {
-                    Some(input) => input,
-                    None => return,
-                }
-            }
+                None => return,
+            },
             wl_pointer::Event::AxisValue120 {
                 axis: WEnum::Value(axis),
                 value120,
@@ -573,29 +559,68 @@ impl Dispatch<WlPointer, Mutex<Pointing>> for Heard {
                 time,
                 button,
                 state: WEnum::Value(state),
-            } => {
-                at = Some(happened(time, pointing.stamps.take()));
-                if state == ButtonState::Pressed
-                    && let Some(seat) = &pointing.seat
-                {
-                    heard.pressed = Some((seat.clone(), serial));
-                    heard.grab_serial = Some((seat.clone(), serial));
-                    pressed_by(seat, false);
+            } => match pointer_button(heard, &mut pointing, serial, time, button, state) {
+                Some((when, input)) => {
+                    at = Some(when);
+                    input
                 }
-                if closes_menus(heard, &mut pointing, button, state) {
-                    return;
-                }
-                match pressed(button, state, pointing.at, heard.keys.modifiers()) {
-                    Some(input) => input,
-                    None => return,
-                }
-            }
+                None => return,
+            },
             _ => return,
         };
         if let Some(surface) = &pointing.over {
             queue_at(heard, surface, input, at.unwrap_or_else(Instant::now));
         }
     }
+}
+
+fn pointer_axis(
+    heard: &Heard,
+    pointer: &WlPointer,
+    pointing: &mut Pointing,
+    time: u32,
+    axis: wl_pointer::Axis,
+    value: f64,
+) -> Option<(Option<Instant>, Input)> {
+    pointing.time = Some((time, pointing.stamps.take()));
+    match axis {
+        wl_pointer::Axis::HorizontalScroll => pointing.scrolled.0 += value as f32,
+        wl_pointer::Axis::VerticalScroll => pointing.scrolled.1 += value as f32,
+        _ => {}
+    }
+    // Before frames, each event is one.
+    if pointer.version() >= 5 {
+        return None;
+    }
+    let when = pointing
+        .time
+        .take()
+        .map(|(time, stamped)| happened(time, stamped));
+    let input = pointing.take_scroll(heard.keys.modifiers())?;
+    Some((when, input))
+}
+
+fn pointer_button(
+    heard: &mut Heard,
+    pointing: &mut Pointing,
+    serial: u32,
+    time: u32,
+    button: u32,
+    state: ButtonState,
+) -> Option<(Instant, Input)> {
+    let when = happened(time, pointing.stamps.take());
+    if state == ButtonState::Pressed
+        && let Some(seat) = &pointing.seat
+    {
+        heard.pressed = Some((seat.clone(), serial));
+        heard.grab_serial = Some((seat.clone(), serial));
+        pressed_by(seat, false);
+    }
+    if closes_menus(heard, pointing, button, state) {
+        return None;
+    }
+    let input = pressed(button, state, pointing.at, heard.keys.modifiers())?;
+    Some((when, input))
 }
 
 pub(crate) fn show_cursor(seat: &WlSeat) {
@@ -976,7 +1001,6 @@ impl Keys {
 }
 
 impl Dispatch<WlKeyboard, ()> for Heard {
-    #[expect(clippy::too_many_lines, reason = "handles all wl_keyboard events")]
     fn event(
         heard: &mut Self,
         keyboard: &WlKeyboard,
@@ -1020,21 +1044,7 @@ impl Dispatch<WlKeyboard, ()> for Heard {
                 mods_locked,
                 group,
                 ..
-            } => {
-                if let Some(state) = &mut heard.keys.state {
-                    state.update_mask(mods_depressed, mods_latched, mods_locked, 0, 0, group);
-                    let caps_lock =
-                        state.mod_name_is_active(xkb::MOD_NAME_CAPS, xkb::STATE_MODS_LOCKED);
-                    if heard.keys.caps_lock != caps_lock {
-                        heard.keys.caps_lock = caps_lock;
-                        heard.caps_lock_changed = true;
-                    }
-                    let mods = heard.keys.modifiers();
-                    if let Some(surface) = heard.keys.focus.clone() {
-                        queue(heard, &surface, Input::Modifiers(mods));
-                    }
-                }
-            }
+            } => keyboard_modifiers(heard, mods_depressed, mods_latched, mods_locked, group),
             wl_keyboard::Event::RepeatInfo { rate, delay } => {
                 heard.keys.rate = u32::try_from(rate).unwrap_or(0);
                 heard.keys.delay = Duration::from_millis(u64::try_from(delay).unwrap_or(0));
@@ -1044,64 +1054,87 @@ impl Dispatch<WlKeyboard, ()> for Heard {
                 key,
                 state: WEnum::Value(state),
                 ..
-            } => {
-                // Evdev numbers keys 8 below xkb.
-                let code = xkb::Keycode::new(key + 8);
-                let pressed = state == KeyState::Pressed;
-                if pressed {
-                    heard.keys.serial = Some(serial);
-                    if let Some(seat) = heard.seats.first() {
-                        heard.grab_serial = Some((seat.clone(), serial));
-                    }
-                    for seat in &heard.seats {
-                        pressed_by(seat, false);
-                    }
-                }
-                let (Some(surface), Some(keystroke)) = (
-                    heard.keys.focus.clone(),
-                    heard.keys.keystroke(code, pressed),
-                ) else {
-                    return;
-                };
-                // A compositor leaving the keyboard to the program while it
-                // drags has the program cancel it.
-                if pressed && keystroke.keysym == xkb::Keysym::Escape && heard.taking.escape() {
-                    heard.changed = true;
-                    return;
-                }
-                let repeats = heard
-                    .keys
-                    .state
-                    .as_ref()
-                    .is_some_and(|state| state.get_keymap().key_repeats(code));
-                if pressed {
-                    heard.keys.stop_repeating();
-                    if repeats && heard.keys.rate > 0 {
-                        heard.keys.repeating = Some(Repeating {
-                            surface: surface.clone(),
-                            keystroke: Keystroke {
-                                repeat: true,
-                                ..keystroke.clone()
-                            },
-                            code,
-                            delay: heard.keys.delay,
-                            every: Duration::from_secs(1) / heard.keys.rate,
-                        });
-                        heard.keys.rearm = true;
-                    }
-                } else if heard
-                    .keys
-                    .repeating
-                    .as_ref()
-                    .is_some_and(|repeating| repeating.code == code)
-                {
-                    heard.keys.stop_repeating();
-                }
-                queue(heard, &surface, Input::Key(keystroke));
-            }
+            } => keyboard_key(heard, serial, key, state),
             _ => {}
         }
     }
+}
+
+fn keyboard_modifiers(
+    heard: &mut Heard,
+    mods_depressed: u32,
+    mods_latched: u32,
+    mods_locked: u32,
+    group: u32,
+) {
+    if let Some(state) = &mut heard.keys.state {
+        state.update_mask(mods_depressed, mods_latched, mods_locked, 0, 0, group);
+        let caps_lock = state.mod_name_is_active(xkb::MOD_NAME_CAPS, xkb::STATE_MODS_LOCKED);
+        if heard.keys.caps_lock != caps_lock {
+            heard.keys.caps_lock = caps_lock;
+            heard.caps_lock_changed = true;
+        }
+        let mods = heard.keys.modifiers();
+        if let Some(surface) = heard.keys.focus.clone() {
+            queue(heard, &surface, Input::Modifiers(mods));
+        }
+    }
+}
+
+fn keyboard_key(heard: &mut Heard, serial: u32, key: u32, state: KeyState) {
+    // Evdev numbers keys 8 below xkb.
+    let code = xkb::Keycode::new(key + 8);
+    let pressed = state == KeyState::Pressed;
+    if pressed {
+        heard.keys.serial = Some(serial);
+        if let Some(seat) = heard.seats.first() {
+            heard.grab_serial = Some((seat.clone(), serial));
+        }
+        for seat in &heard.seats {
+            pressed_by(seat, false);
+        }
+    }
+    let (Some(surface), Some(keystroke)) = (
+        heard.keys.focus.clone(),
+        heard.keys.keystroke(code, pressed),
+    ) else {
+        return;
+    };
+    // A compositor leaving the keyboard to the program while it
+    // drags has the program cancel it.
+    if pressed && keystroke.keysym == xkb::Keysym::Escape && heard.taking.escape() {
+        heard.changed = true;
+        return;
+    }
+    let repeats = heard
+        .keys
+        .state
+        .as_ref()
+        .is_some_and(|state| state.get_keymap().key_repeats(code));
+    if pressed {
+        heard.keys.stop_repeating();
+        if repeats && heard.keys.rate > 0 {
+            heard.keys.repeating = Some(Repeating {
+                surface: surface.clone(),
+                keystroke: Keystroke {
+                    repeat: true,
+                    ..keystroke.clone()
+                },
+                code,
+                delay: heard.keys.delay,
+                every: Duration::from_secs(1) / heard.keys.rate,
+            });
+            heard.keys.rearm = true;
+        }
+    } else if heard
+        .keys
+        .repeating
+        .as_ref()
+        .is_some_and(|repeating| repeating.code == code)
+    {
+        heard.keys.stop_repeating();
+    }
+    queue(heard, &surface, Input::Key(keystroke));
 }
 
 pub(crate) fn repeat(heard: &mut Heard, repeating: &Repeating) {
