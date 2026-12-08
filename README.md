@@ -107,8 +107,8 @@ for work, with frame pacing and variable refresh rate handled in the compositor.
 ## Apps made alongside it
 
 Meridian has a family of apps written for it in Rust, each in its own
-repository: Spiral, Caret and Leyen are built with `meridian-toolkit`, while
-Blink, Locus, Machines, Rill and Mimebind use GTK 4 and libadwaita. None of
+repository: Spiral, Caret, Locus and Leyen are built with `meridian-toolkit`,
+while Blink, Machines, Rill and Mimebind use GTK 4 and libadwaita. None of
 them needs Meridian, so they run on other desktops too, but in a Meridian
 session they fit in without any setup.
 
