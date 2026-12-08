@@ -112,7 +112,8 @@ fn barrier(
         } else {
             (a.y, (a.x.min(b.x), a.x.max(b.x)))
         };
-        let length = span.1 - span.0 + 1;
+        let length = i32::try_from(i64::from(span.1) - i64::from(span.0) + 1).ok()?;
+        span.0.checked_add(length)?;
         let strip = |at: i32| {
             if vertical {
                 Rectangle::new((at, span.0).into(), (1, length).into())
@@ -126,15 +127,19 @@ fn barrier(
             } else {
                 (output.loc.y, output.size.h, output.loc.x, output.size.w)
             };
-            let within = span.0 >= from && span.1 < from + extent;
-            let outside = if at == start {
-                strip(at - 1)
-            } else if at == start + size {
-                strip(at)
-            } else {
+            let within = i64::from(span.0) >= i64::from(from)
+                && i64::from(span.1) < i64::from(from) + i64::from(extent);
+            if !within {
                 return false;
+            }
+            let outside = if at == start {
+                at.checked_sub(1).map(strip)
+            } else if i64::from(at) == i64::from(start) + i64::from(size) {
+                at.checked_add(1).map(|_| strip(at))
+            } else {
+                None
             };
-            within && free(outside)
+            outside.is_some_and(free)
         });
         fits.then_some(Barrier {
             id,
@@ -701,5 +706,14 @@ mod tests {
         assert!(!edge.crossed((3839.0, 500.0).into(), (3830.0, 502.0).into()));
         let short = barrier(1, (3840, 0).into(), (3840, 99).into(), &outputs()).unwrap();
         assert!(!short.crossed((3839.0, 500.0).into(), (3845.0, 502.0).into()));
+    }
+
+    #[test]
+    fn barriers_with_extreme_coordinates_are_refused_without_overflow() {
+        assert!(!valid((0, i32::MIN), (0, i32::MAX)));
+        assert!(!valid((i32::MIN, 0), (i32::MAX, 0)));
+        assert!(!valid((0, 0), (0, i32::MAX)));
+        assert!(!valid((i32::MIN, 0), (i32::MIN, 100)));
+        assert!(!valid((i32::MAX, 0), (i32::MAX, 100)));
     }
 }

@@ -178,7 +178,9 @@ impl Requests<ZwlrVirtualPointerV1> for VirtualPointer {
             } => {
                 if let Some(axis) = axis_of(axis) {
                     self.scrolled(time, |frame| {
-                        frame.value(axis, value).v120(axis, discrete * 120)
+                        frame
+                            .value(axis, value)
+                            .v120(axis, discrete.saturating_mul(120))
                     });
                 }
             }

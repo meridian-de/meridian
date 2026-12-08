@@ -120,3 +120,13 @@ fn a_virtual_pointer_ends_idle() {
         .heard()
         .wait_for("idle ended", |heard| *heard == Idleness::Resumed);
 }
+
+#[test]
+fn a_virtual_pointer_extreme_discrete_scroll_does_not_crash_the_compositor() {
+    let session = Session::start();
+    let mut devices = Devices::new(session.connect());
+    devices.scroll_discrete(15.0, i32::MAX);
+    devices.scroll_discrete(-15.0, i32::MIN);
+    session.settle();
+    assert!(!session.outputs().is_empty());
+}

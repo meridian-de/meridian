@@ -23,7 +23,7 @@ pub const EXTENT: u32 = 10_000;
 
 pub struct Devices {
     connection: Connection,
-    _queue: EventQueue<Nothing>,
+    queue: EventQueue<Nothing>,
     pointer: ZwlrVirtualPointerV1,
     keyboard: ZwpVirtualKeyboardV1,
     time: u32,
@@ -71,7 +71,7 @@ impl Devices {
         queue.roundtrip(&mut Nothing).expect("the devices made");
         Self {
             connection,
-            _queue: queue,
+            queue,
             pointer,
             keyboard,
             time: 0,
@@ -121,6 +121,17 @@ impl Devices {
             self.keyboard.key(time, key, pressed);
         }
         self.flush();
+    }
+
+    /// Sends a discrete vertical scroll step and waits for the compositor to process it.
+    pub fn scroll_discrete(&mut self, value: f64, discrete: i32) {
+        let time = self.tick();
+        self.pointer
+            .axis_discrete(time, wl_pointer::Axis::VerticalScroll, value, discrete);
+        self.pointer.frame();
+        self.queue
+            .roundtrip(&mut Nothing)
+            .expect("the scroll processed");
     }
 }
 
