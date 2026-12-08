@@ -523,6 +523,7 @@ pub(crate) struct Look {
     pub(crate) fill: Option<Fill>,
     pub(crate) hovered: Option<Fill>,
     pub(crate) pressed: Option<Fill>,
+    pub(crate) drop_fill: Option<Fill>,
     pub(crate) hovered_foreground: Option<Paint>,
     pub(crate) focused: Option<Fill>,
     pub(crate) focus_within: bool,
@@ -533,6 +534,7 @@ pub(crate) struct Look {
     pub(crate) radii: [f32; 4],
     pub(crate) corner_scale: Option<CornerScaling>,
     pub(crate) border: Option<(f32, Paint)>,
+    pub(crate) drop_border: Option<(f32, Paint)>,
     pub(crate) opacity: f32,
     pub(crate) glass: Option<Glass>,
     pub(crate) box_shadow: Option<BoxShadow>,
@@ -581,6 +583,7 @@ impl Look {
         hovered: None,
         hovered_foreground: None,
         pressed: None,
+        drop_fill: None,
         focused: None,
         focus_within: false,
         ringless: false,
@@ -590,6 +593,7 @@ impl Look {
         radii: [0.0; 4],
         corner_scale: None,
         border: None,
+        drop_border: None,
         opacity: 1.0,
         glass: None,
         box_shadow: None,
@@ -1050,12 +1054,16 @@ impl Look {
             &mut self.fill,
             &mut self.hovered,
             &mut self.pressed,
+            &mut self.drop_fill,
             &mut self.focused,
         ] {
             *fill = fill.map(|fill| fill.in_style(style));
         }
         self.border = self
             .border
+            .map(|(width, paint)| (width, paint.in_style(style)));
+        self.drop_border = self
+            .drop_border
             .map(|(width, paint)| (width, paint.in_style(style)));
         self.corner_scale.get_or_insert(CornerScaling::Scaled {
             scale: style.corner_scale,

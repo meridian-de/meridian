@@ -128,8 +128,10 @@ pub(super) fn dims_text_only<M>(node: &Node<M>) -> bool {
         && look.fill.is_none()
         && look.hovered.is_none()
         && look.pressed.is_none()
+        && look.drop_fill.is_none()
         && look.focused.is_none()
         && look.border.is_none()
+        && look.drop_border.is_none()
         && look.glass.is_none()
         && look.box_shadow.is_none()
         && look.drop_shadows.is_empty()
@@ -545,8 +547,10 @@ fn width_free_label<M>(node: &Node<M>) -> bool {
         && look.fill.is_none()
         && look.hovered.is_none()
         && look.pressed.is_none()
+        && look.drop_fill.is_none()
         && look.focused.is_none()
         && look.border.is_none()
+        && look.drop_border.is_none()
         && look.glass.is_none()
         && look.box_shadow.is_none()
         && look.turn == 0.0
@@ -1864,6 +1868,7 @@ fn own_foreground(look: &Look, touched: Touched) -> Option<Paint> {
 
 fn active_fill(look: &Look, touched: Touched) -> Option<crate::view::Fill> {
     [
+        (touched.taking, look.drop_fill),
         (touched.pressed, look.pressed),
         (touched.hovered, look.hovered),
         (touched.focused, look.focused),
@@ -1907,7 +1912,10 @@ fn background(
     place: Place,
     foreground: Color,
 ) -> Option<Rectangle> {
-    let border = look.border.filter(|_| rimmed);
+    let border = look
+        .drop_border
+        .filter(|_| touched.taking)
+        .or_else(|| look.border.filter(|_| rimmed));
     let fill = active_fill(look, touched);
     if fill.is_none() && border.is_none() {
         return None;
@@ -6112,5 +6120,230 @@ mod tests {
         );
         assert_eq!(canvas.root.sent.cut_children, [active_id]);
         assert!(canvas.root.children[0].leaving.is_none());
+    }
+
+    fn drop_target_canvas(style: &meridian_style::Style) -> Canvas {
+        use crate::{WidgetInput, view::DragData};
+
+        const IDLE_BG: [f32; 4] = [0.1, 0.1, 0.1, 1.0];
+        const HOVER_BG: [f32; 4] = [0.2, 0.2, 0.2, 1.0];
+        const DROP_BG: [f32; 4] = [0.0, 0.4, 0.8, 1.0];
+        const IDLE_BORDER: [f32; 4] = [0.3, 0.3, 0.3, 1.0];
+        const DROP_BORDER: [f32; 4] = [0.0, 0.6, 1.0, 1.0];
+
+        let view: View<()> = crate::row![
+            empty()
+                .min_size(100.0, 100.0)
+                .background(IDLE_BG)
+                .hover_background(HOVER_BG)
+                .border(1.0, IDLE_BORDER)
+                .drop_background(DROP_BG)
+                .drop_border(2.0, DROP_BORDER)
+                .radius(8.0)
+                .on_drop(|event| (event.carried == DragData::Files).then_some(())),
+            empty()
+                .min_size(100.0, 100.0)
+                .drop_background(crate::paint::ACCENT_SOFT)
+                .drop_border(2.0, crate::paint::ACCENT)
+                .on_drop(|event| matches!(event.carried, DragData::Text(_)).then_some(())),
+        ]
+        .into();
+        let mut canvas = Canvas::new(view.styled_in(style));
+        let _ = canvas.draw(None);
+        canvas
+    }
+
+    fn carry_step(
+        canvas: &mut Canvas,
+        fingers: &mut crate::input::Fingers,
+        now: Instant,
+        x: f32,
+        carried: crate::view::DragData,
+        phase: crate::view::DropPhase,
+    ) -> Vec<Edit> {
+        let over = crate::view::Carry {
+            carried,
+            phase,
+            action: crate::view::DropAction::Copy,
+            x,
+            y: 50.0,
+        };
+        let _ = fingers.carried(&canvas.root, &over, now, &mut Vec::new());
+        fingers.mark(&mut canvas.root);
+        canvas.draw(None)
+    }
+
+    fn background_rect(node: &Node<()>) -> Option<meridian_canvas::Rectangle> {
+        match &node.sent.background {
+            Some((_, NodeData::Rectangle(rect))) => Some(*rect),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn drop_target_hover_visuals_activate_only_for_accepted_drags() {
+        use crate::{
+            input::Fingers,
+            view::{DragData, DropPhase},
+        };
+
+        const IDLE_BG: [f32; 4] = [0.1, 0.1, 0.1, 1.0];
+        const DROP_BG: [f32; 4] = [0.0, 0.4, 0.8, 1.0];
+        const IDLE_BORDER: [f32; 4] = [0.3, 0.3, 0.3, 1.0];
+        const DROP_BORDER: [f32; 4] = [0.0, 0.6, 1.0, 1.0];
+
+        let style = meridian_style::Style::new(meridian_style::Choices::default());
+        let mut canvas = drop_target_canvas(&style);
+        let mut fingers = Fingers::default();
+        let now = Instant::now();
+
+        let idle0 = background_rect(&canvas.root.children[0]).expect("target 0 idle background");
+        assert_eq!(idle0.color, IDLE_BG);
+        assert_eq!(
+            idle0.border.map(|b| (b.width, b.color)),
+            Some((1.0, IDLE_BORDER))
+        );
+        assert!(background_rect(&canvas.root.children[1]).is_none());
+
+        let edits = carry_step(
+            &mut canvas,
+            &mut fingers,
+            now,
+            20.0,
+            DragData::Files,
+            DropPhase::Over,
+        );
+        assert!(
+            edits.iter().any(|edit| matches!(edit, Edit::Node { .. })),
+            "entering an accepted drop target must emit draw edits without rebuilding view()"
+        );
+        let active0 = background_rect(&canvas.root.children[0]).expect("target 0 drop background");
+        assert_eq!(
+            active0.color, DROP_BG,
+            "drop_background overrides idle and hover fill"
+        );
+        assert_eq!(
+            active0.border.map(|b| (b.width, b.color)),
+            Some((2.0, DROP_BORDER)),
+            "drop_border overrides idle border"
+        );
+        assert!(background_rect(&canvas.root.children[1]).is_none());
+
+        let _ = carry_step(
+            &mut canvas,
+            &mut fingers,
+            now,
+            20.0,
+            DragData::Text(None),
+            DropPhase::Over,
+        );
+        let rejected0 = background_rect(&canvas.root.children[0]).expect("target 0 restored idle");
+        assert_eq!(rejected0.color, IDLE_BG);
+        assert_eq!(
+            rejected0.border.map(|b| (b.width, b.color)),
+            Some((1.0, IDLE_BORDER))
+        );
+    }
+
+    #[test]
+    fn drop_target_hover_visuals_clear_on_leave_drop_switch_and_cancel() {
+        use crate::{
+            input::Fingers,
+            seat::Input,
+            view::{DragData, DropData, DropPhase},
+        };
+
+        const IDLE_BG: [f32; 4] = [0.1, 0.1, 0.1, 1.0];
+        const DROP_BG: [f32; 4] = [0.0, 0.4, 0.8, 1.0];
+        const IDLE_BORDER: [f32; 4] = [0.3, 0.3, 0.3, 1.0];
+
+        let style = meridian_style::Style::new(meridian_style::Choices::default());
+        let mut canvas = drop_target_canvas(&style);
+        let mut fingers = Fingers::default();
+        let now = Instant::now();
+
+        let _ = carry_step(
+            &mut canvas,
+            &mut fingers,
+            now,
+            150.0,
+            DragData::Text(None),
+            DropPhase::Over,
+        );
+        let active1 = background_rect(&canvas.root.children[1]).expect("target 1 drop background");
+        assert_eq!(active1.color, style.accent.soft);
+        assert_eq!(
+            active1.border.map(|b| (b.width, b.color)),
+            Some((2.0, style.accent.background))
+        );
+
+        let _ = carry_step(
+            &mut canvas,
+            &mut fingers,
+            now,
+            150.0,
+            DragData::Text(None),
+            DropPhase::Left,
+        );
+        assert!(
+            background_rect(&canvas.root.children[1]).is_none(),
+            "DropPhase::Left must clear drop styling"
+        );
+
+        let _ = carry_step(
+            &mut canvas,
+            &mut fingers,
+            now,
+            150.0,
+            DragData::Text(None),
+            DropPhase::Over,
+        );
+        assert!(background_rect(&canvas.root.children[1]).is_some());
+        let _ = carry_step(
+            &mut canvas,
+            &mut fingers,
+            now,
+            150.0,
+            DragData::Text(None),
+            DropPhase::Dropped(DropData::Text("hi".to_owned())),
+        );
+        assert!(
+            background_rect(&canvas.root.children[1]).is_none(),
+            "DropPhase::Dropped must clear drop styling"
+        );
+
+        let _ = carry_step(
+            &mut canvas,
+            &mut fingers,
+            now,
+            20.0,
+            DragData::Files,
+            DropPhase::Over,
+        );
+        assert_eq!(
+            background_rect(&canvas.root.children[0])
+                .expect("active0")
+                .color,
+            DROP_BG
+        );
+        fingers.take(
+            &mut canvas.root,
+            &Input::Cancelled,
+            now,
+            now,
+            &mut Vec::new(),
+            &mut Vec::new(),
+        );
+        fingers.mark(&mut canvas.root);
+        let _ = canvas.draw(None);
+        let cancelled0 = background_rect(&canvas.root.children[0]).expect("cancelled0");
+        assert_eq!(
+            cancelled0.color, IDLE_BG,
+            "Input::Cancelled must clear drop styling"
+        );
+        assert_eq!(
+            cancelled0.border.map(|b| (b.width, b.color)),
+            Some((1.0, IDLE_BORDER))
+        );
     }
 }

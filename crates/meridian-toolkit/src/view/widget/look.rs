@@ -42,6 +42,15 @@ pub trait WidgetLook: Widget {
         })
     }
 
+    /// Its fill while an accepted drag hovers over it.
+    #[must_use]
+    fn drop_background(self, fill: impl Into<Fill>) -> Self {
+        self.with_view(move |view| {
+            let fill = fill.into();
+            view.looks(move |look| look.drop_fill = Some(fill))
+        })
+    }
+
     /// What its labels and symbols are drawn in while the pointer is over
     /// it, and while it is pressed.
     #[must_use]
@@ -138,6 +147,17 @@ pub trait WidgetLook: Widget {
         self.with_view(move |view| {
             let paint = paint.into();
             view.looks(move |look| look.border = Some((width, paint)))
+        })
+    }
+
+    /// Drawn inside its edge while an accepted drag hovers over it,
+    /// overriding [`WidgetLook::border`].
+    #[must_use]
+    fn drop_border(self, width: impl Into<Length>, paint: impl Into<Paint>) -> Self {
+        let width = width.into().0;
+        self.with_view(move |view| {
+            let paint = paint.into();
+            view.looks(move |look| look.drop_border = Some((width, paint)))
         })
     }
 

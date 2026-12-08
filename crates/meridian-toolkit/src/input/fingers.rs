@@ -317,6 +317,8 @@ impl Fingers {
             }
             Input::Cancelled => {
                 self.pinching = None;
+                self.taking = None;
+                self.carried_at = None;
                 self.end_pinch(root, Phase::Cancelled, told);
                 let (cancelled, kept) = std::mem::take(&mut self.presses)
                     .into_iter()
@@ -738,14 +740,17 @@ impl Fingers {
             DropPhase::Over => {
                 let taken = under.and_then(|id| tell(id, DropPhase::Over).map(|told| (id, told)));
                 self.taking = taken.as_ref().map(|(id, _)| *id);
-                self.carried_at = Some((carry.x, carry.y));
+                self.carried_at = self.taking.map(|_| (carry.x, carry.y));
                 told.extend(taken.map(|(_, taken)| taken));
             }
             // Only where it was taken.
             DropPhase::Dropped(text) => {
+                self.carried_at = None;
                 told.extend(stays.and_then(|id| tell(id, DropPhase::Dropped(text.clone()))));
             }
-            DropPhase::Left => {}
+            DropPhase::Left => {
+                self.carried_at = None;
+            }
         }
         Taken {
             taken: self.taking.is_some(),
