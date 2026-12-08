@@ -5,7 +5,7 @@ use std::{rc::Rc, time::Duration};
 
 use crate::{
     control::{self, Request},
-    crypto::Kdf,
+    crypto::{Kdf, Key},
     format,
     keyring::{self, Keyring, KeyringError},
     service::{ChangeError, DEFAULT_ALIAS, Daemon, LOGIN_ID},
@@ -192,9 +192,7 @@ impl Daemon {
     /// it.
     pub async fn rewrap(self: &Rc<Self>, id: &str, password: Locked) -> Result<(), ChangeError> {
         let master = self
-            .with_keyring(id, |keyring| {
-                keyring.master().map(|master| Locked::from_slice(master))
-            })
+            .with_keyring(id, |keyring| keyring.master().map(Key::duplicate))
             .flatten()
             .ok_or_else(|| ChangeError::Locked(id.to_owned()))?;
         let (salt, wrapped) =

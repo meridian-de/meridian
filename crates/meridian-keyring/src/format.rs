@@ -31,7 +31,7 @@ use std::collections::BTreeMap;
 use zeroize::Zeroize;
 
 use crate::{
-    crypto::{self, Digest, KEY_LEN, Kdf, SALT_LEN, SEAL_OVERHEAD, Sealed, Unauthentic},
+    crypto::{self, Digest, KEY_LEN, Kdf, Key, SALT_LEN, SEAL_OVERHEAD, Sealed, Unauthentic},
     sys::Locked,
 };
 
@@ -106,7 +106,7 @@ pub struct Contents {
 
 /// A keyring's master key, wrapped under a password for its header.
 pub fn wrap(
-    master: &[u8],
+    master: &[u8; KEY_LEN],
     password: &[u8],
     kdf: Kdf,
 ) -> Result<([u8; SALT_LEN], [u8; WRAPPED_LEN]), FormatError> {
@@ -120,15 +120,11 @@ pub fn wrap(
 }
 
 /// The master key `password` unwraps from `header`.
-pub fn unwrap(header: &Header, password: &[u8]) -> Result<Locked, FormatError> {
+pub fn unwrap(header: &Header, password: &[u8]) -> Result<Key, FormatError> {
     let kek = header.kdf.check()?.derive(password, &header.salt)?;
     let master = crypto::open(&kek, &header.wrapped, &wrap_aad(header.kdf, &header.salt))
         .map_err(|Unauthentic| FormatError::WrongPassword)?;
-    if master.len() == KEY_LEN {
-        Ok(master)
-    } else {
-        Err(FormatError::Malformed("a master key of the wrong length"))
-    }
+    Key::from_locked(master).ok_or(FormatError::Malformed("a master key of the wrong length"))
 }
 
 fn wrap_aad(kdf: Kdf, salt: &[u8; SALT_LEN]) -> Vec<u8> {
@@ -196,7 +192,10 @@ pub fn read_header(file: &[u8]) -> Result<(Header, usize), FormatError> {
 }
 
 /// The items of `file`, opened with its master key.
-pub fn read_contents(file: &[u8], master: &[u8]) -> Result<(Header, Contents), FormatError> {
+pub fn read_contents(
+    file: &[u8],
+    master: &[u8; KEY_LEN],
+) -> Result<(Header, Contents), FormatError> {
     let (header, body) = read_header(file)?;
     let plain = crypto::open(master, &file[body..], &file[..body])
         .map_err(|Unauthentic| FormatError::Unauthentic)?;
@@ -250,7 +249,7 @@ pub fn digests(index_key: &[u8; KEY_LEN], attributes: &BTreeMap<String, String>)
 
 /// A whole keyring file: `header`'s key material, label and times, an index
 /// made from `contents`, and the body sealed under `master`.
-pub fn write(header: &Header, master: &[u8], contents: &Contents) -> Vec<u8> {
+pub fn write(header: &Header, master: &[u8; KEY_LEN], contents: &Contents) -> Vec<u8> {
     let mut out = Writer::default();
     out.bytes(MAGIC);
     out.u16(VERSION);
@@ -454,8 +453,8 @@ mod tests {
         lanes: 1,
     };
 
-    fn keyring() -> (Header, Locked, Contents) {
-        let master = Locked::from_slice(&crypto::random::<KEY_LEN>());
+    fn keyring() -> (Header, Key, Contents) {
+        let master = Key::random();
         let (salt, wrapped) = wrap(&master, b"password", QUICK).unwrap();
         let header = Header {
             kdf: QUICK,

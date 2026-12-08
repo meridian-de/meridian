@@ -7,7 +7,6 @@ use std::{collections::BTreeMap, path::PathBuf};
 use meridian_keyring::{
     crypto::{self, Kdf, Sealed},
     format::{self, Contents, Header, Item},
-    sys::Locked,
 };
 
 const PASSWORD: &[u8] = b"vector";
@@ -55,7 +54,7 @@ fn write_the_vector() {
         iterations: 1,
         lanes: 1,
     };
-    let master = Locked::from_slice(&crypto::random::<{ crypto::KEY_LEN }>());
+    let master = crypto::Key::random();
     let (salt, wrapped) = format::wrap(&master, PASSWORD, kdf).unwrap();
     let header = Header {
         kdf,

@@ -8,9 +8,8 @@ use std::{
 };
 
 use crate::{
-    crypto::{self, KEY_LEN, Kdf, Sealed},
+    crypto::{self, KEY_LEN, Kdf, Key, Sealed},
     format::{self, Contents, FormatError, Header, Item, MAX_ATTRIBUTES, MAX_SECRET, MAX_STRING},
-    sys::Locked,
 };
 
 pub type Attributes = BTreeMap<String, String>;
@@ -77,7 +76,7 @@ pub fn check_attributes(attributes: &Attributes) -> Result<(), KeyringError> {
 /// A keyring unlocked: its master key and its items.
 pub struct Opened {
     pub header: Header,
-    pub master: Locked,
+    pub master: Key,
     pub contents: Contents,
 }
 
@@ -128,7 +127,7 @@ impl Keyring {
         label: String,
         password: &[u8],
     ) -> Result<Self, FormatError> {
-        let master = Locked::from_slice(&crypto::random::<KEY_LEN>());
+        let master = Key::random();
         let (salt, wrapped) = format::wrap(&master, password, Kdf::DEFAULT)?;
         Ok(Self::fresh(
             id,
@@ -143,7 +142,7 @@ impl Keyring {
 
     /// The session collection, which no file keeps.
     pub fn session() -> Self {
-        let master = Locked::from_slice(&crypto::random::<KEY_LEN>());
+        let master = Key::random();
         Self::fresh(
             "session".to_owned(),
             None,
@@ -159,7 +158,7 @@ impl Keyring {
         id: String,
         file: Option<PathBuf>,
         label: String,
-        master: Locked,
+        master: Key,
         kdf: Kdf,
         salt: [u8; crypto::SALT_LEN],
         wrapped: [u8; KEY_LEN + crypto::SEAL_OVERHEAD],
@@ -450,7 +449,7 @@ impl Keyring {
     }
 
     /// The header and master key, to check a file written from `encode`.
-    pub fn master(&self) -> Option<&Locked> {
+    pub fn master(&self) -> Option<&Key> {
         self.opened().map(|opened| &opened.master)
     }
 
@@ -543,7 +542,7 @@ mod tests {
             "login".to_owned(),
             Some(PathBuf::from("/nonexistent/login.keyring")),
             "Login".to_owned(),
-            Locked::from_slice(&[1; KEY_LEN]),
+            Key::from_array(&[1; KEY_LEN]),
             Kdf::DEFAULT,
             [0; crypto::SALT_LEN],
             [0; KEY_LEN + crypto::SEAL_OVERHEAD],

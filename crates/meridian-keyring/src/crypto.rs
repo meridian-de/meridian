@@ -24,6 +24,39 @@ pub const SEAL_OVERHEAD: usize = NONCE_LEN + TAG_LEN;
 
 pub type Digest = [u8; DIGEST_LEN];
 
+/// A 32-byte key on locked pages.
+#[derive(Debug)]
+pub struct Key(Locked);
+
+impl Key {
+    pub fn random() -> Self {
+        let mut key = Locked::new(KEY_LEN);
+        fill_random(&mut key);
+        Self(key)
+    }
+
+    pub fn from_locked(locked: Locked) -> Option<Self> {
+        (locked.len() == KEY_LEN).then_some(Self(locked))
+    }
+
+    pub fn from_array(bytes: &[u8; KEY_LEN]) -> Self {
+        Self(Locked::from_slice(bytes))
+    }
+
+    #[must_use]
+    pub fn duplicate(&self) -> Self {
+        Self(Locked::from_slice(&self.0))
+    }
+}
+
+impl std::ops::Deref for Key {
+    type Target = [u8; KEY_LEN];
+
+    fn deref(&self) -> &[u8; KEY_LEN] {
+        (&*self.0).try_into().expect("Key is always KEY_LEN bytes")
+    }
+}
+
 /// Sealed data that does not open: a wrong key, or changed bytes.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 #[error("the data does not authenticate")]
@@ -73,7 +106,7 @@ impl Kdf {
     }
 
     /// The key `password` and `salt` make. Slow on purpose.
-    pub fn derive(self, password: &[u8], salt: &[u8; SALT_LEN]) -> Result<Locked, BadCosts> {
+    pub fn derive(self, password: &[u8], salt: &[u8; SALT_LEN]) -> Result<Key, BadCosts> {
         let params =
             argon2::Params::new(self.memory_kib, self.iterations, self.lanes, Some(KEY_LEN))
                 .map_err(|_| BadCosts(self))?;
@@ -83,7 +116,7 @@ impl Kdf {
         argon
             .hash_password_into(password, salt, &mut key)
             .map_err(|_| BadCosts(self))?;
-        Ok(key)
+        Ok(Key(key))
     }
 }
 
@@ -106,12 +139,17 @@ pub fn fill_random(bytes: &mut [u8]) {
 
 /// `plaintext` sealed under `key`, `aad` authenticated along: a random
 /// nonce, the ciphertext, the tag.
-pub fn seal(key: &[u8], plaintext: &[u8], aad: &[u8]) -> Vec<u8> {
+pub fn seal(key: &[u8; KEY_LEN], plaintext: &[u8], aad: &[u8]) -> Vec<u8> {
     seal_with_nonce(key, random(), plaintext, aad)
 }
 
-fn seal_with_nonce(key: &[u8], nonce: [u8; NONCE_LEN], plaintext: &[u8], aad: &[u8]) -> Vec<u8> {
-    let cipher = XChaCha20Poly1305::new_from_slice(key).expect("keys are 32 bytes");
+fn seal_with_nonce(
+    key: &[u8; KEY_LEN],
+    nonce: [u8; NONCE_LEN],
+    plaintext: &[u8],
+    aad: &[u8],
+) -> Vec<u8> {
+    let cipher = XChaCha20Poly1305::new(key.into());
     let mut sealed = Vec::with_capacity(plaintext.len() + SEAL_OVERHEAD);
     sealed.extend_from_slice(&nonce);
     sealed.extend_from_slice(plaintext);
@@ -127,11 +165,11 @@ fn seal_with_nonce(key: &[u8], nonce: [u8; NONCE_LEN], plaintext: &[u8], aad: &[
 }
 
 /// What `seal` sealed, on locked pages.
-pub fn open(key: &[u8], sealed: &[u8], aad: &[u8]) -> Result<Locked, Unauthentic> {
+pub fn open(key: &[u8; KEY_LEN], sealed: &[u8], aad: &[u8]) -> Result<Locked, Unauthentic> {
     if sealed.len() < SEAL_OVERHEAD {
         return Err(Unauthentic);
     }
-    let cipher = XChaCha20Poly1305::new_from_slice(key).expect("keys are 32 bytes");
+    let cipher = XChaCha20Poly1305::new(key.into());
     let (nonce, rest) = sealed.split_at(NONCE_LEN);
     let (ciphertext, tag) = rest.split_at(rest.len() - TAG_LEN);
     let nonce = Nonce::<XChaCha20Poly1305>::try_from(nonce).map_err(|_| Unauthentic)?;
@@ -159,13 +197,9 @@ pub fn digest(key: &[u8; KEY_LEN], name: &str, value: &str) -> Digest {
 #[derive(Clone)]
 pub struct Sealed(Vec<u8>);
 
-fn memory_key() -> &'static Locked {
-    static KEY: OnceLock<Locked> = OnceLock::new();
-    KEY.get_or_init(|| {
-        let mut key = Locked::new(KEY_LEN);
-        fill_random(&mut key);
-        key
-    })
+fn memory_key() -> &'static Key {
+    static KEY: OnceLock<Key> = OnceLock::new();
+    KEY.get_or_init(Key::random)
 }
 
 impl Sealed {
@@ -216,7 +250,7 @@ pub(crate) mod tests {
     fn xchacha20_poly1305_matches_its_test_vector() {
         // draft-irtf-cfrg-xchacha-03 A.3.1, checked with libsodium's
         // crypto_aead_xchacha20poly1305_ietf_encrypt.
-        let key: Vec<u8> = (0x80..0xa0).collect();
+        let key: [u8; KEY_LEN] = std::array::from_fn(|index| 0x80 + index as u8);
         let nonce: [u8; NONCE_LEN] = std::array::from_fn(|index| 0x40 + index as u8);
         let aad = [
             0x50, 0x51, 0x52, 0x53, 0xc0, 0xc1, 0xc2, 0xc3, 0xc4, 0xc5, 0xc6, 0xc7,
@@ -256,7 +290,7 @@ pub(crate) mod tests {
         let key = kdf
             .derive(b"password", b"somesaltsomesaltsomesaltsomesalt")
             .unwrap();
-        assert_eq!(hex(&key), ARGON2ID_VECTOR);
+        assert_eq!(hex(key.as_slice()), ARGON2ID_VECTOR);
     }
 
     const ARGON2ID_VECTOR: &str =

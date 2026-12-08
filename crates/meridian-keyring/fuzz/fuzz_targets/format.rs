@@ -10,11 +10,11 @@ use meridian_keyring::{crypto, format};
 
 const VECTOR: &[u8] = include_bytes!("../../tests/data/version-1.keyring");
 
-fn master() -> &'static [u8] {
-    static MASTER: OnceLock<Vec<u8>> = OnceLock::new();
+fn master() -> &'static [u8; crypto::KEY_LEN] {
+    static MASTER: OnceLock<[u8; crypto::KEY_LEN]> = OnceLock::new();
     MASTER.get_or_init(|| {
         let (header, _) = format::read_header(VECTOR).expect("the vector reads");
-        format::unwrap(&header, b"vector").expect("the vector opens").to_vec()
+        *format::unwrap(&header, b"vector").expect("the vector opens")
     })
 }
 
