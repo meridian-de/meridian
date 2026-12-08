@@ -151,6 +151,7 @@ pub fn elements(
 ) -> Vec<OutputElement> {
     let Some(root) = canvas.tree.root() else {
         canvas.pictures.elements = None;
+        canvas.pictures.last_elements_key = None;
         return Vec::new();
     };
     let own_scale = canvas.draw_for(Sight {
@@ -202,7 +203,43 @@ pub fn elements(
         canvas.pictures.layers.touch(painting.now);
         return cached_elements;
     }
+    let promote = key.is_some() && canvas.pictures.last_elements_key == key;
     canvas.pictures.elements = None;
+    canvas.pictures.last_elements_key = None;
+    let drawn = render_elements(
+        canvas,
+        resources,
+        renderer,
+        (root, spot, own_scale, painting),
+        (bounds, surface, stretching),
+    );
+    if let Some(key) = key
+        && !canvas.animating()
+        && !canvas.spinning
+        && !renderer.device_lost()
+        && painting.glyphs.changes() == key.glyphs
+        && painting.icons.changes() == key.icons
+        && !drawn.iter().any(|element| element.held.is_some())
+    {
+        canvas.pictures.last_elements_key = Some(key);
+        if promote {
+            canvas.pictures.elements = Some(CachedElements {
+                key,
+                elements: drawn.clone(),
+                glass: canvas.glass.clone(),
+            });
+        }
+    }
+    drawn
+}
+
+fn render_elements(
+    canvas: &mut Model,
+    resources: &Resources,
+    renderer: &mut Renderer,
+    (root, spot, own_scale, painting): (NodeId, Spot, Scale<f64>, Painting<'_>),
+    (bounds, surface, stretching): (Rectangle<i32, Physical>, Rectangle<i32, Physical>, bool),
+) -> Vec<OutputElement> {
     let mut drawn = if stretching {
         stretched(canvas, resources, renderer, root, spot, own_scale, painting)
     } else {
@@ -225,19 +262,6 @@ pub fn elements(
     drawn.reverse();
     for element in &mut drawn {
         element.clip_to(surface);
-    }
-    if let Some(key) = key
-        && !canvas.animating()
-        && !canvas.spinning
-        && !renderer.device_lost()
-        && painting.glyphs.changes() == key.glyphs
-        && !drawn.iter().any(|element| element.held.is_some())
-    {
-        canvas.pictures.elements = Some(CachedElements {
-            key,
-            elements: drawn.clone(),
-            glass: canvas.glass.clone(),
-        });
     }
     drawn
 }

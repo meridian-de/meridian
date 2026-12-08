@@ -920,11 +920,24 @@ fn static_canvas_elements_cache_reuses_and_restores_glass_and_marks() {
         at_one(),
         painting_at(now, &drawing),
     );
+    assert!(
+        model.pictures.elements.is_none(),
+        "first frame only records key before 2-frame promotion"
+    );
+    assert!(model.pictures.last_elements_key.is_some());
+
+    let second = elements(
+        &mut model,
+        &resources,
+        &mut gpu.renderer,
+        at_one(),
+        painting_at(now + Duration::from_millis(8), &drawing),
+    );
     let cached_key = model
         .pictures
         .elements
         .as_ref()
-        .expect("static canvas populates elements cache")
+        .expect("second identical resting frame promotes elements cache")
         .key;
     assert_eq!(model.glass.len(), 1);
     let expected_glass_id = model.glass[0].id;
@@ -935,7 +948,7 @@ fn static_canvas_elements_cache_reuses_and_restores_glass_and_marks() {
     model.glass.clear();
     model.gauge.as_mut().expect("gauge").placed = None;
     model.tint.as_mut().expect("tint").placed = None;
-    let second = elements(
+    let third = elements(
         &mut model,
         &resources,
         &mut gpu.renderer,
@@ -946,15 +959,16 @@ fn static_canvas_elements_cache_reuses_and_restores_glass_and_marks() {
         model.pictures.elements.as_ref().expect("cache hit").key,
         cached_key
     );
-    assert_eq!(first.len(), second.len());
+    assert_eq!(first.len(), third.len());
     assert_eq!(model.glass.len(), 1);
     assert_eq!(model.glass[0].id, expected_glass_id);
     assert_eq!(model.gauge.expect("gauge").placed, expected_gauge);
     assert_eq!(model.tint.expect("tint").placed, expected_tint);
-    assert_eq!(shown(&mut gpu, first), shown(&mut gpu, second));
+    assert_eq!(shown(&mut gpu, second), shown(&mut gpu, third));
 
     model.clear_pictures();
     assert!(model.pictures.elements.is_none());
+    assert!(model.pictures.last_elements_key.is_none());
 }
 
 #[test]
@@ -966,26 +980,35 @@ fn static_canvas_elements_cache_invalidates_on_edits_and_inputs() {
     let mut resources = Resources::default();
     let mut model = static_glass_model(&mut resources);
     let now = Instant::now();
+    let draw = |model: &mut Model, renderer: &mut meridian_vulkan::Renderer, spot: Spot| {
+        elements(
+            model,
+            &resources,
+            renderer,
+            spot,
+            painting_at(now, &drawing),
+        )
+    };
+    let promote = |model: &mut Model, renderer: &mut meridian_vulkan::Renderer, spot: Spot| {
+        let _ = draw(model, renderer, spot);
+        assert!(model.pictures.elements.is_none());
+        draw(model, renderer, spot)
+    };
 
-    let base = elements(
-        &mut model,
-        &resources,
-        &mut gpu.renderer,
-        at_one(),
-        painting_at(now, &drawing),
-    );
+    let base = promote(&mut model, &mut gpu.renderer, at_one());
     let base_key = model.pictures.elements.as_ref().expect("cached").key;
 
     let mut edit_bytes = Vec::new();
+    let rect = Rect {
+        x: 0.0,
+        y: 0.0,
+        width: 240.0,
+        height: 180.0,
+    };
     Edit::Node {
         id: node_id(2),
         node: NodeData::Rectangle(Filled {
-            rect: Rect {
-                x: 0.0,
-                y: 0.0,
-                width: 240.0,
-                height: 180.0,
-            },
+            rect,
             radii: [0.0; 4],
             color: [0.8, 0.1, 0.2, 1.0],
             bottom: None,
@@ -994,53 +1017,42 @@ fn static_canvas_elements_cache_invalidates_on_edits_and_inputs() {
     }
     .write(&mut edit_bytes);
     model.apply(&edit_bytes, now, model::Pace::default());
-    assert!(model.pictures.elements.is_none());
-    let edited = elements(
-        &mut model,
-        &resources,
-        &mut gpu.renderer,
-        at_one(),
-        painting_at(now, &drawing),
-    );
+    assert!(model.pictures.elements.is_none() && model.pictures.last_elements_key.is_none());
+    let edited = promote(&mut model, &mut gpu.renderer, at_one());
     let edited_key = model.pictures.elements.as_ref().expect("re-cached").key;
     assert_ne!(edited_key.root_changed, base_key.root_changed);
     assert_ne!(shown(&mut gpu, base), shown(&mut gpu, edited));
+
+    for step in 1..=3 {
+        let moving = Spot {
+            origin: Point::from((f64::from(step) * 4.0, 0.0)),
+            alpha: 0.5,
+            ..at_one()
+        };
+        let _ = draw(&mut model, &mut gpu.renderer, moving);
+        assert!(
+            model.pictures.elements.is_none(),
+            "changing keys each frame must not promote into elements cache"
+        );
+    }
 
     let shifted = Spot {
         origin: Point::from((12.0, 0.0)),
         alpha: 0.5,
         ..at_one()
     };
-    let _ = elements(
-        &mut model,
-        &resources,
-        &mut gpu.renderer,
-        shifted,
-        painting_at(now, &drawing),
-    );
+    let _ = draw(&mut model, &mut gpu.renderer, shifted);
     let shifted_key = model.pictures.elements.as_ref().expect("shifted key").key;
     assert_ne!(shifted_key.origin, edited_key.origin);
     assert_ne!(shifted_key.alpha, edited_key.alpha);
 
     drawing.0.prepare(crate::text::Hinting::None);
-    let _ = elements(
-        &mut model,
-        &resources,
-        &mut gpu.renderer,
-        shifted,
-        painting_at(now, &drawing),
-    );
+    let _ = promote(&mut model, &mut gpu.renderer, shifted);
     let hinting_key = model.pictures.elements.as_ref().expect("hinting key").key;
     assert_ne!(hinting_key.glyphs, shifted_key.glyphs);
 
     drawing.1.set_accent(0x0011_2233);
-    let _ = elements(
-        &mut model,
-        &resources,
-        &mut gpu.renderer,
-        shifted,
-        painting_at(now, &drawing),
-    );
+    let _ = promote(&mut model, &mut gpu.renderer, shifted);
     let icon_key = model.pictures.elements.as_ref().expect("icon key").key;
     assert_ne!(icon_key.icons, hinting_key.icons);
 }
@@ -1057,13 +1069,15 @@ fn static_canvas_elements_cache_bypasses_while_animating() {
     let mut model = static_glass_model(&mut resources);
     let now = Instant::now();
 
-    let _ = elements(
-        &mut model,
-        &resources,
-        &mut gpu.renderer,
-        at_one(),
-        painting_at(now, &drawing),
-    );
+    for _ in 0..2 {
+        let _ = elements(
+            &mut model,
+            &resources,
+            &mut gpu.renderer,
+            at_one(),
+            painting_at(now, &drawing),
+        );
+    }
     assert!(model.pictures.elements.is_some());
 
     let mut anim_bytes = Vec::new();
@@ -1088,6 +1102,8 @@ fn static_canvas_elements_cache_bypasses_while_animating() {
         model.pictures.elements.is_none(),
         "animating canvas must bypass elements cache"
     );
+    assert!(model.pictures.last_elements_key.is_none());
+
     model.settle(now + Duration::from_secs(5), |_| {});
     let _ = elements(
         &mut model,
@@ -1096,8 +1112,19 @@ fn static_canvas_elements_cache_bypasses_while_animating() {
         at_one(),
         painting_at(now + Duration::from_secs(5), &drawing),
     );
+    assert!(model.pictures.elements.is_none());
+    let _ = elements(
+        &mut model,
+        &resources,
+        &mut gpu.renderer,
+        at_one(),
+        painting_at(
+            now + Duration::from_secs(5) + Duration::from_millis(8),
+            &drawing,
+        ),
+    );
     assert!(
         model.pictures.elements.is_some(),
-        "settled canvas caches elements again"
+        "settled canvas promotes elements cache on second identical frame"
     );
 }

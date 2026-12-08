@@ -398,6 +398,9 @@ pub struct Pictures {
     pub stretched_used: Option<Instant>,
     /// Last resting element list and glass panes built for this sight.
     pub(super) elements: Option<CachedElements>,
+    /// Key seen on the previous cacheable frame so caching promotes only on
+    /// two consecutive identical frames.
+    pub(super) last_elements_key: Option<ElementsKey>,
     /// When it was last drawn through, while they are kept from then.
     pub drawn: Option<Instant>,
 }
@@ -421,6 +424,7 @@ impl Pictures {
             self.shapes = Shapes::default();
             self.shaped = Vec::new();
             self.elements = None;
+            self.last_elements_key = None;
             self.drawn = None;
         }
         if self.drawn.is_none() || gone(self.faded_used) {
@@ -554,6 +558,7 @@ impl Model {
                 return (started, Some(refused));
             }
             self.pictures.elements = None;
+            self.pictures.last_elements_key = None;
             for effect in effects.drain(..) {
                 started |= self.take(&effect, now, pace);
             }
