@@ -44,7 +44,7 @@ use crate::{
     },
 };
 
-use self::worker::{Command, NO_SCRUB, SharedState, bgrx_to_rgba_in_place};
+use self::worker::{Command, ScrubState, SharedState, bgrx_to_rgba_in_place};
 
 #[derive(Debug, thiserror::Error)]
 pub enum VideoError {
@@ -455,7 +455,7 @@ impl VideoPlayer {
             muted: AtomicBool::new(false),
             has_audio: AtomicBool::new(index.audio.is_some()),
             position_ms: AtomicU64::new(0),
-            scrub_ms: AtomicU64::new(NO_SCRUB),
+            scrub: Mutex::new(ScrubState::default()),
             duration_ms: AtomicU64::new(duration_ms),
             error: Mutex::new(None),
             notify,
@@ -505,23 +505,15 @@ impl VideoPlayer {
     /// Previews a scrub position while dragging the seek bar without seeking the
     /// underlying decoder until [`Self::seek`] is called.
     pub fn scrub(&self, position: Duration) {
-        let duration_ms = self.shared.duration_ms.load(Ordering::Acquire);
-        let ms = u64::try_from(position.as_millis())
-            .unwrap_or(duration_ms)
-            .min(duration_ms);
-        self.shared.scrub_ms.store(ms, Ordering::Release);
+        let _ = self.shared.set_scrub(position);
     }
 
     /// Seeks to `position` (clamped to the video's duration).
     pub fn seek(&self, position: Duration) {
-        // Hold the target position in `scrub_ms` until the worker finishes `seek_to`
+        // Hold the target position in `scrub` until the worker finishes `seek_to`
         // so the seek bar does not snap back to the pre-seek timestamp mid-decode.
-        let duration_ms = self.shared.duration_ms.load(Ordering::Acquire);
-        let ms = u64::try_from(position.as_millis())
-            .unwrap_or(duration_ms)
-            .min(duration_ms);
-        self.shared.scrub_ms.store(ms, Ordering::Release);
-        let _ = self.commands.send(Command::Seek(position));
+        let generation = self.shared.set_scrub(position);
+        let _ = self.commands.send(Command::Seek(position, generation));
     }
 
     /// Mutes or unmutes audio playback.
@@ -547,12 +539,10 @@ impl VideoPlayer {
 
     /// Current playback state snapshot.
     pub fn state(&self) -> VideoState {
-        let scrub_ms = self.shared.scrub_ms.load(Ordering::Acquire);
-        let position_ms = if scrub_ms == NO_SCRUB {
-            self.shared.position_ms.load(Ordering::Acquire)
-        } else {
-            scrub_ms
-        };
+        let position_ms = self
+            .shared
+            .scrub_position_ms()
+            .unwrap_or_else(|| self.shared.position_ms.load(Ordering::Acquire));
         VideoState {
             playing: self.shared.playing.load(Ordering::Acquire),
             ended: self.shared.ended.load(Ordering::Acquire),
@@ -789,7 +779,7 @@ mod tests {
             muted: AtomicBool::new(false),
             has_audio: AtomicBool::new(false),
             position_ms: AtomicU64::new(1000),
-            scrub_ms: AtomicU64::new(NO_SCRUB),
+            scrub: Mutex::new(ScrubState::default()),
             duration_ms: AtomicU64::new(5000),
             error: Mutex::new(None),
             notify: Some(Box::new(move || flag.store(true, Ordering::Release))),
@@ -801,6 +791,13 @@ mod tests {
         assert!(notified.load(Ordering::Acquire));
         shared.clear_error();
         assert!(!shared.has_error());
+        let first_gen = shared.set_scrub(Duration::from_millis(1200));
+        let second_gen = shared.set_scrub(Duration::from_secs(9));
+        assert_eq!(shared.scrub_position_ms(), Some(5000));
+        shared.clear_scrub_if(first_gen);
+        assert_eq!(shared.scrub_position_ms(), Some(5000));
+        shared.clear_scrub_if(second_gen);
+        assert_eq!(shared.scrub_position_ms(), None);
     }
 
     #[test]

@@ -56,12 +56,16 @@ enum PollOutcome {
 pub(super) enum Command {
     Play,
     Pause,
-    Seek(Duration),
+    Seek(Duration, u64),
     SetMuted(bool),
     Stop,
 }
 
-pub(super) const NO_SCRUB: u64 = u64::MAX;
+#[derive(Default)]
+pub(super) struct ScrubState {
+    position_ms: Option<u64>,
+    generation: u64,
+}
 
 pub(super) struct SharedState {
     pub playing: AtomicBool,
@@ -69,7 +73,7 @@ pub(super) struct SharedState {
     pub muted: AtomicBool,
     pub has_audio: AtomicBool,
     pub position_ms: AtomicU64,
-    pub scrub_ms: AtomicU64,
+    pub scrub: Mutex<ScrubState>,
     pub duration_ms: AtomicU64,
     pub error: Mutex<Option<String>>,
     pub notify: Option<Box<dyn Fn() + Send + Sync>>,
@@ -79,6 +83,31 @@ impl SharedState {
     pub(super) fn set_position(&self, at: Duration) {
         let ms = u64::try_from(at.as_millis()).unwrap_or(u64::MAX);
         self.position_ms.store(ms, Ordering::Release);
+    }
+
+    pub(super) fn set_scrub(&self, position: Duration) -> u64 {
+        let duration_ms = self.duration_ms.load(Ordering::Acquire);
+        let ms = u64::try_from(position.as_millis())
+            .unwrap_or(duration_ms)
+            .min(duration_ms);
+        let mut scrub = self.scrub.lock().unwrap_or_else(PoisonError::into_inner);
+        scrub.generation = scrub.generation.wrapping_add(1);
+        scrub.position_ms = Some(ms);
+        scrub.generation
+    }
+
+    pub(super) fn scrub_position_ms(&self) -> Option<u64> {
+        self.scrub
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .position_ms
+    }
+
+    pub(super) fn clear_scrub_if(&self, generation: u64) {
+        let mut scrub = self.scrub.lock().unwrap_or_else(PoisonError::into_inner);
+        if scrub.generation == generation {
+            scrub.position_ms = None;
+        }
     }
 
     pub(super) fn set_error(&self, message: String) {
@@ -423,7 +452,7 @@ impl Worker {
         match command {
             Command::Play => {
                 if self.eof_flushed && self.pending_frame.is_none() {
-                    self.seek_to(Duration::ZERO);
+                    self.seek_to(Duration::ZERO, None);
                     if self.stopped || self.shared.has_error() {
                         return !self.stopped;
                     }
@@ -450,8 +479,8 @@ impl Worker {
                 self.shared.signal();
                 true
             }
-            Command::Seek(target) => {
-                self.seek_to(target);
+            Command::Seek(target, generation) => {
+                self.seek_to(target, Some(generation));
                 true
             }
             Command::SetMuted(muted) => {
@@ -478,7 +507,13 @@ impl Worker {
         self.shared.signal();
     }
 
-    fn seek_to(&mut self, target: Duration) {
+    fn finish_scrub(&self, scrub_gen: Option<u64>) {
+        if let Some(generation) = scrub_gen {
+            self.shared.clear_scrub_if(generation);
+        }
+    }
+
+    fn seek_to(&mut self, target: Duration, scrub_gen: Option<u64>) {
         let clamped = target.min(self.index.duration());
         self.shared.ended.store(false, Ordering::Release);
         self.shared.clear_error();
@@ -487,7 +522,7 @@ impl Worker {
         }
         self.reclaim_released();
         let Some(key_idx) = self.index.video.keyframe_index_at(clamped) else {
-            self.shared.scrub_ms.store(NO_SCRUB, Ordering::Release);
+            self.finish_scrub(scrub_gen);
             return;
         };
         if let Err(error) =
@@ -496,7 +531,7 @@ impl Worker {
         {
             tracing::warn!("seek read failed: {error}");
             self.playing = false;
-            self.shared.scrub_ms.store(NO_SCRUB, Ordering::Release);
+            self.finish_scrub(scrub_gen);
             self.shared.set_error(error.to_string());
             return;
         }
@@ -510,7 +545,7 @@ impl Worker {
                 tracing::warn!("cannot reopen video decoder for seek: {error}");
                 self.playing = false;
                 self.stopped = true;
-                self.shared.scrub_ms.store(NO_SCRUB, Ordering::Release);
+                self.finish_scrub(scrub_gen);
                 self.shared.set_error(error.to_string());
                 return;
             }
@@ -551,7 +586,7 @@ impl Worker {
         } else {
             self.shared.set_position(clamped);
         }
-        self.shared.scrub_ms.store(NO_SCRUB, Ordering::Release);
+        self.finish_scrub(scrub_gen);
         self.shared.signal();
     }
 
@@ -609,7 +644,7 @@ impl Worker {
     fn has_queued_seek(&self) -> bool {
         self.queued_commands
             .iter()
-            .any(|cmd| matches!(cmd, Command::Seek(_)))
+            .any(|cmd| matches!(cmd, Command::Seek(_, _)))
     }
 
     fn should_abort_decode(&mut self) -> bool {
@@ -829,8 +864,8 @@ pub(super) fn coalesce_commands(queue: &mut VecDeque<Command>) -> Vec<Command> {
                 queue.clear();
                 return vec![Command::Stop];
             }
-            Command::Seek(_) => {
-                out.retain(|existing| !matches!(existing, Command::Seek(_)));
+            Command::Seek(_, _) => {
+                out.retain(|existing| !matches!(existing, Command::Seek(_, _)));
                 out.push(cmd);
             }
             other => out.push(other),
@@ -878,18 +913,18 @@ mod tests {
     #[test]
     fn coalesce_commands_drops_superseded_seeks_and_short_circuits_stop() {
         let mut queue = VecDeque::from([
-            Command::Seek(Duration::from_secs(1)),
+            Command::Seek(Duration::from_secs(1), 1),
             Command::SetMuted(true),
-            Command::Seek(Duration::from_secs(5)),
-            Command::Seek(Duration::from_secs(9)),
+            Command::Seek(Duration::from_secs(5), 2),
+            Command::Seek(Duration::from_secs(9), 3),
         ]);
         let drained = coalesce_commands(&mut queue);
         assert_eq!(drained.len(), 2);
         assert!(matches!(drained[0], Command::SetMuted(true)));
-        assert!(matches!(drained[1], Command::Seek(d) if d == Duration::from_secs(9)));
+        assert!(matches!(drained[1], Command::Seek(d, 3) if d == Duration::from_secs(9)));
 
         let mut stopping = VecDeque::from([
-            Command::Seek(Duration::from_secs(3)),
+            Command::Seek(Duration::from_secs(3), 4),
             Command::Stop,
             Command::Play,
         ]);
@@ -936,7 +971,7 @@ mod tests {
             muted: AtomicBool::new(false),
             has_audio: AtomicBool::new(false),
             position_ms: AtomicU64::new(0),
-            scrub_ms: AtomicU64::new(NO_SCRUB),
+            scrub: Mutex::new(ScrubState::default()),
             duration_ms: AtomicU64::new(1000),
             error: Mutex::new(None),
             notify: None,
@@ -1220,7 +1255,7 @@ mod tests {
         let tx = seek_harness.cmd_tx.clone();
         let sender = thread::spawn(move || {
             thread::sleep(Duration::from_millis(25));
-            let _ = tx.send(Command::Seek(Duration::ZERO));
+            let _ = tx.send(Command::Seek(Duration::ZERO, 1));
         });
         let started = Instant::now();
         assert_eq!(seek_harness.worker.decode_next_frame(), None);
@@ -1243,5 +1278,117 @@ mod tests {
         assert_eq!(eos_harness.worker.decode_next_frame(), None);
         assert!(eos_started.elapsed() < Duration::from_millis(200));
         assert!(!eos_harness.worker.shared.has_error());
+    }
+
+    fn populate_seek_samples(worker: &mut Worker) {
+        use std::io::Write;
+
+        let Some(&codec) = meridian_video::live::supported_live_encoders().first() else {
+            return;
+        };
+        let mut encoder =
+            meridian_video::live::LiveVideoEncoder::open(meridian_video::live::LiveEncoderConfig {
+                codec,
+                width: 64,
+                height: 48,
+                fps: 30,
+                bitrate_bps: 250_000,
+            })
+            .expect("encoder opens");
+        let rgba = vec![96u8; 64 * 48 * 4];
+        let frame0 = encoder
+            .encode_rgba(&rgba, 64 * 4, Duration::ZERO)
+            .expect("encode frame 0");
+        encoder.request_keyframe();
+        let frame1 = encoder
+            .encode_rgba(&rgba, 64 * 4, Duration::from_millis(200))
+            .expect("encode frame 1");
+
+        let mut file = tempfile::tempfile().expect("temp media file");
+        file.write_all(&frame0.data).expect("write frame 0");
+        let offset1 = frame0.data.len() as u64;
+        file.write_all(&frame1.data).expect("write frame 1");
+        worker.file = file;
+        worker.index.video.codec = codec;
+        worker.index.video.width = 64;
+        worker.index.video.height = 48;
+        worker.index.video.samples = vec![
+            meridian_video::mp4::VideoSample {
+                offset: 0,
+                size: frame0.data.len() as u32,
+                dts: Duration::ZERO,
+                pts: Duration::ZERO,
+                duration: Duration::from_millis(200),
+                keyframe: true,
+            },
+            meridian_video::mp4::VideoSample {
+                offset: offset1,
+                size: frame1.data.len() as u32,
+                dts: Duration::from_millis(200),
+                pts: Duration::from_millis(200),
+                duration: Duration::from_millis(800),
+                keyframe: true,
+            },
+        ];
+    }
+
+    #[test]
+    fn seek_to_preserves_newer_scrub_position() {
+        struct StubDecoder;
+        impl Decoder for StubDecoder {
+            fn ready_on(&self) -> Option<std::os::fd::BorrowedFd<'_>> {
+                None
+            }
+            fn ready_for(&self) -> PollFlags {
+                PollFlags::empty()
+            }
+            fn feed(&mut self, _: u64, _: &[u8]) -> Result<Fed, DecodeError> {
+                Ok(Fed::Accepted)
+            }
+            fn buffers(&self) -> DecodeBuffers<'_> {
+                DecodeBuffers::Dmabuf(&[])
+            }
+            fn take(&mut self) -> Result<Option<(usize, u64)>, DecodeError> {
+                Ok(None)
+            }
+            fn give_back(&mut self, _: usize) -> Result<(), DecodeError> {
+                Ok(())
+            }
+        }
+
+        let mut harness = make_test_worker(Vec::new(), Box::new(StubDecoder));
+        populate_seek_samples(&mut harness.worker);
+
+        let gen_first = harness.worker.shared.set_scrub(Duration::from_millis(200));
+        let _gen_drag = harness.worker.shared.set_scrub(Duration::from_millis(800));
+        harness
+            .worker
+            .seek_to(Duration::from_millis(200), Some(gen_first));
+
+        assert_eq!(
+            harness.worker.shared.scrub_position_ms(),
+            Some(800),
+            "completing an older seek_to must not erase a newer scrub position"
+        );
+
+        let gen_aba_old = harness.worker.shared.set_scrub(Duration::from_millis(200));
+        let gen_aba_new = harness.worker.shared.set_scrub(Duration::from_millis(200));
+        harness
+            .worker
+            .seek_to(Duration::from_millis(200), Some(gen_aba_old));
+        assert_eq!(
+            harness.worker.shared.scrub_position_ms(),
+            Some(200),
+            "completing an older seek_to must not erase a newer scrub at the same timestamp"
+        );
+
+        harness
+            .worker
+            .seek_to(Duration::from_millis(200), Some(gen_aba_new));
+        assert_eq!(
+            harness.worker.shared.scrub_position_ms(),
+            None,
+            "completing the latest seek_to clears scrub state"
+        );
     }
 }
