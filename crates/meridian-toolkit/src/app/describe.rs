@@ -180,6 +180,9 @@ fn retire_removed<M: 'static>(
 }
 
 pub(super) fn leave<M: 'static>(shown: &mut Vec<Shown<M>>, told: &mut Vec<M>) -> bool {
+    if !shown.iter().any(|shown| shown.left) {
+        return false;
+    }
     let mut hid = false;
     for hiding in shown.iter_mut().filter(|shown| shown.left && shown.hidden) {
         hiding.leaving = None;
@@ -358,4 +361,22 @@ pub(super) fn whole(size: f32) -> u32 {
     // Never 0, which asks to be stretched between edges it is not
     // anchored to.
     (size.ceil() as u32).max(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn leave_preserves_shown_allocation_when_no_surface_left() {
+        let mut shown: Vec<Shown<()>> = Vec::with_capacity(4);
+        let ptr = shown.as_ptr();
+        let cap = shown.capacity();
+        let mut told = Vec::new();
+
+        assert!(!leave(&mut shown, &mut told));
+        assert!(told.is_empty());
+        assert_eq!(shown.as_ptr(), ptr);
+        assert_eq!(shown.capacity(), cap);
+    }
 }
