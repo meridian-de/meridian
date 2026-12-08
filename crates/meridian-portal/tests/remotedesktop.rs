@@ -374,6 +374,37 @@ mod notify {
     }
 
     #[test]
+    fn extreme_discrete_scroll_steps_saturate_without_panicking() {
+        let remote = Remote::start();
+        let (sharing, _) = remote.allowed(Asking {
+            devices: POINTER,
+            ..Asking::default()
+        });
+        let since = remote.probe.input().len();
+        for steps in [i32::MAX, i32::MIN] {
+            remote
+                .notify(
+                    &sharing,
+                    "NotifyPointerAxisDiscrete",
+                    &[0u32.to_variant(), steps.to_variant()],
+                )
+                .unwrap_or_else(|error| panic!("NotifyPointerAxisDiscrete({steps}): {error}"));
+        }
+        let expected = [
+            Input::AxisDiscrete {
+                vertical: true,
+                value: i32::MAX,
+            },
+            Input::AxisDiscrete {
+                vertical: true,
+                value: i32::MIN,
+            },
+        ];
+        let seen = remote.seen(since, |seen| in_order(seen, &expected));
+        assert!(in_order(&seen, &expected), "{seen:?}");
+    }
+
+    #[test]
     fn scrolling_stops_when_the_app_says_it_is_finished() {
         let remote = Remote::start();
         let (sharing, _) = remote.allowed(Asking {

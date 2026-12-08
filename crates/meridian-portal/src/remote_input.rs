@@ -362,7 +362,7 @@ impl Emulator {
             }
             Notify::AxisDiscrete { vertical, steps } => {
                 self.sender.emulate(DeviceCapability::Scroll, |device| {
-                    let value = steps * DETENT;
+                    let value = steps.saturating_mul(DETENT);
                     let (x, y) = if *vertical { (0, value) } else { (value, 0) };
                     device.interface::<ei::Scroll>()?.scroll_discrete(x, y);
                     Some(())
