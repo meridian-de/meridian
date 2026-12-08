@@ -1418,6 +1418,10 @@ impl<M> Node<M> {
             self.children
                 .iter_mut()
                 .any(|child| child.close_popover_at(id, told))
+                || self
+                    .popover
+                    .as_mut()
+                    .is_some_and(|popover| popover.root.close_popover_at(id, told))
         };
         if closed {
             self.sent.subtree_clean = false;
@@ -1449,6 +1453,17 @@ impl<M> Node<M> {
             .as_ref()
             .is_some_and(|popover| popover.options.owned)
             || self.children.iter().any(Self::popover_open_within)
+    }
+
+    pub(crate) fn popover_anchor_within(&self) -> Option<NodeId> {
+        if self
+            .popover
+            .as_ref()
+            .is_some_and(|popover| popover.options.owned)
+        {
+            return crate::input::id_of(self);
+        }
+        self.children.iter().find_map(Self::popover_anchor_within)
     }
 
     pub(crate) fn expire(&mut self, now: Instant, told: &mut Vec<M>) -> Option<Instant>

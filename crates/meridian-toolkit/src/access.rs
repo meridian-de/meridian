@@ -667,14 +667,7 @@ fn describe<M>(node: &Node<M>, described: &mut Described, insensitive: bool) {
     if node.handlers.pressable() {
         described.add_action(Action::Click);
     }
-    let expanded = if node.handlers.opens_popover() {
-        Some(node.popover_open_within())
-    } else if node.handlers.get().is_some_and(|h| h.toggle_expand) {
-        node.expander_open()
-    } else {
-        access.and_then(|access| access.expanded)
-    };
-    if let Some(expanded) = expanded {
+    if let Some(expanded) = expanded_state(node) {
         described.set_expanded(expanded);
         described.add_action(if expanded {
             Action::Collapse
@@ -791,6 +784,35 @@ fn act_click<M: Clone>(
     })
 }
 
+fn expanded_state<M>(node: &Node<M>) -> Option<bool> {
+    if node.handlers.opens_popover() {
+        Some(node.popover_open_within())
+    } else if node.handlers.get().is_some_and(|h| h.toggle_expand) {
+        node.expander_open()
+    } else {
+        node.handlers
+            .get()
+            .and_then(|h| h.access.as_deref())
+            .and_then(|access| access.expanded)
+    }
+}
+
+fn act_expand_collapse<M: Clone>(
+    scope: &Node<M>,
+    node: &Node<M>,
+    anchor: Option<NodeId>,
+    want_expanded: bool,
+) -> Option<Asked<M>> {
+    let expanded = expanded_state(node)?;
+    if expanded == want_expanded {
+        return None;
+    }
+    if !want_expanded && node.handlers.opens_popover() {
+        return node.popover_anchor_within().map(Asked::PickedRan);
+    }
+    act_click(scope, node, anchor)
+}
+
 pub(crate) fn act<M: Clone>(root: &Node<M>, request: &ActionRequest) -> Option<Asked<M>> {
     let (scope, insensitive) = modal_framed(root, Frame::SURFACE, false)
         .map_or((root, false), |(node, _, ins)| (node, ins));
@@ -806,7 +828,9 @@ pub(crate) fn act<M: Clone>(root: &Node<M>, request: &ActionRequest) -> Option<A
         .and_then(|h| h.access.as_ref())
         .and_then(|access| access.value.as_ref());
     match (request.action, &request.data) {
-        (Action::Click | Action::Expand | Action::Collapse, _) => act_click(scope, node, anchor),
+        (Action::Click, _) => act_click(scope, node, anchor),
+        (Action::Expand, _) => act_expand_collapse(scope, node, anchor, true),
+        (Action::Collapse, _) => act_expand_collapse(scope, node, anchor, false),
         // The focus on a popup is its own.
         (Action::Focus, _) => id_of(node).filter(|_| space == 0).map(Asked::Focus),
         (Action::SetValue, Some(ActionData::Value(text))) => {
@@ -1568,5 +1592,118 @@ mod tests {
             ),
             Some(Told::Opened)
         );
+    }
+
+    #[test]
+    fn popover_collapse_closes_open_popover_and_expand_is_idempotent() {
+        let choices = vec!["Left".to_owned(), "Right".to_owned()];
+        let row = View::from(combo_row("Hand", &choices, 1, Told::Picked).on_open(Told::Opened))
+            .styled_in(&style());
+        let (mut root, _) = described(row);
+        let target_of = |root: &Node<Told>| {
+            let update = tree(root, (Role::Window, ""), None, &[]);
+            update
+                .nodes
+                .into_iter()
+                .find(|(_, node)| node.role() == Kind::ComboBox)
+                .expect("combo box node")
+        };
+        let req = |target, action| ActionRequest {
+            action,
+            target_tree: TreeId::ROOT,
+            target_node: target,
+            data: None,
+        };
+
+        let (target, _) = target_of(&root);
+        assert!(
+            act(&root, &req(target, Action::Collapse)).is_none(),
+            "collapsing a closed popover must be a no-op"
+        );
+
+        let Some(Asked::Open(row_id, told)) = act(&root, &req(target, Action::Expand)) else {
+            panic!("expanding a closed popover must open it");
+        };
+        assert_eq!(told, Some(Told::Opened));
+        assert!(root.open_popover(row_id, false));
+        assert!(root.popover_open_within());
+
+        let (target, node) = target_of(&root);
+        assert_eq!(node.is_expanded(), Some(true));
+        assert!(
+            act(&root, &req(target, Action::Expand)).is_none(),
+            "expanding an already open popover must not re-fire on_open"
+        );
+
+        let Some(Asked::PickedRan(anchor)) = act(&root, &req(target, Action::Collapse)) else {
+            panic!("collapsing an open popover must close it without re-firing on_open");
+        };
+        let mut dismissed = Vec::new();
+        assert!(root.close_popover_at(anchor, &mut dismissed));
+        assert!(!root.popover_open_within());
+        assert_eq!(target_of(&root).1.is_expanded(), Some(false));
+    }
+
+    #[test]
+    fn expander_row_expand_and_collapse_are_idempotent() {
+        use crate::rows::expander_row;
+
+        let req = |target, action| ActionRequest {
+            action,
+            target_tree: TreeId::ROOT,
+            target_node: target,
+            data: None,
+        };
+        let header_of = |root: &Node<Told>| {
+            let update = tree(root, (Role::Window, ""), None, &[]);
+            update
+                .nodes
+                .into_iter()
+                .find(|(_, node)| node.label() == Some("Proxy"))
+                .expect("expander header")
+        };
+
+        let uncontrolled =
+            View::from(expander_row("Proxy", [list_row("Host")])).styled_in(&style());
+        let (mut root, _) = described(uncontrolled);
+        let (target, node) = header_of(&root);
+        assert_eq!(node.is_expanded(), Some(false));
+        assert!(act(&root, &req(target, Action::Collapse)).is_none());
+
+        let Some(Asked::ToggleExpand(id)) = act(&root, &req(target, Action::Expand)) else {
+            panic!("expanding a collapsed expander row must toggle it");
+        };
+        assert!(root.toggle_expand(id));
+        let (target, node) = header_of(&root);
+        assert_eq!(node.is_expanded(), Some(true));
+        assert!(act(&root, &req(target, Action::Expand)).is_none());
+
+        let Some(Asked::ToggleExpand(id)) = act(&root, &req(target, Action::Collapse)) else {
+            panic!("collapsing an expanded expander row must toggle it");
+        };
+        assert!(root.toggle_expand(id));
+        assert_eq!(header_of(&root).1.is_expanded(), Some(false));
+
+        let open_ctrl =
+            View::from(expander_row("Proxy", [list_row("Host")]).expanded(true, Told::Flipped))
+                .styled_in(&style());
+        let (open_root, _) = described(open_ctrl);
+        let (open_target, _) = header_of(&open_root);
+        assert!(act(&open_root, &req(open_target, Action::Expand)).is_none());
+        assert!(matches!(
+            act(&open_root, &req(open_target, Action::Collapse)),
+            Some(Asked::Told(ref msgs)) if msgs == &[Told::Flipped]
+        ));
+
+        let closed_ctrl =
+            View::from(expander_row("Proxy", [list_row("Host")]).expanded(false, Told::Flipped))
+                .styled_in(&style());
+        let (closed_root, _) = described(closed_ctrl);
+        let (closed_target, _) = header_of(&closed_root);
+        assert!(act(&closed_root, &req(closed_target, Action::Collapse)).is_none());
+        assert!(matches!(
+            act(&closed_root, &req(closed_target, Action::Expand)),
+            Some(Asked::Told(ref msgs)) if msgs == &[Told::Flipped]
+        ));
     }
 }
