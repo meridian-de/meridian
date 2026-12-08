@@ -45,7 +45,7 @@ use crate::{
     emoji::{EmojiGroup, EmojiPage},
     kept::{Floating, Kept, Mode, Orientation, Side},
     layout::{self, Action, Control, Extras, Key, Modifier, Page},
-    seat::{Purpose, Seat},
+    seat::{Field, Purpose, Seat},
 };
 
 use self::{
@@ -281,18 +281,13 @@ impl Keys {
         if !field.active {
             self.let_go_of_presses();
         }
-        if field.active != self.active || field.taken_up != self.taken_up {
+        let field_changed = field.active != self.active || field.taken_up != self.taken_up;
+        if field_changed {
             self.typed_other();
         }
         self.active = field.active;
         self.taken_up = field.taken_up;
-        if self.shift != Shift::Locked {
-            let before = field.before.trim_end_matches(' ');
-            let starts = before.is_empty()
-                || before.ends_with(['.', '!', '?', '\n']) && field.before.ends_with(' ');
-            let capital = field.active && field.capitalized && starts;
-            self.shift = if capital { Shift::Capital } else { Shift::Off };
-        }
+        self.shift = shift_for_field(self.shift, &field, field_changed);
         self.follow_word(&field);
         self.show_page();
     }
@@ -775,6 +770,17 @@ impl Keys {
     }
 }
 
+fn shift_for_field(current: Shift, field: &Field, field_changed: bool) -> Shift {
+    if current == Shift::Locked || (!field_changed && current == Shift::Once) {
+        return current;
+    }
+    let before = field.before.trim_end_matches(' ');
+    let starts =
+        before.is_empty() || before.ends_with(['.', '!', '?', '\n']) && field.before.ends_with(' ');
+    let capital = field.active && field.capitalized && starts;
+    if capital { Shift::Capital } else { Shift::Off }
+}
+
 fn holds(action: &Action) -> bool {
     matches!(action, Action::Shift | Action::Modifier(_))
 }
@@ -793,5 +799,70 @@ fn named(control: Control) -> Named {
         Control::PageDown => Named::PageDown,
         Control::Delete => Named::Delete,
         Control::Function(number) => Named::FUNCTIONS[usize::from(number - 1)],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Field, Shift, shift_for_field};
+
+    fn active_field(before: &str, capitalized: bool) -> Field {
+        Field {
+            active: true,
+            capitalized,
+            before: before.to_owned(),
+            ..Field::default()
+        }
+    }
+
+    #[test]
+    fn shift_once_persists_across_same_field_events_and_resets_on_focus_change() {
+        assert_eq!(
+            shift_for_field(Shift::Once, &active_field("hello ", true), false),
+            Shift::Once,
+            "in-place surrounding_text mid-sentence must keep Shift::Once"
+        );
+        assert_eq!(
+            shift_for_field(Shift::Once, &active_field("hello. ", true), false),
+            Shift::Once,
+            "in-place surrounding_text at sentence start must keep Shift::Once"
+        );
+        assert_eq!(
+            shift_for_field(Shift::Once, &active_field("hello", false), false),
+            Shift::Once,
+            "in-place content_type update must keep Shift::Once"
+        );
+
+        assert_eq!(
+            shift_for_field(Shift::Off, &active_field("hello. ", true), false),
+            Shift::Capital,
+            "in-place sentence boundary still auto-capitalizes from Shift::Off"
+        );
+        assert_eq!(
+            shift_for_field(Shift::Capital, &active_field("hello", true), false),
+            Shift::Off,
+            "in-place mid-sentence cursor still drops Shift::Capital to Shift::Off"
+        );
+
+        assert_eq!(
+            shift_for_field(Shift::Once, &active_field("", true), true),
+            Shift::Capital,
+            "switching to a capitalized field at start resets Shift::Once to Shift::Capital"
+        );
+        assert_eq!(
+            shift_for_field(Shift::Once, &active_field("abc", false), true),
+            Shift::Off,
+            "switching to a non-capitalized field resets Shift::Once to Shift::Off"
+        );
+        assert_eq!(
+            shift_for_field(Shift::Once, &Field::default(), true),
+            Shift::Off,
+            "deactivating the field resets Shift::Once to Shift::Off"
+        );
+        assert_eq!(
+            shift_for_field(Shift::Locked, &Field::default(), true),
+            Shift::Locked,
+            "Shift::Locked persists across field switches and deactivation"
+        );
     }
 }
