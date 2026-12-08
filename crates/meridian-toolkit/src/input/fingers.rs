@@ -107,7 +107,7 @@ impl Fingers {
         };
         let scrolled = matches!(input, Input::Scroll { .. } | Input::ScrollEnded);
         if self.rests {
-            let (showed, rests) = left_tooltips(root, Frame::SURFACE, self.pointer);
+            let (showed, rests) = left_tooltips(root, Frame::SURFACE, self.pointer, path);
             self.rests = rests;
             if showed && !scrolled {
                 self.browsing = Some(now + TOOLTIP_BROWSING);
@@ -131,6 +131,14 @@ impl Fingers {
 
     pub(crate) fn rests(&self) -> bool {
         self.rests
+    }
+
+    pub(crate) fn prune_tooltips<M>(&mut self, root: &mut Node<M>) {
+        if !self.rests {
+            return;
+        }
+        let (_, rests) = left_tooltips(root, Frame::SURFACE, self.pointer, None);
+        self.rests = rests;
     }
 
     pub(crate) fn has_active_presses(&self) -> bool {

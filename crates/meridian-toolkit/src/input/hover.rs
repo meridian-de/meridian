@@ -90,11 +90,34 @@ pub(super) fn left_tooltips<M>(
     node: &mut Node<M>,
     parent: Frame,
     pointer: Option<(f32, f32)>,
+    path: Option<&[usize]>,
+) -> (bool, bool) {
+    if !node.holds.tooltip {
+        return (false, false);
+    }
+    let owned;
+    let resolved = if let Some(path) = path {
+        Some(path)
+    } else if let Some(at) = pointer {
+        owned = hit::pointer_taker_path(node, at);
+        Some(owned.as_slice())
+    } else {
+        None
+    };
+    left_tooltips_in(node, parent, pointer, resolved)
+}
+
+fn left_tooltips_in<M>(
+    node: &mut Node<M>,
+    parent: Frame,
+    pointer: Option<(f32, f32)>,
+    path: Option<&[usize]>,
 ) -> (bool, bool) {
     if !node.holds.tooltip {
         return (false, false);
     }
     let frame = parent.of(node);
+    let pointer = pointer.filter(|_| !node.handlers.inert());
     let mut showed = false;
     if node.handlers.get().is_some_and(|h| h.tooltip.is_some())
         && !pointer.is_some_and(|at| frame.covers(node, at))
@@ -102,11 +125,26 @@ pub(super) fn left_tooltips<M>(
         showed = node.tooltip.take().is_some();
         node.rest = None;
     }
+    let pointer_inside = pointer.filter(|&at| frame.may_hold(node, at));
+    let taken = pointer_inside.and_then(|_| path.and_then(|p| p.first().copied()));
+    let rest = path.and_then(|p| p.get(1..));
     let mut rests = node.rest.is_some() || node.tooltip.is_some();
     for at in 0..node.children.len() {
+        let shown = node.shown.shows(&node.children[at]);
         let child_frame = frame.within_child(node, at);
-        let (child_showed, child_rests) =
-            left_tooltips(&mut node.children[at], child_frame, pointer);
+        let child_pointer = pointer_inside
+            .filter(|_| shown && taken.is_none_or(|over| !hit::drawn_under(node, at, over)));
+        let child_path = if shown && taken == Some(at) {
+            rest
+        } else {
+            None
+        };
+        let (child_showed, child_rests) = left_tooltips_in(
+            &mut node.children[at],
+            child_frame,
+            child_pointer,
+            child_path,
+        );
         showed |= child_showed;
         rests |= child_rests;
     }
@@ -152,7 +190,7 @@ fn rested_in<M>(
     path: Option<&[usize]>,
     rests: &mut bool,
 ) -> Option<Instant> {
-    if !node.holds.tooltip {
+    if !node.holds.tooltip || node.handlers.inert() {
         return None;
     }
     let frame = parent.of(node);
@@ -173,7 +211,9 @@ fn rested_in<M>(
     let rest = path.and_then(|p| p.get(1..));
     let mut next = due;
     for at in 0..node.children.len() {
-        if taken.is_some_and(|over| hit::drawn_under(node, at, over)) {
+        if !node.shown.shows(&node.children[at])
+            || taken.is_some_and(|over| hit::drawn_under(node, at, over))
+        {
             continue;
         }
         let child_frame = frame.within_child(node, at);
@@ -302,4 +342,87 @@ fn mark_in<M>(
             || within,
         dirty,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use meridian_text::Typesetter;
+
+    use crate::{
+        draw::drawn,
+        input::{Fingers, TOOLTIP_WAIT},
+        seat::Input,
+        tree::{Place, Popover, Rest},
+        view::{Align, Finger, View, WidgetAccess, WidgetLayout, empty, label},
+    };
+
+    fn move_pointer(
+        fingers: &mut Fingers,
+        root: &mut crate::tree::Node<()>,
+        x: f32,
+        y: f32,
+        now: Instant,
+    ) {
+        let mut told = Vec::new();
+        let mut lifts = Vec::new();
+        let _ = fingers.take(
+            root,
+            &Input::Moved {
+                by: Finger::Pointer,
+                x,
+                y,
+            },
+            now,
+            now,
+            &mut told,
+            &mut lifts,
+        );
+    }
+
+    #[test]
+    fn occluded_tooltip_clears_on_pointer_move_over_modal_scrim() {
+        let base = || {
+            empty()
+                .min_size(100.0, 100.0)
+                .align(Align::Start, Align::Start)
+                .tooltip("Tab tip")
+        };
+        let mut root = drawn(crate::overlay![base()], 200.0, 200.0);
+        let mut fingers = Fingers::default();
+        let now = Instant::now();
+
+        move_pointer(&mut fingers, &mut root, 50.0, 50.0, now);
+        let _ = fingers.tick(&mut root, now + TOOLTIP_WAIT, &mut Vec::new());
+        root.children[0].tooltip = Some(Popover::tooltip(label("Tab tip").into()));
+        root.sum();
+        assert_eq!(root.children[0].rest, Some(Rest::Long));
+
+        let mut gone = Vec::new();
+        let with_scrim: View<()> = crate::overlay![base(), crate::dialog::scrim(None)].into();
+        root.update(with_scrim, &mut gone);
+        let mut typesetter = Typesetter::default();
+        root.allocate(
+            Place {
+                x: 0.0,
+                y: 0.0,
+                width: 200.0,
+                height: 200.0,
+            },
+            &mut typesetter,
+        );
+
+        move_pointer(&mut fingers, &mut root, 52.0, 50.0, now + TOOLTIP_WAIT);
+
+        assert_eq!(
+            root.children[0].rest, None,
+            "occluded tooltip must clear rest state under modal scrim"
+        );
+        assert!(
+            root.children[0].tooltip.is_none(),
+            "occluded tooltip must clear popover under modal scrim"
+        );
+        assert!(!fingers.rests());
+    }
 }

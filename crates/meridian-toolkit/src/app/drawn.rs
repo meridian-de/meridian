@@ -863,7 +863,8 @@ impl Drawn {
         faded
     }
 
-    fn tooltips<M: 'static>(&self, root: &mut Node<M>, style: &Style) {
+    fn tooltips<M: 'static>(&mut self, root: &mut Node<M>, style: &Style) {
+        self.fingers.prune_tooltips(root);
         if self.fingers.rests() {
             tooltips(root, style);
         }
@@ -1763,5 +1764,148 @@ mod submenu_tests {
             wakes.is_empty(),
             "rubber-band motion away from scroll edges must not schedule an immediate wake"
         );
+    }
+
+    fn modal_tooltip_view(modal: bool) -> crate::view::View<()> {
+        use crate::view::{Align, View, WidgetAccess, WidgetInput, WidgetLayout, empty};
+
+        let base = empty()
+            .min_size(100.0, 100.0)
+            .align(Align::Start, Align::Start)
+            .tooltip("Tab tip");
+        let mut view: View<()> = if modal {
+            let sheet = empty()
+                .min_size(60.0, 60.0)
+                .align(Align::Center, Align::Center)
+                .input_region()
+                .tooltip("Dialog tip");
+            crate::overlay![base, crate::overlay![crate::dialog::scrim(None), sheet]].into()
+        } else {
+            crate::overlay![base].into()
+        };
+        view.in_style(&meridian_style::Style::new(
+            meridian_style::Choices::default(),
+        ));
+        view
+    }
+
+    fn mount_modal_tooltip(root: &mut crate::tree::Node<()>) {
+        let mut gone = Vec::new();
+        root.update(modal_tooltip_view(true), &mut gone);
+        let mut typesetter = meridian_text::Typesetter::default();
+        let mut ids = crate::draw::Ids::default();
+        root.allocate(
+            crate::tree::Place {
+                x: 0.0,
+                y: 0.0,
+                width: 200.0,
+                height: 200.0,
+            },
+            &mut typesetter,
+        );
+        crate::draw::unseen(root, &mut typesetter, &mut ids);
+    }
+
+    fn hover_at(
+        drawn_state: &mut crate::app::Drawn,
+        root: &mut crate::tree::Node<()>,
+        at: (f32, f32),
+        now: std::time::Instant,
+    ) {
+        let _ = take_wakes(
+            drawn_state,
+            root,
+            vec![(
+                crate::seat::Input::Moved {
+                    by: crate::view::Finger::Pointer,
+                    x: at.0,
+                    y: at.1,
+                },
+                now,
+            )],
+            now,
+        );
+    }
+
+    #[test]
+    fn drawn_tooltips_clears_occluded_tooltip_when_modal_mounts_without_pointer_move() {
+        use std::time::Instant;
+
+        use meridian_style::{Choices, Style};
+
+        use crate::{
+            app::Drawn,
+            draw::drawn,
+            input::{Frame, TOOLTIP_WAIT},
+            tree::Rest,
+        };
+
+        let style = Style::new(Choices::default());
+        let mut root = drawn(modal_tooltip_view(false), 200.0, 200.0);
+        let mut drawn_state = Drawn::default();
+        let now = Instant::now();
+
+        hover_at(&mut drawn_state, &mut root, (50.0, 50.0), now);
+        let _ = take_wakes(&mut drawn_state, &mut root, Vec::new(), now + TOOLTIP_WAIT);
+        drawn_state.tooltips(&mut root, &style);
+        assert_eq!(root.children[0].rest, Some(Rest::Long));
+        assert!(root.children[0].tooltip.is_some());
+
+        let mut anchors = Vec::new();
+        super::anchored(&root, Frame::SURFACE, &mut anchors);
+        assert_eq!(anchors.len(), 1);
+
+        mount_modal_tooltip(&mut root);
+        drawn_state.tooltips(&mut root, &style);
+
+        assert_eq!(root.children[0].rest, None);
+        assert!(root.children[0].tooltip.is_none());
+        assert!(!drawn_state.fingers.rests());
+        anchors.clear();
+        super::anchored(&root, Frame::SURFACE, &mut anchors);
+        assert!(anchors.is_empty());
+
+        let moved = now + TOOLTIP_WAIT;
+        hover_at(&mut drawn_state, &mut root, (100.0, 100.0), moved);
+        let _ = take_wakes(
+            &mut drawn_state,
+            &mut root,
+            Vec::new(),
+            moved + TOOLTIP_WAIT,
+        );
+        drawn_state.tooltips(&mut root, &style);
+        drawn_state.tooltips(&mut root, &style);
+        assert_eq!(root.children[1].children[1].rest, Some(Rest::Long));
+        assert!(root.children[1].children[1].tooltip.is_some());
+        anchors.clear();
+        super::anchored(&root, Frame::SURFACE, &mut anchors);
+        assert_eq!(anchors.len(), 1);
+    }
+
+    #[test]
+    fn drawn_tooltips_cancels_pending_tooltip_when_modal_mounts() {
+        use std::time::Instant;
+
+        use meridian_style::{Choices, Style};
+
+        use crate::{app::Drawn, draw::drawn, input::TOOLTIP_WAIT, tree::Rest};
+
+        let style = Style::new(Choices::default());
+        let mut root = drawn(modal_tooltip_view(false), 200.0, 200.0);
+        let mut drawn_state = Drawn::default();
+        let now = Instant::now();
+
+        hover_at(&mut drawn_state, &mut root, (50.0, 50.0), now);
+        assert!(matches!(root.children[0].rest, Some(Rest::Since(_))));
+
+        mount_modal_tooltip(&mut root);
+        drawn_state.tooltips(&mut root, &style);
+
+        assert_eq!(root.children[0].rest, None);
+        assert!(!drawn_state.fingers.rests());
+
+        let _ = take_wakes(&mut drawn_state, &mut root, Vec::new(), now + TOOLTIP_WAIT);
+        drawn_state.tooltips(&mut root, &style);
+        assert!(root.children[0].tooltip.is_none());
     }
 }
