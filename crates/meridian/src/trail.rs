@@ -39,8 +39,13 @@ pub struct Trail {
 impl Trail {
     /// The pointer reported at `place` at `at`.
     pub fn push(&mut self, at: Instant, place: Point<f64, Logical>) {
-        if self.places.back().is_some_and(|&(last, _)| last > at) {
-            self.places.clear();
+        if let Some((last_at, last_place)) = self.places.back_mut() {
+            if *last_at > at {
+                self.places.clear();
+            } else if *last_at == at {
+                *last_place = place;
+                return;
+            }
         }
         while self
             .places
@@ -91,7 +96,11 @@ impl Trail {
         let pairs = self.places.iter().zip(self.places.iter().skip(1));
         for (&(from_at, from), &(to_at, to)) in pairs.rev() {
             if from_at <= sample {
-                let share = (sample - from_at).div_duration_f64(to_at - from_at);
+                let span = to_at.saturating_duration_since(from_at);
+                if span.is_zero() {
+                    return Some(to);
+                }
+                let share = (sample - from_at).div_duration_f64(span);
                 return Some(from + (to - from).upscale(share));
             }
         }
@@ -263,5 +272,37 @@ mod tests {
             None,
             "too seldom"
         );
+    }
+
+    #[test]
+    fn duplicate_timestamps_overwrite_the_sample_and_stay_finite() {
+        let start = Instant::now();
+        let t1 = start + REPORTS;
+        let t2 = start + REPORTS * 2;
+        let mut trail = Trail::default();
+        trail.push(start, Point::from((0.0, 0.0)));
+        trail.push(t1, Point::from((8.0, 0.0)));
+        trail.push(t1, Point::from((10.0, 0.0)));
+        let resampled = trail
+            .at(
+                t1 + Duration::from_millis(1),
+                t1 + Duration::from_millis(4),
+                Point::from((10.0, 0.0)),
+            )
+            .expect("duplicate timestamp should keep resampling");
+        assert!(resampled.x.is_finite() && resampled.y.is_finite());
+        assert_eq!(resampled, Point::from((15.0, 0.0)));
+
+        trail.push(t2, Point::from((20.0, 0.0)));
+        let _ = trail.at(
+            t2 + Duration::from_millis(1),
+            t2 + Duration::from_millis(12),
+            Point::from((20.0, 0.0)),
+        );
+        let interpolated = trail
+            .at(t2 + Duration::from_millis(1), t2, Point::from((20.0, 0.0)))
+            .expect("interpolated at earlier duplicate timestamp");
+        assert!(interpolated.x.is_finite() && interpolated.y.is_finite());
+        assert_eq!(interpolated, Point::from((10.0, 0.0)));
     }
 }
