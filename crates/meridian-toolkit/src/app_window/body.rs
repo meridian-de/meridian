@@ -56,6 +56,7 @@ pub struct Body<M> {
     pub(super) default_shortcuts: bool,
     pub(super) window_title: Option<String>,
     pub(super) window_menu: bool,
+    pub(super) toast_bottom: Option<f32>,
     pub(crate) window_change: Option<Rc<dyn Fn(WindowGeometry) -> M>>,
 }
 
@@ -88,6 +89,7 @@ impl<M> Body<M> {
             default_shortcuts: true,
             window_title: None,
             window_menu: true,
+            toast_bottom: None,
             window_change: None,
         }
     }
@@ -312,6 +314,17 @@ impl<M> Body<M> {
     #[must_use]
     pub fn keeps_shortcuts(mut self, taken_back: impl Fn(Modifiers) -> M + 'static) -> Self {
         self.taken_back = Some(Rc::new(taken_back));
+        self
+    }
+
+    /// Logical bottom margin for imperative toasts raised through
+    /// [`Sender::toast`](crate::app::Sender::toast) or
+    /// [`Sender::toast_action`](crate::app::Sender::toast_action), raising
+    /// them above floating bottom bars or composers. Non-finite values keep
+    /// the default clearance, and negative values clamp to zero.
+    #[must_use]
+    pub fn toast_bottom(mut self, bottom: f32) -> Self {
+        self.toast_bottom = bottom.is_finite().then(|| bottom.max(0.0));
         self
     }
 

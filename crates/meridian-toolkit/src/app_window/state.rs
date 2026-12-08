@@ -348,10 +348,15 @@ impl AppWindow {
         })
     }
 
-    pub(super) fn active_toast<M: Clone + 'static>(&self, told: &Dispatch<M>) -> Option<View<M>> {
+    pub(super) fn active_toast<M: Clone + 'static>(
+        &self,
+        told: &Dispatch<M>,
+        toast_bottom: Option<f32>,
+    ) -> Option<View<M>> {
         let active = self.toast.as_ref()?;
         let dismiss = told.sink(AppWindowMessage::ToastAway);
-        let mut toast = crate::dialog::toast_sink(active.text.clone(), dismiss.clone());
+        let bottom = toast_bottom.unwrap_or(crate::dialog::TOAST_BOTTOM);
+        let mut toast = crate::dialog::toast_sink_at(active.text.clone(), dismiss.clone(), bottom);
         if let Some((label, action)) = &active.action {
             let act = Rc::clone(action);
             let dismiss_after = told.clone();
@@ -484,4 +489,87 @@ fn named(uri: &str) -> String {
             || uri.to_owned(),
             |name| name.to_string_lossy().into_owned(),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::rc::Rc;
+
+    use crate::{
+        WidgetLayout,
+        about::About,
+        app_window::{AppWindow, AppWindowMessage, Body, Page},
+        dialog::TOAST_BOTTOM,
+        draw::drawn,
+        sender::ToastAsk,
+        surface::WindowOptions,
+        tree::Node,
+        view::{Key, empty},
+    };
+
+    fn noop_run() -> Rc<dyn Fn(AppWindowMessage)> {
+        Rc::new(|_| {})
+    }
+
+    fn find_key<M>(node: &Node<M>, target: Key) -> Option<(&Node<M>, f32)> {
+        if node.key == Some(target) {
+            return Some((node, node.place.y));
+        }
+        for child in &node.children {
+            if let Some((found, y)) = find_key(child, target) {
+                return Some((found, node.place.y + y));
+            }
+        }
+        None
+    }
+
+    fn rendered_toast_bottom(body: Body<()>) -> (f32, f32) {
+        let mut win = AppWindow::on_run(None, About::default(), &noop_run());
+        win.show_toast(ToastAsk {
+            text: "Saved".to_owned(),
+            action: None,
+        });
+        let surface = win.managed_window(
+            "main",
+            WindowOptions::default(),
+            body,
+            noop_run(),
+            Rc::new(|| {}),
+            1.0,
+        );
+        let root = drawn(surface.into_root(), 800.0, 600.0);
+        let (toast, toast_y) = find_key(&root, Key::of(("app-toast", 1_u64))).expect("toast node");
+        (
+            toast.layout.margin.bottom,
+            600.0 - (toast_y + toast.place.height),
+        )
+    }
+
+    #[test]
+    fn body_toast_bottom_offsets_active_toast_and_sanitizes_invalid_values() {
+        let _loop = meridian_loop::Loop::new().expect("loop");
+
+        let (default_margin, default_gap) =
+            rendered_toast_bottom(Body::page(Page::new(empty().expand())));
+        assert!((default_margin - TOAST_BOTTOM).abs() < f32::EPSILON);
+        assert!((default_gap - TOAST_BOTTOM).abs() < 0.5);
+
+        let (raised_margin, raised_gap) =
+            rendered_toast_bottom(Body::page(Page::new(empty().expand())).toast_bottom(96.0));
+        assert!((raised_margin - 96.0).abs() < f32::EPSILON);
+        assert!((raised_gap - 96.0).abs() < 0.5);
+
+        let (clamped_margin, clamped_gap) =
+            rendered_toast_bottom(Body::page(Page::new(empty().expand())).toast_bottom(-12.0));
+        assert!(clamped_margin.abs() < f32::EPSILON);
+        assert!(clamped_gap.abs() < 0.5);
+
+        for invalid in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let (fallback_margin, fallback_gap) = rendered_toast_bottom(
+                Body::page(Page::new(empty().expand())).toast_bottom(invalid),
+            );
+            assert!((fallback_margin - TOAST_BOTTOM).abs() < f32::EPSILON);
+            assert!((fallback_gap - TOAST_BOTTOM).abs() < 0.5);
+        }
+    }
 }

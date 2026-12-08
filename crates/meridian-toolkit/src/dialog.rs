@@ -938,6 +938,15 @@ pub fn toast<M>(text: impl Into<String>, dismissed: M) -> Toast<M> {
 
 #[track_caller]
 pub(crate) fn toast_sink<M>(text: impl Into<String>, dismissed: Sink<M>) -> Toast<M> {
+    toast_sink_at(text, dismissed, TOAST_BOTTOM)
+}
+
+#[track_caller]
+pub(crate) fn toast_sink_at<M>(
+    text: impl Into<String>,
+    dismissed: Sink<M>,
+    bottom: f32,
+) -> Toast<M> {
     Toast {
         bar: overlay(Vec::<View<M>>::new())
             .min_size(0.0, TOAST)
@@ -947,7 +956,7 @@ pub(crate) fn toast_sink<M>(text: impl Into<String>, dismissed: Sink<M>) -> Toas
             .margin(Insets {
                 top: TOAST_SIDES,
                 right: TOAST_SIDES,
-                bottom: TOAST_BOTTOM,
+                bottom,
                 left: TOAST_SIDES,
             })
             .slide_fade_transition(Spring::SWIFT, 0.0, 16.0)

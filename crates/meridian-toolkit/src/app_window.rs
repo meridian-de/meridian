@@ -594,6 +594,7 @@ impl AppWindow {
             default_shortcuts,
             window_title,
             window_menu,
+            toast_bottom,
             window_change: _,
         } = body;
         if let Some(title) = window_title {
@@ -631,7 +632,7 @@ impl AppWindow {
         };
         let shown = self.compose_body(&chrome, panel, page, info, &rooms, info_away);
         let dialog = self.dialog(&told);
-        let active_toast = self.active_toast(&told);
+        let active_toast = self.active_toast(&told, toast_bottom);
         let root =
             told.attach_sized(crate::overlay![shown, ..over, ..active_toast, ..dialog].into());
         let bindings = WindowBindings {
