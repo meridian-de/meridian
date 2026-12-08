@@ -1,24 +1,18 @@
 //! Global shortcuts: an app's shortcuts working whatever window has the
 //! keyboard, once the user allows them, and changed in Settings.
 
-#![expect(
-    clippy::unwrap_used,
-    reason = "helpers fail the test by panicking, as the tests do"
-)]
-
 use crate::support;
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::collections::HashMap;
 
-use gio::{DBusSignalFlags, prelude::*};
-use glib::{Variant, VariantDict, variant::ObjectPath};
 use meridian_config::groups;
-use meridian_testing::wait_until;
-use support::{BACKEND, OBJECT, Portal, response};
+use meridian_testing::{value, wait_until};
+use support::{BACKEND, OBJECT, Portal, Props, SignalLog, get, object_path, response};
+use zbus::zvariant::OwnedObjectPath;
 
 const INTERFACE: &str = "GlobalShortcuts";
 const APP: &str = "org.example.Talk";
 
-type Described = Vec<(String, HashMap<String, Variant>)>;
+type Described = Vec<(String, Props)>;
 
 struct Shortcuts {
     portal: Portal,
@@ -48,12 +42,11 @@ impl Shortcuts {
             INTERFACE,
             "CreateSession",
             (
-                ObjectPath::try_from(handle).unwrap(),
-                ObjectPath::try_from(session.clone()).unwrap(),
-                app_id,
-                VariantDict::new(None),
-            )
-                .to_variant(),
+                object_path(&handle),
+                object_path(&session),
+                app_id.to_owned(),
+                Props::new(),
+            ),
         );
         assert_eq!(response(&answer).0, 0);
         session
@@ -65,13 +58,12 @@ impl Shortcuts {
         shortcuts: &[(&str, &str, &str)],
         keys: Option<&[&str]>,
     ) -> (u32, Described) {
-        let asked: Vec<(String, VariantDict)> = shortcuts
+        let asked: Vec<(String, Props)> = shortcuts
             .iter()
             .map(|(id, description, trigger)| {
-                let details = VariantDict::new(None);
-                details.insert("description", *description);
+                let mut details = HashMap::from([("description".to_owned(), value(*description))]);
                 if !trigger.is_empty() {
-                    details.insert("preferred_trigger", *trigger);
+                    details.insert("preferred_trigger".to_owned(), value(*trigger));
                 }
                 ((*id).to_owned(), details)
             })
@@ -80,27 +72,23 @@ impl Shortcuts {
             INTERFACE,
             "BindShortcuts",
             (
-                ObjectPath::try_from(self.path("request")).unwrap(),
-                ObjectPath::try_from(session).unwrap(),
+                object_path(&self.path("request")),
+                object_path(session),
                 asked,
-                "",
-                VariantDict::new(None),
-            )
-                .to_variant(),
+                String::new(),
+                Props::new(),
+            ),
         );
         if let Some(keys) = keys {
             self.portal.answer("Shortcuts", keys);
         }
         let (code, results) = response(&answer);
-        let described = results
-            .get("shortcuts")
-            .and_then(Variant::get::<Described>)
-            .unwrap_or_default();
+        let described = results.get("shortcuts").and_then(get).unwrap_or_default();
         (code, described)
     }
 
     fn close(&self, session: &str) {
-        let closed = self.portal.call_at(session, "Session", "Close", None);
+        let closed = self.portal.call_at(session, "Session", "Close", ());
         closed
             .recv_timeout(meridian_testing::PATIENCE)
             .expect("an answer")
@@ -126,7 +114,7 @@ fn triggers(described: &Described) -> Vec<(String, String)> {
         .map(|(id, details)| {
             let trigger = details
                 .get("trigger_description")
-                .and_then(Variant::get::<String>)
+                .and_then(get::<String>)
                 .unwrap_or_default();
             (id.clone(), trigger)
         })
@@ -141,54 +129,34 @@ fn pairs(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
 }
 
 struct Heard {
-    context: glib::MainContext,
-    signals: Rc<RefCell<Vec<(String, Variant)>>>,
-    _subscription: gio::SignalSubscription,
+    signals: SignalLog,
 }
 
 impl Heard {
     fn listen(portal: &Portal) -> Self {
-        let context = glib::MainContext::new();
-        let signals: Rc<RefCell<Vec<(String, Variant)>>> = Rc::default();
-        let hearing = Rc::clone(&signals);
-        let subscription = context
-            .with_thread_default(|| {
-                portal.connection.subscribe_to_signal(
-                    Some(BACKEND),
-                    Some("org.freedesktop.impl.portal.GlobalShortcuts"),
-                    None,
-                    Some(OBJECT),
-                    None,
-                    DBusSignalFlags::NONE,
-                    move |signal| {
-                        hearing
-                            .borrow_mut()
-                            .push((signal.signal_name.to_owned(), signal.parameters.clone()));
-                    },
-                )
-            })
-            .expect("the context taken");
-        // The match rule reaches the bus before anything to hear does.
+        let signals = SignalLog::subscribe(
+            &portal.connection,
+            Some(BACKEND),
+            "org.freedesktop.impl.portal.GlobalShortcuts",
+            None,
+            Some(OBJECT),
+        );
         portal.version(INTERFACE);
-        Self {
-            context,
-            signals,
-            _subscription: subscription,
-        }
+        Self { signals }
     }
 
     fn wait_used(&self, session: &str, id: &str, count: usize) -> Vec<String> {
         let mut used = Vec::new();
         wait_until("the shortcut used", || {
-            while self.context.iteration(false) {}
             used = self
                 .signals
-                .borrow()
+                .snapshot()
                 .iter()
-                .filter(|(_, parameters)| {
-                    parameters
-                        .get::<(ObjectPath, String, u64, HashMap<String, Variant>)>()
-                        .is_some_and(|(path, used, ..)| path.as_str() == session && used == id)
+                .filter(|(_, message)| {
+                    message
+                        .body()
+                        .deserialize::<(OwnedObjectPath, String, u64, Props)>()
+                        .is_ok_and(|(path, used, ..)| path.as_str() == session && used == id)
                 })
                 .map(|(name, _)| name.clone())
                 .collect();
@@ -198,16 +166,13 @@ impl Heard {
     }
 
     fn wait_changed(&self, session: &str) -> Described {
-        let mut found = None;
-        wait_until("the shortcuts changed", || {
-            while self.context.iteration(false) {}
-            found = self.signals.borrow().iter().find_map(|(name, parameters)| {
-                let (path, described) = parameters.get::<(ObjectPath, Described)>()?;
-                (name == "ShortcutsChanged" && path.as_str() == session).then_some(described)
-            });
-            found.is_some()
-        });
-        found.expect("found")
+        self.signals.wait("the shortcuts changed", |name, message| {
+            let (path, described) = message
+                .body()
+                .deserialize::<(OwnedObjectPath, Described)>()
+                .ok()?;
+            (name == "ShortcutsChanged" && path.as_str() == session).then_some(described)
+        })
     }
 }
 
@@ -270,8 +235,7 @@ fn shortcuts_not_allowed_are_neither_bound_nor_kept() {
     compositor.chord(&["Control_L", "Alt_L", "m"]);
     compositor.settle();
     shortcuts.portal.version(INTERFACE);
-    while shortcuts.heard.context.iteration(false) {}
-    assert!(shortcuts.heard.signals.borrow().is_empty());
+    assert!(shortcuts.heard.signals.snapshot().is_empty());
 }
 
 #[test]
@@ -320,21 +284,21 @@ fn a_shortcut_meridian_has_is_left_without_keys() {
 fn closing_a_session_cancels_in_flight_bind_without_persisting() {
     let shortcuts = Shortcuts::start();
     let session = shortcuts.create(APP);
-    let details = VariantDict::new(None);
-    details.insert("description", "Mute");
-    details.insert("preferred_trigger", "CTRL+ALT+m");
+    let details = HashMap::from([
+        ("description".to_owned(), value("Mute")),
+        ("preferred_trigger".to_owned(), value("CTRL+ALT+m")),
+    ]);
     let asked = vec![("mute".to_owned(), details)];
     let answer = shortcuts.portal.call(
         INTERFACE,
         "BindShortcuts",
         (
-            ObjectPath::try_from(shortcuts.path("request")).expect("request path"),
-            ObjectPath::try_from(session.as_str()).expect("session path"),
+            object_path(&shortcuts.path("request")),
+            object_path(&session),
             asked,
-            "",
-            VariantDict::new(None),
-        )
-            .to_variant(),
+            String::new(),
+            Props::new(),
+        ),
     );
     shortcuts
         .portal
@@ -346,7 +310,7 @@ fn closing_a_session_cancels_in_flight_bind_without_persisting() {
         .recv_timeout(std::time::Duration::from_secs(3))
         .expect("BindShortcuts finishes promptly when session closes")
         .expect("BindShortcuts returns a portal response");
-    let code: u32 = reply.child_value(0).get().expect("response code");
+    let (code, _): (u32, Props) = reply.body().deserialize().expect("response code");
     assert_ne!(code, 0, "closed session must not return Response::Success");
     wait_until("the Shortcuts dialog closed", || {
         shortcuts.portal.dialogs("Shortcuts") == 0
@@ -388,10 +352,9 @@ fn disconnecting_caller_closes_global_shortcuts_session() {
             INTERFACE,
             "ListShortcuts",
             (
-                ObjectPath::try_from(shortcuts.path("request")).expect("request path"),
-                ObjectPath::try_from(session.as_str()).expect("session path"),
-            )
-                .to_variant(),
+                object_path(&shortcuts.path("request")),
+                object_path(&session),
+            ),
         );
         answer
             .recv_timeout(meridian_testing::PATIENCE)

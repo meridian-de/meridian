@@ -20,10 +20,12 @@ use std::{
     thread,
 };
 
-use gio::{DBusCallFlags, DBusConnection, prelude::*};
-use glib::{Variant, variant::ObjectPath};
 use meridian_keyring::{control, exchange::Exchange};
-use meridian_testing::{Bus, Client, Service, wait_until};
+use meridian_testing::{Bus, Client, Reply, Service, value, wait_until};
+use zbus::{
+    blocking::Connection,
+    zvariant::{OwnedObjectPath, OwnedValue, Value},
+};
 
 pub const NAME: &str = "org.freedesktop.secrets";
 pub const ROOT: &str = "/org/freedesktop/secrets";
@@ -166,125 +168,106 @@ impl Home {
     }
 }
 
-pub fn call(
-    connection: &DBusConnection,
+pub fn call<B: serde::Serialize + zbus::zvariant::DynamicType>(
+    connection: &Connection,
     path: &str,
     interface: &str,
     method: &str,
-    arguments: Option<&Variant>,
-) -> Result<Variant, glib::Error> {
-    connection.call_sync(
-        Some(NAME),
-        path,
-        interface,
-        method,
-        arguments,
-        None,
-        DBusCallFlags::NONE,
-        -1,
-        gio::Cancellable::NONE,
-    )
+    arguments: &B,
+) -> zbus::Result<zbus::Message> {
+    connection.call_method(Some(NAME), path, Some(interface), method, arguments)
 }
 
-pub fn property(connection: &DBusConnection, path: &str, interface: &str, name: &str) -> Variant {
+pub fn property(connection: &Connection, path: &str, interface: &str, name: &str) -> OwnedValue {
     call(
         connection,
         path,
         "org.freedesktop.DBus.Properties",
         "Get",
-        Some(&(interface, name).to_variant()),
+        &(interface, name),
     )
     .unwrap()
-    .child_value(0)
-    .as_variant()
+    .body()
+    .deserialize()
     .unwrap()
 }
 
-pub fn error_name(error: &glib::Error) -> Option<String> {
-    gio::DBusError::remote_error(error).map(|name| name.to_string())
+pub fn error_name(error: &zbus::Error) -> Option<String> {
+    match error {
+        zbus::Error::MethodError(name, _, _) => Some(name.as_str().to_owned()),
+        _ => None,
+    }
 }
 
-pub fn object(path: &str) -> ObjectPath {
-    ObjectPath::try_from(path).unwrap()
+pub fn object(path: &str) -> OwnedObjectPath {
+    OwnedObjectPath::try_from(path).unwrap()
 }
 
 /// A plain session on `connection`.
-pub fn plain_session(connection: &DBusConnection) -> String {
+pub fn plain_session(connection: &Connection) -> String {
     let reply = call(
         connection,
         ROOT,
         SERVICE,
         "OpenSession",
-        Some(&("plain", "".to_variant()).to_variant()),
+        &("plain", Value::from("")),
     )
     .unwrap();
-    reply.child_value(1).str().unwrap().to_owned()
+    let (_, path): (OwnedValue, OwnedObjectPath) = reply.body().deserialize().unwrap();
+    path.as_str().to_owned()
 }
 
-pub fn secret(session: &str, value: &[u8]) -> Variant {
-    Variant::tuple_from_iter([
-        object(session).to_variant(),
-        Variant::array_from_fixed_array::<u8>(&[]),
-        Variant::array_from_fixed_array(value),
-        "text/plain".to_variant(),
-    ])
+pub fn secret(session: &str, bytes: &[u8]) -> (OwnedObjectPath, Vec<u8>, Vec<u8>, String) {
+    (
+        object(session),
+        Vec::new(),
+        bytes.to_vec(),
+        "text/plain".to_owned(),
+    )
 }
 
 pub fn create_item(
-    connection: &DBusConnection,
+    connection: &Connection,
     collection: &str,
     session: &str,
     label: &str,
     attributes: &[(&str, &str)],
-    value: &[u8],
-) -> Result<String, glib::Error> {
-    let properties = glib::VariantDict::new(None);
-    properties.insert_value(&format!("{ITEM}.Label"), &label.to_variant());
-    let attributes: std::collections::HashMap<String, String> = attributes
+    bytes: &[u8],
+) -> zbus::Result<String> {
+    let attributes: HashMap<String, String> = attributes
         .iter()
-        .map(|&(name, value)| (name.to_owned(), value.to_owned()))
+        .map(|&(name, val)| (name.to_owned(), val.to_owned()))
         .collect();
-    properties.insert_value(&format!("{ITEM}.Attributes"), &attributes.to_variant());
+    let properties = HashMap::from([
+        (format!("{ITEM}.Label"), value(label)),
+        (format!("{ITEM}.Attributes"), value(attributes)),
+    ]);
     let reply = call(
         connection,
         collection,
         COLLECTION,
         "CreateItem",
-        Some(&Variant::tuple_from_iter([
-            properties.end(),
-            secret(session, value),
-            true.to_variant(),
-        ])),
+        &(properties, secret(session, bytes), true),
     )?;
-    Ok(reply.child_value(0).str().unwrap().to_owned())
+    let (item, _): (OwnedObjectPath, OwnedObjectPath) = reply.body().deserialize().unwrap();
+    Ok(item.as_str().to_owned())
 }
 
-pub fn search(
-    connection: &DBusConnection,
-    attributes: &[(&str, &str)],
-) -> (Vec<String>, Vec<String>) {
-    let attributes: std::collections::HashMap<String, String> = attributes
+pub fn search(connection: &Connection, attributes: &[(&str, &str)]) -> (Vec<String>, Vec<String>) {
+    let attributes: HashMap<String, String> = attributes
         .iter()
-        .map(|&(name, value)| (name.to_owned(), value.to_owned()))
+        .map(|&(name, val)| (name.to_owned(), val.to_owned()))
         .collect();
-    let reply = call(
-        connection,
-        ROOT,
-        SERVICE,
-        "SearchItems",
-        Some(&(attributes,).to_variant()),
-    )
-    .unwrap();
-    let paths = |index| {
-        reply
-            .child_value(index)
-            .get::<Vec<ObjectPath>>()
-            .unwrap()
+    let reply = call(connection, ROOT, SERVICE, "SearchItems", &(attributes,)).unwrap();
+    let (unlocked, locked): (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>) =
+        reply.body().deserialize().unwrap();
+    let strings = |paths: Vec<OwnedObjectPath>| {
+        paths
             .into_iter()
             .map(|path| path.as_str().to_owned())
             .collect()
     };
-    (paths(0), paths(1))
+    (strings(unlocked), strings(locked))
 }
 
 pub fn mode(path: &Path) -> u32 {
@@ -301,7 +284,7 @@ pub const PROMPTER: &str = r#"<node><interface name="org.gnome.keyring.internal.
 </interface></node>"#;
 pub const CALLBACK: &str = "org.gnome.keyring.internal.Prompter.Callback";
 
-pub type Prompted = HashMap<String, Variant>;
+pub type Prompted = HashMap<String, OwnedValue>;
 
 /// The user, as a prompter answering from a script: a reply and the
 /// password typed, for each prompt in turn, "no" once it runs out. "keep"
@@ -336,25 +319,32 @@ impl User {
         let script = Mutex::new(script);
         let asked = Arc::new(Mutex::new(Vec::new()));
         let heard = Arc::clone(&asked);
-        let connection: Arc<OnceLock<DBusConnection>> = Arc::default();
+        let connection: Arc<OnceLock<Connection>> = Arc::default();
         let calling = Arc::clone(&connection);
         let exchanges: Mutex<HashMap<String, Exchange>> = Mutex::default();
         let service = Service::builder("org.gnome.keyring.SystemPrompter")
             .object("/org/gnome/keyring/Prompter", PROMPTER, move |call| {
                 let sender = call.sender.clone().unwrap();
-                let path: String = call.parameters.child_value(0).str().unwrap().to_owned();
-                let key = format!("{sender}{path}");
                 let mut exchanges = exchanges.lock().unwrap();
-                let reply = match call.method.as_str() {
+                let (path, reply) = match call.method.as_str() {
                     "BeginPrompting" => {
+                        let (path,): (OwnedObjectPath,) = call.args();
+                        let path = path.as_str().to_owned();
+                        let key = format!("{sender}{path}");
                         let exchange = exchanges.entry(key).or_default();
-                        Some((String::new(), exchange.begin()))
+                        (path, Some((String::new(), exchange.begin())))
                     }
                     "PerformPrompt" => {
-                        let properties: Prompted = call.parameters.child_value(2).get().unwrap();
+                        let (path, _, properties, text): (
+                            OwnedObjectPath,
+                            String,
+                            Prompted,
+                            String,
+                        ) = call.args();
+                        let path = path.as_str().to_owned();
+                        let key = format!("{sender}{path}");
                         heard.lock().unwrap().push(properties);
                         let exchange = exchanges.get_mut(&key).unwrap();
-                        let text: String = call.parameters.child_value(3).get().unwrap();
                         exchange.receive(&text).unwrap();
                         let (reply, password) = script
                             .lock()
@@ -364,13 +354,16 @@ impl User {
                         let text = exchange
                             .send(password.as_deref().map(str::as_bytes))
                             .unwrap();
-                        Some((reply, text))
+                        (path, Some((reply, text)))
                     }
-                    _ => None,
+                    _ => {
+                        let (path,): (OwnedObjectPath,) = call.args();
+                        (path.as_str().to_owned(), None)
+                    }
                 };
                 // "wait" is a user who never answers.
                 if reply.as_ref().is_some_and(|(reply, _)| reply == "wait") {
-                    return Ok(None);
+                    return Ok(Reply::empty());
                 }
                 let gate = if call.method == "PerformPrompt" {
                     release.clone()
@@ -384,39 +377,35 @@ impl User {
                     }
                     wait_until("the prompter's connection", || calling.get().is_some());
                     let connection = calling.get().unwrap();
-                    let (method, arguments) = match &reply {
+                    match &reply {
                         Some((reply, text)) => {
-                            let properties = glib::VariantDict::new(None);
+                            let mut properties = HashMap::<&str, OwnedValue>::new();
                             let reply = if reply == "keep" {
-                                properties.insert("choice-chosen", true);
+                                properties.insert("choice-chosen", value(true));
                                 "yes"
                             } else {
                                 reply.as_str()
                             };
-                            (
+                            let _ = connection.call_method(
+                                Some(sender.as_str()),
+                                path.as_str(),
+                                Some(CALLBACK),
                                 "PromptReady",
-                                Some(Variant::tuple_from_iter([
-                                    reply.to_variant(),
-                                    properties.end(),
-                                    text.to_variant(),
-                                ])),
-                            )
+                                &(reply, properties, text.as_str()),
+                            );
                         }
-                        None => ("PromptDone", None),
-                    };
-                    let _ = connection.call_sync(
-                        Some(&sender),
-                        &path,
-                        CALLBACK,
-                        method,
-                        arguments.as_ref(),
-                        None,
-                        DBusCallFlags::NONE,
-                        -1,
-                        gio::Cancellable::NONE,
-                    );
+                        None => {
+                            let _ = connection.call_method(
+                                Some(sender.as_str()),
+                                path.as_str(),
+                                Some(CALLBACK),
+                                "PromptDone",
+                                &(),
+                            );
+                        }
+                    }
                 });
-                Ok(None)
+                Ok(Reply::empty())
             })
             .start(home.bus.address());
         let _ = connection.set(service.connection().clone());
@@ -424,13 +413,23 @@ impl User {
     }
 
     pub fn asked(&self) -> Vec<Prompted> {
-        self.asked.lock().unwrap().clone()
+        self.asked
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|prompted| {
+                prompted
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.try_clone().unwrap()))
+                    .collect()
+            })
+            .collect()
     }
 
     pub fn text(&self, prompt: usize, name: &str) -> String {
         self.asked()[prompt]
             .get(name)
-            .and_then(|value| value.str().map(str::to_owned))
+            .and_then(|val| <&str>::try_from(val).ok().map(str::to_owned))
             .unwrap_or_default()
     }
 }

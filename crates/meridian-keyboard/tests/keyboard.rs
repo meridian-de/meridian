@@ -3,11 +3,10 @@ use std::{
     time::Duration,
 };
 
-use glib::prelude::*;
 use meridian_config::groups::{self, KeysMode, Windows};
 use meridian_testing::{
-    Client, Fake, LayerInfo, Path, Service, Session, SessionBuilder, Switch, TouchAction, Window,
-    wait_until,
+    Client, Fake, LayerInfo, Path, Reply, Service, Session, SessionBuilder, Switch, TouchAction,
+    Window, wait_until,
 };
 
 const HISTORY_PATH: &str = "/org/meridian/Shell/ClipboardHistory";
@@ -1120,8 +1119,10 @@ fn the_clipboard_page_types_what_the_shell_s_history_holds() {
                 <signal name="Changed"/>
             </interface></node>"#,
             move |call| match call.method.as_str() {
-                "Entries" => Ok(Some((holding.lock().unwrap().clone(),).to_variant())),
-                _ => Ok(None),
+                "Entries" => Ok(Reply::with(
+                    (holding.lock().expect("history lock").clone(),),
+                )),
+                _ => Ok(Reply::empty()),
             },
         )
         .start(keyboard.session.session_bus().address());
@@ -1140,7 +1141,7 @@ fn the_clipboard_page_types_what_the_shell_s_history_holds() {
         HISTORY_PATH,
         "org.meridian.ClipboardHistory",
         "Changed",
-        None,
+        &(),
     );
     std::thread::sleep(Duration::from_millis(300));
     keyboard.session.compositor().settle();

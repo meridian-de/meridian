@@ -8,10 +8,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use gio::prelude::*;
 use meridian_config::groups;
 use meridian_testing::{
-    Client, Image, Service, Session, SessionBuilder, Window, WindowId, wait_until,
+    Client, Image, Reply, Service, Session, SessionBuilder, Window, WindowId, wait_until,
 };
 
 const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
@@ -380,14 +379,14 @@ fn shots_are_smaller_when_asked() {
 fn a_shot_taken_is_heard() {
     let shots = Shots::start();
     let daemon = Service::builder("org.meridian.Daemon")
-        .object("/org/meridian/Audio", AUDIO_XML, |_| Ok(None))
+        .object("/org/meridian/Audio", AUDIO_XML, |_| Ok(Reply::empty()))
         .start(shots.session.session_bus().address());
     shots.session.compositor().chord(&["Control_L", "Print"]);
     wait_until("the shutter", || {
         daemon
             .calls_to("Play")
             .iter()
-            .any(|call| call.parameters.get() == Some(("screen-capture".to_owned(),)))
+            .any(|call| call.try_args::<String>().ok().as_deref() == Some("screen-capture"))
     });
 }
 
@@ -732,7 +731,7 @@ fn the_notification_shows_the_shot_in_its_folder() {
     let shots = Shots::start();
     let files = Service::builder("org.freedesktop.FileManager1")
         .object("/org/freedesktop/FileManager1", FILE_MANAGER_XML, |_| {
-            Ok(None)
+            Ok(Reply::empty())
         })
         .start(shots.session.session_bus().address());
     shots.session.compositor().chord(&["Control_L", "Print"]);
@@ -750,12 +749,11 @@ fn the_notification_shows_the_shot_in_its_folder() {
     });
     let (x, y) = shown.expect("the notification");
     shots.session.compositor().click(x + 99, y + 74);
-    let uri = gio::File::for_path(&saved).uri().to_string();
+    let uri = meridian_desktop::exec::uri_of_path(&saved);
     wait_until("the shot shown in its folder", || {
         files.calls_to("ShowItems").iter().any(|call| {
-            call.parameters
-                .get::<(Vec<String>, String)>()
-                .is_some_and(|(uris, _)| uris == [uri.clone()])
+            call.try_args::<(Vec<String>, String)>()
+                .is_ok_and(|(uris, _)| uris == [uri.clone()])
         })
     });
 }
@@ -885,7 +883,7 @@ fn control_shift_print_records_the_screen_until_pressed_again() {
     wait_until("nothing beside the clock", || {
         shots.pill_columns().is_empty()
     });
-    let uri = gio::File::for_path(&recorded).uri();
+    let uri = meridian_desktop::exec::uri_of_path(&recorded);
     wait_until("the recording on the clipboard", || {
         let mut paste = shots.session.command("wl-paste");
         paste.args(["--type", "text/uri-list"]);
@@ -900,7 +898,7 @@ fn a_selection_is_recorded_in_its_pixels_until_stopped_beside_the_clock() {
     let shots = Shots::start();
     let files = Service::builder("org.freedesktop.FileManager1")
         .object("/org/freedesktop/FileManager1", FILE_MANAGER_XML, |_| {
-            Ok(None)
+            Ok(Reply::empty())
         })
         .start(shots.session.session_bus().address());
     shots.open();
@@ -943,12 +941,11 @@ fn a_selection_is_recorded_in_its_pixels_until_stopped_beside_the_clock() {
     });
     let (x, y) = shown.expect("the notification");
     compositor.click(x + 99, y + 74);
-    let uri = gio::File::for_path(&recorded).uri().to_string();
+    let uri = meridian_desktop::exec::uri_of_path(&recorded);
     wait_until("the recording shown in its folder", || {
         files.calls_to("ShowItems").iter().any(|call| {
-            call.parameters
-                .get::<(Vec<String>, String)>()
-                .is_some_and(|(uris, _)| uris == [uri.clone()])
+            call.try_args::<(Vec<String>, String)>()
+                .is_ok_and(|(uris, _)| uris == [uri.clone()])
         })
     });
 }

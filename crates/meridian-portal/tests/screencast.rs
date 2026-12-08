@@ -4,20 +4,17 @@
 use crate::support::{self, close_to};
 use std::{
     cell::Cell,
-    collections::HashMap,
-    rc::Rc,
     sync::mpsc,
     time::{Duration, Instant},
 };
 
-use gio::{DBusSignalFlags, prelude::*};
-use glib::{Variant, variant::ObjectPath};
-use meridian_testing::{Session, Window, wait_until};
+use meridian_testing::{Session, Window, value, wait_until};
 use support::{
-    BACKEND, OBJECT, Portal,
+    BACKEND, OBJECT, Portal, Props, SignalLog,
     consumer::{Consumer, CursorImage, Gpu, Wants},
-    response,
+    get, object_path, response,
 };
+use zbus::{Message, zvariant::OwnedValue};
 
 const RED: u32 = 0xff0000;
 const GREEN: u32 = 0x00aa00;
@@ -41,7 +38,7 @@ struct Cast {
 struct Sharing<'a> {
     cast: &'a Cast,
     path: String,
-    answer: mpsc::Receiver<Result<Variant, glib::Error>>,
+    answer: mpsc::Receiver<zbus::Result<Message>>,
     request: String,
 }
 
@@ -62,12 +59,6 @@ impl Cast {
         format!("{OBJECT}/{what}/test/{}", self.asked.get())
     }
 
-    fn path(path: &str) -> Variant {
-        ObjectPath::try_from(path.to_owned())
-            .expect("an object path")
-            .to_variant()
-    }
-
     fn open(&self, title: &str, color: u32, (x, y): (i32, i32)) -> Window {
         let compositor = self.portal.session.compositor();
         let window = Window::open(compositor, title);
@@ -80,42 +71,45 @@ impl Cast {
         self.portal.session.compositor().settle();
     }
 
-    fn ask(&self, options: &[(&str, Variant)]) -> Sharing<'_> {
+    fn ask(&self, options: &[(&str, OwnedValue)]) -> Sharing<'_> {
         let path = self.next("session");
         let created = self.portal.call(
             "ScreenCast",
             "CreateSession",
-            Variant::tuple_from_iter([
-                Self::path(&self.next("request")),
-                Self::path(&path),
-                "org.example.App".to_variant(),
-                HashMap::<&str, Variant>::new().to_variant(),
-            ]),
+            (
+                object_path(&self.next("request")),
+                object_path(&path),
+                "org.example.App".to_owned(),
+                Props::new(),
+            ),
         );
         assert_eq!(response(&created).0, 0);
-        let options: HashMap<&str, Variant> = options.iter().cloned().collect();
+        let options: Props = options
+            .iter()
+            .map(|(key, val)| ((*key).to_owned(), val.try_clone().expect("option clones")))
+            .collect();
         let selected = self.portal.call(
             "ScreenCast",
             "SelectSources",
-            Variant::tuple_from_iter([
-                Self::path(&self.next("request")),
-                Self::path(&path),
-                "org.example.App".to_variant(),
-                options.to_variant(),
-            ]),
+            (
+                object_path(&self.next("request")),
+                object_path(&path),
+                "org.example.App".to_owned(),
+                options,
+            ),
         );
         assert_eq!(response(&selected).0, 0);
         let request = self.next("request");
         let answer = self.portal.call(
             "ScreenCast",
             "Start",
-            Variant::tuple_from_iter([
-                Self::path(&request),
-                Self::path(&path),
-                "org.example.App".to_variant(),
-                "".to_variant(),
-                HashMap::<&str, Variant>::new().to_variant(),
-            ]),
+            (
+                object_path(&request),
+                object_path(&path),
+                "org.example.App".to_owned(),
+                String::new(),
+                Props::new(),
+            ),
         );
         Sharing {
             cast: self,
@@ -125,7 +119,7 @@ impl Cast {
         }
     }
 
-    fn share(&self, options: &[(&str, Variant)]) -> (Sharing<'_>, Vec<Shared>) {
+    fn share(&self, options: &[(&str, OwnedValue)]) -> (Sharing<'_>, Vec<Shared>) {
         let sharing = self.ask(options);
         self.pick(&["Tab", "space"]);
         let streams = sharing.started();
@@ -166,7 +160,7 @@ impl Cast {
 }
 
 impl Sharing<'_> {
-    fn answered(&self) -> (u32, HashMap<String, Variant>) {
+    fn answered(&self) -> (u32, Props) {
         response(&self.answer)
     }
 
@@ -177,10 +171,7 @@ impl Sharing<'_> {
     }
 
     fn close(&self) {
-        let closed = self
-            .cast
-            .portal
-            .call_at(&self.path, "Session", "Close", None);
+        let closed = self.cast.portal.call_at(&self.path, "Session", "Close", ());
         closed
             .recv_timeout(meridian_testing::PATIENCE)
             .expect("an answer")
@@ -188,16 +179,16 @@ impl Sharing<'_> {
     }
 }
 
-fn streams(results: &HashMap<String, Variant>) -> Vec<Shared> {
-    let streams: Vec<(u32, HashMap<String, Variant>)> = results["streams"].get().expect("streams");
+fn streams(results: &Props) -> Vec<Shared> {
+    let streams: Vec<(u32, Props)> = get(&results["streams"]).expect("streams");
     streams
         .into_iter()
         .map(|(node, properties)| Shared {
             node,
-            source_type: properties["source_type"].get().expect("a source type"),
-            position: properties.get("position").and_then(Variant::get),
-            size: properties["size"].get().expect("a size"),
-            serial: properties["pipewire-serial"].get().expect("a serial"),
+            source_type: get(&properties["source_type"]).expect("a source type"),
+            position: properties.get("position").and_then(get),
+            size: get(&properties["size"]).expect("a size"),
+            serial: get(&properties["pipewire-serial"]).expect("a serial"),
         })
         .collect()
 }
@@ -266,7 +257,7 @@ mod screens {
         for mode in [1u32, 2] {
             compositor.move_pointer(800, 150);
             cast.settle();
-            let (sharing, streams) = cast.share(&[("cursor_mode", mode.to_variant())]);
+            let (sharing, streams) = cast.share(&[("cursor_mode", value(mode))]);
             let consumer = cast.consume(&streams[0], Wants::default());
             consumer.wait_frames(1);
             pictures.push(consumer.heard().picture.clone().expect("a picture"));
@@ -290,7 +281,7 @@ mod screens {
         let compositor = cast.portal.session.compositor();
         compositor.move_pointer(800, 150);
         cast.settle();
-        let (_sharing, streams) = cast.share(&[("cursor_mode", 4u32.to_variant())]);
+        let (_sharing, streams) = cast.share(&[("cursor_mode", value(4u32))]);
         let consumer = cast.consume(&streams[0], Wants::default());
         // The image comes once, then only where it is.
         consumer.wait_for("the cursor with its image", |heard| {
@@ -318,7 +309,7 @@ mod screens {
             .wait_window("Screen Sharing");
         let closed = cast
             .portal
-            .call_at(&sharing.request, "Request", "Close", None);
+            .call_at(&sharing.request, "Request", "Close", ());
         closed
             .recv_timeout(meridian_testing::PATIENCE)
             .expect("an answer")
@@ -340,7 +331,7 @@ mod windows {
         let _green = cast.open("green", GREEN, (200, 150));
         cast.settle();
         let window = cast.portal.session.compositor().wait_window("red");
-        let (_sharing, streams) = cast.share(&[("types", 2u32.to_variant())]);
+        let (_sharing, streams) = cast.share(&[("types", value(2u32))]);
         let [shared] = streams.as_slice() else {
             panic!("one stream: {streams:?}");
         };
@@ -363,7 +354,7 @@ mod windows {
         let cast = Cast::start();
         let red = cast.open("red", RED, (100, 100));
         cast.settle();
-        let (_sharing, streams) = cast.share(&[("types", 2u32.to_variant())]);
+        let (_sharing, streams) = cast.share(&[("types", value(2u32))]);
         let consumer = cast.consume(&streams[0], Wants::default());
         consumer.wait_frames(1);
         std::thread::sleep(Duration::from_millis(1500));
@@ -398,7 +389,7 @@ mod windows {
         let cast = Cast::start();
         let _red = cast.open("red", RED, (100, 100));
         cast.settle();
-        let (_sharing, streams) = cast.share(&[("types", 2u32.to_variant())]);
+        let (_sharing, streams) = cast.share(&[("types", value(2u32))]);
         let consumer = cast.consume(&streams[0], Wants::default());
         consumer.wait_frames(1);
         let compositor = cast.portal.session.compositor();
@@ -423,31 +414,19 @@ mod windows {
         let cast = Cast::start();
         let red = cast.open("red", RED, (100, 100));
         cast.settle();
-        let (sharing, streams) = cast.share(&[("types", 2u32.to_variant())]);
+        let (sharing, streams) = cast.share(&[("types", value(2u32))]);
         let consumer = cast.consume(&streams[0], Wants::default());
         consumer.wait_frames(1);
-        let context = glib::MainContext::new();
-        let closed = Rc::new(Cell::new(false));
-        let hearing = Rc::clone(&closed);
-        let _subscription = context
-            .with_thread_default(|| {
-                cast.portal.connection.subscribe_to_signal(
-                    Some(BACKEND),
-                    Some("org.freedesktop.impl.portal.Session"),
-                    Some("Closed"),
-                    Some(&sharing.path),
-                    None,
-                    DBusSignalFlags::NONE,
-                    move |_| hearing.set(true),
-                )
-            })
-            .expect("the context taken");
+        let closed = SignalLog::subscribe(
+            &cast.portal.connection,
+            Some(BACKEND),
+            "org.freedesktop.impl.portal.Session",
+            Some("Closed"),
+            Some(&sharing.path),
+        );
         cast.portal.version("ScreenCast");
         drop(red);
-        wait_until("the session closed", || {
-            while context.iteration(false) {}
-            closed.get()
-        });
+        wait_until("the session closed", || !closed.snapshot().is_empty());
         wait_until("the stream off the graph", || {
             !cast.on_graph(streams[0].serial)
         });
@@ -457,15 +436,17 @@ mod windows {
 mod remembered {
     use super::*;
 
-    fn token(results: &HashMap<String, Variant>) -> Variant {
-        results["restore_data"].clone()
+    fn token(results: &Props) -> OwnedValue {
+        results["restore_data"]
+            .try_clone()
+            .expect("restore_data clones")
     }
 
-    fn ask_again(cast: &Cast, token: &Variant) -> (u32, HashMap<String, Variant>) {
+    fn ask_again(cast: &Cast, token: &OwnedValue) -> (u32, Props) {
         let sharing = cast.ask(&[
-            ("types", 2u32.to_variant()),
-            ("persist_mode", 2u32.to_variant()),
-            ("restore_data", token.clone()),
+            ("types", value(2u32)),
+            ("persist_mode", value(2u32)),
+            ("restore_data", token.try_clone().expect("token clones")),
         ]);
         sharing.answered()
     }
@@ -475,15 +456,12 @@ mod remembered {
         let cast = Cast::start();
         let red = cast.open("red", RED, (100, 100));
         cast.settle();
-        let sharing = cast.ask(&[
-            ("types", 2u32.to_variant()),
-            ("persist_mode", 2u32.to_variant()),
-        ]);
+        let sharing = cast.ask(&[("types", value(2u32)), ("persist_mode", value(2u32))]);
         // The switch sits just before the buttons.
         cast.pick(&["Shift_L+Tab", "space", "Tab", "Tab", "space"]);
         let (code, results) = sharing.answered();
         assert_eq!(code, 0);
-        assert_eq!(results["persist_mode"].get::<u32>(), Some(2));
+        assert_eq!(get::<u32>(&results["persist_mode"]), Some(2));
 
         let (code, again) = ask_again(&cast, &token(&results));
         assert_eq!(code, 0, "{again:?}");
@@ -515,8 +493,8 @@ mod remembered {
         wait_until("the window gone", || cast.portal.dialogs("red") == 0);
         cast.settle();
         let fourth = cast.ask(&[
-            ("types", 2u32.to_variant()),
-            ("persist_mode", 2u32.to_variant()),
+            ("types", value(2u32)),
+            ("persist_mode", value(2u32)),
             ("restore_data", token(&third)),
         ]);
         cast.pick(&["Escape"]);
@@ -528,14 +506,11 @@ mod remembered {
         let cast = Cast::start();
         let _red = cast.open("red", RED, (100, 100));
         cast.settle();
-        let sharing = cast.ask(&[
-            ("types", 2u32.to_variant()),
-            ("persist_mode", 2u32.to_variant()),
-        ]);
+        let sharing = cast.ask(&[("types", value(2u32)), ("persist_mode", value(2u32))]);
         cast.pick(&["Tab", "space"]);
         let (code, results) = sharing.answered();
         assert_eq!(code, 0);
-        assert_eq!(results["persist_mode"].get::<u32>(), Some(0));
+        assert_eq!(get::<u32>(&results["persist_mode"]), Some(0));
         assert!(!results.contains_key("restore_data"));
     }
 }
@@ -546,10 +521,7 @@ fn several_sources_at_once() {
     let _red = cast.open("red", RED, (100, 100));
     let _green = cast.open("green", GREEN, (300, 250));
     cast.settle();
-    let sharing = cast.ask(&[
-        ("types", 3u32.to_variant()),
-        ("multiple", true.to_variant()),
-    ]);
+    let sharing = cast.ask(&[("types", value(3u32)), ("multiple", value(true))]);
     // The first screen is picked already; add the last window, just before
     // the buttons.
     cast.pick(&["Shift_L+Tab", "space", "Tab", "Tab", "space"]);
@@ -649,7 +621,7 @@ mod gpu {
     }
 
     fn share_window(cast: &Cast, wants: Wants) -> (Sharing<'_>, Consumer) {
-        let (sharing, streams) = cast.share(&[("types", 2u32.to_variant())]);
+        let (sharing, streams) = cast.share(&[("types", value(2u32))]);
         let consumer = cast.consume(&streams[0], wants);
         (sharing, consumer)
     }
@@ -816,7 +788,7 @@ fn closing_a_session_cancels_an_in_flight_start() {
         .recv_timeout(Duration::from_secs(3))
         .expect("Start finishes promptly when session closes")
         .expect("Start returns a portal response");
-    let code: u32 = reply.child_value(0).get().expect("response code");
+    let (code, _): (u32, Props) = reply.body().deserialize().expect("response code");
     assert_ne!(code, 0, "closed session must not return Response::Success");
     wait_until("the Screen Sharing dialog closed", || {
         cast.portal.dialogs("Screen Sharing") == 0

@@ -142,7 +142,9 @@ fn an_instance_placed_is_started_again_through_the_shell() {
         })
         .start();
     let shell = Service::builder("org.meridian.Shell")
-        .object("/org/meridian/Shell", SHELL_XML, |_| Ok(None))
+        .object("/org/meridian/Shell", SHELL_XML, |_| {
+            Ok(meridian_testing::Reply::empty())
+        })
         .start(session.session_bus().address());
     let restart = |instance: &str| {
         said(
@@ -154,12 +156,24 @@ fn an_instance_placed_is_started_again_through_the_shell() {
         )
     };
     assert_eq!(restart("someone/x#2"), (true, String::new(), String::new()));
-    let activated: Vec<String> = shell
+    let activated: Vec<(
+        String,
+        Vec<zbus::zvariant::OwnedValue>,
+        std::collections::HashMap<String, zbus::zvariant::OwnedValue>,
+    )> = shell
         .calls_to("Activate")
         .iter()
-        .map(|call| call.parameters.print(false).to_string())
+        .map(meridian_testing::Call::args)
         .collect();
-    assert_eq!(activated, ["('restart-applet', [<'someone/x#2'>], {})"]);
+    assert_eq!(activated.len(), 1);
+    assert_eq!(activated[0].0, "restart-applet");
+    let params: Vec<&str> = activated[0]
+        .1
+        .iter()
+        .filter_map(|param| param.downcast_ref::<&str>().ok())
+        .collect();
+    assert_eq!(params, ["someone/x#2"]);
+    assert!(activated[0].2.is_empty());
     assert_eq!(
         restart("someone/x"),
         (

@@ -38,7 +38,7 @@ pub use self::{
     font::{FONT, FONT_FAMILY, register_font},
     modem::{ICCID, MODEM_PATH, ModemManager, NETWORKS, PIN, PUK},
     player::{PLAYER_PATH, Song, idle_player, player},
-    service::{Answer, Call, FdAnswer, Properties, Reply, Service, ServiceBuilder},
+    service::{Answer, Call, Properties, Reply, Service, ServiceBuilder, value},
     session::{Session, SessionBuilder},
     tailscale::Tailscaled,
 };

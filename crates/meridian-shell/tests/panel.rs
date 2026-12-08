@@ -14,16 +14,16 @@ use std::{
     time::Duration,
 };
 
-use glib::variant::{Handle, ToVariant};
 use meridian_config::groups::{self, AppletValue, DeviceSettings, DeviceType};
 use meridian_testing::{
     Client, Fake, Image, Input, KeyAction, Keys, LayerInfo, OutputInfo, Reply, Service, Session,
-    SessionBuilder, Song, Switch, TouchAction, Window, WindowId, wait_until,
+    SessionBuilder, Song, Switch, TouchAction, Window, WindowId, value, wait_until,
 };
 use meridian_toolkit::{
     Anchor, Component, Context, Display, Layer, LayerOptions, Running, Surface, WidgetInput,
     WidgetLayout, WidgetLook, empty, layer,
 };
+use zbus::zvariant::{OwnedFd, OwnedObjectPath, OwnedValue, Value};
 
 const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
 const ALPHA: &str = "org.example.Alpha";
@@ -134,7 +134,7 @@ impl Panel {
         let refusing = Arc::new(AtomicBool::new(false));
         let refuses = Arc::clone(&refusing);
         let logind = Service::builder(LOGIND)
-            .object_passing_fds(MANAGER_PATH, MANAGER_XML, move |call| {
+            .object(MANAGER_PATH, MANAGER_XML, move |call| {
                 Ok(match call.method.as_str() {
                     "Suspend" | "PowerOff" if refuses.load(Ordering::Relaxed) => {
                         return Err((
@@ -142,21 +142,18 @@ impl Panel {
                             "refused".to_owned(),
                         ));
                     }
-                    "GetSession" => Reply {
-                        value: Some(
-                            (glib::variant::ObjectPath::try_from(SESSION_PATH).expect("a path"),)
-                                .to_variant(),
-                        ),
-                        fds: Vec::new(),
-                    },
-                    "Inhibit" => Reply {
-                        value: Some((Handle(0),).to_variant()),
-                        fds: vec![UnixStream::pair().expect("a socket pair").0.into()],
-                    },
-                    _ => Reply::default(),
+                    "GetSession" => {
+                        Reply::with((OwnedObjectPath::try_from(SESSION_PATH).expect("a path"),))
+                    }
+                    "Inhibit" => {
+                        let fd: std::os::fd::OwnedFd =
+                            UnixStream::pair().expect("a socket pair").0.into();
+                        Reply::with((OwnedFd::from(fd),))
+                    }
+                    _ => Reply::empty(),
                 })
             })
-            .object(SESSION_PATH, SESSION_XML, |_| Ok(None))
+            .object(SESSION_PATH, SESSION_XML, |_| Ok(Reply::empty()))
             .start(session.system_bus().address());
         let started = before(&session);
         let shell = session.client(session.command(SHELL));
@@ -188,27 +185,16 @@ impl Panel {
         self.activate_with(action, Vec::new());
     }
 
-    fn activate_with(&self, action: &str, parameters: Vec<glib::Variant>) {
+    fn activate_with(&self, action: &str, parameters: Vec<OwnedValue>) {
         self.session
             .session_bus()
             .connect()
-            .call_sync(
+            .call_method(
                 Some("org.meridian.Shell"),
                 "/org/meridian/Shell",
-                "org.gtk.Actions",
+                Some("org.gtk.Actions"),
                 "Activate",
-                Some(
-                    &(
-                        action,
-                        parameters,
-                        std::collections::HashMap::<String, glib::Variant>::new(),
-                    )
-                        .to_variant(),
-                ),
-                None,
-                gio::DBusCallFlags::NONE,
-                -1,
-                gio::Cancellable::NONE,
+                &(action, parameters, HashMap::<String, OwnedValue>::new()),
             )
             .expect("the action run");
     }
@@ -393,49 +379,76 @@ fn tray_app(panel: &Panel, labels: &[&str]) -> Service {
     tray_app_calling_it(panel, TRAY_APP, TRAY_ID, labels)
 }
 
+type MenuEntry = (i32, HashMap<String, OwnedValue>, Vec<OwnedValue>);
+
 fn tray_app_calling_it(panel: &Panel, name: &str, id: &str, labels: &[&str]) -> Service {
     let entries: Vec<_> = (1..)
         .zip(labels)
-        .map(|(id, label)| menu_entry(id, Some(label), &[]))
+        .map(|(id, label)| menu_entry(id, Some(label), Vec::new()))
         .collect();
-    tray_app_with_menu(panel, name, id, &entries)
+    tray_app_with_menu(panel, name, id, entries)
 }
 
-fn menu_entry(id: i32, label: Option<&str>, children: &[glib::Variant]) -> glib::Variant {
-    let properties = glib::VariantDict::new(None);
+fn menu_entry(id: i32, label: Option<&str>, children: Vec<MenuEntry>) -> MenuEntry {
+    let mut properties = HashMap::new();
     match label {
-        Some(label) => properties.insert("label", label),
-        None => properties.insert("children-display", "submenu"),
+        Some(label) => {
+            properties.insert("label".to_owned(), value(label));
+        }
+        None => {
+            properties.insert("children-display".to_owned(), value("submenu"));
+        }
     }
-    glib::Variant::tuple_from_iter([id.to_variant(), properties.end(), children.to_variant()])
+    let children = children
+        .into_iter()
+        .map(|(child_id, child_props, child_items)| {
+            let props: HashMap<String, Value<'static>> = child_props
+                .into_iter()
+                .map(|(key, prop)| (key, Value::from(prop)))
+                .collect();
+            let items: Vec<Value<'static>> = child_items.into_iter().map(Value::from).collect();
+            value((child_id, props, items))
+        })
+        .collect();
+    (id, properties, children)
 }
 
-fn tray_app_with_menu(panel: &Panel, name: &str, id: &str, entries: &[glib::Variant]) -> Service {
+fn clone_menu_entry((id, props, children): &MenuEntry) -> MenuEntry {
+    let props = props
+        .iter()
+        .map(|(key, prop)| (key.clone(), prop.try_clone().expect("value")))
+        .collect();
+    let children = children
+        .iter()
+        .map(|child| child.try_clone().expect("value"))
+        .collect();
+    (*id, props, children)
+}
+
+fn tray_app_with_menu(panel: &Panel, name: &str, id: &str, entries: Vec<MenuEntry>) -> Service {
     let pixels: Vec<u8> = [0xFF, 0xFF, 0, 0].repeat(16 * 16);
-    let layout = glib::Variant::tuple_from_iter([1u32.to_variant(), menu_entry(0, None, entries)]);
+    let root = menu_entry(0, None, entries);
     let app = Service::builder(name)
         .object_with_properties(
             ITEM_PATH,
             ITEM_XML,
-            &[
-                ("Id", id.to_variant()),
-                ("Status", "Active".to_variant()),
-                ("IconPixmap", vec![(16i32, 16i32, pixels)].to_variant()),
+            [
+                ("Id", value(id)),
+                ("Status", value("Active")),
+                ("IconPixmap", value(vec![(16i32, 16i32, pixels)])),
                 (
                     "Menu",
-                    glib::variant::ObjectPath::try_from(MENU_PATH)
-                        .expect("a path")
-                        .to_variant(),
+                    value(OwnedObjectPath::try_from(MENU_PATH).expect("a path")),
                 ),
-                ("ItemIsMenu", false.to_variant()),
+                ("ItemIsMenu", value(false)),
             ],
-            |_, _| Ok(None),
+            |_, _| Ok(Reply::empty()),
         )
         .object(MENU_PATH, MENU_XML, move |call| {
             Ok(match call.method.as_str() {
-                "AboutToShow" => Some((false,).to_variant()),
-                "GetLayout" => Some(layout.clone()),
-                _ => None,
+                "AboutToShow" => Reply::with((false,)),
+                "GetLayout" => Reply::with((1u32, clone_menu_entry(&root))),
+                _ => Reply::empty(),
             })
         })
         .start(panel.session.session_bus().address());
@@ -445,16 +458,12 @@ fn tray_app_with_menu(panel: &Panel, name: &str, id: &str, entries: &[glib::Vari
         bus.has_owner(&connection, WATCHER)
     });
     connection
-        .call_sync(
+        .call_method(
             Some(WATCHER),
             "/StatusNotifierWatcher",
-            WATCHER,
+            Some(WATCHER),
             "RegisterStatusNotifierItem",
-            Some(&(name,).to_variant()),
-            None,
-            gio::DBusCallFlags::NONE,
-            -1,
-            gio::Cancellable::NONE,
+            &(name,),
         )
         .expect("the icon registered");
     app
@@ -676,16 +685,13 @@ fn lock_and_suspend_are_asked_of_logind() {
     panel.activate("suspend");
     panel.wait_called("Suspend");
     let suspend = panel.logind.calls_to("Suspend");
-    assert_eq!(suspend[0].parameters.get::<(bool,)>(), Some((true,)));
+    assert!(suspend[0].args::<bool>());
 }
 
 fn power_button_pressed(panel: &Panel) {
     panel.wait_called("Inhibit");
     let inhibit = panel.logind.calls_to("Inhibit");
-    let (what, _, _, mode) = inhibit[0]
-        .parameters
-        .get::<(String, String, String, String)>()
-        .expect("what to inhibit");
+    let (what, _, _, mode): (String, String, String, String) = inhibit[0].args();
     assert_eq!(
         (what.as_str(), mode.as_str()),
         ("handle-power-key", "block")
@@ -2303,9 +2309,8 @@ fn tray_icons_show_in_the_bar_with_their_menus_on_a_card() {
     compositor.click(panel.card_middle(lines[0]), lines[0]);
     wait_until("the app to hear Open chosen", || {
         app.calls_to("Event").iter().any(|call| {
-            call.parameters
-                .get::<(i32, String, glib::Variant, u32)>()
-                .is_some_and(|(id, event, _, _)| id == 1 && event == "clicked")
+            call.try_args::<(i32, String, OwnedValue, u32)>()
+                .is_ok_and(|(id, event, _, _)| id == 1 && event == "clicked")
         })
     });
     wait_until("the menu to close", || panel.card_top(x).is_none());
@@ -2407,7 +2412,7 @@ fn a_tray_icon_s_app_brings_its_window_from_another_workspace() {
                 .unwrap(),
         "the token came after the click"
     );
-    let (token,) = calls[handed].parameters.get::<(String,)>().unwrap();
+    let token: String = calls[handed].args();
     windows[0].activate(&token);
     wait_until("the window to come forward", || {
         compositor.window(ids[0]).focused
@@ -2537,9 +2542,13 @@ fn a_tray_menu_opens_its_submenus() {
         &panel,
         TRAY_APP,
         TRAY_ID,
-        &[
-            menu_entry(1, Some("Open"), &[]),
-            menu_entry(2, Some("More"), &[menu_entry(3, Some("Deeper"), &[])]),
+        vec![
+            menu_entry(1, Some("Open"), Vec::new()),
+            menu_entry(
+                2,
+                Some("More"),
+                vec![menu_entry(3, Some("Deeper"), Vec::new())],
+            ),
         ],
     );
     let compositor = panel.session.compositor();
@@ -2561,9 +2570,8 @@ fn a_tray_menu_opens_its_submenus() {
     compositor.click(panel.card_middle(lines[1]), lines[1]);
     wait_until("the app to hear Deeper chosen", || {
         app.calls_to("Event").iter().any(|call| {
-            call.parameters
-                .get::<(i32, String, glib::Variant, u32)>()
-                .is_some_and(|(id, event, _, _)| id == 3 && event == "clicked")
+            call.try_args::<(i32, String, OwnedValue, u32)>()
+                .is_ok_and(|(id, event, _, _)| id == 3 && event == "clicked")
         })
     });
     let complaints: Vec<String> = panel
@@ -2597,16 +2605,12 @@ fn tray_icons_come_back_with_the_shell_started_again() {
         std::thread::sleep(Duration::from_millis(1));
     }
     app.connection()
-        .call_sync(
+        .call_method(
             Some(WATCHER),
             "/StatusNotifierWatcher",
-            WATCHER,
+            Some(WATCHER),
             "RegisterStatusNotifierItem",
-            Some(&(TRAY_APP,).to_variant()),
-            None,
-            gio::DBusCallFlags::NONE,
-            -1,
-            gio::Cancellable::NONE,
+            &(TRAY_APP,),
         )
         .expect("the icon registered again");
     wait_until("the icon back in the bar", || {
@@ -2624,23 +2628,17 @@ fn a_tray_icon_goes_with_its_app() {
     });
     let connection = panel.session.session_bus().connect();
     let listed = || {
-        connection
-            .call_sync(
+        let reply = connection
+            .call_method(
                 Some(WATCHER),
                 "/StatusNotifierWatcher",
-                "org.freedesktop.DBus.Properties",
+                Some("org.freedesktop.DBus.Properties"),
                 "Get",
-                Some(&(WATCHER, "RegisteredStatusNotifierItems").to_variant()),
-                None,
-                gio::DBusCallFlags::NONE,
-                -1,
-                gio::Cancellable::NONE,
+                &(WATCHER, "RegisteredStatusNotifierItems"),
             )
-            .expect("the watcher's icons")
-            .child_value(0)
-            .as_variant()
-            .and_then(|listed| listed.get::<Vec<String>>())
-            .expect("a list of icons")
+            .expect("the watcher's icons");
+        let items: OwnedValue = reply.body().deserialize().expect("property");
+        Vec::<String>::try_from(items).expect("a list of icons")
     };
     assert_eq!(listed().len(), 1, "{:?}", listed());
     drop(app);
@@ -2934,10 +2932,10 @@ fn privacy(panel: &Panel) -> Service {
         .properties(
             PRIVACY_PATH,
             PRIVACY_XML,
-            &[
-                ("Recording", Vec::<String>::new().to_variant()),
-                ("Filming", false.to_variant()),
-                ("SharingScreen", false.to_variant()),
+            [
+                ("Recording", value(Vec::<String>::new())),
+                ("Filming", value(false)),
+                ("SharingScreen", value(false)),
             ],
         )
         .start(panel.session.session_bus().address())
@@ -2962,23 +2960,23 @@ fn an_app_recording_sound_shows_beside_the_clock_until_it_stops() {
     assert!(warning_columns(&panel).is_empty());
     daemon
         .properties(PRIVACY_PATH)
-        .set("Recording", vec!["Recorder"].to_variant());
+        .set("Recording", value(vec!["Recorder"]));
     wait_until("the microphone beside the clock", || {
         !warning_columns(&panel).is_empty()
     });
     let microphone = warning_columns(&panel).len();
     daemon
         .properties(PRIVACY_PATH)
-        .set("SharingScreen", true.to_variant());
+        .set("SharingScreen", value(true));
     wait_until("the screen shared beside it", || {
         warning_columns(&panel).len() > microphone
     });
     daemon
         .properties(PRIVACY_PATH)
-        .set("Recording", Vec::<String>::new().to_variant());
+        .set("Recording", value(Vec::<String>::new()));
     daemon
         .properties(PRIVACY_PATH)
-        .set("SharingScreen", false.to_variant());
+        .set("SharingScreen", value(false));
     wait_until("nothing beside the clock", || {
         warning_columns(&panel).is_empty()
     });
@@ -2996,7 +2994,7 @@ fn a_sandboxed_app_recording_is_named_by_its_entry() {
     let daemon = privacy(&panel);
     daemon
         .properties(PRIVACY_PATH)
-        .set("Recording", vec!["org.example.Boxed"].to_variant());
+        .set("Recording", value(vec!["org.example.Boxed"]));
     wait_until("the app named beside the clock", || {
         let views = panel.session.access().views("meridian-shell");
         views
@@ -3031,7 +3029,7 @@ fn without_privacy_on_the_bar_the_control_center_button_shows_what_apps_do() {
     assert!(!at_end());
     daemon
         .properties(PRIVACY_PATH)
-        .set("Recording", vec!["Recorder"].to_variant());
+        .set("Recording", value(vec!["Recorder"]));
     wait_until("the microphone on the Control Center button", at_end);
     assert!(
         warning_columns(&panel).is_empty(),
@@ -3039,7 +3037,7 @@ fn without_privacy_on_the_bar_the_control_center_button_shows_what_apps_do() {
     );
     daemon
         .properties(PRIVACY_PATH)
-        .set("Recording", Vec::<String>::new().to_variant());
+        .set("Recording", value(Vec::<String>::new()));
     wait_until("nothing on the Control Center button", || !at_end());
 }
 
@@ -3049,7 +3047,7 @@ fn over_a_fullscreen_window_a_chip_shows_while_an_app_records() {
     let daemon = privacy(&panel);
     daemon
         .properties(PRIVACY_PATH)
-        .set("Recording", vec!["Recorder"].to_variant());
+        .set("Recording", value(vec!["Recorder"]));
     wait_until("the microphone beside the clock", || {
         !warning_columns(&panel).is_empty()
     });
@@ -3069,11 +3067,11 @@ fn over_a_fullscreen_window_a_chip_shows_while_an_app_records() {
     wait_until("the chip over the window", chip);
     daemon
         .properties(PRIVACY_PATH)
-        .set("Recording", Vec::<String>::new().to_variant());
+        .set("Recording", value(Vec::<String>::new()));
     wait_until("the chip gone with the microphone", || !chip());
     daemon
         .properties(PRIVACY_PATH)
-        .set("Recording", vec!["Recorder"].to_variant());
+        .set("Recording", value(vec!["Recorder"]));
     wait_until("the chip again", chip);
     compositor.fullscreen(ids[0], false);
     wait_until("the chip gone with the window", || !chip());
@@ -3090,12 +3088,12 @@ fn controlling_portal(panel: &Panel) -> Service {
         .object_with_properties(
             SHARING_PATH,
             SHARING_XML,
-            &[("Controlled", true.to_variant())],
+            [("Controlled", value(true))],
             |call, properties| {
                 if call.method == "Stop" {
-                    properties.set("Controlled", false.to_variant());
+                    properties.set("Controlled", value(false));
                 }
-                Ok(None)
+                Ok(Reply::empty())
             },
         )
         .start(panel.session.session_bus().address())
@@ -3164,7 +3162,7 @@ fn a_microphone_alone_opens_no_menu() {
     let daemon = privacy(&panel);
     daemon
         .properties(PRIVACY_PATH)
-        .set("Recording", vec!["Recorder"].to_variant());
+        .set("Recording", value(vec!["Recorder"]));
     wait_until("the microphone beside the clock", || {
         !warning_columns(&panel).is_empty()
     });
@@ -3328,14 +3326,14 @@ fn an_applet_s_program_is_started_again_by_its_instance() {
     );
     let starts = panel.session.directory().join("starts");
     wait_until("it started", || read(&starts).lines().count() == 1);
-    panel.activate_with("restart-applet", vec!["someone/other".to_variant()]);
+    panel.activate_with("restart-applet", vec![value("someone/other")]);
     std::thread::sleep(Duration::from_millis(500));
     assert_eq!(
         read(&starts).lines().count(),
         1,
         "another instance's started"
     );
-    panel.activate_with("restart-applet", vec!["someone/restarted".to_variant()]);
+    panel.activate_with("restart-applet", vec![value("someone/restarted")]);
     wait_until("it started again", || read(&starts).lines().count() == 2);
 }
 
@@ -3853,11 +3851,10 @@ fn keyring(
     key: &str,
     secret: std::sync::Arc<std::sync::Mutex<String>>,
 ) -> Service {
-    use glib::variant::ObjectPath;
     const LOGIN: &str = "/org/freedesktop/secrets/collection/login";
     const ITEM: &str = "/org/freedesktop/secrets/collection/login/1";
     const OPENED: &str = "/org/freedesktop/secrets/session/s1";
-    let path = |path: &str| ObjectPath::try_from(path).expect("a path");
+    let path = |path: &str| OwnedObjectPath::try_from(path).expect("a path");
     let attributes = HashMap::from([
         ("xdg:schema".to_owned(), "org.meridian.Applet".to_owned()),
         ("instance".to_owned(), instance.to_owned()),
@@ -3869,33 +3866,29 @@ fn keyring(
             "/org/freedesktop/secrets",
             SECRET_SERVICE_XML,
             move |call| {
-                Ok(Some(match call.method.as_str() {
-                    "OpenSession" => ("".to_variant(), path(OPENED)).to_variant(),
-                    "ReadAlias" => (path(LOGIN),).to_variant(),
-                    "Unlock" => (vec![path(LOGIN)], path("/")).to_variant(),
+                Ok(match call.method.as_str() {
+                    "OpenSession" => Reply::with((value(""), path(OPENED))),
+                    "ReadAlias" => Reply::with((path(LOGIN),)),
+                    "Unlock" => Reply::with((vec![path(LOGIN)], path("/"))),
                     "GetSecrets" => {
                         let secret = secret.lock().expect("the secret").as_bytes().to_vec();
                         let kept = (path(OPENED), Vec::<u8>::new(), secret, "text/plain");
-                        (HashMap::from([(path(ITEM), kept)]),).to_variant()
+                        Reply::with((HashMap::from([(path(ITEM), kept)]),))
                     }
-                    _ => return Ok(None),
-                }))
+                    _ => Reply::empty(),
+                })
             },
         )
         .object(LOGIN, SECRET_COLLECTION_XML, move |call| {
-            let (wanted,): (HashMap<String, String>,) = call.parameters.get().expect("attributes");
+            let wanted: HashMap<String, String> = call.args();
             let found = wanted
                 .iter()
-                .all(|(name, value)| searched.get(name) == Some(value));
+                .all(|(name, prop)| searched.get(name) == Some(prop));
             let items = if found { vec![path(ITEM)] } else { Vec::new() };
-            Ok(Some((items,).to_variant()))
+            Ok(Reply::with((items,)))
         })
-        .object(OPENED, SECRET_SESSION_XML, |_| Ok(None))
-        .properties(
-            ITEM,
-            SECRET_ITEM_XML,
-            &[("Attributes", attributes.to_variant())],
-        )
+        .object(OPENED, SECRET_SESSION_XML, |_| Ok(Reply::empty()))
+        .properties(ITEM, SECRET_ITEM_XML, [("Attributes", value(attributes))])
         .start(session.session_bus().address())
 }
 
@@ -4001,7 +3994,7 @@ fn an_applet_runs_in_a_scope_killed_with_it() {
             fs::create_dir_all(manager.parent().expect("a folder")).expect("systemd's folder");
             fs::write(&manager, "").expect("systemd's socket");
             let systemd = Service::builder(SYSTEMD)
-                .object(SYSTEMD_PATH, SYSTEMD_XML, |_| Ok(None))
+                .object(SYSTEMD_PATH, SYSTEMD_XML, |_| Ok(Reply::empty()))
                 .start(session.session_bus().address());
             let folder = put_applet(
                 session,
@@ -4015,7 +4008,7 @@ fn an_applet_runs_in_a_scope_killed_with_it() {
     );
     let killed = |unit: &str| {
         systemd.calls_to("KillUnit").iter().any(|call| {
-            call.parameters.get::<(String, String, i32)>()
+            call.try_args::<(String, String, i32)>().ok()
                 == Some((unit.to_owned(), "all".to_owned(), 9))
         })
     };
@@ -4250,7 +4243,7 @@ fn an_applet_for_the_second_protocol_hears_the_session() {
             MANAGER_PATH,
             "org.freedesktop.login1.Manager",
             "PrepareForSleep",
-            Some(&(false,).to_variant()),
+            &(false,),
         );
         read(&events).contains("{\"event\":\"resumed\"}")
     });
@@ -5072,18 +5065,8 @@ fn between_tracks(player: &meridian_testing::Service) {
         meridian_testing::PLAYER_PATH,
         "org.mpris.MediaPlayer2.Player",
     );
-    properties.set("PlaybackStatus", "Stopped".to_variant());
-    properties.set(
-        "Metadata",
-        HashMap::<String, glib::Variant>::new().to_variant(),
-    );
-}
-
-fn quit(player: &meridian_testing::Service) {
-    player
-        .connection()
-        .close_sync(gio::Cancellable::NONE)
-        .expect("the player gone");
+    properties.set("PlaybackStatus", value("Stopped"));
+    properties.set("Metadata", value(HashMap::<String, Value<'_>>::new()));
 }
 
 #[test]
@@ -5092,7 +5075,7 @@ fn now_playing_leaves_out_a_player_that_never_had_a_track() {
     let _browser = meridian_testing::idle_player(&panel.session, "Browser");
     let other = meridian_testing::player(&panel.session, "Tester", &Song::new());
     wait_until("the pill", || lit(&panel));
-    quit(&other);
+    drop(other);
     wait_until("the pill gone with the player", || !lit(&panel));
 }
 
@@ -5108,7 +5091,7 @@ fn now_playing_keeps_a_player_s_last_track_until_another_plays() {
     }
     let other = meridian_testing::player(&panel.session, "Tester", &Song::new());
     wait_until("the other player shown", || lit(&panel));
-    quit(&other);
+    drop(other);
     wait_until("the pill gone with the one that played", || !lit(&panel));
 }
 
@@ -5461,37 +5444,28 @@ fn sandboxed_tray_items_cannot_load_host_icon_paths_or_theme_folders() {
         .object_with_properties(
             ITEM_PATH,
             HOST_ITEM_XML,
-            &[
-                ("Id", "host-tray".to_variant()),
-                ("Status", "Active".to_variant()),
-                (
-                    "IconName",
-                    host_file.to_string_lossy().as_ref().to_variant(),
-                ),
-                ("IconThemePath", "".to_variant()),
-                ("IconPixmap", Vec::<(i32, i32, Vec<u8>)>::new().to_variant()),
+            [
+                ("Id", value("host-tray")),
+                ("Status", value("Active")),
+                ("IconName", value(host_file.to_string_lossy().as_ref())),
+                ("IconThemePath", value("")),
+                ("IconPixmap", value(Vec::<(i32, i32, Vec<u8>)>::new())),
                 (
                     "Menu",
-                    glib::variant::ObjectPath::try_from("/")
-                        .expect("root path")
-                        .to_variant(),
+                    value(OwnedObjectPath::try_from("/").expect("root path")),
                 ),
-                ("ItemIsMenu", false.to_variant()),
+                ("ItemIsMenu", value(false)),
             ],
-            |_, _| Ok(None),
+            |_, _| Ok(Reply::empty()),
         )
         .start(bus.address());
     connection
-        .call_sync(
+        .call_method(
             Some(WATCHER),
             "/StatusNotifierWatcher",
-            WATCHER,
+            Some(WATCHER),
             "RegisterStatusNotifierItem",
-            Some(&("org.example.HostTray",).to_variant()),
-            None,
-            gio::DBusCallFlags::NONE,
-            -1,
-            gio::Cancellable::NONE,
+            &("org.example.HostTray",),
         )
         .expect("host tray item registered");
     wait_until("unsandboxed host icon path shown", || {

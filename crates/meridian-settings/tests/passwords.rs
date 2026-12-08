@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use glib::{prelude::*, variant::ObjectPath};
+use zbus::zvariant::OwnedObjectPath;
 
 use super::*;
 
@@ -36,8 +36,8 @@ const LOGIN: &str = "/org/freedesktop/secrets/collection/login";
 const MAIL: &str = "/org/freedesktop/secrets/collection/login/1";
 const NEW_PASSWORD: &str = "/org/freedesktop/secrets/prompt/1";
 
-fn path(path: &str) -> ObjectPath {
-    ObjectPath::try_from(path).unwrap()
+fn path(path: &str) -> OwnedObjectPath {
+    OwnedObjectPath::try_from(path).expect("object path")
 }
 
 fn keyring(session: &Session, locks_keys: bool) -> Service {
@@ -46,48 +46,56 @@ fn keyring(session: &Session, locks_keys: bool) -> Service {
         .object_with_properties(
             "/org/freedesktop/secrets",
             SERVICE,
-            &[("Collections", vec![path(LOGIN)].to_variant())],
+            [("Collections", value(vec![path(LOGIN)]))],
             move |call, _| {
-                Ok(Some(match call.method.as_str() {
-                    "Lock" | "Unlock" => (vec![path(LOGIN)], none()).to_variant(),
-                    "ChangeLock" => (path(NEW_PASSWORD),).to_variant(),
-                    _ => return Ok(None),
-                }))
+                Ok(match call.method.as_str() {
+                    "Lock" | "Unlock" => Reply::with((vec![path(LOGIN)], none())),
+                    "ChangeLock" => Reply::with((path(NEW_PASSWORD),)),
+                    _ => Reply::empty(),
+                })
             },
         )
         .properties(
             LOGIN,
             COLLECTION,
-            &[
-                ("Label", "Login".to_variant()),
-                ("Locked", false.to_variant()),
-                ("Items", vec![path(MAIL)].to_variant()),
+            [
+                ("Label", value("Login")),
+                ("Locked", value(false)),
+                ("Items", value(vec![path(MAIL)])),
             ],
         )
         .object_with_properties(
             MAIL,
             ITEM,
-            &[
-                ("Label", "Mail account".to_variant()),
+            [
+                ("Label", value("Mail account")),
                 (
                     "Attributes",
-                    HashMap::from([("application", "Mail")]).to_variant(),
+                    value(HashMap::from([("application", "Mail")])),
                 ),
-                ("Modified", 1_700_000_000u64.to_variant()),
+                ("Modified", value(1_700_000_000u64)),
             ],
-            move |call, _| Ok((call.method == "Delete").then(|| (none(),).to_variant())),
+            move |call, _| {
+                Ok(if call.method == "Delete" {
+                    Reply::with((none(),))
+                } else {
+                    Reply::empty()
+                })
+            },
         )
-        .object(NEW_PASSWORD, PROMPT, |_| Ok(None))
+        .object(NEW_PASSWORD, PROMPT, |_| Ok(Reply::empty()))
         .object("/org/meridian/Keyring", KEYRING, move |call| {
             match call.method.as_str() {
-                "SshKeys" => Ok(Some(
-                    (vec![("/home/me/.ssh/id_ed25519", "me@host", true)],).to_variant(),
-                )),
+                "SshKeys" => Ok(Reply::with((vec![(
+                    "/home/me/.ssh/id_ed25519",
+                    "me@host",
+                    true,
+                )],))),
                 "LockSshKey" if !locks_keys => Err((
                     "org.freedesktop.DBus.Error.Failed".to_owned(),
                     "the agent did not answer".to_owned(),
                 )),
-                _ => Ok(None),
+                _ => Ok(Reply::empty()),
             }
         })
         .start(session.session_bus().address())
@@ -146,7 +154,7 @@ fn the_signals_of_one_change_read_the_keyrings_once() {
             LOGIN,
             "org.freedesktop.Secret.Collection",
             "ItemChanged",
-            Some(&(path(MAIL),).to_variant()),
+            &(path(MAIL),),
         );
     }
     wait_until("the keyrings read again", || read() > before);
@@ -171,7 +179,7 @@ fn a_keyring_is_locked() {
         keyring
             .calls_to("Lock")
             .iter()
-            .any(|call| call.parameters.get::<(Vec<ObjectPath>,)>() == Some((vec![path(LOGIN)],)))
+            .any(|call| call.try_args::<Vec<OwnedObjectPath>>().ok() == Some(vec![path(LOGIN)]))
     });
 }
 
@@ -183,7 +191,7 @@ fn a_keyring_is_given_a_new_password() {
         keyring
             .calls_to("ChangeLock")
             .iter()
-            .any(|call| call.parameters.get::<(ObjectPath,)>() == Some((path(LOGIN),)))
+            .any(|call| call.try_args::<OwnedObjectPath>().ok() == Some(path(LOGIN)))
     });
     wait_until("the keyring's prompt shown", || {
         keyring
@@ -199,7 +207,7 @@ fn an_unlocked_ssh_key_is_locked() {
     settings.click_within(&[KEY_ROW], Role::Button, "Lock");
     wait_until("the key locked", || {
         keyring.calls_to("LockSshKey").iter().any(|call| {
-            call.parameters.get::<(String,)>() == Some(("/home/me/.ssh/id_ed25519".to_owned(),))
+            call.try_args::<String>().ok().as_deref() == Some("/home/me/.ssh/id_ed25519")
         })
     });
 }

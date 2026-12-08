@@ -7,17 +7,17 @@
 )]
 
 use std::{
+    collections::HashMap,
     fs,
     io::{BufRead, BufReader},
     path::Path,
     process::{Child, Command, Stdio},
-    sync::{Arc, Mutex, mpsc},
     thread,
     time::{Duration, Instant},
 };
 
-use gio::{DBusConnection, DBusConnectionFlags, DBusNodeInfo, prelude::*};
-use glib::Variant;
+use meridian_testing::{Reply, Service, value};
+use zbus::zvariant::OwnedValue;
 
 const DAEMON_XML: &str = r#"<node><interface name="org.meridian.Brightness">
   <method name="SetDisplayBrightness">
@@ -80,74 +80,29 @@ fn bus(directory: &Path) -> (Killed, String) {
     (Killed(daemon), address.trim().to_owned())
 }
 
-type Heard = Arc<Mutex<Vec<(String, Variant)>>>;
-
-fn stand_ins(address: &str) -> Heard {
-    let heard: Heard = Arc::default();
-    let kept = Arc::clone(&heard);
-    let address = address.to_owned();
-    let (started, starting) = mpsc::channel();
-    thread::spawn(move || {
-        let context = glib::MainContext::new();
-        let _default = context.acquire().unwrap();
-        context
-            .with_thread_default(|| {
-                let connection = DBusConnection::for_address_sync(
-                    &address,
-                    DBusConnectionFlags::AUTHENTICATION_CLIENT
-                        | DBusConnectionFlags::MESSAGE_BUS_CONNECTION,
-                    None,
-                    gio::Cancellable::NONE,
-                )
-                .unwrap();
-                let mut registrations = Vec::new();
-                for (path, xml) in [
-                    ("/org/meridian/Brightness", DAEMON_XML),
-                    ("/org/meridian/Shell", SHELL_XML),
-                ] {
-                    let interface = DBusNodeInfo::for_xml(xml).unwrap().interfaces()[0].clone();
-                    let heard = Arc::clone(&kept);
-                    registrations.push(
-                        connection
-                            .register_object(path, &interface)
-                            .method_call(move |_, _, _, _, method, parameters, invocation| {
-                                let stepped = (method == "StepDisplayBrightness").then(|| {
-                                    let (_, step) = parameters.get::<(String, f64)>().unwrap();
-                                    (0.5 + step,).to_variant()
-                                });
-                                heard.lock().unwrap().push((method.to_owned(), parameters));
-                                invocation.return_value(stepped.as_ref());
-                            })
-                            .property(|_, _, _, _, _| {
-                                vec![("DP-1", 0.8, true), ("HEADLESS-1", 0.5, true)].to_variant()
-                            })
-                            .build()
-                            .unwrap(),
-                    );
+fn stand_ins(address: &str) -> (Service, Service) {
+    let daemon = Service::builder("org.meridian.Daemon")
+        .object_with_properties(
+            "/org/meridian/Brightness",
+            DAEMON_XML,
+            [(
+                "Displays",
+                value(vec![("DP-1", 0.8_f64, true), ("HEADLESS-1", 0.5_f64, true)]),
+            )],
+            |call, _| {
+                if call.method == "StepDisplayBrightness" {
+                    let (_, step): (String, f64) = call.args();
+                    Ok(Reply::with((0.5 + step,)))
+                } else {
+                    Ok(Reply::empty())
                 }
-                for name in ["org.meridian.Daemon", "org.meridian.Shell"] {
-                    connection
-                        .call_sync(
-                            Some("org.freedesktop.DBus"),
-                            "/org/freedesktop/DBus",
-                            "org.freedesktop.DBus",
-                            "RequestName",
-                            Some(&(name, 4u32).to_variant()),
-                            None,
-                            gio::DBusCallFlags::NONE,
-                            -1,
-                            gio::Cancellable::NONE,
-                        )
-                        .unwrap();
-                }
-                started.send(()).unwrap();
-                glib::MainLoop::new(Some(&context), false).run();
-                drop(registrations);
-            })
-            .unwrap();
-    });
-    starting.recv().unwrap();
-    heard
+            },
+        )
+        .start(address);
+    let shell = Service::builder("org.meridian.Shell")
+        .object("/org/meridian/Shell", SHELL_XML, |_| Ok(Reply::empty()))
+        .start(address);
+    (daemon, shell)
 }
 
 fn output(control: &Path, address: &str, words: &[&str]) -> (Option<i32>, String) {
@@ -181,43 +136,29 @@ fn brightness_goes_to_the_display_under_the_pointer_and_shows() {
     );
     wait_for("the control socket", || control.exists());
     let (_bus, address) = bus(directory.path());
-    let heard = stand_ins(&address);
-    let calls = |method: &str| -> Vec<Variant> {
-        heard
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(heard, _)| heard == method)
-            .map(|(_, parameters)| parameters.clone())
-            .collect()
-    };
+    let (daemon, shell) = stand_ins(&address);
 
     let (status, printed) = output(&control, &address, &["brightness", "up"]);
     assert_eq!(status, Some(0), "{printed}");
-    let stepped = calls("StepDisplayBrightness");
+    let stepped = daemon.calls_to("StepDisplayBrightness");
     assert_eq!(stepped.len(), 1);
-    let (display, step) = stepped[0].get::<(String, f64)>().unwrap();
+    let (display, step): (String, f64) = stepped[0].args();
     assert_eq!(display, "HEADLESS-1");
     assert!((step - 0.05).abs() < 1e-9, "stepped by {step}");
-    let shown = calls("Activate");
+    let shown = shell.calls_to("Activate");
     assert_eq!(shown.len(), 1);
-    let (action, parameters, _) = shown[0]
-        .get::<(
-            String,
-            Vec<Variant>,
-            std::collections::HashMap<String, Variant>,
-        )>()
-        .unwrap();
+    let (action, parameters, _): (String, Vec<OwnedValue>, HashMap<String, OwnedValue>) =
+        shown[0].args();
     assert_eq!(action, "brightness-osd");
-    assert_eq!(parameters[0].get::<f64>(), Some(0.5 + step));
+    assert_eq!(parameters[0].downcast_ref::<f64>().ok(), Some(0.5 + step));
     assert!(printed.contains(r#""name":"DP-1""#), "{printed}");
 
     let (status, _) = output(&control, &address, &["all", "brightness", "40%"]);
     assert_eq!(status, Some(0));
-    let set = calls("SetDisplayBrightness");
+    let set = daemon.calls_to("SetDisplayBrightness");
     assert_eq!(
         set.iter()
-            .map(|call| call.get::<(String, f64)>().unwrap())
+            .map(meridian_testing::Call::args::<(String, f64)>)
             .collect::<Vec<_>>(),
         [("DP-1".to_owned(), 0.4), ("HEADLESS-1".to_owned(), 0.4)]
     );

@@ -6,15 +6,22 @@
 )]
 
 use crate::support;
-use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::mpsc};
+use std::{collections::HashMap, sync::mpsc};
 
-use gio::{DBusSignalFlags, prelude::*};
-use glib::{Variant, variant::ObjectPath};
 use meridian_config::groups::{
     Accent, Fonts, Motion, Sound, Style, Themes, WallpaperAccent, Windows,
 };
-use meridian_testing::{PATIENCE, Session, SessionBuilder, Window, wait_until};
-use support::{BACKEND, OBJECT, Png, Portal, close_to, dialog, response};
+use meridian_testing::{PATIENCE, Session, SessionBuilder, Window, value, wait_until};
+use serde::Serialize;
+use support::{
+    BACKEND, OBJECT, Png, Portal, Props, SignalLog, close_to, dialog, error_name, get, object_path,
+    response,
+};
+use zbus::{
+    Message,
+    blocking::Connection as BusConnection,
+    zvariant::{DynamicType, OwnedFd, OwnedObjectPath, OwnedValue},
+};
 
 const APPEARANCE: &str = "org.freedesktop.appearance";
 
@@ -29,11 +36,10 @@ mod settings {
         let mut keys: Vec<&str> = appearance.keys().map(String::as_str).collect();
         keys.sort_unstable();
         assert_eq!(keys, ["accent-color", "color-scheme", "reduced-motion"]);
-        assert_eq!(appearance["color-scheme"].get::<u32>(), Some(2));
-        assert_eq!(appearance["reduced-motion"].get::<u32>(), Some(0));
-        let (red, green, blue) = appearance["accent-color"]
-            .get::<(f64, f64, f64)>()
-            .expect("a colour");
+        assert_eq!(get::<u32>(&appearance["color-scheme"]), Some(2));
+        assert_eq!(get::<u32>(&appearance["reduced-motion"]), Some(0));
+        let (red, green, blue) =
+            get::<(f64, f64, f64)>(&appearance["accent-color"]).expect("a colour");
         assert!(
             blue > red && blue > green,
             "blue by default, not {red} {green} {blue}"
@@ -48,14 +54,14 @@ mod settings {
         wait_until("the scheme read as dark", || {
             portal
                 .read_one(APPEARANCE, "color-scheme")
-                .is_ok_and(|value| value.get::<u32>() == Some(1))
+                .is_ok_and(|val| get::<u32>(&val) == Some(1))
         });
         portal.appearance(|appearance| appearance.accent = Accent::Orange);
         wait_until("the accent read as orange", || {
             portal
                 .read_one(APPEARANCE, "accent-color")
                 .ok()
-                .and_then(|value| value.get::<(f64, f64, f64)>())
+                .and_then(|val| get::<(f64, f64, f64)>(&val))
                 .is_some_and(|(red, green, blue)| red > green && red > blue)
         });
     }
@@ -70,7 +76,7 @@ mod settings {
                 portal
                     .read_one(APPEARANCE, "accent-color")
                     .ok()
-                    .and_then(|value| value.get::<(f64, f64, f64)>())
+                    .and_then(|val| get::<(f64, f64, f64)>(&val))
                     == Some(wanted)
             });
         };
@@ -91,7 +97,7 @@ mod settings {
             portal
                 .read_one("org.gnome.desktop.interface", "accent-color")
                 .ok()
-                .and_then(|value| value.str().map(str::to_owned))
+                .and_then(|val| get::<String>(&val))
                 .is_some_and(|name| name == nearest)
         });
     }
@@ -126,7 +132,7 @@ mod settings {
         wait_until("the buttons read as set", || {
             portal
                 .read_one("org.gnome.desktop.wm.preferences", "button-layout")
-                .is_ok_and(|value| value.str() == Some(layout))
+                .is_ok_and(|val| get::<String>(&val).as_deref() == Some(layout))
         });
     }
 
@@ -137,7 +143,7 @@ mod settings {
             portal
                 .read_one("org.gnome.desktop.sound", "theme-name")
                 .ok()
-                .and_then(|value| value.str().map(str::to_owned))
+                .and_then(|val| get::<String>(&val))
         };
         assert_eq!(theme().as_deref(), Some("Meridian"));
         (portal.session.config())
@@ -150,7 +156,7 @@ mod settings {
             theme().as_deref() == Some("zz-sounds")
         });
         let sound = &portal.read_all(&["org.gnome.desktop.sound"])["org.gnome.desktop.sound"];
-        assert_eq!(sound["event-sounds"].get::<bool>(), Some(false));
+        assert_eq!(get::<bool>(&sound["event-sounds"]), Some(false));
     }
 
     #[test]
@@ -160,11 +166,11 @@ mod settings {
             let animations = portal
                 .read_one("org.gnome.desktop.interface", "enable-animations")
                 .ok()
-                .and_then(|value| value.get::<bool>());
+                .and_then(|val| get::<bool>(&val));
             let reduced = portal
                 .read_one("org.freedesktop.appearance", "reduced-motion")
                 .ok()
-                .and_then(|value| value.get::<u32>());
+                .and_then(|val| get::<u32>(&val));
             (animations, reduced)
         };
         (portal.session.config())
@@ -190,7 +196,7 @@ mod settings {
             portal
                 .read_one(namespace, key)
                 .ok()
-                .and_then(|value| value.str().map(str::to_owned))
+                .and_then(|val| get::<String>(&val))
         };
         let titlebar = || told("org.gnome.desktop.wm.preferences", "titlebar-font");
         assert_eq!(titlebar().as_deref(), Some("Inter Variable Bold 11"));
@@ -217,7 +223,7 @@ mod settings {
             portal
                 .read_one("org.gnome.desktop.interface", key)
                 .ok()
-                .and_then(|value| value.str().map(str::to_owned))
+                .and_then(|val| get::<String>(&val))
         };
         let shown = |gtk: &str, cursor: &str| {
             told("gtk-theme").as_deref() == Some(gtk)
@@ -253,52 +259,39 @@ mod settings {
     #[test]
     fn a_change_is_signalled_under_both_names() {
         let portal = Portal::start();
-        let context = glib::MainContext::new();
-        let heard = Rc::new(RefCell::new(Vec::new()));
-        let hearing = Rc::clone(&heard);
-        let _subscription = context
-            .with_thread_default(|| {
-                portal.connection.subscribe_to_signal(
-                    Some(BACKEND),
-                    Some("org.freedesktop.impl.portal.Settings"),
-                    Some("SettingChanged"),
-                    Some(OBJECT),
-                    None,
-                    DBusSignalFlags::NONE,
-                    move |signal| {
-                        if let Some(change) = signal.parameters.get::<(String, String, Variant)>() {
-                            hearing.borrow_mut().push(change);
-                        }
-                    },
-                )
-            })
-            .expect("the context taken");
+        let heard = SignalLog::subscribe(
+            &portal.connection,
+            Some(BACKEND),
+            "org.freedesktop.impl.portal.Settings",
+            Some("SettingChanged"),
+            Some(OBJECT),
+        );
         // The match rule reaches the bus before the change does.
         portal.version("Settings");
         portal.dark();
-        let heard_as = |namespace: &str, key: &str, value: &Variant| {
-            heard
-                .borrow()
-                .iter()
-                .any(|(n, k, v)| n == namespace && k == key && v == value)
+        let heard_as = |namespace: &str, key: &str, expected: &OwnedValue| {
+            heard.snapshot().iter().any(|(_, message)| {
+                message
+                    .body()
+                    .deserialize::<(String, String, OwnedValue)>()
+                    .is_ok_and(|(n, k, v)| n == namespace && k == key && &v == expected)
+            })
         };
         wait_until("the change under both names", || {
-            while context.iteration(false) {}
-            heard_as(APPEARANCE, "color-scheme", &1u32.to_variant())
+            heard_as(APPEARANCE, "color-scheme", &value(1u32))
                 && heard_as(
                     "org.gnome.desktop.interface",
                     "color-scheme",
-                    &"prefer-dark".to_variant(),
+                    &value("prefer-dark"),
                 )
         });
         portal.appearance(|appearance| appearance.style = Style::Light);
         wait_until("the light style told as preferred", || {
-            while context.iteration(false) {}
-            heard_as(APPEARANCE, "color-scheme", &2u32.to_variant())
+            heard_as(APPEARANCE, "color-scheme", &value(2u32))
                 && heard_as(
                     "org.gnome.desktop.interface",
                     "color-scheme",
-                    &"prefer-light".to_variant(),
+                    &value("prefer-light"),
                 )
         });
     }
@@ -323,15 +316,17 @@ mod settings {
             ]
         );
         let appearance = &namespaces["org.meridian.appearance"];
-        assert_eq!(appearance["style"].str(), Some("light"));
-        assert_eq!(appearance["shell-dark"].get::<bool>(), Some(false));
-        assert_eq!(appearance["corners"].str(), Some("default"));
-        assert_eq!(appearance["simple-corners"].get::<bool>(), Some(false));
-        assert!(
-            namespaces["org.meridian.motion"]["speed"]
-                .get::<f64>()
-                .is_some()
+        assert_eq!(
+            get::<String>(&appearance["style"]).as_deref(),
+            Some("light")
         );
+        assert_eq!(get::<bool>(&appearance["shell-dark"]), Some(false));
+        assert_eq!(
+            get::<String>(&appearance["corners"]).as_deref(),
+            Some("default")
+        );
+        assert_eq!(get::<bool>(&appearance["simple-corners"]), Some(false));
+        assert!(get::<f64>(&namespaces["org.meridian.motion"]["speed"]).is_some());
         let mut panel: Vec<&str> = namespaces["org.meridian.panel"]
             .keys()
             .map(String::as_str)
@@ -353,34 +348,27 @@ mod settings {
     #[test]
     fn a_change_to_one_of_meridian_s_groups_is_signalled() {
         let portal = Portal::start();
-        let context = glib::MainContext::new();
-        let heard = Rc::new(RefCell::new(Vec::new()));
-        let hearing = Rc::clone(&heard);
-        let _subscription = context
-            .with_thread_default(|| {
-                portal.connection.subscribe_to_signal(
-                    Some(BACKEND),
-                    Some("org.freedesktop.impl.portal.Settings"),
-                    Some("SettingChanged"),
-                    Some(OBJECT),
-                    None,
-                    DBusSignalFlags::NONE,
-                    move |signal| {
-                        if let Some(change) = signal.parameters.get::<(String, String, Variant)>() {
-                            hearing.borrow_mut().push(change);
-                        }
-                    },
-                )
-            })
-            .expect("the context taken");
+        let heard = SignalLog::subscribe(
+            &portal.connection,
+            Some(BACKEND),
+            "org.freedesktop.impl.portal.Settings",
+            Some("SettingChanged"),
+            Some(OBJECT),
+        );
         portal.version("Settings");
         (portal.session.config())
             .update::<Motion>(|motion| motion.speed = 2.0)
             .expect("the motion written");
         wait_until("the speed signalled", || {
-            while context.iteration(false) {}
-            heard.borrow().iter().any(|(namespace, key, value)| {
-                namespace == "org.meridian.motion" && key == "speed" && value.get() == Some(2.0)
+            heard.snapshot().iter().any(|(_, message)| {
+                message
+                    .body()
+                    .deserialize::<(String, String, OwnedValue)>()
+                    .is_ok_and(|(namespace, key, val)| {
+                        namespace == "org.meridian.motion"
+                            && key == "speed"
+                            && get::<f64>(&val) == Some(2.0)
+                    })
             })
         });
     }
@@ -398,11 +386,7 @@ mod settings {
             session.program(command)
         });
         assert!(portal.read_one(APPEARANCE, "color-scheme").is_ok());
-        let asked = portal.call(
-            "Access",
-            "AccessDialog",
-            dialog(1, "Camera", &HashMap::new()),
-        );
+        let asked = portal.call("Access", "AccessDialog", dialog(1, "Camera", Props::new()));
         let refusal = asked
             .recv_timeout(PATIENCE)
             .expect("an answer")
@@ -427,7 +411,7 @@ mod access {
         let asked = portal.call(
             "Access",
             "AccessDialog",
-            dialog(1, "Microphone", &HashMap::new()),
+            dialog(1, "Microphone", Props::new()),
         );
         portal.answer("Microphone", &["Escape"]);
         assert_eq!(response(&asked).0, 1);
@@ -444,26 +428,22 @@ mod access {
             "high",
         )];
         let options = HashMap::from([
-            ("grant_label", "Allow".to_variant()),
-            ("choices", choices.to_variant()),
+            ("grant_label".to_owned(), value("Allow")),
+            ("choices".to_owned(), value(choices)),
         ]);
-        let asked = portal.call("Access", "AccessDialog", dialog(2, "Camera", &options));
+        let asked = portal.call("Access", "AccessDialog", dialog(2, "Camera", options));
         portal.answer("Camera", &["Tab", "space"]);
         let (code, results) = response(&asked);
         assert_eq!(code, 0);
         assert_eq!(
-            results["choices"].get::<Vec<(String, String)>>(),
+            get::<Vec<(String, String)>>(&results["choices"]),
             Some(vec![("quality".to_owned(), "high".to_owned())])
         );
     }
 
     fn brightness(builder: SessionBuilder, at: fn(i32, i32) -> (i32, i32)) -> u32 {
         let portal = Portal::start_in(builder.start());
-        let _asked = portal.call(
-            "Access",
-            "AccessDialog",
-            dialog(4, "Camera", &HashMap::new()),
-        );
+        let _asked = portal.call("Access", "AccessDialog", dialog(4, "Camera", Props::new()));
         let compositor = portal.session.compositor();
         let window = compositor.wait_window("Camera");
         compositor.settle();
@@ -505,16 +485,11 @@ mod access {
         let asked = portal.call(
             "Access",
             "AccessDialog",
-            dialog(3, "Location", &HashMap::new()),
+            dialog(3, "Location", Props::new()),
         );
         portal.session.compositor().wait_window("Location");
         portal
-            .call_at(
-                &format!("{OBJECT}/request/test/3"),
-                "Request",
-                "Close",
-                None,
-            )
+            .call_at(&format!("{OBJECT}/request/test/3"), "Request", "Close", ())
             .recv_timeout(PATIENCE)
             .expect("an answer")
             .expect("the request closed");
@@ -532,30 +507,32 @@ mod screenshot {
     fn screenshot(
         portal: &Portal,
         number: u32,
-        options: &HashMap<&str, Variant>,
-    ) -> mpsc::Receiver<Result<Variant, glib::Error>> {
+        options: Props,
+    ) -> mpsc::Receiver<zbus::Result<Message>> {
         portal.call(
             "Screenshot",
             "Screenshot",
-            Variant::tuple_from_iter([
-                ObjectPath::try_from(format!("{OBJECT}/request/test/{number}"))
-                    .unwrap()
-                    .to_variant(),
-                "org.example.App".to_variant(),
-                "".to_variant(),
-                options.to_variant(),
-            ]),
+            (
+                object_path(&format!("{OBJECT}/request/test/{number}")),
+                "org.example.App".to_owned(),
+                String::new(),
+                options,
+            ),
         )
     }
 
     #[test]
     fn asking_first_then_taking_the_picture() {
         let portal = Portal::start();
-        let asked = screenshot(&portal, 1, &HashMap::from([("modal", true.to_variant())]));
+        let asked = screenshot(
+            &portal,
+            1,
+            HashMap::from([("modal".to_owned(), value(true))]),
+        );
         portal.answer("Screenshot", &["Tab", "space"]);
         let (code, results) = response(&asked);
         assert_eq!(code, 0);
-        let uri: String = results["uri"].get().expect("a uri");
+        let uri: String = get(&results["uri"]).expect("a uri");
         assert!(uri.starts_with("file://"), "{uri}");
         let path = meridian_desktop::exec::path_of_uri(&uri).expect("a file");
         let mode = std::os::unix::fs::PermissionsExt::mode(
@@ -580,7 +557,7 @@ mod screenshot {
     #[test]
     fn declining_takes_nothing() {
         let portal = Portal::start();
-        let asked = screenshot(&portal, 2, &HashMap::new());
+        let asked = screenshot(&portal, 2, Props::new());
         portal.answer("Screenshot", &["Escape"]);
         let (code, results) = response(&asked);
         assert_eq!(code, 1);
@@ -590,16 +567,18 @@ mod screenshot {
     #[test]
     fn an_interactive_request_is_asked_however_settled() {
         let portal = Portal::start();
-        let settled = HashMap::from([
-            ("interactive", true.to_variant()),
-            ("permission_store_checked", true.to_variant()),
-        ]);
-        let declined = screenshot(&portal, 4, &settled);
+        let settled = || {
+            HashMap::from([
+                ("interactive".to_owned(), value(true)),
+                ("permission_store_checked".to_owned(), value(true)),
+            ])
+        };
+        let declined = screenshot(&portal, 4, settled());
         portal.answer("Screenshot", &["Escape"]);
         let (code, results) = response(&declined);
         assert_eq!(code, 1);
         assert!(!results.contains_key("uri"));
-        let taken = screenshot(&portal, 5, &settled);
+        let taken = screenshot(&portal, 5, settled());
         portal.answer("Screenshot", &["Tab", "space"]);
         let (code, results) = response(&taken);
         assert_eq!(code, 0);
@@ -615,11 +594,11 @@ mod screenshot {
         let asked = screenshot(
             &portal,
             3,
-            &HashMap::from([("permission_store_checked", true.to_variant())]),
+            HashMap::from([("permission_store_checked".to_owned(), value(true))]),
         );
         let (code, results) = response(&asked);
         assert_eq!(code, 0);
-        let picture = Png::read(&results["uri"].get::<String>().expect("a uri"));
+        let picture = Png::read(&get::<String>(&results["uri"]).expect("a uri"));
         let center = (
             u32::try_from(window.x + window.width / 2).unwrap(),
             u32::try_from(window.y + window.height / 2).unwrap(),
@@ -640,14 +619,12 @@ mod screenshot {
         let asked = portal.call(
             "Screenshot",
             "PickColor",
-            Variant::tuple_from_iter([
-                ObjectPath::try_from(format!("{OBJECT}/request/test/4"))
-                    .unwrap()
-                    .to_variant(),
-                "org.example.App".to_variant(),
-                "".to_variant(),
-                HashMap::<&str, Variant>::new().to_variant(),
-            ]),
+            (
+                object_path(&format!("{OBJECT}/request/test/4")),
+                "org.example.App".to_owned(),
+                String::new(),
+                Props::new(),
+            ),
         );
         let compositor = portal.session.compositor();
         // Clicked until the picking, which the portal asks for, has begun.
@@ -658,13 +635,14 @@ mod screenshot {
         .take(50)
         .find_map(Result::ok)
         .expect("an answer");
-        let (code, results): (u32, HashMap<String, Variant>) = answer
+        let (code, results): (u32, Props) = answer
             .expect("no error")
-            .get()
+            .body()
+            .deserialize()
             .expect("a response and results");
         assert_eq!(code, 0);
-        let (red, green, blue) = results["color"].get::<(f64, f64, f64)>().expect("a colour");
-        let channel = |value: f64| (value * 255.0).round() as u8;
+        let (red, green, blue) = get::<(f64, f64, f64)>(&results["color"]).expect("a colour");
+        let channel = |val: f64| (val * 255.0).round() as u8;
         assert!(
             close_to([channel(red), channel(green), channel(blue)], WINDOW),
             "{red} {green} {blue}"
@@ -677,14 +655,12 @@ mod screenshot {
         let asked = portal.call(
             "Screenshot",
             "PickColor",
-            Variant::tuple_from_iter([
-                ObjectPath::try_from(format!("{OBJECT}/request/test/5"))
-                    .unwrap()
-                    .to_variant(),
-                "org.example.App".to_variant(),
-                "".to_variant(),
-                HashMap::<&str, Variant>::new().to_variant(),
-            ]),
+            (
+                object_path(&format!("{OBJECT}/request/test/5")),
+                "org.example.App".to_owned(),
+                String::new(),
+                Props::new(),
+            ),
         );
         let compositor = portal.session.compositor();
         let answer = std::iter::repeat_with(|| {
@@ -694,9 +670,10 @@ mod screenshot {
         .take(50)
         .find_map(Result::ok)
         .expect("an answer");
-        let (code, _): (u32, HashMap<String, Variant>) = answer
+        let (code, _): (u32, Props) = answer
             .expect("no error")
-            .get()
+            .body()
+            .deserialize()
             .expect("a response and results");
         assert_eq!(code, 1);
     }
@@ -724,31 +701,29 @@ mod wallpaper {
         portal: &Portal,
         number: u32,
         path: &std::path::Path,
-        options: &HashMap<&str, Variant>,
-    ) -> mpsc::Receiver<Result<Variant, glib::Error>> {
+        options: Props,
+    ) -> mpsc::Receiver<zbus::Result<Message>> {
         portal.call(
             "Wallpaper",
             "SetWallpaperURI",
-            Variant::tuple_from_iter([
-                ObjectPath::try_from(format!("{OBJECT}/request/test/{number}"))
-                    .unwrap()
-                    .to_variant(),
-                "org.example.App".to_variant(),
-                "".to_variant(),
-                meridian_desktop::exec::uri_of_path(path).to_variant(),
-                options.to_variant(),
-            ]),
+            (
+                object_path(&format!("{OBJECT}/request/test/{number}")),
+                "org.example.App".to_owned(),
+                String::new(),
+                meridian_desktop::exec::uri_of_path(path),
+                options,
+            ),
         )
     }
 
-    fn code(answer: &mpsc::Receiver<Result<Variant, glib::Error>>) -> u32 {
-        let (code,): (u32,) = answer
+    fn code(answer: &mpsc::Receiver<zbus::Result<Message>>) -> u32 {
+        answer
             .recv_timeout(PATIENCE)
             .expect("an answer")
             .expect("no error")
-            .get()
-            .expect("a response");
-        code
+            .body()
+            .deserialize()
+            .expect("a response")
     }
 
     fn shown(portal: &Portal) -> (String, String) {
@@ -764,7 +739,7 @@ mod wallpaper {
         let portal = Portal::start();
         let path = portal.session.directory().join("holiday.png");
         picture(&path);
-        assert_eq!(code(&set(&portal, 1, &path, &HashMap::new())), 0);
+        assert_eq!(code(&set(&portal, 1, &path, Props::new())), 0);
         let copy = meridian_desktop::exec::uri_of_path(
             &portal
                 .session
@@ -779,12 +754,12 @@ mod wallpaper {
         let portal = Portal::start();
         let path = portal.session.directory().join("holiday.png");
         picture(&path);
-        let preview = HashMap::from([("show-preview", true.to_variant())]);
-        let asked = set(&portal, 1, &path, &preview);
+        let preview = || HashMap::from([("show-preview".to_owned(), value(true))]);
+        let asked = set(&portal, 1, &path, preview());
         portal.answer("Wallpaper", &["Escape"]);
         assert_eq!(code(&asked), 1);
         assert_eq!(shown(&portal), (String::new(), String::new()));
-        let asked = set(&portal, 2, &path, &preview);
+        let asked = set(&portal, 2, &path, preview());
         portal.answer("Wallpaper", &["Tab", "space"]);
         assert_eq!(code(&asked), 0);
         assert!(shown(&portal).0.ends_with("/holiday.png"));
@@ -795,20 +770,18 @@ mod wallpaper {
         let portal = Portal::start();
         let path = portal.session.directory().join("holiday.png");
         picture(&path);
-        let lock = HashMap::from([("set-on", "lockscreen".to_variant())]);
-        assert_eq!(code(&set(&portal, 1, &path, &lock)), 2);
+        let lock = HashMap::from([("set-on".to_owned(), value("lockscreen"))]);
+        assert_eq!(code(&set(&portal, 1, &path, lock)), 2);
         let asked = portal.call(
             "Wallpaper",
             "SetWallpaperURI",
-            Variant::tuple_from_iter([
-                ObjectPath::try_from(format!("{OBJECT}/request/test/2"))
-                    .unwrap()
-                    .to_variant(),
-                "org.example.App".to_variant(),
-                "".to_variant(),
-                "https://example.org/holiday.png".to_variant(),
-                HashMap::<&str, Variant>::new().to_variant(),
-            ]),
+            (
+                object_path(&format!("{OBJECT}/request/test/2")),
+                "org.example.App".to_owned(),
+                String::new(),
+                "https://example.org/holiday.png".to_owned(),
+                Props::new(),
+            ),
         );
         assert_eq!(code(&asked), 2);
         assert_eq!(shown(&portal), (String::new(), String::new()));
@@ -823,7 +796,6 @@ mod inhibit {
         time::Duration,
     };
 
-    use glib::variant::Handle;
     use meridian_testing::{Reply, Service};
     use wayland_client::{
         Connection, Dispatch, QueueHandle,
@@ -886,13 +858,10 @@ mod inhibit {
         let readers = Arc::new(Mutex::new(Vec::new()));
         let handed = Arc::clone(&readers);
         let logind = Service::builder("org.freedesktop.login1")
-            .object_passing_fds("/org/freedesktop/login1", LOGIND_XML, move |_call| {
-                let (reader, writer) = rustix::pipe::pipe().unwrap();
-                handed.lock().unwrap().push(reader);
-                Ok(Reply {
-                    value: Some((Handle(0),).to_variant()),
-                    fds: vec![writer],
-                })
+            .object("/org/freedesktop/login1", LOGIND_XML, move |_call| {
+                let (reader, writer) = rustix::pipe::pipe().expect("pipe");
+                handed.lock().expect("readers lock").push(reader);
+                Ok(Reply::with((OwnedFd::from(writer),)))
             })
             .start(session.system_bus().address());
         let portal = Portal::start_in(session);
@@ -909,20 +878,18 @@ mod inhibit {
         queue.roundtrip(&mut watch_state).unwrap();
 
         let req_path = format!("{OBJECT}/request/test/inhibit1");
-        let options = HashMap::from([("reason", "Playing movie".to_variant())]);
+        let options = HashMap::from([("reason".to_owned(), value("Playing movie"))]);
         let reply = portal
             .call(
                 "Inhibit",
                 "Inhibit",
-                Variant::tuple_from_iter([
-                    ObjectPath::try_from(req_path.as_str())
-                        .unwrap()
-                        .to_variant(),
-                    "org.example.Player".to_variant(),
-                    "".to_variant(),
-                    (4u32 | 8u32).to_variant(),
-                    options.to_variant(),
-                ]),
+                (
+                    object_path(&req_path),
+                    "org.example.Player".to_owned(),
+                    String::new(),
+                    4u32 | 8u32,
+                    options,
+                ),
             )
             .recv_timeout(PATIENCE)
             .unwrap();
@@ -933,7 +900,7 @@ mod inhibit {
         });
         let call = &logind.calls_to("Inhibit")[0];
         assert_eq!(
-            call.parameters.get::<(String, String, String, String)>(),
+            call.try_args::<(String, String, String, String)>().ok(),
             Some((
                 "sleep".to_owned(),
                 "org.example.Player".to_owned(),
@@ -952,7 +919,7 @@ mod inhibit {
 
         // Close the Request object -> both logind fd and compositor idle hold release.
         let closed = portal
-            .call_at(&req_path, "Request", "Close", None)
+            .call_at(&req_path, "Request", "Close", ())
             .recv_timeout(PATIENCE)
             .unwrap();
         assert!(closed.is_ok(), "Request.Close failed: {closed:?}");
@@ -972,47 +939,20 @@ mod inhibit {
         });
     }
 
-    type MonitorStates = Rc<RefCell<Vec<(bool, u32)>>>;
-
-    fn subscribe_monitor_states(
-        portal: &Portal,
-        context: &glib::MainContext,
-        expected_path: String,
-    ) -> (MonitorStates, gio::SignalSubscription) {
-        let states = Rc::new(RefCell::new(Vec::<(bool, u32)>::new()));
-        let sink = Rc::clone(&states);
-        let subscription = context
-            .with_thread_default(|| {
-                portal.connection.subscribe_to_signal(
-                    Some(BACKEND),
-                    Some("org.freedesktop.impl.portal.Inhibit"),
-                    Some("StateChanged"),
-                    Some(OBJECT),
-                    None,
-                    DBusSignalFlags::NONE,
-                    move |signal| {
-                        let Some((path, state)) = signal
-                            .parameters
-                            .get::<(ObjectPath, HashMap<String, Variant>)>()
-                        else {
-                            return;
-                        };
-                        if path.as_str() != expected_path {
-                            return;
-                        }
-                        if let (Some(locked), Some(session_state)) = (
-                            state
-                                .get("screensaver-active")
-                                .and_then(Variant::get::<bool>),
-                            state.get("session-state").and_then(Variant::get::<u32>),
-                        ) {
-                            sink.borrow_mut().push((locked, session_state));
-                        }
-                    },
-                )
+    fn monitor_states(log: &SignalLog, expected_path: &str) -> Vec<(bool, u32)> {
+        log.snapshot()
+            .into_iter()
+            .filter_map(|(_, message)| {
+                let (path, state): (OwnedObjectPath, Props) = message.body().deserialize().ok()?;
+                if path.as_str() != expected_path {
+                    return None;
+                }
+                Some((
+                    get::<bool>(state.get("screensaver-active")?)?,
+                    get::<u32>(state.get("session-state")?)?,
+                ))
             })
-            .expect("the context taken");
-        (states, subscription)
+            .collect()
     }
 
     #[test]
@@ -1028,85 +968,81 @@ mod inhibit {
         let session = Session::builder().system_bus().start();
         let screensaver = Service::builder("org.freedesktop.ScreenSaver")
             .object("/org/freedesktop/ScreenSaver", SCREENSAVER_XML, |_call| {
-                Ok(Some((false,).to_variant()))
+                Ok(Reply::with((false,)))
             })
             .start(session.session_bus().address());
         let logind = Service::builder("org.freedesktop.login1")
             .object("/org/freedesktop/login1", LOGIND_SHUTDOWN_XML, |_call| {
-                Ok(None)
+                Ok(Reply::empty())
             })
             .start(session.system_bus().address());
         let portal = Portal::start_in(session);
 
-        let context = glib::MainContext::new();
         let session_path = format!("{OBJECT}/session/test/inhibit_mon1");
-        let (states, _subscription) =
-            subscribe_monitor_states(&portal, &context, session_path.clone());
+        let states = SignalLog::subscribe(
+            &portal.connection,
+            Some(BACKEND),
+            "org.freedesktop.impl.portal.Inhibit",
+            Some("StateChanged"),
+            Some(OBJECT),
+        );
 
         let req_path = format!("{OBJECT}/request/test/inhibit_mon1");
         let reply = portal
             .call(
                 "Inhibit",
                 "CreateMonitor",
-                Variant::tuple_from_iter([
-                    ObjectPath::try_from(req_path.as_str())
-                        .unwrap()
-                        .to_variant(),
-                    ObjectPath::try_from(session_path.as_str())
-                        .unwrap()
-                        .to_variant(),
-                    "org.example.App".to_variant(),
-                    "".to_variant(),
-                ]),
+                (
+                    object_path(&req_path),
+                    object_path(&session_path),
+                    "org.example.App".to_owned(),
+                    String::new(),
+                ),
             )
             .recv_timeout(PATIENCE)
             .unwrap();
         assert!(reply.is_ok(), "CreateMonitor failed: {reply:?}");
 
         wait_until("initial StateChanged arrives", || {
-            while context.iteration(false) {}
-            states.borrow().last().copied() == Some((false, 1))
+            monitor_states(&states, &session_path).last().copied() == Some((false, 1))
         });
 
         screensaver.emit(
             "/org/freedesktop/ScreenSaver",
             "org.freedesktop.ScreenSaver",
             "ActiveChanged",
-            Some(&(true,).to_variant()),
+            &(true,),
         );
         wait_until("lock state transition arrives", || {
-            while context.iteration(false) {}
-            states.borrow().last().copied() == Some((true, 1))
+            monitor_states(&states, &session_path).last().copied() == Some((true, 1))
         });
 
         logind.emit(
             "/org/freedesktop/login1",
             "org.freedesktop.login1.Manager",
             "PrepareForShutdown",
-            Some(&(true,).to_variant()),
+            &(true,),
         );
         wait_until("shutdown state transition arrives", || {
-            while context.iteration(false) {}
-            states.borrow().last().copied() == Some((true, 3))
+            monitor_states(&states, &session_path).last().copied() == Some((true, 3))
         });
 
         let closed = portal
-            .call_at(&session_path, "Session", "Close", None)
+            .call_at(&session_path, "Session", "Close", ())
             .recv_timeout(PATIENCE)
             .unwrap();
         assert!(closed.is_ok(), "Session.Close failed: {closed:?}");
 
-        let count_after_close = states.borrow().len();
+        let count_after_close = monitor_states(&states, &session_path).len();
         screensaver.emit(
             "/org/freedesktop/ScreenSaver",
             "org.freedesktop.ScreenSaver",
             "ActiveChanged",
-            Some(&(false,).to_variant()),
+            &(false,),
         );
         std::thread::sleep(Duration::from_millis(150));
-        while context.iteration(false) {}
         assert_eq!(
-            states.borrow().len(),
+            monitor_states(&states, &session_path).len(),
             count_after_close,
             "closed monitor must not emit StateChanged"
         );
@@ -1116,69 +1052,55 @@ mod inhibit {
 mod authorization {
     use super::*;
 
-    fn call_raw(
-        connection: &gio::DBusConnection,
+    fn call_raw<B: Serialize + DynamicType>(
+        connection: &BusConnection,
         path: &str,
         interface: &str,
         method: &str,
-        parameters: Option<&Variant>,
-    ) -> Result<Variant, glib::Error> {
-        connection.call_sync(
-            Some(BACKEND),
-            path,
-            interface,
-            method,
-            parameters,
-            None,
-            gio::DBusCallFlags::NONE,
-            5000,
-            gio::Cancellable::NONE,
-        )
+        parameters: &B,
+    ) -> zbus::Result<Message> {
+        connection.call_method(Some(BACKEND), path, Some(interface), method, parameters)
     }
 
-    fn assert_denied(result: Result<Variant, glib::Error>, label: &str) {
+    fn assert_denied(result: zbus::Result<Message>, label: &str) {
         let Err(error) = result else {
             panic!("{label} must be refused");
         };
-        assert!(
-            error.matches(gio::DBusError::AccessDenied),
+        assert_eq!(
+            error_name(&error),
+            Some("org.freedesktop.DBus.Error.AccessDenied"),
             "{label} must fail with AccessDenied, got {error}"
         );
     }
 
-    fn object_path(path: &str) -> Variant {
-        ObjectPath::try_from(path)
-            .expect("valid object path")
-            .to_variant()
-    }
-
-    fn assert_direct_impl_calls_denied(other: &gio::DBusConnection) {
+    fn assert_direct_impl_calls_denied(other: &BusConnection) {
         assert_denied(
             call_raw(
                 other,
                 OBJECT,
                 "org.freedesktop.impl.portal.Settings",
                 "ReadAll",
-                Some(&(&[APPEARANCE][..],).to_variant()),
+                &(vec![APPEARANCE],),
             ),
             "Settings.ReadAll",
         );
 
-        let mut shot_options: HashMap<&str, Variant> = HashMap::new();
-        shot_options.insert("interactive", false.to_variant());
-        shot_options.insert("permission_store_checked", true.to_variant());
+        let shot_options = HashMap::from([
+            ("interactive".to_owned(), value(false)),
+            ("permission_store_checked".to_owned(), value(true)),
+        ]);
         assert_denied(
             call_raw(
                 other,
                 OBJECT,
                 "org.freedesktop.impl.portal.Screenshot",
                 "Screenshot",
-                Some(&Variant::tuple_from_iter([
+                &(
                     object_path(&format!("{OBJECT}/request/other/shot")),
-                    "org.example.Forged".to_variant(),
-                    "".to_variant(),
-                    shot_options.to_variant(),
-                ])),
+                    "org.example.Forged",
+                    "",
+                    shot_options,
+                ),
             ),
             "Screenshot.Screenshot",
         );
@@ -1189,33 +1111,32 @@ mod authorization {
                 OBJECT,
                 "org.freedesktop.impl.portal.ScreenCast",
                 "CreateSession",
-                Some(&Variant::tuple_from_iter([
+                &(
                     object_path(&format!("{OBJECT}/request/other/cast")),
                     object_path(&format!("{OBJECT}/session/other/cast")),
-                    "org.example.Forged".to_variant(),
-                    HashMap::<&str, Variant>::new().to_variant(),
-                ])),
+                    "org.example.Forged",
+                    Props::new(),
+                ),
             ),
             "ScreenCast.CreateSession",
         );
     }
 
-    fn assert_direct_wallpaper_and_secret_props_denied(other: &gio::DBusConnection) {
-        let mut wallpaper_options: HashMap<&str, Variant> = HashMap::new();
-        wallpaper_options.insert("show-preview", false.to_variant());
+    fn assert_direct_wallpaper_and_secret_props_denied(other: &BusConnection) {
+        let wallpaper_options = HashMap::from([("show-preview".to_owned(), value(false))]);
         assert_denied(
             call_raw(
                 other,
                 OBJECT,
                 "org.freedesktop.impl.portal.Wallpaper",
                 "SetWallpaperURI",
-                Some(&Variant::tuple_from_iter([
+                &(
                     object_path(&format!("{OBJECT}/request/other/wall")),
-                    "org.example.Forged".to_variant(),
-                    "".to_variant(),
-                    "file:///tmp/unused.png".to_variant(),
-                    wallpaper_options.to_variant(),
-                ])),
+                    "org.example.Forged",
+                    "",
+                    "file:///tmp/unused.png",
+                    wallpaper_options,
+                ),
             ),
             "Wallpaper.SetWallpaperURI",
         );
@@ -1226,7 +1147,7 @@ mod authorization {
                 OBJECT,
                 "org.freedesktop.DBus.Properties",
                 "Get",
-                Some(&("org.freedesktop.impl.portal.Secret", "version").to_variant()),
+                &("org.freedesktop.impl.portal.Secret", "version"),
             ),
             "Properties.Get on Secret",
         );
@@ -1276,11 +1197,7 @@ mod authorization {
         assert_direct_wallpaper_and_secret_props_denied(&other);
 
         let desktop_request = format!("{OBJECT}/request/test/90");
-        let asked = portal.call(
-            "Access",
-            "AccessDialog",
-            dialog(90, "Camera", &HashMap::new()),
-        );
+        let asked = portal.call("Access", "AccessDialog", dialog(90, "Camera", Props::new()));
         portal.session.compositor().wait_window("Camera");
         assert_denied(
             call_raw(
@@ -1288,12 +1205,12 @@ mod authorization {
                 &desktop_request,
                 "org.freedesktop.impl.portal.Request",
                 "Close",
-                None,
+                &(),
             ),
             "Request.Close by non-owner",
         );
         portal
-            .call_at(&desktop_request, "Request", "Close", None)
+            .call_at(&desktop_request, "Request", "Close", ())
             .recv_timeout(PATIENCE)
             .expect("Close answered")
             .expect("Desktop owner closes its request");
@@ -1304,7 +1221,7 @@ mod authorization {
             "/org/meridian/Sharing",
             "org.freedesktop.DBus.Properties",
             "Get",
-            Some(&("org.meridian.Sharing", "Controlled").to_variant()),
+            &("org.meridian.Sharing", "Controlled"),
         );
         assert!(
             controlled.is_ok(),
@@ -1315,7 +1232,7 @@ mod authorization {
             "/org/meridian/Sharing",
             "org.meridian.Sharing",
             "Stop",
-            None,
+            &(),
         );
         assert!(
             stopped.is_ok(),
@@ -1337,15 +1254,15 @@ mod authorization {
                 OBJECT,
                 "org.freedesktop.impl.portal.Access",
                 "AccessDialog",
-                Some(&Variant::tuple_from_iter([
+                &(
                     object_path(&caller_handle),
-                    "org.example.App".to_variant(),
-                    "".to_variant(),
-                    "Shortcuts".to_variant(),
-                    "Allow shortcuts?".to_variant(),
-                    "".to_variant(),
-                    HashMap::<&str, Variant>::new().to_variant(),
-                ])),
+                    "org.example.App",
+                    "",
+                    "Shortcuts",
+                    "Allow shortcuts?",
+                    "",
+                    Props::new(),
+                ),
             );
             let _ = done_tx.send(reply);
         });
@@ -1355,7 +1272,7 @@ mod authorization {
             &handle,
             "org.freedesktop.impl.portal.Request",
             "Close",
-            None,
+            &(),
         );
         assert!(closed.is_ok(), "same-PID Request.Close failed: {closed:?}");
         assert_eq!(response(&done_rx).0, 2);

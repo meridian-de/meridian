@@ -1,7 +1,6 @@
 //! The clipboard history, shown on Super+V, and what choosing in it puts
 //! back on the clipboard.
 
-use glib::variant::ToVariant;
 use meridian_config::groups::Privacy;
 use meridian_testing::{Client, Copier, KeyAction, Locker, Locking, Session, close_to, wait_until};
 
@@ -91,37 +90,26 @@ fn entries(session: &Session) -> Vec<String> {
     // Allowed to be taken over, and taking it over: one asking before may
     // not have let go yet.
     keyboard
-        .call_sync(
+        .call_method(
             Some("org.freedesktop.DBus"),
             "/org/freedesktop/DBus",
-            "org.freedesktop.DBus",
+            Some("org.freedesktop.DBus"),
             "RequestName",
-            Some(&("org.meridian.Keyboard", 3_u32).to_variant()),
-            Some(glib::VariantTy::new("(u)").expect("a type")),
-            gio::DBusCallFlags::NONE,
-            -1,
-            gio::Cancellable::NONE,
+            &("org.meridian.Keyboard", 3_u32),
         )
         .expect("the keyboard's name");
     read_entries(&keyboard).expect("the entries")
 }
 
-fn read_entries(connection: &gio::DBusConnection) -> Result<Vec<String>, glib::Error> {
-    Ok(connection
-        .call_sync(
-            Some("org.meridian.Shell"),
-            "/org/meridian/Shell/ClipboardHistory",
-            "org.meridian.ClipboardHistory",
-            "Entries",
-            None,
-            Some(glib::VariantTy::new("(as)").expect("a type")),
-            gio::DBusCallFlags::NONE,
-            -1,
-            gio::Cancellable::NONE,
-        )?
-        .get::<(Vec<String>,)>()
-        .expect("a list")
-        .0)
+fn read_entries(connection: &zbus::blocking::Connection) -> Result<Vec<String>, zbus::Error> {
+    let reply = connection.call_method(
+        Some("org.meridian.Shell"),
+        "/org/meridian/Shell/ClipboardHistory",
+        Some("org.meridian.ClipboardHistory"),
+        "Entries",
+        &(),
+    )?;
+    reply.body().deserialize()
 }
 
 #[test]
@@ -130,7 +118,14 @@ fn only_the_on_screen_keyboard_is_told_what_was_copied() {
     history.copy("secret");
     let stranger = history.session.session_bus().connect();
     let refused = read_entries(&stranger).expect_err("a stranger was told");
-    assert!(refused.matches(gio::DBusError::AccessDenied), "{refused}");
+    assert!(
+        matches!(
+            &refused,
+            zbus::Error::MethodError(name, _, _)
+                if name.as_str() == "org.freedesktop.DBus.Error.AccessDenied"
+        ),
+        "{refused}"
+    );
     assert_eq!(entries(&history.session), ["secret"]);
 }
 

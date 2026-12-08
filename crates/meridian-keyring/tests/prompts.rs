@@ -7,9 +7,9 @@
     reason = "helpers fail the test by panicking, as the tests do"
 )]
 
-use glib::prelude::*;
 use meridian_keyring::control;
 use meridian_testing::wait_until;
+use zbus::zvariant::OwnedObjectPath;
 
 use crate::support::*;
 
@@ -69,7 +69,7 @@ fn giving_up_leaves_it_locked() {
     assert_eq!(user.asked().len(), 1);
     let connection = home.bus.connect();
     assert_eq!(
-        property(&connection, LOGIN, COLLECTION, "Locked").get(),
+        bool::try_from(property(&connection, LOGIN, COLLECTION, "Locked")).ok(),
         Some(true)
     );
 }
@@ -87,7 +87,7 @@ fn the_first_app_has_the_login_keyring_made_with_a_chosen_password() {
     let user = User::answering(&home, &[("yes", Some("chosen"))]);
     home.secret_tool(&["store", "--label=Mail", "user", "me"], "hunter2");
     assert_eq!(user.asked().len(), 1);
-    assert!(user.asked()[0]["password-new"].get::<bool>().unwrap());
+    assert!(bool::try_from(&user.asked()[0]["password-new"]).unwrap());
     assert!(home.keyrings().join("login.keyring").exists());
     home.restart();
     assert_eq!(home.login("chosen"), control::DONE);
@@ -162,27 +162,20 @@ fn change_lock_wraps_the_keyring_under_the_new_password() {
     assert_eq!(home.login("old"), control::DONE);
     let user = User::answering(&home, &[("yes", Some("old")), ("yes", Some("new"))]);
     let connection = home.bus.connect();
-    let reply = call(
-        &connection,
-        ROOT,
-        SERVICE,
-        "ChangeLock",
-        Some(&(object(LOGIN),).to_variant()),
-    )
-    .unwrap();
-    let prompt = reply.child_value(0).str().unwrap().to_owned();
+    let reply = call(&connection, ROOT, SERVICE, "ChangeLock", &(object(LOGIN),)).unwrap();
+    let prompt: OwnedObjectPath = reply.body().deserialize().unwrap();
     call(
         &connection,
-        &prompt,
+        prompt.as_str(),
         "org.freedesktop.Secret.Prompt",
         "Prompt",
-        Some(&("",).to_variant()),
+        &("",),
     )
     .unwrap();
     wait_until("both passwords asked", || {
         user.service.calls_to("StopPrompting").len() == 1
     });
-    assert!(user.asked()[1]["password-new"].get::<bool>().unwrap());
+    assert!(bool::try_from(&user.asked()[1]["password-new"]).unwrap());
     home.restart();
     assert_eq!(home.login("old"), control::WRONG_PASSWORD);
     assert_eq!(home.login("new"), control::DONE);
@@ -198,26 +191,19 @@ fn a_dismissed_prompt_takes_the_card_down() {
         ROOT,
         SERVICE,
         "Unlock",
-        Some(&(vec![object(LOGIN)],).to_variant()),
+        &(vec![object(LOGIN)],),
     )
     .unwrap();
-    let prompt = reply.child_value(1).str().unwrap().to_owned();
+    let (_, prompt): (Vec<OwnedObjectPath>, OwnedObjectPath) = reply.body().deserialize().unwrap();
     let prompting = "org.freedesktop.Secret.Prompt";
-    call(
-        &connection,
-        &prompt,
-        prompting,
-        "Prompt",
-        Some(&("",).to_variant()),
-    )
-    .unwrap();
+    call(&connection, prompt.as_str(), prompting, "Prompt", &("",)).unwrap();
     wait_until("the user asked", || user.asked().len() == 1);
-    call(&connection, &prompt, prompting, "Dismiss", None).unwrap();
+    call(&connection, prompt.as_str(), prompting, "Dismiss", &()).unwrap();
     wait_until("the card taken down", || {
         user.service.calls_to("StopPrompting").len() == 1
     });
     assert_eq!(
-        property(&connection, LOGIN, COLLECTION, "Locked").get(),
+        bool::try_from(property(&connection, LOGIN, COLLECTION, "Locked")).ok(),
         Some(true)
     );
 }

@@ -7341,8 +7341,10 @@ impl Component for ClockReader {
 
 #[test]
 fn the_desktop_s_settings_are_read_and_followed_through_the_portal() {
-    use glib::{Variant, prelude::*};
     use std::collections::HashMap;
+
+    use meridian_testing::{Reply, value};
+    use zbus::zvariant::OwnedValue;
 
     const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
     const SETTINGS_XML: &str = r#"<node><interface name="org.freedesktop.portal.Settings">
@@ -7356,17 +7358,15 @@ fn the_desktop_s_settings_are_read_and_followed_through_the_portal() {
     let session = Session::start();
     let portal = meridian_testing::Service::builder("org.freedesktop.portal.Desktop")
         .object(PORTAL_PATH, SETTINGS_XML, |_| {
-            let panel: HashMap<&str, Variant> = HashMap::from([
-                ("clock-seconds", true.to_variant()),
-                (
-                    "world-clocks",
-                    vec!["Europe/Kyiv".to_variant()].to_variant(),
-                ),
-                ("height", 4000u32.to_variant()),
+            let panel: HashMap<&str, OwnedValue> = HashMap::from([
+                ("clock-seconds", value(true)),
+                ("world-clocks", value(vec![value("Europe/Kyiv")])),
+                ("height", value(4000u32)),
             ]);
-            Ok(Some(
-                (HashMap::from([("org.meridian.panel", panel)]),).to_variant(),
-            ))
+            Ok(Reply::with((HashMap::from([(
+                "org.meridian.panel",
+                panel,
+            )]),)))
         })
         .start(session.session_bus().address());
     let compositor = session.compositor();
@@ -7402,7 +7402,7 @@ fn the_desktop_s_settings_are_read_and_followed_through_the_portal() {
             PORTAL_PATH,
             "org.freedesktop.portal.Settings",
             "SettingChanged",
-            Some(&("org.meridian.panel", "clock-seconds", false.to_variant()).to_variant()),
+            &("org.meridian.panel", "clock-seconds", value(false)),
         );
         run_until("told the change", || {
             app.with(|reader| !reader.panel.clock_seconds && reader.panel.world_clocks.len() == 1)
@@ -7419,11 +7419,13 @@ fn the_desktop_s_settings_are_read_and_followed_through_the_portal() {
 
 #[test]
 fn changes_the_portal_says_before_answering_a_read_do_not_stall_it() {
-    use glib::{Variant, prelude::*};
     use std::{
         collections::HashMap,
         sync::{Arc, OnceLock, mpsc},
     };
+
+    use meridian_testing::{Reply, value};
+    use zbus::zvariant::OwnedValue;
 
     const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
     const SETTINGS: &str = "org.freedesktop.portal.Settings";
@@ -7436,33 +7438,29 @@ fn changes_the_portal_says_before_answering_a_read_do_not_stall_it() {
       </signal>
     </interface></node>"#;
     let session = Session::start();
-    let saying = Arc::new(OnceLock::<gio::DBusConnection>::new());
+    let saying = Arc::new(OnceLock::<zbus::blocking::Connection>::new());
     let said = Arc::clone(&saying);
     let portal = meridian_testing::Service::builder("org.freedesktop.portal.Desktop")
         .object(PORTAL_PATH, SETTINGS_XML, move |_| {
             let connection = said.get().expect("the portal's connection");
             // More than a stream left unread holds, the last what it answers.
             for said in 0..100 {
-                let change = (
-                    "org.meridian.panel",
-                    "clock-seconds",
-                    (said % 2 == 1).to_variant(),
-                );
+                let change = ("org.meridian.panel", "clock-seconds", value(said % 2 == 1));
                 connection
                     .emit_signal(
-                        None,
+                        None::<&str>,
                         PORTAL_PATH,
                         SETTINGS,
                         "SettingChanged",
-                        Some(&change.to_variant()),
+                        &change,
                     )
                     .expect("the change is said");
             }
-            let panel: HashMap<&str, Variant> =
-                HashMap::from([("clock-seconds", true.to_variant())]);
-            Ok(Some(
-                (HashMap::from([("org.meridian.panel", panel)]),).to_variant(),
-            ))
+            let panel: HashMap<&str, OwnedValue> = HashMap::from([("clock-seconds", value(true))]);
+            Ok(Reply::with((HashMap::from([(
+                "org.meridian.panel",
+                panel,
+            )]),)))
         })
         .start(session.session_bus().address());
     saying
@@ -7503,8 +7501,10 @@ fn changes_the_portal_says_before_answering_a_read_do_not_stall_it() {
 
 #[test]
 fn portal_settings_do_not_block_ui_thread_while_portal_is_slow() {
-    use glib::{Variant, prelude::*};
     use std::collections::HashMap;
+
+    use meridian_testing::{Reply, value};
+    use zbus::zvariant::OwnedValue;
 
     const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
     const SETTINGS_XML: &str = r#"<node><interface name="org.freedesktop.portal.Settings">
@@ -7521,11 +7521,11 @@ fn portal_settings_do_not_block_ui_thread_while_portal_is_slow() {
     let _portal = meridian_testing::Service::builder("org.freedesktop.portal.Desktop")
         .object(PORTAL_PATH, SETTINGS_XML, |_| {
             std::thread::sleep(Duration::from_millis(600));
-            let panel: HashMap<&str, Variant> =
-                HashMap::from([("clock-seconds", true.to_variant())]);
-            Ok(Some(
-                (HashMap::from([("org.meridian.panel", panel)]),).to_variant(),
-            ))
+            let panel: HashMap<&str, OwnedValue> = HashMap::from([("clock-seconds", value(true))]);
+            Ok(Reply::with((HashMap::from([(
+                "org.meridian.panel",
+                panel,
+            )]),)))
         })
         .start(bus.address());
     crate::looping::on_loop(|| {

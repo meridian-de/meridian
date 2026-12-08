@@ -3,9 +3,9 @@
 
 use std::{collections::HashMap, path::PathBuf};
 
-use glib::variant::ToVariant;
+use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 
-use crate::{Service, Session};
+use crate::{Reply, Service, Session, value};
 
 pub const PLAYER_PATH: &str = "/org/mpris/MediaPlayer2";
 const APPLICATION_XML: &str = r#"<node><interface name="org.mpris.MediaPlayer2">
@@ -66,29 +66,25 @@ impl Default for Song {
 /// nothing.
 pub fn player(session: &Session, name: &str, song: &Song) -> Service {
     let mut metadata = HashMap::from([
-        ("xesam:title", song.title.to_variant()),
-        ("xesam:artist", vec![song.artist.clone()].to_variant()),
+        ("xesam:title", value(song.title.as_str())),
+        ("xesam:artist", value(vec![song.artist.clone()])),
         (
             "mpris:trackid",
-            glib::variant::ObjectPath::try_from("/org/example/track/1")
-                .expect("a track id")
-                .to_variant(),
+            value(OwnedObjectPath::try_from("/org/example/track/1").expect("a track id")),
         ),
     ]);
     if let Some(cover) = &song.cover {
         metadata.insert(
             "mpris:artUrl",
-            glib::filename_to_uri(cover, None)
-                .expect("the cover's address")
-                .to_variant(),
+            value(meridian_desktop::exec::uri_of_path(cover)),
         );
     }
     if let Some(length) = song.length {
-        metadata.insert("mpris:length", length.to_variant());
+        metadata.insert("mpris:length", value(length));
     }
     let status = if song.playing { "Playing" } else { "Paused" };
     let can = (true, song.length.is_some());
-    on_bus(session, name, (status, song.position), &metadata, can)
+    on_bus(session, name, (status, song.position), metadata, can)
 }
 
 /// A player with nothing to play, as a browser keeps on the bus while it
@@ -98,7 +94,7 @@ pub fn idle_player(session: &Session, name: &str) -> Service {
         session,
         name,
         ("Stopped", 0),
-        &HashMap::new(),
+        HashMap::new(),
         (false, false),
     )
 }
@@ -107,34 +103,34 @@ fn on_bus(
     session: &Session,
     name: &str,
     (status, position): (&str, i64),
-    metadata: &HashMap<&str, glib::Variant>,
+    metadata: HashMap<&str, OwnedValue>,
     (can, can_seek): (bool, bool),
 ) -> Service {
     Service::builder(&format!("org.mpris.MediaPlayer2.{}", name.to_lowercase()))
         .object_with_properties(
             PLAYER_PATH,
             APPLICATION_XML,
-            &[
-                ("Identity", name.to_variant()),
-                ("DesktopEntry", name.to_lowercase().to_variant()),
-                ("CanRaise", true.to_variant()),
+            [
+                ("Identity", value(name)),
+                ("DesktopEntry", value(name.to_lowercase())),
+                ("CanRaise", value(true)),
             ],
-            |_, _| Ok(None),
+            |_, _| Ok(Reply::empty()),
         )
         .object_with_properties(
             PLAYER_PATH,
             PLAYER_XML,
-            &[
-                ("PlaybackStatus", status.to_variant()),
-                ("Metadata", metadata.to_variant()),
-                ("Position", position.to_variant()),
-                ("CanPlay", can.to_variant()),
-                ("CanPause", can.to_variant()),
-                ("CanSeek", can_seek.to_variant()),
-                ("CanGoNext", can.to_variant()),
-                ("CanGoPrevious", can.to_variant()),
+            [
+                ("PlaybackStatus", value(status)),
+                ("Metadata", value(metadata)),
+                ("Position", value(position)),
+                ("CanPlay", value(can)),
+                ("CanPause", value(can)),
+                ("CanSeek", value(can_seek)),
+                ("CanGoNext", value(can)),
+                ("CanGoPrevious", value(can)),
             ],
-            |_, _| Ok(None),
+            |_, _| Ok(Reply::empty()),
         )
         .start(session.session_bus().address())
 }

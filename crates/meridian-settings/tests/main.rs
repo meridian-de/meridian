@@ -11,8 +11,8 @@ use std::collections::BTreeMap;
 
 use meridian_config::groups::{self, AppletValue};
 use meridian_testing::{
-    Access, Client, Fake, Paster, Role, Service, ServiceBuilder, Session, SessionBuilder,
-    Tailscaled, View, Window, WindowId, wait_until,
+    Access, Call, Client, Fake, Paster, Properties, Reply, Role, Service, ServiceBuilder, Session,
+    SessionBuilder, Tailscaled, View, Window, WindowId, value, wait_until,
 };
 
 const SETTINGS: &str = env!("CARGO_BIN_EXE_meridian-settings");
@@ -503,8 +503,6 @@ const PORTAL_SETTINGS_XML: &str = r#"<node><interface name="org.freedesktop.port
 
 #[test]
 fn the_window_s_buttons_are_those_the_settings_portal_tells_of() {
-    use glib::prelude::*;
-
     // Where the close button sits at the end of the page's toolbar, after
     // the window menu's button, and the share of the window's color its
     // gray circle is drawn in, which the menu's dots are not.
@@ -515,16 +513,14 @@ fn the_window_s_buttons_are_those_the_settings_portal_tells_of() {
         portal = Some(
             Service::builder(PORTAL)
                 .object(PORTAL_PATH, PORTAL_SETTINGS_XML, |call| {
-                    let asked = call.parameters.get::<(String, String)>().unwrap();
+                    let asked = call.args::<(String, String)>();
                     assert_eq!(asked, (WM.to_owned(), "button-layout".to_owned()));
-                    Ok(Some(glib::Variant::tuple_from_iter([
-                        glib::Variant::from_variant(&":".to_variant()),
-                    ])))
+                    Ok(Reply::with((value(":"),)))
                 })
                 .start(session.session_bus().address()),
         );
     });
-    let portal = portal.unwrap();
+    let portal = portal.expect("portal service");
     let close_shows = || {
         let shot = settings.session.compositor().screenshot();
         CLOSE
@@ -541,7 +537,7 @@ fn the_window_s_buttons_are_those_the_settings_portal_tells_of() {
         PORTAL_PATH,
         PORTAL_SETTINGS,
         "SettingChanged",
-        Some(&(WM, "button-layout", "appmenu:close".to_variant()).to_variant()),
+        &(WM, "button-layout", value("appmenu:close")),
     );
     wait_until("the close button", close_shows);
 }

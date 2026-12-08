@@ -9,8 +9,8 @@ use std::{
     time::Duration,
 };
 
-use glib::prelude::*;
-use meridian_testing::{Client, Session, wait_until};
+use meridian_testing::{Client, Session, value, wait_until};
+use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 
 use crate::support::{Asker, PROMPTER};
 
@@ -61,8 +61,8 @@ impl Setup {
     }
 }
 
-fn message(text: &str) -> (&'static str, glib::Variant) {
-    ("message", text.to_variant())
+fn message(text: &str) -> (&'static str, OwnedValue) {
+    ("message", value(text))
 }
 
 #[test]
@@ -130,7 +130,7 @@ fn a_wrong_password_is_asked_again_on_the_same_card() {
     setup.session.compositor().type_text("wrong");
     setup.session.compositor().tap("Return");
     assert_eq!(&*asker.wait_answer().password.unwrap(), b"wrong");
-    asker.perform("password", &[("warning", "Not that one".to_variant())]);
+    asker.perform("password", &[("warning", value("Not that one"))]);
     setup.wait_card();
     assert_eq!(setup.cards(), 1);
     setup.session.compositor().type_text("right");
@@ -144,10 +144,7 @@ fn a_new_password_is_typed_twice_alike() {
     let mut asker = setup.asker("org.example.Asker");
     asker.begin();
     asker.wait_ready();
-    asker.perform(
-        "password",
-        &[message("New"), ("password-new", true.to_variant())],
-    );
+    asker.perform("password", &[message("New"), ("password-new", value(true))]);
     setup.wait_card();
     let compositor = setup.session.compositor();
     compositor.type_text("one");
@@ -172,8 +169,8 @@ fn a_confirm_prompt_answers_without_a_password() {
         "confirm",
         &[
             message("Use this key?"),
-            ("choice-label", "Always".to_variant()),
-            ("choice-chosen", true.to_variant()),
+            ("choice-label", value("Always")),
+            ("choice-chosen", value(true)),
         ],
     );
     setup.wait_card();
@@ -185,7 +182,7 @@ fn a_confirm_prompt_answers_without_a_password() {
         answer
             .properties
             .get("choice-chosen")
-            .and_then(glib::Variant::get::<bool>),
+            .and_then(|chosen| bool::try_from(chosen).ok()),
         Some(true)
     );
 }
@@ -201,7 +198,8 @@ fn a_client_that_leaves_takes_its_card_along() {
     asker
         .service
         .connection()
-        .close_sync(gio::Cancellable::NONE)
+        .clone()
+        .close()
         .expect("the client's connection closed");
     wait_until("the card gone", || setup.cards() == 0);
 }
@@ -284,25 +282,24 @@ fn an_unknown_method_returns_unknown_method_without_stopping_prompt() {
     let mut asker = setup.asker("org.example.Asker");
     asker.begin();
     asker.wait_ready();
-    let callback =
-        glib::variant::ObjectPath::try_from(crate::support::CALLBACK_PATH).expect("callback path");
+    let callback = OwnedObjectPath::try_from(crate::support::CALLBACK_PATH).expect("callback path");
     let error = asker
         .service
         .connection()
-        .call_sync(
+        .call_method(
             Some(PROMPTER),
             "/org/gnome/keyring/Prompter",
-            "org.gnome.keyring.internal.Prompter",
+            Some("org.gnome.keyring.internal.Prompter"),
             "UnknownAction",
-            Some(&(callback,).to_variant()),
-            None,
-            gio::DBusCallFlags::NONE,
-            -1,
-            gio::Cancellable::NONE,
+            &(callback,),
         )
         .expect_err("unknown method must be refused");
+    let remote = match &error {
+        zbus::Error::MethodError(name, _, _) => Some(name.as_str()),
+        _ => None,
+    };
     assert_eq!(
-        gio::DBusError::remote_error(&error).as_deref(),
+        remote,
         Some("org.freedesktop.DBus.Error.UnknownMethod"),
         "{error}"
     );

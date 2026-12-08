@@ -1,5 +1,3 @@
-use glib::prelude::*;
-
 use super::*;
 
 const TIMEDATED: &str = "org.freedesktop.timedate1";
@@ -22,22 +20,23 @@ fn with_timedated(ntp: bool) -> (Settings, Service) {
                 .object_with_properties(
                     TIMEDATED_PATH,
                     TIMEDATED_XML,
-                    &[
-                        ("Timezone", "Europe/Berlin".to_variant()),
-                        ("NTP", ntp.to_variant()),
-                        ("CanNTP", true.to_variant()),
+                    [
+                        ("Timezone", value("Europe/Berlin")),
+                        ("NTP", value(ntp)),
+                        ("CanNTP", value(true)),
                     ],
                     |call, properties| match call.method.as_str() {
-                        "ListTimezones" => Ok(Some(
-                            (vec!["America/New_York", "Europe/Berlin", "Europe/Kyiv"],)
-                                .to_variant(),
-                        )),
+                        "ListTimezones" => Ok(Reply::with((vec![
+                            "America/New_York",
+                            "Europe/Berlin",
+                            "Europe/Kyiv",
+                        ],))),
                         "SetNTP" => {
-                            let (on, _): (bool, bool) = call.parameters.get().unwrap();
-                            properties.set("NTP", on.to_variant());
-                            Ok(None)
+                            let (on, _): (bool, bool) = call.args();
+                            properties.set("NTP", value(on));
+                            Ok(Reply::empty())
                         }
-                        _ => Ok(None),
+                        _ => Ok(Reply::empty()),
                     },
                 )
                 .start(session.system_bus().address()),
@@ -49,11 +48,11 @@ fn with_timedated(ntp: bool) -> (Settings, Service) {
 }
 
 #[track_caller]
-fn wait_call(timedated: &Service, method: &str) -> glib::Variant {
+fn wait_call(timedated: &Service, method: &str) -> Call {
     wait_until(&format!("timedated asked to {method}"), || {
         !timedated.calls_to(method).is_empty()
     });
-    timedated.calls_to(method).remove(0).parameters
+    timedated.calls_to(method).remove(0)
 }
 
 #[test]
@@ -61,8 +60,8 @@ fn setting_the_time_from_the_network_turned_off() {
     let (settings, timedated) = with_timedated(true);
     settings.click_on(Role::ToggleButton, "Set Automatically");
     assert_eq!(
-        wait_call(&timedated, "SetNTP").get::<(bool, bool)>(),
-        Some((false, true))
+        wait_call(&timedated, "SetNTP").args::<(bool, bool)>(),
+        (false, true)
     );
 }
 
@@ -75,8 +74,8 @@ fn a_time_zone_found_by_typing() {
     settings.session.compositor().settle();
     settings.keys(&["Return"]);
     assert_eq!(
-        wait_call(&timedated, "SetTimezone").get::<(String, bool)>(),
-        Some(("Europe/Kyiv".to_owned(), true))
+        wait_call(&timedated, "SetTimezone").args::<(String, bool)>(),
+        ("Europe/Kyiv".to_owned(), true)
     );
 }
 
@@ -105,7 +104,7 @@ fn the_time_set_by_hand_an_hour_on() {
     let (x, y) = settings.views(&[dialog], Role::Button, "Increase")[0].middle();
     settings.click(x, y);
     settings.click_within(&[dialog], Role::Button, "Set");
-    let (usec, relative, _): (i64, bool, bool) = wait_call(&timedated, "SetTime").get().unwrap();
+    let (usec, relative, _): (i64, bool, bool) = wait_call(&timedated, "SetTime").args();
     assert!(!relative);
     let set = jiff::Timestamp::from_microsecond(usec)
         .unwrap()

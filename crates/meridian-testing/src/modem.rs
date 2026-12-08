@@ -6,12 +6,10 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use glib::{
-    Variant,
-    variant::{ObjectPath, ToVariant},
-};
+use meridian_loop::bus::PROPERTIES;
+use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
-use crate::{Call, Service, Session};
+use crate::{Call, Reply, Service, Session, value};
 
 pub const MODEM_PATH: &str = "/org/freedesktop/ModemManager1/Modem/0";
 const SIM_PATH: &str = "/org/freedesktop/ModemManager1/SIM/0";
@@ -54,7 +52,7 @@ const OBJECT_MANAGER_XML: &str = r#"<node><interface name="org.freedesktop.DBus.
   <method name="GetManagedObjects"><arg type="a{oa{sa{sv}}}" direction="out"/></method>
 </interface></node>"#;
 
-type Interfaces = HashMap<String, HashMap<String, Variant>>;
+type Interfaces = HashMap<String, HashMap<String, OwnedValue>>;
 
 pub struct ModemManager {
     service: Service,
@@ -85,11 +83,11 @@ impl ModemManager {
     /// Second Mobile's SIM.
     pub fn start_with_two_sims(session: &Session) -> Self {
         let started = Self::started(session, ICCID, "26201", false);
-        let slots: Vec<ObjectPath> = [SIM_PATH, SECOND_SIM_PATH]
-            .map(|sim| ObjectPath::try_from(sim).expect("an object path"))
+        let slots: Vec<OwnedObjectPath> = [SIM_PATH, SECOND_SIM_PATH]
+            .map(|sim| OwnedObjectPath::try_from(sim).expect("an object path"))
             .to_vec();
-        started.set("PrimarySimSlot", 1u32.to_variant());
-        started.set("SimSlots", slots.to_variant());
+        started.set("PrimarySimSlot", value(1u32));
+        started.set("SimSlots", value(slots));
         started
     }
 
@@ -98,59 +96,54 @@ impl ModemManager {
         reason = "the modem's objects, one after another"
     )]
     fn started(session: &Session, iccid: &str, code: &str, locked: bool) -> Self {
-        let interface = |properties: &[(&str, Variant)]| {
+        let interface = |properties: Vec<(&str, OwnedValue)>| {
             properties
-                .iter()
-                .map(|(name, value)| ((*name).to_owned(), value.clone()))
-                .collect::<HashMap<String, Variant>>()
+                .into_iter()
+                .map(|(name, prop)| (name.to_owned(), prop))
+                .collect::<HashMap<String, OwnedValue>>()
         };
         let modem = Arc::new(Mutex::new(HashMap::from([
             (
                 MODEM.to_owned(),
-                interface(&[
-                    ("State", if locked { 2i32 } else { 8 }.to_variant()),
-                    ("UnlockRequired", if locked { 2u32 } else { 1 }.to_variant()),
+                interface(vec![
+                    ("State", value(if locked { 2i32 } else { 8 })),
+                    ("UnlockRequired", value(if locked { 2u32 } else { 1 })),
                     (
                         "UnlockRetries",
-                        HashMap::from([(2u32, 3u32), (4, 10)]).to_variant(),
+                        value(HashMap::from([(2u32, 3u32), (4, 10)])),
                     ),
-                    ("SignalQuality", (64u32, true).to_variant()),
-                    ("AccessTechnologies", (1u32 << 14).to_variant()),
+                    ("SignalQuality", value((64u32, true))),
+                    ("AccessTechnologies", value(1u32 << 14)),
                     // Up to LTE, to 3G, or 2G alone.
-                    (
-                        "SupportedModes",
-                        vec![(14u32, 0u32), (6, 0), (2, 0)].to_variant(),
-                    ),
-                    ("CurrentModes", (14u32, 0u32).to_variant()),
-                    ("OwnNumbers", vec!["+4915100000001"].to_variant()),
-                    ("EquipmentIdentifier", "490154203237518".to_variant()),
+                    ("SupportedModes", value(vec![(14u32, 0u32), (6, 0), (2, 0)])),
+                    ("CurrentModes", value((14u32, 0u32))),
+                    ("OwnNumbers", value(vec!["+4915100000001"])),
+                    ("EquipmentIdentifier", value("490154203237518")),
                     (
                         "Sim",
-                        ObjectPath::try_from(SIM_PATH)
-                            .expect("an object path")
-                            .to_variant(),
+                        value(OwnedObjectPath::try_from(SIM_PATH).expect("an object path")),
                     ),
                 ]),
             ),
             (
                 MODEM_3GPP.to_owned(),
-                interface(&[
-                    ("RegistrationState", 1u32.to_variant()),
-                    ("OperatorName", "Home Mobile".to_variant()),
-                    ("EnabledFacilityLocks", u32::from(locked).to_variant()),
+                interface(vec![
+                    ("RegistrationState", value(1u32)),
+                    ("OperatorName", value("Home Mobile")),
+                    ("EnabledFacilityLocks", value(u32::from(locked))),
                 ]),
             ),
         ])));
         let managed = Arc::clone(&modem);
         let keep = |modem: &Arc<Mutex<Interfaces>>| {
             let modem = Arc::clone(modem);
-            move |interface: &str, name: &str, value: Variant| {
+            move |interface: &str, name: &str, prop: OwnedValue| {
                 modem
                     .lock()
                     .expect("the modem")
                     .entry(interface.to_owned())
                     .or_default()
-                    .insert(name.to_owned(), value);
+                    .insert(name.to_owned(), prop);
             }
         };
         let (set, registered, locks) = (keep(&modem), keep(&modem), keep(&modem));
@@ -159,28 +152,28 @@ impl ModemManager {
                 "/org/freedesktop/ModemManager1",
                 OBJECT_MANAGER_XML,
                 move |_| {
-                    let path = ObjectPath::try_from(MODEM_PATH).expect("an object path");
-                    let modem = managed.lock().expect("the modem").clone();
-                    Ok(Some((HashMap::from([(path, modem)]),).to_variant()))
+                    let path = OwnedObjectPath::try_from(MODEM_PATH).expect("an object path");
+                    let modem = clone_interfaces(&managed.lock().expect("the modem"));
+                    Ok(Reply::with((HashMap::from([(path, modem)]),)))
                 },
             )
-            .object_with_properties(MODEM_PATH, MODEM_XML, &[], move |call, properties| {
-                let name = if call.method == "SetCurrentModes" {
-                    "CurrentModes"
+            .object_with_properties(MODEM_PATH, MODEM_XML, [], move |call, properties| {
+                let (name, prop) = if call.method == "SetCurrentModes" {
+                    let chosen: (u32, u32) = call.args();
+                    ("CurrentModes", value(chosen))
                 } else {
-                    "PrimarySimSlot"
+                    let slot: u32 = call.args();
+                    ("PrimarySimSlot", value(slot))
                 };
-                let value = call.parameters.child_value(0);
-                set(MODEM, name, value.clone());
-                properties.set(name, value);
-                Ok(None)
+                set(MODEM, name, prop.try_clone().expect("property has no fd"));
+                properties.set(name, prop);
+                Ok(Reply::empty())
             })
-            .object_with_properties(MODEM_PATH, MODEM_3GPP_XML, &[], move |call, properties| {
+            .object_with_properties(MODEM_PATH, MODEM_3GPP_XML, [], move |call, properties| {
                 if call.method == "Scan" {
-                    return Ok(Some((networks(),).to_variant()));
+                    return Ok(Reply::with((networks(),)));
                 }
-                let code = call.parameters.child_value(0);
-                let code = code.str().unwrap_or_default();
+                let code: String = call.args();
                 if code == NETWORKS[2].0 {
                     return Err((
                         "org.freedesktop.ModemManager1.Error.MobileEquipment.NotAllowed".to_owned(),
@@ -190,42 +183,50 @@ impl ModemManager {
                 let name = (NETWORKS.iter())
                     .find(|(listed, _)| *listed == code)
                     .map_or("Home Mobile", |(_, name)| name);
-                registered(MODEM_3GPP, "OperatorName", name.to_variant());
-                properties.set("OperatorName", name.to_variant());
-                Ok(None)
+                registered(MODEM_3GPP, "OperatorName", value(name));
+                properties.set("OperatorName", value(name));
+                Ok(Reply::empty())
             })
             .properties(
                 SECOND_SIM_PATH,
                 SIM_XML,
-                &[
-                    ("SimIdentifier", "8949000000000000002".to_variant()),
-                    ("OperatorIdentifier", "26207".to_variant()),
-                    ("OperatorName", "Second Mobile".to_variant()),
+                [
+                    ("SimIdentifier", value("8949000000000000002")),
+                    ("OperatorIdentifier", value("26207")),
+                    ("OperatorName", value("Second Mobile")),
                 ],
             )
             .object_with_properties(
                 SIM_PATH,
                 SIM_XML,
-                &[
-                    ("SimIdentifier", iccid.to_variant()),
-                    ("OperatorIdentifier", code.to_variant()),
-                    ("OperatorName", "Home Mobile".to_variant()),
+                [
+                    ("SimIdentifier", value(iccid)),
+                    ("OperatorIdentifier", value(code)),
+                    ("OperatorName", value("Home Mobile")),
                 ],
                 move |call, properties| {
-                    let code = call.parameters.child_value(0);
+                    let (given, enable_locked) = match call.method.as_str() {
+                        "SendPuk" | "ChangePin" => {
+                            let (first, _): (String, String) = call.args();
+                            (first, None)
+                        }
+                        "EnablePin" => {
+                            let (pin, locked): (String, bool) = call.args();
+                            (pin, Some(locked))
+                        }
+                        _ => (call.args::<String>(), None),
+                    };
                     let right = if call.method == "SendPuk" { PUK } else { PIN };
-                    if code.str() == Some(right) {
-                        if call.method == "EnablePin" {
-                            let locked = call.parameters.child_value(1).get::<bool>();
-                            let locked = u32::from(locked == Some(true));
-                            locks(MODEM_3GPP, "EnabledFacilityLocks", locked.to_variant());
+                    if given == right {
+                        if let Some(locked) = enable_locked {
+                            locks(MODEM_3GPP, "EnabledFacilityLocks", value(u32::from(locked)));
                             // Whoever follows the modem reads it again.
                             properties.set(
                                 "SimIdentifier",
                                 properties.get("SimIdentifier").expect("its number"),
                             );
                         }
-                        Ok(None)
+                        Ok(Reply::empty())
                     } else {
                         Err((
                             "org.freedesktop.ModemManager1.Error.MobileEquipment.IncorrectPassword"
@@ -251,52 +252,61 @@ impl ModemManager {
 
     /// Has the SIM wait for its PIN, or no longer.
     pub fn set_locked(&self, locked: bool) {
-        self.set("UnlockRequired", if locked { 2u32 } else { 1 }.to_variant());
-        self.set("State", if locked { 2i32 } else { 8 }.to_variant());
+        self.set("UnlockRequired", value(if locked { 2u32 } else { 1 }));
+        self.set("State", value(if locked { 2i32 } else { 8 }));
     }
 
     /// Sets a property of the modem, telling whoever follows it.
-    pub fn set(&self, name: &str, value: Variant) {
-        self.set_of(MODEM, name, value);
+    pub fn set(&self, name: &str, prop: OwnedValue) {
+        self.set_of(MODEM, name, prop);
     }
 
     /// Sets a property of the modem's network, telling whoever follows it.
-    pub fn set_network(&self, name: &str, value: Variant) {
-        self.set_of(MODEM_3GPP, name, value);
+    pub fn set_network(&self, name: &str, prop: OwnedValue) {
+        self.set_of(MODEM_3GPP, name, prop);
     }
 
-    fn set_of(&self, interface: &str, name: &str, value: Variant) {
-        let changed = glib::VariantDict::new(None);
-        changed.insert_value(name, &value);
+    fn set_of(&self, interface: &str, name: &str, prop: OwnedValue) {
+        let sent = prop.try_clone().expect("property has no fd");
         self.modem
             .lock()
             .expect("the modem")
             .entry(interface.to_owned())
             .or_default()
-            .insert(name.to_owned(), value);
+            .insert(name.to_owned(), prop);
+        let changed: HashMap<&str, &Value<'_>> = HashMap::from([(name, &*sent)]);
         self.service.emit(
             MODEM_PATH,
-            "org.freedesktop.DBus.Properties",
+            PROPERTIES,
             "PropertiesChanged",
-            Some(&Variant::tuple_from_iter([
-                interface.to_variant(),
-                changed.end(),
-                Vec::<String>::new().to_variant(),
-            ])),
+            &(interface, changed, Vec::<&str>::new()),
         );
     }
 }
 
-fn networks() -> Vec<HashMap<String, Variant>> {
+fn clone_interfaces(interfaces: &Interfaces) -> Interfaces {
+    interfaces
+        .iter()
+        .map(|(interface, properties)| {
+            let copied = properties
+                .iter()
+                .map(|(name, prop)| (name.clone(), prop.try_clone().expect("property has no fd")))
+                .collect();
+            (interface.clone(), copied)
+        })
+        .collect()
+}
+
+fn networks() -> Vec<HashMap<String, OwnedValue>> {
     NETWORKS
         .iter()
         .zip([(2u32, 1u32 << 14), (1, 1 << 5), (3, 1 << 14)])
         .map(|(&(code, name), (status, technology))| {
             HashMap::from([
-                ("operator-code".to_owned(), code.to_variant()),
-                ("operator-long".to_owned(), name.to_variant()),
-                ("status".to_owned(), status.to_variant()),
-                ("access-technology".to_owned(), technology.to_variant()),
+                ("operator-code".to_owned(), value(code)),
+                ("operator-long".to_owned(), value(name)),
+                ("status".to_owned(), value(status)),
+                ("access-technology".to_owned(), value(technology)),
             ])
         })
         .collect()

@@ -694,7 +694,13 @@ fn a_program_removed_has_its_folders_deleted() {
 fn a_secret_setting_is_kept_in_the_keyring() {
     use std::collections::HashMap;
 
-    use glib::{prelude::*, variant::ObjectPath};
+    use zbus::zvariant::{OwnedObjectPath, OwnedValue};
+
+    type CreatedItem = (
+        HashMap<String, OwnedValue>,
+        (OwnedObjectPath, Vec<u8>, Vec<u8>, String),
+        bool,
+    );
 
     const SERVICE_XML: &str = r#"<node><interface name="org.freedesktop.Secret.Service">
   <method name="OpenSession">
@@ -721,7 +727,7 @@ fn a_secret_setting_is_kept_in_the_keyring() {
 </interface></node>"#;
     const LOGIN: &str = "/org/freedesktop/secrets/collection/login";
     const OPENED: &str = "/org/freedesktop/secrets/session/s1";
-    let path = |path: &str| ObjectPath::try_from(path).expect("a path");
+    let path = |path: &str| OwnedObjectPath::try_from(path).expect("a path");
     let mut keyring = None;
     let settings = Settings::prepared(
         Session::builder()
@@ -739,17 +745,17 @@ fn a_secret_setting_is_kept_in_the_keyring() {
             keyring = Some(
                 Service::builder("org.freedesktop.secrets")
                     .object("/org/freedesktop/secrets", SERVICE_XML, move |call| {
-                        Ok(Some(match call.method.as_str() {
-                            "OpenSession" => ("".to_variant(), path(OPENED)).to_variant(),
-                            "ReadAlias" => (path(LOGIN),).to_variant(),
-                            "Unlock" => (vec![path(LOGIN)], path("/")).to_variant(),
-                            _ => return Ok(None),
-                        }))
+                        Ok(match call.method.as_str() {
+                            "OpenSession" => Reply::with((value(""), path(OPENED))),
+                            "ReadAlias" => Reply::with((path(LOGIN),)),
+                            "Unlock" => Reply::with((vec![path(LOGIN)], path("/"))),
+                            _ => Reply::empty(),
+                        })
                     })
                     .object(LOGIN, COLLECTION_XML, move |_| {
-                        Ok(Some((path(&format!("{LOGIN}/1")), path("/")).to_variant()))
+                        Ok(Reply::with((path(&format!("{LOGIN}/1")), path("/"))))
                     })
-                    .object(OPENED, SESSION_XML, |_| Ok(None))
+                    .object(OPENED, SESSION_XML, |_| Ok(Reply::empty()))
                     .start(session.session_bus().address()),
             );
         },
@@ -767,17 +773,15 @@ fn a_secret_setting_is_kept_in_the_keyring() {
     wait_until("the secret kept", || {
         !keyring.calls_to("CreateItem").is_empty()
     });
-    let created = keyring.calls_to("CreateItem").remove(0).parameters;
-    let properties: HashMap<String, glib::Variant> =
-        created.child_value(0).get().expect("its properties");
-    let attributes: HashMap<String, String> = properties["org.freedesktop.Secret.Item.Attributes"]
-        .get()
-        .expect("its attributes");
+    let (properties, (_, _, secret, _), _): CreatedItem =
+        keyring.calls_to("CreateItem").remove(0).args();
+    let attributes: HashMap<String, String> =
+        meridian_loop::bus::get(&properties, "org.freedesktop.Secret.Item.Attributes")
+            .expect("its attributes");
     assert_eq!(attributes["instance"], "someone/weather");
     assert_eq!(attributes["key"], "token");
     assert_eq!(attributes["xdg:schema"], "org.meridian.Applet");
-    let secret = created.child_value(1).child_value(2);
-    assert_eq!(secret.fixed_array::<u8>().expect("bytes"), b"s3cret");
+    assert_eq!(secret, b"s3cret");
     let token = || {
         let mut kept = panel(&settings).applet_settings;
         kept.remove("someone/weather")
@@ -794,7 +798,7 @@ fn a_secret_setting_is_kept_in_the_keyring() {
 fn a_program_removed_has_its_secrets_deleted() {
     use std::collections::HashMap;
 
-    use glib::{prelude::*, variant::ObjectPath};
+    use zbus::zvariant::OwnedObjectPath;
 
     const SERVICE_XML: &str = r#"<node><interface name="org.freedesktop.Secret.Service">
   <method name="ReadAlias">
@@ -815,7 +819,7 @@ fn a_program_removed_has_its_secrets_deleted() {
 </interface></node>"#;
     const LOGIN: &str = "/org/freedesktop/secrets/collection/login";
     const ITEM: &str = "/org/freedesktop/secrets/collection/login/1";
-    let path = |path: &str| ObjectPath::try_from(path).expect("a path");
+    let path = |path: &str| OwnedObjectPath::try_from(path).expect("a path");
     let mut keyring = None;
     let settings = Settings::prepared(
         Session::builder()
@@ -839,21 +843,20 @@ fn a_program_removed_has_its_secrets_deleted() {
             keyring = Some(
                 Service::builder("org.freedesktop.secrets")
                     .object("/org/freedesktop/secrets", SERVICE_XML, move |call| {
-                        Ok(Some(match call.method.as_str() {
-                            "ReadAlias" => (path(LOGIN),).to_variant(),
-                            "Unlock" => (vec![path(LOGIN)], path("/")).to_variant(),
-                            _ => return Ok(None),
-                        }))
+                        Ok(match call.method.as_str() {
+                            "ReadAlias" => Reply::with((path(LOGIN),)),
+                            "Unlock" => Reply::with((vec![path(LOGIN)], path("/"))),
+                            _ => Reply::empty(),
+                        })
                     })
                     .object(LOGIN, COLLECTION_XML, move |call| {
-                        let (wanted,): (HashMap<String, String>,) =
-                            call.parameters.get().expect("attributes");
+                        let wanted: HashMap<String, String> = call.args();
                         let found =
                             wanted.get("instance").map(String::as_str) == Some("someone/weather");
                         let items = if found { vec![path(ITEM)] } else { Vec::new() };
-                        Ok(Some((items,).to_variant()))
+                        Ok(Reply::with((items,)))
                     })
-                    .object(ITEM, ITEM_XML, move |_| Ok(Some((path("/"),).to_variant())))
+                    .object(ITEM, ITEM_XML, move |_| Ok(Reply::with((path("/"),))))
                     .start(session.session_bus().address()),
             );
         },

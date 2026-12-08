@@ -27,7 +27,6 @@ meridian-loop = { workspace = true, optional = true }
 zbus = { workspace = true, optional = true }
 
 [dev-dependencies]
-glib.workspace = true
 meridian-loop.workspace = true
 meridian-testing.workspace = true
 tempfile.workspace = true

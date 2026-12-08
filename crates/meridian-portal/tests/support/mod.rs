@@ -1,10 +1,6 @@
 //! The portal started for a test, on a session bus of the test's own,
 //! and called the way xdg-desktop-portal calls it.
 
-#![expect(
-    clippy::unwrap_used,
-    reason = "helpers fail the test by panicking, as the tests do"
-)]
 #![allow(
     dead_code,
     reason = "each test binary uses its own part of the support code"
@@ -13,21 +9,31 @@
 pub mod consumer;
 pub mod emulator;
 
-use std::{collections::HashMap, sync::mpsc, thread};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex, mpsc},
+    thread,
+};
 
-use gio::{DBusCallFlags, DBusConnection, prelude::*};
-use glib::{Variant, variant::ObjectPath};
 use meridian_testing::{Client, PATIENCE, Session, wait_until};
+use serde::Serialize;
+use zbus::{
+    MatchRule, Message,
+    blocking::{Connection, MessageIterator},
+    message,
+    zvariant::{DynamicType, OwnedFd, OwnedObjectPath, OwnedValue, Value},
+};
 
 pub const BACKEND: &str = "org.freedesktop.impl.portal.desktop.meridian";
 pub const DESKTOP: &str = "org.freedesktop.portal.Desktop";
 pub const OBJECT: &str = "/org/freedesktop/portal/desktop";
 
-pub type Namespaces = HashMap<String, HashMap<String, Variant>>;
+pub type Namespaces = HashMap<String, HashMap<String, OwnedValue>>;
+pub type Props = HashMap<String, OwnedValue>;
 
 pub struct Portal {
     portal: Client,
-    pub connection: DBusConnection,
+    pub connection: Connection,
     pub session: Session,
 }
 
@@ -91,37 +97,33 @@ impl Portal {
 
     /// Calls `method` of the portal's `interface` on a thread of its own,
     /// since some only return once someone answers a dialog.
-    pub fn call(
+    pub fn call<B: Serialize + DynamicType + Send + 'static>(
         &self,
         interface: &str,
         method: &str,
-        parameters: Variant,
-    ) -> mpsc::Receiver<Result<Variant, glib::Error>> {
-        self.call_at(OBJECT, interface, method, Some(parameters))
+        parameters: B,
+    ) -> mpsc::Receiver<zbus::Result<Message>> {
+        self.call_at(OBJECT, interface, method, parameters)
     }
 
-    pub fn call_at(
+    pub fn call_at<B: Serialize + DynamicType + Send + 'static>(
         &self,
         path: &str,
         interface: &str,
         method: &str,
-        parameters: Option<Variant>,
-    ) -> mpsc::Receiver<Result<Variant, glib::Error>> {
+        parameters: B,
+    ) -> mpsc::Receiver<zbus::Result<Message>> {
         let (connection, path) = (self.connection.clone(), path.to_owned());
         let interface = format!("org.freedesktop.impl.portal.{interface}");
         let method = method.to_owned();
         let (answer, answered) = mpsc::channel();
         thread::spawn(move || {
-            let _ = answer.send(connection.call_sync(
+            let _ = answer.send(connection.call_method(
                 Some(BACKEND),
-                &path,
-                &interface,
-                &method,
-                parameters.as_ref(),
-                None,
-                DBusCallFlags::NONE,
-                i32::MAX,
-                gio::Cancellable::NONE,
+                path.as_str(),
+                Some(interface.as_str()),
+                method.as_str(),
+                &parameters,
             ));
         });
         answered
@@ -130,67 +132,69 @@ impl Portal {
     /// Closes the simulated `org.freedesktop.portal.Desktop` connection and
     /// reconnects on a fresh unique bus name.
     pub fn reconnect_desktop(&mut self) {
-        self.connection
-            .close_sync(gio::Cancellable::NONE)
-            .expect("frontend connection closes");
         let fresh = self.session.session_bus().connect();
+        let old = std::mem::replace(&mut self.connection, fresh);
+        old.close().expect("frontend connection closes");
         wait_until("the previous frontend name clears", || {
-            !self.session.session_bus().has_owner(&fresh, DESKTOP)
+            !self
+                .session
+                .session_bus()
+                .has_owner(&self.connection, DESKTOP)
         });
-        claim_desktop(&fresh);
-        self.connection = fresh;
+        claim_desktop(&self.connection);
     }
 
     /// Calls `method` of the portal's `interface`, which answers with a
     /// file descriptor, and hands that over.
-    pub fn call_for_fd(
+    pub fn call_for_fd<B: Serialize + DynamicType + Send + 'static>(
         &self,
         interface: &str,
         method: &str,
-        parameters: Variant,
-    ) -> Result<std::os::fd::OwnedFd, glib::Error> {
+        parameters: B,
+    ) -> zbus::Result<std::os::fd::OwnedFd> {
         let (connection, method) = (self.connection.clone(), method.to_owned());
         let interface = format!("org.freedesktop.impl.portal.{interface}");
         let (answer, answered) = mpsc::channel();
         thread::spawn(move || {
-            let reply = connection.call_with_unix_fd_list_sync(
-                Some(BACKEND),
-                OBJECT,
-                &interface,
-                &method,
-                Some(&parameters),
-                None,
-                DBusCallFlags::NONE,
-                i32::MAX,
-                None::<&gio::UnixFDList>,
-                gio::Cancellable::NONE,
-            );
-            let _ = answer.send(reply.and_then(|(_, fds)| {
-                fds.ok_or_else(|| glib::Error::new(gio::IOErrorEnum::Failed, "no descriptor"))?
-                    .get(0)
-            }));
+            let reply = connection
+                .call_method(
+                    Some(BACKEND),
+                    OBJECT,
+                    Some(interface.as_str()),
+                    method.as_str(),
+                    &parameters,
+                )
+                .and_then(|reply| {
+                    let fd: OwnedFd = reply.body().deserialize()?;
+                    Ok(std::os::fd::OwnedFd::from(fd))
+                });
+            let _ = answer.send(reply);
         });
         answered.recv_timeout(PATIENCE).expect("an answer")
     }
 
-    pub fn read(&self, method: &str, parameters: Variant) -> Result<Variant, glib::Error> {
+    pub fn read<B: Serialize + DynamicType + Send + 'static>(
+        &self,
+        method: &str,
+        parameters: B,
+    ) -> zbus::Result<Message> {
         self.call("Settings", method, parameters)
             .recv_timeout(PATIENCE)
             .expect("an answer")
     }
 
     pub fn read_all(&self, patterns: &[&str]) -> Namespaces {
-        let (namespaces,) = self
-            .read("ReadAll", (patterns,).to_variant())
+        let patterns: Vec<String> = patterns.iter().map(|&p| p.to_owned()).collect();
+        self.read("ReadAll", (patterns,))
             .expect("the settings read")
-            .get::<(Namespaces,)>()
-            .expect("namespaces of keys");
-        namespaces
+            .body()
+            .deserialize()
+            .expect("namespaces of keys")
     }
 
-    pub fn read_one(&self, namespace: &str, key: &str) -> Result<Variant, glib::Error> {
-        self.read("Read", (namespace, key).to_variant())
-            .map(|value| value.child_value(0).as_variant().expect("a value"))
+    pub fn read_one(&self, namespace: &str, key: &str) -> zbus::Result<OwnedValue> {
+        self.read("Read", (namespace.to_owned(), key.to_owned()))
+            .and_then(|reply| reply.body().deserialize())
     }
 
     /// Changes the appearance settings as `change` does.
@@ -212,29 +216,23 @@ impl Portal {
     }
 
     pub fn version(&self, interface: &str) -> u32 {
-        self.connection
-            .call_sync(
+        let value: OwnedValue = self
+            .connection
+            .call_method(
                 Some(BACKEND),
                 OBJECT,
-                "org.freedesktop.DBus.Properties",
+                Some("org.freedesktop.DBus.Properties"),
                 "Get",
-                Some(
-                    &(
-                        format!("org.freedesktop.impl.portal.{interface}"),
-                        "version",
-                    )
-                        .to_variant(),
+                &(
+                    format!("org.freedesktop.impl.portal.{interface}"),
+                    "version",
                 ),
-                None,
-                DBusCallFlags::NONE,
-                -1,
-                gio::Cancellable::NONE,
             )
             .expect("the version read")
-            .child_value(0)
-            .as_variant()
-            .and_then(|version| version.get())
-            .expect("a number")
+            .body()
+            .deserialize()
+            .expect("a variant");
+        u32::try_from(value).expect("a number")
     }
 
     pub fn dialogs(&self, title: &str) -> usize {
@@ -267,29 +265,115 @@ impl Drop for Portal {
     }
 }
 
-pub fn response(
-    answer: &mpsc::Receiver<Result<Variant, glib::Error>>,
-) -> (u32, HashMap<String, Variant>) {
+pub fn response(answer: &mpsc::Receiver<zbus::Result<Message>>) -> (u32, Props) {
     answer
         .recv_timeout(PATIENCE)
         .expect("an answer")
         .expect("no error")
-        .get()
+        .body()
+        .deserialize()
         .expect("a response and results")
 }
 
-pub fn dialog(number: u32, title: &str, options: &HashMap<&str, Variant>) -> Variant {
-    Variant::tuple_from_iter([
-        ObjectPath::try_from(format!("{OBJECT}/request/test/{number}"))
-            .unwrap()
-            .to_variant(),
-        "org.example.App".to_variant(),
-        "".to_variant(),
-        title.to_variant(),
-        format!("Allow access to the {}?", title.to_lowercase()).to_variant(),
-        "".to_variant(),
-        options.to_variant(),
-    ])
+pub fn get<T>(value: &OwnedValue) -> Option<T>
+where
+    T: TryFrom<Value<'static>>,
+    T::Error: Into<zbus::zvariant::Error>,
+{
+    Value::from(value.try_clone().ok()?).downcast::<T>().ok()
+}
+
+pub fn error_name(error: &zbus::Error) -> Option<&str> {
+    match error {
+        zbus::Error::MethodError(name, _, _) => Some(name.as_str()),
+        _ => None,
+    }
+}
+
+pub fn object_path(path: &str) -> OwnedObjectPath {
+    OwnedObjectPath::try_from(path).expect("valid object path")
+}
+
+pub type DialogArgs = (
+    OwnedObjectPath,
+    String,
+    String,
+    String,
+    String,
+    String,
+    Props,
+);
+
+pub fn dialog(number: u32, title: &str, options: Props) -> DialogArgs {
+    (
+        object_path(&format!("{OBJECT}/request/test/{number}")),
+        "org.example.App".to_owned(),
+        String::new(),
+        title.to_owned(),
+        format!("Allow access to the {}?", title.to_lowercase()),
+        String::new(),
+        options,
+    )
+}
+
+pub struct SignalLog {
+    signals: Arc<Mutex<Vec<(String, Message)>>>,
+}
+
+impl SignalLog {
+    pub fn subscribe(
+        connection: &Connection,
+        sender: Option<&str>,
+        interface: &str,
+        member: Option<&str>,
+        path: Option<&str>,
+    ) -> Self {
+        let mut builder = MatchRule::builder()
+            .msg_type(message::Type::Signal)
+            .interface(interface)
+            .expect("valid signal interface");
+        if let Some(sender) = sender {
+            builder = builder.sender(sender).expect("valid signal sender");
+        }
+        if let Some(member) = member {
+            builder = builder.member(member).expect("valid signal member");
+        }
+        if let Some(path) = path {
+            builder = builder.path(path).expect("valid signal path");
+        }
+        let iter = MessageIterator::for_match_rule(builder.build(), connection, None)
+            .expect("signal match rule registered");
+        let signals = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&signals);
+        thread::spawn(move || {
+            for message in iter.flatten() {
+                if let Some(name) = message.header().member() {
+                    sink.lock()
+                        .expect("signal log lock")
+                        .push((name.as_str().to_owned(), message));
+                }
+            }
+        });
+        Self { signals }
+    }
+
+    pub fn snapshot(&self) -> Vec<(String, Message)> {
+        self.signals.lock().expect("signal log lock").clone()
+    }
+
+    pub fn wait<T>(&self, what: &str, matches: impl Fn(&str, &Message) -> Option<T>) -> T {
+        let mut found = None;
+        wait_until(what, || {
+            found = self
+                .signals
+                .lock()
+                .expect("signal log lock")
+                .iter()
+                .find_map(|(name, message)| matches(name, message));
+            found.is_some()
+        });
+        found.expect("found")
+    }
 }
 
 /// The colors of a PNG the portal wrote, by where it is.
@@ -302,7 +386,7 @@ pub struct Png {
 
 impl Png {
     pub fn read(uri: &str) -> Self {
-        let path = gio::File::for_uri(uri).path().expect("a local file");
+        let path = meridian_desktop::exec::path_of_uri(uri).expect("a local file");
         let decoder = png::Decoder::new(std::io::BufReader::new(
             std::fs::File::open(&path).expect("the picture there"),
         ));
@@ -333,25 +417,20 @@ pub fn close_to(color: [u8; 3], expected: u32) -> bool {
     meridian_testing::close_to(color, [red, green, blue], 3)
 }
 
-fn claim_desktop(connection: &DBusConnection) {
+fn claim_desktop(connection: &Connection) {
     const DO_NOT_QUEUE: u32 = 4;
     const PRIMARY_OWNER: u32 = 1;
-    let reply = connection
-        .call_sync(
+    let reply: u32 = connection
+        .call_method(
             Some("org.freedesktop.DBus"),
             "/org/freedesktop/DBus",
-            "org.freedesktop.DBus",
+            Some("org.freedesktop.DBus"),
             "RequestName",
-            Some(&(DESKTOP, DO_NOT_QUEUE).to_variant()),
-            None,
-            DBusCallFlags::NONE,
-            -1,
-            gio::Cancellable::NONE,
+            &(DESKTOP, DO_NOT_QUEUE),
         )
-        .expect("RequestName for org.freedesktop.portal.Desktop succeeds");
-    assert_eq!(
-        reply.get::<(u32,)>(),
-        Some((PRIMARY_OWNER,)),
-        "test harness must own {DESKTOP}"
-    );
+        .expect("RequestName for org.freedesktop.portal.Desktop succeeds")
+        .body()
+        .deserialize()
+        .expect("RequestName reply code");
+    assert_eq!(reply, PRIMARY_OWNER, "test harness must own {DESKTOP}");
 }

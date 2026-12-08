@@ -93,8 +93,6 @@ yeslogic-fontconfig-sys.workspace = true
 meridian-glsl.workspace = true
 
 [dev-dependencies]
-gio.workspace = true
-glib = { workspace = true, features = ["v2_72"] }
 meridian-protocols = { workspace = true, features = ["client"] }
 meridian-testing.workspace = true
 meridian-toolkit.workspace = true

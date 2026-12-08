@@ -1,7 +1,5 @@
 use std::sync::{Arc, Mutex};
 
-use glib::prelude::*;
-
 use super::*;
 
 const STORE: &str = "org.freedesktop.impl.portal.PermissionStore";
@@ -81,37 +79,37 @@ fn store_with(
     )]));
     Service::builder(STORE)
         .object(STORE_PATH, STORE_XML, move |call| {
-            let mut entries = entries.lock().unwrap();
+            let mut entries = entries.lock().expect("entries lock");
             Ok(match call.method.as_str() {
                 "List" => {
-                    let (table,) = call.parameters.get::<(String,)>().unwrap();
+                    let table: String = call.args();
                     let ids: Vec<String> = entries
                         .iter()
                         .filter(|(kept, _, _)| *kept == table)
                         .map(|(_, id, _)| id.clone())
                         .collect();
-                    Some((ids,).to_variant())
+                    Reply::with((ids,))
                 }
                 "Lookup" => {
-                    let (table, id) = call.parameters.get::<(String, String)>().unwrap();
+                    let (table, id): (String, String) = call.args();
                     let apps: std::collections::HashMap<String, Vec<String>> = entries
                         .iter()
                         .filter(|(kept, kept_id, _)| *kept == table && *kept_id == id)
                         .map(|(_, _, app)| (app.clone(), vec![permission.clone()]))
                         .collect();
-                    Some((apps, 0u32.to_variant()).to_variant())
+                    Reply::with((apps, value(0u32)))
                 }
                 "Delete" => {
-                    let (table, id) = call.parameters.get::<(String, String)>().unwrap();
+                    let (table, id): (String, String) = call.args();
                     entries.retain(|(kept, kept_id, _)| *kept != table || *kept_id != id);
-                    None
+                    Reply::empty()
                 }
                 "DeletePermission" => {
-                    let forgotten = call.parameters.get::<(String, String, String)>().unwrap();
+                    let forgotten: (String, String, String) = call.args();
                     entries.retain(|kept| *kept != forgotten);
-                    None
+                    Reply::empty()
                 }
-                _ => None,
+                _ => Reply::empty(),
             })
         })
         .start(session.session_bus().address())
@@ -147,7 +145,7 @@ fn a_remembered_screen_share_is_forgotten() {
     settings.click(x, y);
     wait_until("the share forgotten", || {
         store.calls_to("Delete").iter().any(|call| {
-            call.parameters.get::<(String, String)>()
+            call.try_args::<(String, String)>().ok()
                 == Some(("screencast".to_owned(), "token".to_owned()))
         })
     });

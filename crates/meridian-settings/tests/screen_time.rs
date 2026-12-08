@@ -7,12 +7,12 @@ fn keep_screen_time(session: &Session) {
 }
 
 fn write_days(session: &Session, days: &[&[(&str, u64)]]) {
-    let keyfile = glib::KeyFile::new();
+    let mut keyfile = meridian_desktop::KeyFile::new();
     let today = jiff::ZonedDateTime::now().date();
     for (back, apps) in (0..).zip(days) {
         let day = today
             .checked_sub(jiff::Span::new().days(back))
-            .unwrap()
+            .expect("valid day")
             .to_string();
         let total: u64 = apps.iter().map(|(_, seconds)| seconds).sum();
         keyfile.set_uint64(&day, "total", total);
@@ -21,8 +21,10 @@ fn write_days(session: &Session, days: &[&[(&str, u64)]]) {
         }
     }
     let folder = session.directory().join("state/meridian");
-    std::fs::create_dir_all(&folder).unwrap();
-    keyfile.save_to_file(folder.join("screen-time")).unwrap();
+    std::fs::create_dir_all(&folder).expect("state dir");
+    keyfile
+        .save(&folder.join("screen-time"))
+        .expect("screen-time keyfile");
 }
 
 fn kept(days: &[&[(&str, u64)]]) -> Settings {
@@ -58,13 +60,15 @@ fn two_days() -> Settings {
 fn a_removed_app_shows_by_its_kept_icon() {
     let settings = Settings::prepared(Session::builder().size(1600, 900), |session| {
         keep_screen_time(session);
-        let keyfile = glib::KeyFile::new();
+        let mut keyfile = meridian_desktop::KeyFile::new();
         let today = jiff::ZonedDateTime::now().date().to_string();
         keyfile.set_uint64(&today, "total", 600);
         keyfile.set_uint64(&today, "org.example.Gone", 600);
         let folder = session.directory().join("state/meridian");
-        std::fs::create_dir_all(&folder).unwrap();
-        keyfile.save_to_file(folder.join("screen-time")).unwrap();
+        std::fs::create_dir_all(&folder).expect("state dir");
+        keyfile
+            .save(&folder.join("screen-time"))
+            .expect("screen-time keyfile");
         kept_app(session, "org.example.Gone");
     })
     .tall(900);

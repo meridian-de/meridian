@@ -131,23 +131,16 @@ fn a_program_is_told_the_actions_asked_of_it() {
     wait_until("its window", || !session.compositor().windows().is_empty());
     let bus = session.session_bus().connect();
     let ask = |action: &str| {
-        bus.call_sync(
+        bus.call_method(
             Some(ID),
             "/org/meridian/ToolkitTest",
-            "org.freedesktop.Application",
+            Some("org.freedesktop.Application"),
             "ActivateAction",
-            Some(
-                &(
-                    action,
-                    Vec::<glib::Variant>::new(),
-                    glib::VariantDict::new(None).end(),
-                )
-                    .into(),
+            &(
+                action,
+                Vec::<zbus::zvariant::Value<'_>>::new(),
+                std::collections::HashMap::<&str, zbus::zvariant::Value<'_>>::new(),
             ),
-            None,
-            gio::DBusCallFlags::NONE,
-            -1,
-            gio::Cancellable::NONE,
         )
     };
     assert!(ask("missing").is_err(), "an action it does not have");

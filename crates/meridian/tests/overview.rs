@@ -2110,7 +2110,9 @@ impl Searching {
         let directory = tempfile::tempdir().unwrap();
         let bus = support::bus::Bus::start(directory.path());
         let shell = meridian_testing::Service::builder("org.meridian.Shell")
-            .object("/org/meridian/Shell", SHELL_XML, |_| Ok(None))
+            .object("/org/meridian/Shell", SHELL_XML, |_| {
+                Ok(meridian_testing::Reply::empty())
+            })
             .start(&bus.address);
         let address = bus.address.clone();
         let overview = Overview::configured(|config| {
@@ -2135,17 +2137,15 @@ impl Searching {
             .calls_to("Activate")
             .iter()
             .map(|call| {
-                let (action, parameters, _) = call
-                    .parameters
-                    .get::<(
-                        String,
-                        Vec<glib::Variant>,
-                        std::collections::HashMap<String, glib::Variant>,
-                    )>()
-                    .expect("an action");
+                let (action, parameters, _): (
+                    String,
+                    Vec<zbus::zvariant::OwnedValue>,
+                    std::collections::HashMap<String, zbus::zvariant::OwnedValue>,
+                ) = call.args();
                 let text = parameters
                     .first()
-                    .and_then(glib::Variant::get::<String>)
+                    .and_then(|param| param.downcast_ref::<&str>().ok())
+                    .map(str::to_owned)
                     .unwrap_or_default();
                 (action, text)
             })
@@ -2248,7 +2248,15 @@ fn super_x_in_the_overview_opens_its_search_over_glass_and_the_pickers_wait() {
         .shell
         .calls_to("Activate")
         .iter()
-        .filter_map(|call| call.parameters.child_value(0).get::<String>())
+        .filter_map(|call| {
+            call.try_args::<(
+                String,
+                Vec<zbus::zvariant::OwnedValue>,
+                std::collections::HashMap<String, zbus::zvariant::OwnedValue>,
+            )>()
+            .ok()
+            .map(|(action, _, _)| action)
+        })
         .filter(|action| ["search", "clipboard-history", "emoji-picker"].contains(&action.as_str()))
         .collect();
     assert!(others.is_empty(), "told the shell {others:?}");

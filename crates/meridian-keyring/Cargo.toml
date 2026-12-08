@@ -43,8 +43,6 @@ zbus.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
-gio.workspace = true
-glib.workspace = true
 meridian-testing.workspace = true
 tempfile.workspace = true
 

@@ -1,7 +1,7 @@
 //! The bell an app rings, as terminals do, played by meridian-daemon.
 
 use meridian_config::groups::Sound;
-use meridian_testing::{Service, Session, Window, wait_until};
+use meridian_testing::{Reply, Service, Session, Window, wait_until};
 
 const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
 const AUDIO_XML: &str = r#"<node><interface name="org.meridian.Audio">
@@ -12,7 +12,7 @@ fn rings(daemon: &Service) -> usize {
     daemon
         .calls_to("Play")
         .iter()
-        .filter(|call| call.parameters.get() == Some(("bell-window-system".to_owned(),)))
+        .filter(|call| call.try_args::<String>().ok().as_deref() == Some("bell-window-system"))
         .count()
 }
 
@@ -20,7 +20,7 @@ fn rings(daemon: &Service) -> usize {
 fn a_bell_rung_by_an_app_is_heard() {
     let session = Session::start();
     let daemon = Service::builder("org.meridian.Daemon")
-        .object("/org/meridian/Audio", AUDIO_XML, |_| Ok(None))
+        .object("/org/meridian/Audio", AUDIO_XML, |_| Ok(Reply::empty()))
         .start(session.session_bus().address());
     let _shell = session.client(session.command(SHELL));
     let bus = session.session_bus();
@@ -34,7 +34,7 @@ fn a_bell_rung_by_an_app_is_heard() {
         daemon
             .calls_to("Play")
             .iter()
-            .any(|call| call.parameters.get() == Some(("bell-window-system".to_owned(),)))
+            .any(|call| call.try_args::<String>().ok().as_deref() == Some("bell-window-system"))
     });
 }
 
@@ -44,7 +44,7 @@ fn a_bell_turned_off_is_not_heard() {
         .config::<Sound>(|sound| sound.audible_bell = false)
         .start();
     let daemon = Service::builder("org.meridian.Daemon")
-        .object("/org/meridian/Audio", AUDIO_XML, |_| Ok(None))
+        .object("/org/meridian/Audio", AUDIO_XML, |_| Ok(Reply::empty()))
         .start(session.session_bus().address());
     let _shell = session.client(session.command(SHELL));
     let bus = session.session_bus();

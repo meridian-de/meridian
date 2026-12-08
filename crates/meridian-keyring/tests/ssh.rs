@@ -239,19 +239,15 @@ fn settings_is_told_which_keys_are_loaded() {
     let connection = home.bus.connect();
     let listed = || -> Vec<(String, String, bool)> {
         let reply = connection
-            .call_sync(
+            .call_method(
                 Some(NAME),
                 meridian_keyring::ssh::KEYRING_PATH,
-                meridian_keyring::ssh::KEYRING,
+                Some(meridian_keyring::ssh::KEYRING),
                 "SshKeys",
-                None,
-                None,
-                gio::DBusCallFlags::NONE,
-                -1,
-                gio::Cancellable::NONE,
+                &(),
             )
             .unwrap();
-        reply.child_value(0).get().unwrap()
+        reply.body().deserialize().unwrap()
     };
     let names: Vec<(String, bool)> = listed()
         .into_iter()
@@ -281,23 +277,18 @@ fn a_key_locked_from_settings_is_asked_for_again() {
         &[("yes", Some(PASSPHRASE)), ("yes", Some(PASSPHRASE))],
     );
     assert!(sign(&home, "locked"));
-    assert_eq!(user.asked()[0]["choice-chosen"].get::<bool>(), Some(false));
+    assert_eq!(
+        bool::try_from(&user.asked()[0]["choice-chosen"]).ok(),
+        Some(false)
+    );
     let connection = home.bus.connect();
     connection
-        .call_sync(
+        .call_method(
             Some(NAME),
             meridian_keyring::ssh::KEYRING_PATH,
-            meridian_keyring::ssh::KEYRING,
+            Some(meridian_keyring::ssh::KEYRING),
             "LockSshKey",
-            Some(&glib::prelude::ToVariant::to_variant(&(key(
-                &home, "locked",
-            )
-            .to_str()
-            .unwrap(),))),
-            None,
-            gio::DBusCallFlags::NONE,
-            -1,
-            gio::Cancellable::NONE,
+            &(key(&home, "locked").to_str().unwrap(),),
         )
         .unwrap();
     assert_eq!(loaded(&home), 0);
@@ -319,16 +310,16 @@ fn spawn_sign(home: &Home, name: &str) -> std::process::Child {
         .expect("ssh-keygen spawns")
 }
 
-fn ping_daemon(connection: &gio::DBusConnection) -> std::time::Duration {
+fn ping_daemon(connection: &zbus::blocking::Connection) -> std::time::Duration {
     let started = std::time::Instant::now();
-    call(connection, ROOT, "org.freedesktop.DBus.Peer", "Ping", None).expect("daemon answers Ping");
+    call(connection, ROOT, "org.freedesktop.DBus.Peer", "Ping", &()).expect("daemon answers Ping");
     started.elapsed()
 }
 
 fn assert_unblocked_during_confirmation<T: Send + 'static>(
     home: &Home,
     user: &User,
-    ping_bus: &gio::DBusConnection,
+    ping_bus: &zbus::blocking::Connection,
     release: &std::sync::mpsc::Sender<()>,
     label: &str,
     in_flight: impl FnOnce() -> T + Send + 'static,
@@ -390,12 +381,12 @@ fn ssh_key_calls_do_not_stall_a_pending_confirmation() {
                 meridian_keyring::ssh::KEYRING_PATH,
                 meridian_keyring::ssh::KEYRING,
                 "SshKeys",
-                None,
+                &(),
             )
             .expect("SshKeys succeeds");
             reply
-                .child_value(0)
-                .get::<Vec<(String, String, bool)>>()
+                .body()
+                .deserialize::<Vec<(String, String, bool)>>()
                 .expect("SshKeys returns key tuples")
         },
     );
@@ -419,7 +410,7 @@ fn ssh_key_calls_do_not_stall_a_pending_confirmation() {
                 meridian_keyring::ssh::KEYRING_PATH,
                 meridian_keyring::ssh::KEYRING,
                 "LockSshKey",
-                Some(&glib::prelude::ToVariant::to_variant(&(lock_path,))),
+                &(lock_path,),
             )
         },
     );

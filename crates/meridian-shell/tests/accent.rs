@@ -1,6 +1,5 @@
 //! The accent taken from the wallpaper.
 
-use gio::prelude::*;
 use meridian_config::groups::{Appearance, Wallpaper, WallpaperAccent};
 use meridian_testing::{Client, Session, SessionBuilder, wait_until};
 
@@ -35,7 +34,7 @@ fn the_accent_is_taken_from_the_wallpaper() {
         let mut writer = encoder.write_header().unwrap();
         writer.write_image_data(&rgb.repeat(96 * 32)).unwrap();
         writer.finish().unwrap();
-        gio::File::for_path(&path).uri().to_string()
+        meridian_desktop::exec::uri_of_path(&path)
     };
     let (green, red) = (
         picture("green.png", [40, 160, 50]),

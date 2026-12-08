@@ -4,10 +4,9 @@
 
 use std::time::Duration;
 
-use glib::prelude::*;
 use meridian::control::Request;
 use meridian_config::groups::Displays;
-use meridian_testing::{Service, Session, wait_until};
+use meridian_testing::{Reply, Service, Session, value, wait_until};
 
 const SENSORS: &str = "net.hadess.SensorProxy";
 const SENSORS_PATH: &str = "/net/hadess/SensorProxy";
@@ -46,18 +45,18 @@ fn sensors_reading(session: &Session, found: bool, lux: Option<f64>) -> Service 
         .object_with_properties(
             SENSORS_PATH,
             SENSORS_XML,
-            &[
-                ("HasAmbientLight", found.to_variant()),
-                ("LightLevelUnit", "lux".to_variant()),
-                ("LightLevel", 0.0.to_variant()),
+            [
+                ("HasAmbientLight", value(found)),
+                ("LightLevelUnit", value("lux")),
+                ("LightLevel", value(0.0_f64)),
             ],
             move |call, properties| {
                 if call.method == "ClaimLight"
                     && let Some(lux) = lux
                 {
-                    properties.set("LightLevel", lux.to_variant());
+                    properties.set("LightLevel", value(lux));
                 }
-                Ok(None)
+                Ok(Reply::empty())
             },
         )
         .start(session.system_bus().address())
@@ -68,23 +67,23 @@ fn sensors_first_telling_none(session: &Session, lux: Option<f64>) -> Service {
         .object_with_properties(
             SENSORS_PATH,
             SENSORS_XML,
-            &[
-                ("HasAmbientLight", true.to_variant()),
-                ("LightLevelUnit", "lux".to_variant()),
-                ("LightLevel", 4.0.to_variant()),
+            [
+                ("HasAmbientLight", value(true)),
+                ("LightLevelUnit", value("lux")),
+                ("LightLevel", value(4.0_f64)),
             ],
             move |call, properties| {
                 if call.method == "ClaimLight" {
-                    properties.set("LightLevel", 0.0.to_variant());
+                    properties.set("LightLevel", value(0.0_f64));
                     if let Some(lux) = lux {
                         let later = properties.clone();
                         std::thread::spawn(move || {
                             std::thread::sleep(Duration::from_millis(400));
-                            later.set("LightLevel", lux.to_variant());
+                            later.set("LightLevel", value(lux));
                         });
                     }
                 }
-                Ok(None)
+                Ok(Reply::empty())
             },
         )
         .start(session.system_bus().address())
@@ -99,30 +98,29 @@ fn daemon_having_counted(session: &Session, times: u32) -> Service {
         .object_with_properties(
             BRIGHTNESS_PATH,
             BRIGHTNESS_XML,
-            &[
-                ("Brightness", 0.5.to_variant()),
-                ("SetByHand", (times, 0.0f64).to_variant()),
+            [
+                ("Brightness", value(0.5_f64)),
+                ("SetByHand", value((times, 0.0_f64))),
             ],
             move |call, properties| {
                 let set_by_hand = || {
                     properties
-                        .get("SetByHand")
-                        .and_then(|set| set.get::<(u32, f64)>())
+                        .get_as::<(u32, f64)>("SetByHand")
                         .expect("a count")
                 };
                 if call.method == "SetBrightness"
-                    && let Some((level,)) = call.parameters.get::<(f64,)>()
+                    && let Ok((level,)) = call.try_args::<(f64,)>()
                 {
-                    properties.set("Brightness", level.to_variant());
-                    properties.set("SetByHand", (set_by_hand().0 + 1, level).to_variant());
+                    properties.set("Brightness", value(level));
+                    properties.set("SetByHand", value((set_by_hand().0 + 1, level)));
                 }
                 if call.method == "SetAutomaticBrightness"
-                    && let Some((level, times)) = call.parameters.get::<(f64, u32)>()
+                    && let Ok((level, times)) = call.try_args::<(f64, u32)>()
                     && times == set_by_hand().0
                 {
-                    properties.set("Brightness", level.to_variant());
+                    properties.set("Brightness", value(level));
                 }
-                Ok(None)
+                Ok(Reply::empty())
             },
         )
         .start(session.session_bus().address())
@@ -132,7 +130,7 @@ fn levels_asked(daemon: &Service) -> Vec<f64> {
     daemon
         .calls_to(BY_LIGHT)
         .iter()
-        .map(|call| call.parameters.get::<(f64, u32)>().expect("a level").0)
+        .map(|call| call.args::<(f64, u32)>().0)
         .collect()
 }
 
@@ -140,16 +138,12 @@ fn slide(session: &Session, level: f64) {
     session
         .session_bus()
         .connect()
-        .call_sync(
+        .call_method(
             Some(DAEMON),
             BRIGHTNESS_PATH,
-            "org.meridian.Brightness",
+            Some("org.meridian.Brightness"),
             "SetBrightness",
-            Some(&(level,).to_variant()),
-            None,
-            gio::DBusCallFlags::NONE,
-            -1,
-            gio::Cancellable::NONE,
+            &(level,),
         )
         .expect("the brightness set");
 }
@@ -168,15 +162,14 @@ fn offset(session: &Session) -> f64 {
 fn brightness(daemon: &Service) -> f64 {
     daemon
         .properties(BRIGHTNESS_PATH)
-        .get("Brightness")
-        .and_then(|level| level.get())
+        .get_as("Brightness")
         .expect("a brightness")
 }
 
 fn light(sensors: &Service, lux: f64) {
     sensors
         .properties(SENSORS_PATH)
-        .set("LightLevel", lux.to_variant());
+        .set("LightLevel", value(lux));
 }
 
 fn settled(daemon: &Service) -> f64 {

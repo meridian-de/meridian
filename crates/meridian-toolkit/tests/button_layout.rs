@@ -1,7 +1,6 @@
 use std::{cell::Cell, process::Stdio, rc::Rc};
 
-use glib::prelude::*;
-use meridian_testing::{Service, Session, wait_until};
+use meridian_testing::{Reply, Service, Session, value, wait_until};
 use meridian_toolkit::ButtonLayout;
 
 const AS_FOLLOWER: &str = "MERIDIAN_TOOLKIT_LAYOUT_FOLLOWER";
@@ -41,7 +40,7 @@ fn the_layout_is_read_and_followed_through_the_portal() {
     let session = Session::start();
     let portal = Service::builder(PORTAL)
         .object(PORTAL_PATH, SETTINGS_XML, |_| {
-            Ok(Some(("close:".to_variant(),).to_variant()))
+            Ok(Reply::with((value("close:"),)))
         })
         .start(session.session_bus().address());
     let follower = session
@@ -59,13 +58,11 @@ fn the_layout_is_read_and_followed_through_the_portal() {
         .expect("the follower started");
     wait_until("the layout read", || !portal.calls_to("ReadOne").is_empty());
     let changed = |namespace: &str, key: &str, layout: &str| {
-        // Put in the tuple as a variant.
-        let value = layout.to_variant();
         portal.emit(
             PORTAL_PATH,
             SETTINGS,
             "SettingChanged",
-            Some(&(namespace, key, value).to_variant()),
+            &(namespace, key, value(layout)),
         );
     };
     changed(WM, "titlebar-font", "Sans Bold 11");

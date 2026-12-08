@@ -7,19 +7,23 @@
 )]
 
 use std::{
-    cell::RefCell,
+    collections::HashMap,
     fs,
     os::unix::fs::symlink,
     path::Path,
     process::{Child, Command, Stdio},
-    rc::Rc,
+    sync::{Arc, Mutex},
+    thread,
 };
 
-use gio::{DBusCallFlags, DBusConnection, DBusSignalFlags, prelude::*};
-use glib::Variant;
 use meridian_config::{Store, groups::Displays};
-use meridian_testing::{Bus, Service, wait_until};
+use meridian_testing::{Bus, Reply, Service, value, wait_until};
+use serde::Serialize;
 use tempfile::TempDir;
+use zbus::{
+    blocking::{Connection, Proxy},
+    zvariant::{DynamicType, OwnedValue},
+};
 
 const DAEMON: &str = env!("CARGO_BIN_EXE_meridian-daemon");
 const NAME: &str = "org.meridian.Daemon";
@@ -44,10 +48,10 @@ impl Drop for Killed {
 
 struct Daemon {
     directory: TempDir,
-    _bus: Bus,
+    bus: Bus,
     system: Bus,
     address: String,
-    connection: DBusConnection,
+    connection: Connection,
     _daemon: Killed,
 }
 
@@ -85,7 +89,7 @@ impl Daemon {
         wait_until("the daemon on the bus", || bus.has_owner(&connection, NAME));
         Self {
             directory,
-            _bus: bus,
+            bus,
             system,
             address,
             connection,
@@ -121,23 +125,24 @@ impl Daemon {
             .expect("the display settings written");
     }
 
-    fn property(&self, name: &str) -> Variant {
-        self.connection
-            .call_sync(
+    fn property<T: TryFrom<OwnedValue>>(&self, name: &str) -> T
+    where
+        T::Error: std::fmt::Debug,
+    {
+        let value: OwnedValue = self
+            .connection
+            .call_method(
                 Some(NAME),
                 PATH,
-                "org.freedesktop.DBus.Properties",
+                Some("org.freedesktop.DBus.Properties"),
                 "Get",
-                Some(&(INTERFACE, name).to_variant()),
-                None,
-                DBusCallFlags::NONE,
-                -1,
-                gio::Cancellable::NONE,
+                &(INTERFACE, name),
             )
             .expect("the property read")
-            .child_value(0)
-            .as_variant()
-            .expect("a value")
+            .body()
+            .deserialize()
+            .expect("a value");
+        value.try_into().expect("expected property type")
     }
 
     fn logind(&self) -> Service {
@@ -150,128 +155,94 @@ impl Daemon {
                 "/org/freedesktop/login1/session/auto",
                 LOGIND_XML,
                 move |call| {
-                    let (_, _, value) = call
-                        .parameters
-                        .get::<(String, String, u32)>()
-                        .expect("a backlight's value");
+                    let (_, _, value): (String, String, u32) = call.args();
                     fs::write(&actual, format!("{value}\n")).unwrap();
-                    Ok(None)
+                    Ok(Reply::empty())
                 },
             )
             .start(self.system.address())
     }
 
-    fn call(&self, method: &str, parameters: &Variant) {
+    fn call<B: Serialize + DynamicType>(&self, method: &str, body: &B) {
         self.connection
-            .call_sync(
-                Some(NAME),
-                PATH,
-                INTERFACE,
-                method,
-                Some(parameters),
-                None,
-                DBusCallFlags::NONE,
-                -1,
-                gio::Cancellable::NONE,
-            )
+            .call_method(Some(NAME), PATH, Some(INTERFACE), method, body)
             .expect("the brightness set");
     }
 
     fn set_main(&self, level: f64) {
-        self.call("SetBrightness", &(level,).to_variant());
+        self.call("SetBrightness", &(level,));
     }
 
     fn step(&self, step: f64) -> f64 {
         self.connection
-            .call_sync(
+            .call_method(
                 Some(NAME),
                 PATH,
-                INTERFACE,
+                Some(INTERFACE),
                 "StepBrightness",
-                Some(&(step,).to_variant()),
-                None,
-                DBusCallFlags::NONE,
-                -1,
-                gio::Cancellable::NONE,
+                &(step,),
             )
             .expect("the brightness stepped")
-            .get::<(f64,)>()
+            .body()
+            .deserialize::<f64>()
             .expect("a level")
-            .0
     }
 
     fn set_by_light(&self, level: f64, times_set_by_hand: u32) {
-        self.call(
-            "SetAutomaticBrightness",
-            &(level, times_set_by_hand).to_variant(),
-        );
+        self.call("SetAutomaticBrightness", &(level, times_set_by_hand));
     }
 
     fn set_by_hand(&self) -> (u32, f64) {
-        self.property("SetByHand").get().expect("a count")
+        self.property("SetByHand")
     }
 
     fn told_during(&self, until: f64, act: impl FnOnce()) -> Vec<f64> {
-        let context = glib::MainContext::new();
-        let _default = context.acquire().expect("the test's own context");
-        let told = Rc::new(RefCell::new(Vec::new()));
-        let heard = Rc::clone(&told);
-        let _subscription = context
-            .with_thread_default(|| {
-                self.connection.subscribe_to_signal(
-                    Some(NAME),
-                    Some("org.freedesktop.DBus.Properties"),
-                    Some("PropertiesChanged"),
-                    Some(PATH),
-                    Some(INTERFACE),
-                    DBusSignalFlags::NONE,
-                    move |signal| {
-                        let changed =
-                            glib::VariantDict::new(Some(&signal.parameters.child_value(1)));
-                        if let Some(level) = changed.lookup::<f64>("Brightness").ok().flatten() {
-                            heard.borrow_mut().push(level);
-                        }
-                    },
-                )
-            })
-            .expect("the context made the default");
-        // That the subscription has reached the bus before anything is told.
-        self.connection
-            .call_sync(
-                Some("org.freedesktop.DBus"),
-                "/org/freedesktop/DBus",
-                "org.freedesktop.DBus",
-                "GetId",
-                None,
-                None,
-                DBusCallFlags::NONE,
-                -1,
-                gio::Cancellable::NONE,
-            )
-            .expect("the bus answers");
+        let listener = self.bus.connect();
+        let proxy = Proxy::new(&listener, NAME, PATH, "org.freedesktop.DBus.Properties")
+            .expect("properties proxy");
+        let signals = proxy
+            .receive_signal("PropertiesChanged")
+            .expect("signal subscribed");
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let heard = Arc::clone(&told);
+        let reader = thread::spawn(move || {
+            for signal in signals {
+                let Ok((interface, changed, _)): zbus::Result<(
+                    String,
+                    HashMap<String, OwnedValue>,
+                    Vec<String>,
+                )> = signal.body().deserialize() else {
+                    continue;
+                };
+                if interface == INTERFACE
+                    && let Some(level) = changed
+                        .get("Brightness")
+                        .and_then(|v| v.downcast_ref::<f64>().ok())
+                {
+                    heard.lock().expect("told lock").push(level);
+                }
+            }
+        });
         act();
         wait_until("the level told", || {
-            while context.iteration(false) {}
-            told.borrow().last() == Some(&until)
+            told.lock().expect("told lock").last() == Some(&until)
         });
-        told.take()
+        let _ = listener.close();
+        let _ = reader.join();
+        told.lock().expect("told lock").clone()
     }
 
     fn displays(&self) -> Vec<(String, f64, bool)> {
-        self.property("Displays").get().expect("displays")
+        self.property("Displays")
     }
 
-    fn set_display(&self, display: &str, level: f64) -> Result<Variant, glib::Error> {
-        self.connection.call_sync(
+    fn set_display(&self, display: &str, level: f64) -> zbus::Result<zbus::Message> {
+        self.connection.call_method(
             Some(NAME),
             PATH,
-            INTERFACE,
+            Some(INTERFACE),
             "SetDisplayBrightness",
-            Some(&(display, level).to_variant()),
-            None,
-            DBusCallFlags::NONE,
-            -1,
-            gio::Cancellable::NONE,
+            &(display, level),
         )
     }
 }
@@ -280,15 +251,15 @@ impl Daemon {
 fn the_built_in_display_is_named_by_its_connector() {
     let daemon = Daemon::start();
     assert_eq!(daemon.displays(), [("eDP-1".to_owned(), 0.4, false)]);
-    assert_eq!(daemon.property("Available").get(), Some(true));
-    assert_eq!(daemon.property("Brightness").get(), Some(0.4));
+    assert!(daemon.property::<bool>("Available"));
+    assert!(close(daemon.property("Brightness"), 0.4));
 }
 
 #[test]
 fn a_display_that_is_not_there_cannot_be_set() {
     let daemon = Daemon::start();
     let error = daemon.set_display("DP-9", 0.5).unwrap_err();
-    assert!(error.message().contains("no display DP-9"), "{error}");
+    assert!(error.to_string().contains("no display DP-9"), "{error}");
 }
 
 #[test]
@@ -296,7 +267,7 @@ fn a_level_set_is_told_only_once_it_is_on_the_backlight() {
     let daemon = Daemon::start();
     let _logind = daemon.logind();
     assert_eq!(daemon.told_during(0.7, || daemon.set_main(0.7)), [0.7]);
-    assert_eq!(daemon.property("Brightness").get(), Some(0.7));
+    assert!(close(daemon.property("Brightness"), 0.7));
 }
 
 #[test]
@@ -339,7 +310,7 @@ fn a_level_by_the_light_after_one_set_by_hand_it_did_not_know_of_is_dropped() {
         daemon.set_by_light(0.3, 1);
     });
     assert_eq!(told, [0.3]);
-    assert_eq!(daemon.property("Brightness").get(), Some(0.3));
+    assert!(close(daemon.property("Brightness"), 0.3));
 }
 
 #[test]
@@ -357,10 +328,7 @@ fn a_step_goes_from_what_the_backlight_has_now() {
     .unwrap();
     assert!(close(daemon.step(0.1), 0.8));
     wait_until("the level told", || {
-        daemon
-            .property("Brightness")
-            .get()
-            .is_some_and(|level| close(level, 0.8))
+        close(daemon.property("Brightness"), 0.8)
     });
 }
 
@@ -370,12 +338,7 @@ fn steps_add_up_before_the_backlight_has_answered() {
     let _logind = daemon.logind();
     assert!(close(daemon.step(0.1), 0.5));
     assert!(close(daemon.step(0.1), 0.6));
-    wait_until("both steps", || {
-        daemon
-            .property("Brightness")
-            .get()
-            .is_some_and(|level| close(level, 0.6))
-    });
+    wait_until("both steps", || close(daemon.property("Brightness"), 0.6));
 }
 
 #[test]
@@ -392,38 +355,59 @@ fn a_step_stays_between_the_lowest_and_full_and_counts_as_by_hand() {
 fn a_level_or_step_that_is_no_number_is_refused() {
     let daemon = Daemon::start();
     let logind = daemon.logind();
-    let asked = [
-        ("SetBrightness", (f64::NAN,).to_variant()),
-        ("SetAutomaticBrightness", (f64::NAN, 0u32).to_variant()),
-        (
-            "SetDisplayBrightness",
-            ("eDP-1", f64::INFINITY).to_variant(),
+    let check = |method: &str, result: zbus::Result<zbus::Message>| {
+        let error = result.expect_err(method);
+        assert!(
+            error.to_string().contains("InvalidArgs"),
+            "{method}: {error}"
+        );
+    };
+    check(
+        "SetBrightness",
+        daemon.connection.call_method(
+            Some(NAME),
+            PATH,
+            Some(INTERFACE),
+            "SetBrightness",
+            &(f64::NAN,),
         ),
-        ("StepBrightness", (f64::NAN,).to_variant()),
-        (
+    );
+    check(
+        "SetAutomaticBrightness",
+        daemon.connection.call_method(
+            Some(NAME),
+            PATH,
+            Some(INTERFACE),
+            "SetAutomaticBrightness",
+            &(f64::NAN, 0u32),
+        ),
+    );
+    check(
+        "SetDisplayBrightness",
+        daemon.set_display("eDP-1", f64::INFINITY),
+    );
+    check(
+        "StepBrightness",
+        daemon.connection.call_method(
+            Some(NAME),
+            PATH,
+            Some(INTERFACE),
+            "StepBrightness",
+            &(f64::NAN,),
+        ),
+    );
+    check(
+        "StepDisplayBrightness",
+        daemon.connection.call_method(
+            Some(NAME),
+            PATH,
+            Some(INTERFACE),
             "StepDisplayBrightness",
-            ("eDP-1", f64::NEG_INFINITY).to_variant(),
+            &("eDP-1", f64::NEG_INFINITY),
         ),
-    ];
-    for (method, parameters) in asked {
-        let error = daemon
-            .connection
-            .call_sync(
-                Some(NAME),
-                PATH,
-                INTERFACE,
-                method,
-                Some(&parameters),
-                None,
-                DBusCallFlags::NONE,
-                -1,
-                gio::Cancellable::NONE,
-            )
-            .expect_err(method);
-        assert!(error.message().contains("InvalidArgs"), "{method}: {error}");
-    }
+    );
     assert!(logind.calls_to("SetBrightness").is_empty());
-    assert_eq!(daemon.property("Brightness").get(), Some(0.4));
+    assert!(close(daemon.property("Brightness"), 0.4));
 }
 
 #[test]
@@ -431,19 +415,15 @@ fn a_step_of_a_display_that_is_not_there_fails() {
     let daemon = Daemon::start();
     let error = daemon
         .connection
-        .call_sync(
+        .call_method(
             Some(NAME),
             PATH,
-            INTERFACE,
+            Some(INTERFACE),
             "StepDisplayBrightness",
-            Some(&("DP-9", 0.1).to_variant()),
-            None,
-            DBusCallFlags::NONE,
-            -1,
-            gio::Cancellable::NONE,
+            &("DP-9", 0.1),
         )
         .unwrap_err();
-    assert!(error.message().contains("no display DP-9"), "{error}");
+    assert!(error.to_string().contains("no display DP-9"), "{error}");
 }
 
 #[test]
@@ -451,32 +431,29 @@ fn a_display_left_alone_is_not_offered() {
     let daemon = Daemon::start();
     // What a client keeps of the properties, which only announcements
     // change.
-    let context = glib::MainContext::new();
-    let _default = context.acquire().expect("the test's own context");
-    let kept = context
-        .with_thread_default(|| {
-            gio::DBusProxy::new_sync(
-                &daemon.connection,
-                gio::DBusProxyFlags::NONE,
-                None,
-                Some(NAME),
-                PATH,
-                INTERFACE,
-                gio::Cancellable::NONE,
-            )
-        })
-        .expect("the context made the default")
+    let kept: Proxy<'_> = zbus::blocking::proxy::Builder::new(&daemon.connection)
+        .destination(NAME)
+        .expect("daemon name")
+        .path(PATH)
+        .expect("brightness path")
+        .interface(INTERFACE)
+        .expect("brightness interface")
+        .cache_properties(zbus::proxy::CacheProperties::Yes)
+        .build()
         .expect("a proxy");
+    let initial: Vec<(String, f64, bool)> =
+        kept.get_property("Displays").expect("initial displays");
+    assert_eq!(initial.len(), 1);
     let displays = || {
-        while context.iteration(false) {}
-        kept.cached_property("Displays")
-            .and_then(|displays| displays.get::<Vec<(String, f64, bool)>>())
+        kept.cached_property::<Vec<(String, f64, bool)>>("Displays")
+            .ok()
+            .flatten()
             .map(|displays| displays.len())
     };
     assert_eq!(displays(), Some(1));
     daemon.change_displays(|displays| displays.brightness_off = vec!["eDP-1".to_owned()]);
     wait_until("the built-in display to go", || displays() == Some(0));
-    assert_eq!(daemon.property("Available").get(), Some(false));
+    assert!(!daemon.property::<bool>("Available"));
     daemon.change_displays(|displays| displays.brightness_off.clear());
     wait_until("the built-in display back", || displays() == Some(1));
 }
@@ -495,15 +472,16 @@ fn a_display_a_stream_shows_is_the_only_one_and_lit_by_the_device_streaming() {
         .object_with_properties(
             STREAMED,
             STREAMED_XML,
-            &[
-                ("Display", "STREAM-1".to_variant()),
-                ("Brightness", 0.3.to_variant()),
+            [
+                ("Display", value("STREAM-1")),
+                ("Brightness", value(0.3_f64)),
             ],
             |call, properties| {
                 if call.method == "SetBrightness" {
-                    properties.set("Brightness", call.parameters.child_value(0));
+                    let level: f64 = call.args();
+                    properties.set("Brightness", value(level));
                 }
-                Ok(None)
+                Ok(Reply::empty())
             },
         )
         .start(&daemon.address);
@@ -518,15 +496,15 @@ fn a_display_a_stream_shows_is_the_only_one_and_lit_by_the_device_streaming() {
         streamed
             .calls_to("SetBrightness")
             .last()
-            .and_then(|call| call.parameters.child_value(0).get::<f64>())
+            .and_then(|call| call.try_args::<f64>().ok())
             .is_some_and(|level| close(level, 0.6))
     });
     // The device's own keys.
     streamed
         .properties(STREAMED)
-        .set("Brightness", 0.2.to_variant());
+        .set("Brightness", value(0.2_f64));
     wait_until("the device's level told", || only("STREAM-1", 0.2));
-    assert!(close(daemon.property("Brightness").get().unwrap(), 0.2));
+    assert!(close(daemon.property("Brightness"), 0.2));
 
     drop(streamed);
     wait_until("the built-in display back", || only("eDP-1", 0.4));
@@ -541,28 +519,17 @@ fn setting_an_unknown_display_fails_even_with_same_brightness() {
         displays.brightness_off = vec!["eDP-1".to_owned()];
     });
     wait_until("same_brightness config seen", || {
-        daemon.property("Available").get() == Some(false)
+        !daemon.property::<bool>("Available")
     });
     daemon.change_displays(|displays| displays.brightness_off.clear());
     wait_until("built-in display restored", || {
-        daemon.property("Available").get() == Some(true)
+        daemon.property::<bool>("Available")
     });
 
     let error = daemon
-        .connection
-        .call_sync(
-            Some(NAME),
-            PATH,
-            INTERFACE,
-            "SetDisplayBrightness",
-            Some(&("DP-9", 0.8_f64).to_variant()),
-            None,
-            DBusCallFlags::NONE,
-            -1,
-            gio::Cancellable::NONE,
-        )
+        .set_display("DP-9", 0.8_f64)
         .expect_err("unknown display must fail");
-    assert!(error.message().contains("no display DP-9"), "{error}");
+    assert!(error.to_string().contains("no display DP-9"), "{error}");
     assert!(logind.calls_to("SetBrightness").is_empty());
-    assert_eq!(daemon.property("Brightness").get(), Some(0.4));
+    assert!(close(daemon.property("Brightness"), 0.4));
 }

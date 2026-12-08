@@ -4,10 +4,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use glib::{Variant, prelude::*};
-use meridian_testing::{PATIENCE, Service, Session};
+use meridian_testing::{PATIENCE, Reply, Service, Session, value};
 use meridian_toolkit::settings::Settings;
-use zbus::{MatchRule, MessageStream, message::Type};
+use zbus::{MatchRule, MessageStream, message::Type, zvariant::OwnedValue};
 
 const AS_READER: &str = "MERIDIAN_TOOLKIT_SETTINGS_READER";
 
@@ -53,7 +52,7 @@ fn reader() {
 #[test]
 fn the_desktop_s_settings_are_read_whatever_waits_unread_on_the_shared_connection() {
     let session = Session::start();
-    let saying = Arc::new(OnceLock::<gio::DBusConnection>::new());
+    let saying = Arc::new(OnceLock::<zbus::blocking::Connection>::new());
     let said = Arc::clone(&saying);
     let portal = Service::builder(PORTAL)
         .object(PORTAL_PATH, SETTINGS_XML, move |_| {
@@ -61,14 +60,14 @@ fn the_desktop_s_settings_are_read_whatever_waits_unread_on_the_shared_connectio
             // More than a stream left unread holds.
             for _ in 0..100 {
                 connection
-                    .emit_signal(None, "/org/example", NOISE, "Said", None)
+                    .emit_signal(None::<&str>, "/org/example", NOISE, "Said", &())
                     .expect("the noise is said");
             }
-            let panel: HashMap<&str, Variant> =
-                HashMap::from([("clock-seconds", true.to_variant())]);
-            Ok(Some(
-                (HashMap::from([("org.meridian.panel", panel)]),).to_variant(),
-            ))
+            let panel: HashMap<&str, OwnedValue> = HashMap::from([("clock-seconds", value(true))]);
+            Ok(Reply::with((HashMap::from([(
+                "org.meridian.panel",
+                panel,
+            )]),)))
         })
         .start(session.session_bus().address());
     saying

@@ -1,12 +1,16 @@
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
 
-use glib::prelude::*;
-use meridian_testing::{Bus, Service};
+use meridian_testing::{Bus, Reply, Service};
 use meridian_toolkit::{
     Component, Context, Subscription, Surface,
     notifications::{InlineReply, Notification, NotificationAction, Notifier, Priority},
     testing::Driver,
 };
+use serde::Serialize;
+use zbus::zvariant::{DynamicType, OwnedValue};
 
 const FDO_XML: &str = r#"<node><interface name="org.freedesktop.Notifications">
   <method name="Notify">
@@ -51,6 +55,17 @@ const PORTAL_XML: &str = r#"<node><interface name="org.freedesktop.portal.Notifi
   </method>
 </interface></node>"#;
 
+type NotifyArgs = (
+    String,
+    u32,
+    String,
+    String,
+    String,
+    Vec<String>,
+    HashMap<String, OwnedValue>,
+    i32,
+);
+
 #[test]
 fn fdo_notifier_sends_replaces_and_withdraws_by_string_id() {
     let dir = tempfile::tempdir().unwrap();
@@ -65,27 +80,19 @@ fn fdo_notifier_sends_replaces_and_withdraws_by_string_id() {
             FDO_XML,
             move |call| match call.method.as_str() {
                 "Notify" => {
-                    let (app, replaces, icon, summary, body, _actions, _hints, _timeout): (
-                        String,
-                        u32,
-                        String,
-                        String,
-                        String,
-                        Vec<String>,
-                        glib::VariantDict,
-                        i32,
-                    ) = call.parameters.get().expect("Notify args");
+                    let (app, replaces, icon, summary, body, _actions, _hints, _timeout): NotifyArgs =
+                        call.args();
                     assert_eq!(app, "TestApp");
                     assert_eq!(icon, "mail-unread-symbolic");
                     assert_eq!(summary, "Ada");
                     assert_eq!(body, "a &lt; b");
-                    replaces_log.lock().unwrap().push(replaces);
-                    Ok(Some((42_u32,).to_variant()))
+                    replaces_log.lock().expect("replaces lock").push(replaces);
+                    Ok(Reply::with((42_u32,)))
                 }
                 "CloseNotification" => {
-                    let (id,): (u32,) = call.parameters.get().expect("CloseNotification arg");
-                    closed_log.lock().unwrap().push(id);
-                    Ok(None)
+                    let id: u32 = call.args();
+                    closed_log.lock().expect("closed lock").push(id);
+                    Ok(Reply::empty())
                 }
                 other => panic!("unexpected method {other}"),
             },
@@ -132,16 +139,25 @@ fn portal_notifier_sends_withdraws_and_fails_when_service_missing() {
             PORTAL_XML,
             move |call| match call.method.as_str() {
                 "AddNotification" => {
-                    let (id, props): (String, glib::VariantDict) =
-                        call.parameters.get().expect("AddNotification args");
-                    let title: String = props.lookup("title").unwrap().unwrap();
-                    seen_log.lock().unwrap().push((id, title));
-                    Ok(None)
+                    let (id, props): (String, HashMap<String, OwnedValue>) = call.args();
+                    let title = String::try_from(
+                        props
+                            .get("title")
+                            .expect("title prop")
+                            .try_clone()
+                            .expect("title value"),
+                    )
+                    .expect("string title");
+                    seen_log.lock().expect("seen lock").push((id, title));
+                    Ok(Reply::empty())
                 }
                 "RemoveNotification" => {
-                    let (id,): (String,) = call.parameters.get().expect("RemoveNotification arg");
-                    seen_log.lock().unwrap().push((id, "removed".to_owned()));
-                    Ok(None)
+                    let id: String = call.args();
+                    seen_log
+                        .lock()
+                        .expect("seen lock")
+                        .push((id, "removed".to_owned()));
+                    Ok(Reply::empty())
                 }
                 other => panic!("unexpected method {other}"),
             },
@@ -204,7 +220,7 @@ fn fdo_withdraw_preserves_tracking_when_close_fails() {
             "/org/freedesktop/Notifications",
             FDO_XML,
             move |call| match call.method.as_str() {
-                "Notify" => Ok(Some((77_u32,).to_variant())),
+                "Notify" => Ok(Reply::with((77_u32,))),
                 "CloseNotification" => {
                     if fail_flag.swap(false, std::sync::atomic::Ordering::AcqRel) {
                         return Err((
@@ -212,9 +228,9 @@ fn fdo_withdraw_preserves_tracking_when_close_fails() {
                             "temporary failure".to_owned(),
                         ));
                     }
-                    let (id,): (u32,) = call.parameters.get().expect("CloseNotification arg");
-                    closed_log.lock().unwrap().push(id);
-                    Ok(None)
+                    let id: u32 = call.args();
+                    closed_log.lock().expect("closed lock").push(id);
+                    Ok(Reply::empty())
                 }
                 other => panic!("unexpected method {other}"),
             },
@@ -264,17 +280,13 @@ impl Component for ActionHarness {
     }
 }
 
-fn emit_fdo_signal(service: &Service, signal: &str, body: &glib::Variant) {
-    service
-        .connection()
-        .emit_signal(
-            None,
-            "/org/freedesktop/Notifications",
-            "org.freedesktop.Notifications",
-            signal,
-            Some(body),
-        )
-        .expect("emit notification signal");
+fn emit_fdo_signal<B: Serialize + DynamicType>(service: &Service, signal: &str, body: &B) {
+    service.emit(
+        "/org/freedesktop/Notifications",
+        "org.freedesktop.Notifications",
+        signal,
+        body,
+    );
 }
 
 struct RecordedNotify {
@@ -294,24 +306,18 @@ fn start_fdo_notify_service(bus: &Bus) -> (Service, RecordedNotify) {
             FDO_XML,
             move |call| match call.method.as_str() {
                 "Notify" => {
-                    let (_app, _replaces, _icon, _summary, _body, list, hints, _timeout): (
-                        String,
-                        u32,
-                        String,
-                        String,
-                        String,
-                        Vec<String>,
-                        glib::VariantDict,
-                        i32,
-                    ) = call.parameters.get().expect("Notify args");
+                    let (_app, _replaces, _icon, _summary, _body, list, hints, _timeout): NotifyArgs =
+                        call.args();
                     let id = next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     if id == 55 {
                         *actions_log.lock().expect("actions lock") = list;
-                        *placeholder_log.lock().expect("placeholder lock") = hints
-                            .lookup::<String>("x-kde-reply-placeholder-text")
-                            .expect("placeholder hint");
+                        *placeholder_log.lock().expect("placeholder lock") =
+                            hints.get("x-kde-reply-placeholder-text").map(|val| {
+                                String::try_from(val.try_clone().expect("placeholder value"))
+                                    .expect("string placeholder hint")
+                            });
                     }
-                    Ok(Some((id,).to_variant()))
+                    Ok(Reply::with((id,)))
                 }
                 other => panic!("unexpected method {other}"),
             },
@@ -348,10 +354,10 @@ fn wait_for_fdo_subscription(driver: &mut Driver<ActionHarness>, service: &Servi
         if d.with(|h| h.received.iter().any(|action| action.id == "probe")) {
             return true;
         }
-        emit_fdo_signal(service, "ActionInvoked", &(54_u32, "default").to_variant());
+        emit_fdo_signal(service, "ActionInvoked", &(54_u32, "default"));
         false
     });
-    emit_fdo_signal(service, "NotificationClosed", &(54_u32, 2_u32).to_variant());
+    emit_fdo_signal(service, "NotificationClosed", &(54_u32, 2_u32));
 }
 
 #[test]
@@ -398,25 +404,13 @@ fn fdo_subscription_delivers_activation_token_action_and_inline_reply() {
         Some("Type a message")
     );
 
-    emit_fdo_signal(
-        &service,
-        "ActivationToken",
-        &(55_u32, "tok-abc").to_variant(),
-    );
-    emit_fdo_signal(&service, "ActionInvoked", &(55_u32, "default").to_variant());
-    emit_fdo_signal(&service, "ActionInvoked", &(55_u32, "default").to_variant());
-    emit_fdo_signal(
-        &service,
-        "NotificationReplied",
-        &(55_u32, "Hi Ada!").to_variant(),
-    );
-    emit_fdo_signal(
-        &service,
-        "NotificationClosed",
-        &(55_u32, 2_u32).to_variant(),
-    );
-    emit_fdo_signal(&service, "ActionInvoked", &(55_u32, "default").to_variant());
-    emit_fdo_signal(&service, "ActionInvoked", &(56_u32, "default").to_variant());
+    emit_fdo_signal(&service, "ActivationToken", &(55_u32, "tok-abc"));
+    emit_fdo_signal(&service, "ActionInvoked", &(55_u32, "default"));
+    emit_fdo_signal(&service, "ActionInvoked", &(55_u32, "default"));
+    emit_fdo_signal(&service, "NotificationReplied", &(55_u32, "Hi Ada!"));
+    emit_fdo_signal(&service, "NotificationClosed", &(55_u32, 2_u32));
+    emit_fdo_signal(&service, "ActionInvoked", &(55_u32, "default"));
+    emit_fdo_signal(&service, "ActionInvoked", &(56_u32, "default"));
 
     driver.run_until("notification signals delivered", |d| {
         d.with(|h| h.received.iter().any(|action| action.id == "sentinel"))

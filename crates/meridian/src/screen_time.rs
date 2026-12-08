@@ -228,15 +228,15 @@ mod tests {
     }
 
     #[test]
-    fn screen_time_reads_a_file_written_by_glib() {
-        let written = glib::KeyFile::new();
+    fn screen_time_reads_a_saved_keyfile() {
+        let mut written = KeyFile::new();
         written.set_uint64(DAY, TOTAL, 420);
         written.set_uint64(DAY, "org.example.Mail", 120);
         written.set_uint64(DAY, "org.example.Web", 300);
 
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir().expect("temp dir");
         let path = dir.path().join("screen-time");
-        std::fs::write(&path, written.to_data().as_bytes()).unwrap();
+        written.save(&path).expect("keyfile saved");
 
         let loaded = ScreenTime::load(Some(path));
         assert_eq!(loaded.seconds(DAY, TOTAL), 420);

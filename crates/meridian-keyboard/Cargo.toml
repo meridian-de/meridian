@@ -30,7 +30,6 @@ xkbcommon.workspace = true
 zbus.workspace = true
 
 [dev-dependencies]
-glib.workspace = true
 meridian-testing.workspace = true
 
 [lints]

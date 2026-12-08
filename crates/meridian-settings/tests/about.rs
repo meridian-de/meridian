@@ -1,5 +1,3 @@
-use glib::prelude::*;
-
 use super::*;
 
 const HOSTNAMED: &str = "org.freedesktop.hostname1";
@@ -22,12 +20,12 @@ fn with_hostnamed() -> (Settings, Service) {
                     .object_with_properties(
                         HOSTNAMED_PATH,
                         HOSTNAMED_XML,
-                        &[
-                            ("Hostname", "desk".to_variant()),
-                            ("StaticHostname", "desk".to_variant()),
-                            ("PrettyHostname", "Desk".to_variant()),
+                        [
+                            ("Hostname", value("desk")),
+                            ("StaticHostname", value("desk")),
+                            ("PrettyHostname", value("Desk")),
                         ],
-                        |_, _| Ok(None),
+                        |_, _| Ok(Reply::empty()),
                     )
                     .start(session.system_bus().address()),
             );
@@ -74,10 +72,8 @@ fn the_device_renamed_for_people_and_for_the_network() {
             !hostnamed.calls_to(method).is_empty()
         });
         assert_eq!(
-            hostnamed.calls_to(method)[0]
-                .parameters
-                .get::<(String, bool)>(),
-            Some((name.to_owned(), true)),
+            hostnamed.calls_to(method)[0].args::<(String, bool)>(),
+            (name.to_owned(), true),
             "{method}"
         );
     }

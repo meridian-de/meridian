@@ -23,14 +23,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use glib::{prelude::*, variant::Handle};
 use meridian_config::groups::{self, DeviceType, Power, Privacy};
 use meridian_dm::pin::{self, Pins};
 use meridian_testing::{
     Client, Fake, Image, KeyAction, Locker, Locking, PATIENCE, Reply, Request, Service, Session,
-    SessionBuilder, Window, close_to, wait_until,
+    SessionBuilder, Window, close_to, value, wait_until,
 };
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use zbus::zvariant::OwnedObjectPath;
 
 const LOCK: &str = env!("CARGO_BIN_EXE_meridian-lock");
 const PASSWORD: &str = "secret";
@@ -95,6 +95,12 @@ const PLAYER_XML: &str = r#"<node><interface name="org.mpris.MediaPlayer2.Player
   <property name="CanGoPrevious" type="b" access="read"/>
 </interface></node>"#;
 
+fn current_user() -> String {
+    meridian_desktop::system::account_of(rustix::process::getuid().as_raw())
+        .expect("current user account")
+        .login
+}
+
 fn pam_matrix() -> Option<&'static str> {
     [
         "/usr/lib64/pam_wrapper/pam_matrix.so",
@@ -128,7 +134,7 @@ impl Setup {
         let services = session.directory().join("pam.d");
         fs::create_dir_all(&services).unwrap();
         let passdb = services.join("passdb");
-        let user = glib::user_name().to_string_lossy().into_owned();
+        let user = current_user();
         fs::write(&passdb, format!("{user}:{PASSWORD}:meridian-lock\n")).unwrap();
         fs::write(
             services.join("meridian-lock"),
@@ -165,7 +171,7 @@ impl Setup {
         let socket = self.session.directory().join("pin");
         let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
         let pins = Pins::new(self.session.directory().join("pins"));
-        let user = glib::user_name().to_string_lossy().into_owned();
+        let user = current_user();
         let uid = rustix::process::getuid().as_raw();
         let right = |_: &str, password: &str| password == PASSWORD;
         let set = pin::Request::Set {
@@ -188,7 +194,7 @@ impl Setup {
     }
 
     fn pin_tries_left(pins: &Pins) -> u8 {
-        let user = glib::user_name().to_string_lossy().into_owned();
+        let user = current_user();
         let uid = rustix::process::getuid().as_raw();
         match pins.answer(uid, &user, pin::Request::State, |_, _| false) {
             pin::Reply::State { left, .. } => left,
@@ -556,19 +562,13 @@ impl Daemon {
         let inhibit = Arc::new(AtomicU8::new(0));
         let held = Arc::clone(&inhibit);
         let logind = Service::builder(LOGIND)
-            .object_passing_fds(MANAGER_PATH, MANAGER_XML, move |call| {
+            .object(MANAGER_PATH, MANAGER_XML, move |call| {
                 if call.method == "GetSession" {
-                    let session = glib::variant::ObjectPath::try_from(SESSION_PATH).unwrap();
-                    return Ok(Reply {
-                        value: Some((session,).to_variant()),
-                        fds: Vec::new(),
-                    });
+                    let session = OwnedObjectPath::try_from(SESSION_PATH).unwrap();
+                    return Ok(Reply::with((session,)));
                 }
                 if call.method == "Suspend" {
-                    return Ok(Reply {
-                        value: None,
-                        fds: Vec::new(),
-                    });
+                    return Ok(Reply::empty());
                 }
                 if held
                     .compare_exchange(
@@ -586,23 +586,17 @@ impl Daemon {
                 }
                 let (reader, writer) = rustix::pipe::pipe().unwrap();
                 handed.lock().unwrap().push(reader);
-                Ok(Reply {
-                    value: Some((Handle(0),).to_variant()),
-                    fds: vec![writer],
-                })
+                Ok(Reply::with((zbus::zvariant::OwnedFd::from(writer),)))
             })
             .object_with_properties(
                 SESSION_PATH,
                 SESSION_XML,
-                &[
-                    ("LockedHint", false.to_variant()),
-                    ("Active", true.to_variant()),
-                ],
+                [("LockedHint", value(false)), ("Active", value(true))],
                 |call, properties| {
-                    if let Some((locked,)) = call.parameters.get::<(bool,)>() {
-                        properties.set("LockedHint", locked.to_variant());
+                    if let Ok((locked,)) = call.try_args::<(bool,)>() {
+                        properties.set("LockedHint", value(locked));
                     }
-                    Ok(None)
+                    Ok(Reply::empty())
                 },
             )
             .start(locking.session.system_bus().address());
@@ -641,7 +635,7 @@ impl Daemon {
         self.logind
             .calls_to("SetLockedHint")
             .iter()
-            .filter_map(|call| call.parameters.get::<(bool,)>())
+            .filter_map(|call| call.try_args::<(bool,)>().ok())
             .map(|(locked,)| locked)
             .collect()
     }
@@ -654,26 +648,22 @@ impl Daemon {
     }
 
     fn emit_to_session(&self, signal: &str) {
-        self.logind.emit(SESSION_PATH, SESSION, signal, None);
+        self.logind.emit(SESSION_PATH, SESSION, signal, &());
     }
 
     fn switch_away(&self) {
-        let changed = HashMap::from([("Active".to_owned(), false.to_variant())]);
+        let changed = HashMap::from([("Active", value(false))]);
         self.logind.emit(
             SESSION_PATH,
             "org.freedesktop.DBus.Properties",
             "PropertiesChanged",
-            Some(&(SESSION, changed, Vec::<String>::new()).to_variant()),
+            &(SESSION, changed, Vec::<&str>::new()),
         );
     }
 
     fn prepare_for_sleep(&self, starting: bool) {
-        self.logind.emit(
-            MANAGER_PATH,
-            MANAGER,
-            "PrepareForSleep",
-            Some(&(starting,).to_variant()),
-        );
+        self.logind
+            .emit(MANAGER_PATH, MANAGER, "PrepareForSleep", &(starting,));
     }
 }
 
@@ -777,12 +767,8 @@ fn only_logind_unlocks() {
     // Sent to the daemon alone, so that no rule of the bus keeps it away.
     pretender
         .connection()
-        .emit_signal(Some(&locker), SESSION_PATH, SESSION, "Unlock", None)
+        .emit_signal(Some(locker.as_str()), SESSION_PATH, SESSION, "Unlock", &())
         .expect("the signal sent");
-    pretender
-        .connection()
-        .flush_sync(gio::Cancellable::NONE)
-        .expect("the signal flushed");
     thread::sleep(Duration::from_secs(1));
     assert_eq!(daemon.screen(), Screen::Locked);
     daemon.emit_to_session("Unlock");
@@ -978,11 +964,7 @@ fn the_battery_s_delay_takes_over_once_unplugged() {
     let Some(daemon) = Daemon::start_with(60, 0, |bus| {
         vec![
             Service::builder("org.freedesktop.UPower")
-                .properties(
-                    UPOWER_PATH,
-                    UPOWER_XML,
-                    &[("OnBattery", false.to_variant())],
-                )
+                .properties(UPOWER_PATH, UPOWER_XML, [("OnBattery", value(false))])
                 .start(bus),
         ]
     }) else {
@@ -997,7 +979,7 @@ fn the_battery_s_delay_takes_over_once_unplugged() {
     assert_eq!(suspends(), 0, "plugged in, it never suspends");
     daemon.services[0]
         .properties(UPOWER_PATH)
-        .set("OnBattery", true.to_variant());
+        .set("OnBattery", value(true));
     wait_until("the machine suspended on battery", || suspends() == 1);
 }
 
@@ -1017,7 +999,7 @@ fn what_plays_holds_suspending_off_until_it_stops() {
     assert_eq!(suspends(), 0, "playing, it stays awake");
     player
         .properties_of(PLAYER_PATH, "org.mpris.MediaPlayer2.Player")
-        .set("PlaybackStatus", "Paused".to_variant());
+        .set("PlaybackStatus", value("Paused"));
     wait_until("the machine suspended once paused", || suspends() == 1);
 }
 
@@ -1055,12 +1037,9 @@ fn a_tablet_sleeps_soon_after_its_screen_goes_dark() {
         "it waits for the screen to be lit again at once"
     );
     wait_until("the tablet asleep", || suspends() == 1);
-    daemon.logind.emit(
-        MANAGER_PATH,
-        MANAGER,
-        "PrepareForSleep",
-        Some(&(false,).to_variant()),
-    );
+    daemon
+        .logind
+        .emit(MANAGER_PATH, MANAGER, "PrepareForSleep", &(false,));
     wait_until("the tablet asleep again", || suspends() == 2);
 }
 
@@ -1077,12 +1056,9 @@ fn a_tablet_lit_by_input_after_a_wake_stays_awake() {
     });
     wait_until("the tablet asleep", || suspends() == 1);
     for asleep in [true, false] {
-        daemon.logind.emit(
-            MANAGER_PATH,
-            MANAGER,
-            "PrepareForSleep",
-            Some(&(asleep,).to_variant()),
-        );
+        daemon
+            .logind
+            .emit(MANAGER_PATH, MANAGER, "PrepareForSleep", &(asleep,));
     }
     thread::sleep(Duration::from_secs(1));
     compositor.move_pointer(200, 200);
@@ -1122,7 +1098,7 @@ fn idling_in_the_background_never_suspends() {
     daemon
         .logind
         .properties(SESSION_PATH)
-        .set("Active", false.to_variant());
+        .set("Active", value(false));
     daemon.switch_away();
     thread::sleep(Duration::from_millis(2500));
     assert!(daemon.logind.calls_to("Suspend").is_empty());
@@ -1197,32 +1173,27 @@ fn input_wakes_the_displays_after_the_daemon_dies() {
 fn fprintd(locking: &Setup, fingers: &'static [&'static str]) -> Service {
     Service::builder(FPRINT)
         .object(FPRINT_MANAGER_PATH, FPRINT_MANAGER_XML, |_| {
-            let reader = glib::variant::ObjectPath::try_from(READER_PATH).unwrap();
-            Ok(Some((reader,).to_variant()))
+            let reader = OwnedObjectPath::try_from(READER_PATH).unwrap();
+            Ok(Reply::with((reader,)))
         })
         .object_with_properties(
             READER_PATH,
             READER_XML,
-            &[("scan-type", "press".to_variant())],
+            [("scan-type", value("press"))],
             move |call, _| match call.method.as_str() {
                 "ListEnrolledFingers" if fingers.is_empty() => Err((
                     "net.reactivated.Fprint.Error.NoEnrolledPrints".to_owned(),
                     "no prints".to_owned(),
                 )),
-                "ListEnrolledFingers" => Ok(Some((fingers.to_vec(),).to_variant())),
-                _ => Ok(None),
+                "ListEnrolledFingers" => Ok(Reply::with((fingers.to_vec(),))),
+                _ => Ok(Reply::empty()),
             },
         )
         .start(locking.session.system_bus().address())
 }
 
 fn verified(fprintd: &Service, result: &str) {
-    fprintd.emit(
-        READER_PATH,
-        READER,
-        "VerifyStatus",
-        Some(&(result, true).to_variant()),
-    );
+    fprintd.emit(READER_PATH, READER, "VerifyStatus", &(result, true));
 }
 
 #[track_caller]
@@ -1243,11 +1214,8 @@ fn a_known_finger_ends_the_lock_and_a_stranger_s_does_not() {
     let mut lock = locking.lock(&[]);
     locking.wait_screen(Screen::Locked);
     wait_verifying(&fprintd, 1);
-    let user = glib::user_name().to_string_lossy().into_owned();
-    assert_eq!(
-        fprintd.calls_to("Claim")[0].parameters.get::<(String,)>(),
-        Some((user,))
-    );
+    let user = current_user();
+    assert_eq!(fprintd.calls_to("Claim")[0].args::<(String,)>(), (user,));
 
     verified(&fprintd, "verify-no-match");
     wait_verifying(&fprintd, 2);
@@ -1331,31 +1299,31 @@ fn player(locking: &Setup) -> Service {
 
 fn player_with(locking: &Setup, cover: Option<&str>) -> Service {
     let mut metadata = std::collections::HashMap::from([
-        ("xesam:title", "A Song".to_variant()),
-        ("xesam:artist", vec!["Someone"].to_variant()),
+        ("xesam:title", value("A Song")),
+        ("xesam:artist", value(vec!["Someone"])),
     ]);
     if let Some(cover) = cover {
-        metadata.insert("mpris:artUrl", cover.to_variant());
+        metadata.insert("mpris:artUrl", value(cover));
     }
     Service::builder(PLAYER_NAME)
         .object_with_properties(
             PLAYER_PATH,
             APPLICATION_XML,
-            &[("Identity", "Tester".to_variant())],
-            |_, _| Ok(None),
+            [("Identity", value("Tester"))],
+            |_, _| Ok(Reply::empty()),
         )
         .object_with_properties(
             PLAYER_PATH,
             PLAYER_XML,
-            &[
-                ("PlaybackStatus", "Playing".to_variant()),
-                ("Metadata", metadata.to_variant()),
-                ("CanPlay", true.to_variant()),
-                ("CanPause", true.to_variant()),
-                ("CanGoNext", true.to_variant()),
-                ("CanGoPrevious", true.to_variant()),
+            [
+                ("PlaybackStatus", value("Playing")),
+                ("Metadata", value(metadata)),
+                ("CanPlay", value(true)),
+                ("CanPause", value(true)),
+                ("CanGoNext", value(true)),
+                ("CanGoPrevious", value(true)),
             ],
-            |_, _| Ok(None),
+            |_, _| Ok(Reply::empty()),
         )
         .start(locking.session.session_bus().address())
 }
@@ -1479,7 +1447,7 @@ fn notifications(locking: &Setup, waiting: &Waiting) -> Service {
     let told = Arc::clone(waiting);
     Service::builder(NOTIFICATIONS_NAME)
         .object(NOTIFICATIONS_PATH, NOTIFICATIONS_XML, move |_| {
-            Ok(Some((told.lock().unwrap().clone(),).to_variant()))
+            Ok(Reply::with((told.lock().unwrap().clone(),)))
         })
         .start(locking.session.session_bus().address())
 }
@@ -1513,7 +1481,7 @@ fn the_notifications_waiting_are_counted_while_locked() {
         .lock()
         .unwrap()
         .push(("Chat".to_owned(), String::new(), 3));
-    server.emit(NOTIFICATIONS_PATH, NOTIFICATIONS, "Changed", None);
+    server.emit(NOTIFICATIONS_PATH, NOTIFICATIONS, "Changed", &());
     wait_until("the count on the lock", || card_rows(&locking) > none + 20);
     locking.enter(PASSWORD);
     exits_with(&mut lock, 0);
@@ -1725,13 +1693,13 @@ fn the_battery_shows_in_the_corner_where_there_is_one() {
         .object_with_properties(
             DISPLAY_DEVICE_PATH,
             DEVICE_XML,
-            &[
-                ("IsPresent", true.to_variant()),
-                ("Percentage", 80.0.to_variant()),
+            [
+                ("IsPresent", value(true)),
+                ("Percentage", value(80.0)),
                 // Discharging.
-                ("State", 2u32.to_variant()),
+                ("State", value(2u32)),
             ],
-            |_, _| Ok(None),
+            |_, _| Ok(Reply::empty()),
         )
         .start(locking.session.system_bus().address());
     let mut lock = locking.lock(&[]);
@@ -1740,7 +1708,7 @@ fn the_battery_shows_in_the_corner_where_there_is_one() {
     // Taken out while the lock is up.
     upower
         .properties(DISPLAY_DEVICE_PATH)
-        .set("IsPresent", false.to_variant());
+        .set("IsPresent", value(false));
     wait_until("the battery gone", || !shows_battery(&locking));
     locking.enter(PASSWORD);
     exits_with(&mut lock, 0);
@@ -1761,7 +1729,7 @@ fn the_lock_offers_only_suspend_and_never_lets_logind_ask() {
         return;
     };
     let logind = Service::builder(LOGIND)
-        .object(MANAGER_PATH, POWER_XML, |_| Ok(None))
+        .object(MANAGER_PATH, POWER_XML, |_| Ok(Reply::empty()))
         .start(locking.session.system_bus().address());
     let mut lock = locking.lock(&[]);
     locking.wait_screen(Screen::Locked);
@@ -1778,8 +1746,8 @@ fn the_lock_offers_only_suspend_and_never_lets_logind_ask() {
     });
     assert!(logind.calls_to("Reboot").is_empty());
     assert!(logind.calls_to("PowerOff").is_empty());
-    let asked = logind.calls_to("Suspend")[0].parameters.get::<(bool,)>();
-    assert_eq!(asked, Some((false,)));
+    let asked = logind.calls_to("Suspend")[0].args::<(bool,)>();
+    assert_eq!(asked, (false,));
     locking.enter(PASSWORD);
     exits_with(&mut lock, 0);
 }
@@ -1835,11 +1803,11 @@ fn the_lock_turns_with_the_display_and_still_unlocks() {
         .object_with_properties(
             SENSORS_PATH,
             SENSORS_XML,
-            &[
-                ("HasAccelerometer", true.to_variant()),
-                ("AccelerometerOrientation", "normal".to_variant()),
+            [
+                ("HasAccelerometer", value(true)),
+                ("AccelerometerOrientation", value("normal")),
             ],
-            |_, _| Ok(None),
+            |_, _| Ok(Reply::empty()),
         )
         .start(locking.session.system_bus().address());
     let mut lock = locking.lock(&[]);
@@ -1848,7 +1816,7 @@ fn the_lock_turns_with_the_display_and_still_unlocks() {
     let compositor = locking.session.compositor();
     sensors
         .properties(SENSORS_PATH)
-        .set("AccelerometerOrientation", "left-up".to_variant());
+        .set("AccelerometerOrientation", value("left-up"));
     wait_until("the display standing", || {
         let (width, height) = size(&locking.session);
         width < height
@@ -1881,20 +1849,17 @@ fn screensaver_inhibit_holds_off_idle_until_uninhibit_or_caller_exit() {
     });
 
     let caller = bus.connect();
-    let (cookie,): (u32,) = caller
-        .call_sync(
+    let cookie: u32 = caller
+        .call_method(
             Some("org.freedesktop.ScreenSaver"),
             "/org/freedesktop/ScreenSaver",
-            "org.freedesktop.ScreenSaver",
+            Some("org.freedesktop.ScreenSaver"),
             "Inhibit",
-            Some(&("player", "playing").to_variant()),
-            None,
-            gio::DBusCallFlags::NONE,
-            5_000,
-            gio::Cancellable::NONE,
+            &("player", "playing"),
         )
         .unwrap()
-        .get()
+        .body()
+        .deserialize()
         .unwrap();
     assert_ne!(cookie, 0);
 
@@ -1904,16 +1869,12 @@ fn screensaver_inhibit_holds_off_idle_until_uninhibit_or_caller_exit() {
     // Another bus connection cannot release someone else's cookie.
     assert!(
         observer
-            .call_sync(
+            .call_method(
                 Some("org.freedesktop.ScreenSaver"),
                 "/org/freedesktop/ScreenSaver",
-                "org.freedesktop.ScreenSaver",
+                Some("org.freedesktop.ScreenSaver"),
                 "UnInhibit",
-                Some(&(cookie,).to_variant()),
-                None,
-                gio::DBusCallFlags::NONE,
-                5_000,
-                gio::Cancellable::NONE,
+                &(cookie,),
             )
             .is_err()
     );
@@ -1921,34 +1882,27 @@ fn screensaver_inhibit_holds_off_idle_until_uninhibit_or_caller_exit() {
     // Take a second inhibition via the short /ScreenSaver path on a connection
     // that will leave the bus without calling UnInhibit.
     let transient = bus.connect();
-    let (cookie2,): (u32,) = transient
-        .call_sync(
+    let cookie2: u32 = transient
+        .call_method(
             Some("org.freedesktop.ScreenSaver"),
             "/ScreenSaver",
-            "org.freedesktop.ScreenSaver",
+            Some("org.freedesktop.ScreenSaver"),
             "Inhibit",
-            Some(&("video", "playback").to_variant()),
-            None,
-            gio::DBusCallFlags::NONE,
-            5_000,
-            gio::Cancellable::NONE,
+            &("video", "playback"),
         )
         .unwrap()
-        .get()
+        .body()
+        .deserialize()
         .unwrap();
     assert_ne!(cookie2, 0);
 
     caller
-        .call_sync(
+        .call_method(
             Some("org.freedesktop.ScreenSaver"),
             "/org/freedesktop/ScreenSaver",
-            "org.freedesktop.ScreenSaver",
+            Some("org.freedesktop.ScreenSaver"),
             "UnInhibit",
-            Some(&(cookie,).to_variant()),
-            None,
-            gio::DBusCallFlags::NONE,
-            5_000,
-            gio::Cancellable::NONE,
+            &(cookie,),
         )
         .unwrap();
 
@@ -1957,8 +1911,7 @@ fn screensaver_inhibit_holds_off_idle_until_uninhibit_or_caller_exit() {
     assert_eq!(daemon.locking.screen(), Screen::Desktop);
 
     // Dropping the caller's connection releases its inhibition automatically.
-    transient.close_sync(gio::Cancellable::NONE).unwrap();
-    drop(transient);
+    transient.close().unwrap();
     daemon.locking.wait_screen(Screen::Off);
 }
 

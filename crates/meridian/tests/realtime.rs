@@ -7,11 +7,15 @@ mod support;
 
 use std::{
     fs,
-    sync::{Mutex, MutexGuard, mpsc},
+    sync::{
+        Mutex, MutexGuard,
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    },
     time::Duration,
 };
 
-use gio::prelude::*;
+use meridian_testing::{Reply, Service};
 use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
 use support::{Session, bus::Bus};
 
@@ -28,69 +32,36 @@ enum Ask {
     Nice(u64, i32),
 }
 
-fn fake_rtkit(bus: &Bus, refusing: usize) -> mpsc::Receiver<Ask> {
-    let refusing = std::cell::Cell::new(refusing);
+fn fake_rtkit(bus: &Bus, refusing: usize) -> (Service, mpsc::Receiver<Ask>) {
+    let refusing = AtomicUsize::new(refusing);
     let (told, heard) = mpsc::channel();
-    let (ready, readied) = mpsc::channel();
-    let address = bus.address.clone();
-    std::thread::spawn(move || {
-        let context = glib::MainContext::new();
-        context
-            .with_thread_default(|| {
-                let bus = gio::DBusConnection::for_address_sync(
-                    &address,
-                    gio::DBusConnectionFlags::AUTHENTICATION_CLIENT
-                        | gio::DBusConnectionFlags::MESSAGE_BUS_CONNECTION,
-                    None,
-                    gio::Cancellable::NONE,
-                )
-                .unwrap();
-                let node = gio::DBusNodeInfo::for_xml(RTKIT).unwrap();
-                let interface = node
-                    .lookup_interface("org.freedesktop.RealtimeKit1")
-                    .unwrap();
-                bus.register_object("/org/freedesktop/RealtimeKit1", &interface)
-                    .method_call(move |_, _, _, _, method, arguments, invocation| {
-                        let ask = if method == "MakeThreadRealtime" {
-                            let (thread, priority) = arguments.get().unwrap();
-                            Ask::Realtime(thread, priority)
-                        } else {
-                            let (thread, nice) = arguments.get().unwrap();
-                            Ask::Nice(thread, nice)
-                        };
-                        let refused = matches!(ask, Ask::Realtime(..)) && refusing.get() > 0;
-                        let _ = told.send(ask);
-                        if refused {
-                            refusing.set(refusing.get() - 1);
-                            invocation.return_dbus_error(
-                                "org.freedesktop.DBus.Error.AccessDenied",
-                                "starving",
-                            );
-                        } else {
-                            invocation.return_value(None);
-                        }
+    let service = Service::builder("org.freedesktop.RealtimeKit1")
+        .object("/org/freedesktop/RealtimeKit1", RTKIT, move |call| {
+            let ask = if call.method == "MakeThreadRealtime" {
+                let (thread, priority) = call.args();
+                Ask::Realtime(thread, priority)
+            } else {
+                let (thread, nice) = call.args();
+                Ask::Nice(thread, nice)
+            };
+            let refused = matches!(ask, Ask::Realtime(..))
+                && refusing
+                    .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
+                        left.checked_sub(1)
                     })
-                    .build()
-                    .unwrap();
-                bus.call_sync(
-                    Some("org.freedesktop.DBus"),
-                    "/org/freedesktop/DBus",
-                    "org.freedesktop.DBus",
-                    "RequestName",
-                    Some(&("org.freedesktop.RealtimeKit1", 4_u32).to_variant()),
-                    None,
-                    gio::DBusCallFlags::NONE,
-                    -1,
-                    gio::Cancellable::NONE,
-                )
-                .unwrap();
-                ready.send(()).unwrap();
-                glib::MainLoop::new(Some(&context), false).run();
-            })
-            .unwrap();
-    });
-    readied.recv_timeout(WAIT).unwrap();
-    heard
+                    .is_ok();
+            let _ = told.send(ask);
+            if refused {
+                Err((
+                    "org.freedesktop.DBus.Error.AccessDenied".to_owned(),
+                    "starving".to_owned(),
+                ))
+            } else {
+                Ok(Reply::empty())
+            }
+        })
+        .start(&bus.address);
+    (service, heard)
 }
 
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
@@ -98,7 +69,7 @@ static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 fn start() -> (
     MutexGuard<'static, ()>,
     tempfile::TempDir,
-    Bus,
+    (Bus, Service),
     mpsc::Receiver<Ask>,
     Session,
 ) {
@@ -110,7 +81,7 @@ fn start_refusing(
 ) -> (
     MutexGuard<'static, ()>,
     tempfile::TempDir,
-    Bus,
+    (Bus, Service),
     mpsc::Receiver<Ask>,
     Session,
 ) {
@@ -119,7 +90,7 @@ fn start_refusing(
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let directory = tempfile::tempdir().unwrap();
     let bus = Bus::start(directory.path());
-    let heard = fake_rtkit(&bus, refusing);
+    let (rtkit, heard) = fake_rtkit(&bus, refusing);
     let address = bus.address.clone();
     let session = Session::configured(|config| {
         config.realtime = true;
@@ -127,7 +98,7 @@ fn start_refusing(
             .environment
             .push(("DBUS_SYSTEM_BUS_ADDRESS".into(), address.into()));
     });
-    (turn, directory, bus, heard, session)
+    (turn, directory, (bus, rtkit), heard, session)
 }
 
 fn asked(heard: &mpsc::Receiver<Ask>) -> u64 {

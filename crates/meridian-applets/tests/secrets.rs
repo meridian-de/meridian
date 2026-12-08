@@ -9,10 +9,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use glib::variant::{ObjectPath, ToVariant};
 use meridian_applets::secrets;
 use meridian_loop::Loop;
-use meridian_testing::{Bus, Service};
+use meridian_testing::{Bus, Reply, Service, value};
+use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 
 const SERVICE_PATH: &str = "/org/freedesktop/secrets";
 const COLLECTION: &str = "/org/freedesktop/secrets/collection/login";
@@ -43,52 +43,51 @@ const PROMPT_XML: &str = r#"<node><interface name="org.freedesktop.Secret.Prompt
   <signal name="Completed"><arg type="b"/><arg type="v"/></signal>
 </interface></node>"#;
 
-fn path(path: &str) -> ObjectPath {
-    ObjectPath::try_from(path).expect("an object path")
+fn path(path: &str) -> OwnedObjectPath {
+    OwnedObjectPath::try_from(path).expect("an object path")
 }
 
 fn keyring(address: &str) -> Service {
     Service::builder("org.freedesktop.secrets")
         .object(SERVICE_PATH, SERVICE_XML, |call| {
-            Ok(Some(match call.method.as_str() {
-                "ReadAlias" => (path(COLLECTION),).to_variant(),
-                "Unlock" => (Vec::<ObjectPath>::new(), path(PROMPT)).to_variant(),
-                "OpenSession" => ("".to_variant(), path(SESSION)).to_variant(),
+            Ok(match call.method.as_str() {
+                "ReadAlias" => Reply::with((path(COLLECTION),)),
+                "Unlock" => Reply::with((Vec::<OwnedObjectPath>::new(), path(PROMPT))),
+                "OpenSession" => Reply::with((value(""), path(SESSION))),
                 "GetSecrets" => {
                     let secret = (
                         path(SESSION),
                         Vec::<u8>::new(),
                         b"hunter2".to_vec(),
-                        "text/plain",
+                        "text/plain".to_owned(),
                     );
-                    (HashMap::from([(path(ITEM), secret)]),).to_variant()
+                    Reply::with((HashMap::from([(path(ITEM), secret)]),))
                 }
                 method => panic!("{method} was not expected"),
-            }))
+            })
         })
         .object(COLLECTION, COLLECTION_XML, |call| {
-            Ok(Some(match call.method.as_str() {
-                "SearchItems" => (vec![path(ITEM)],).to_variant(),
-                "CreateItem" => (path(ITEM), path("/")).to_variant(),
+            Ok(match call.method.as_str() {
+                "SearchItems" => Reply::with((vec![path(ITEM)],)),
+                "CreateItem" => Reply::with((path(ITEM), path("/"))),
                 method => panic!("{method} was not expected"),
-            }))
+            })
         })
         .object_with_properties(
             ITEM,
             ITEM_XML,
-            &[(
+            [(
                 "Attributes",
-                HashMap::from([
+                value(HashMap::from([
                     ("key", "token"),
                     ("instance", "someone/x#1"),
                     ("xdg:schema", "org.meridian.Applet"),
-                ])
-                .to_variant(),
+                ])),
             )],
-            |_, _| Ok(Some((path("/"),).to_variant())),
+            |_, _| Ok(Reply::with((path("/"),))),
         )
-        .object(SESSION, SESSION_XML, |_| Ok(None))
-        .object(PROMPT, PROMPT_XML, |_| Ok(None))
+        .object(SESSION, SESSION_XML, |_| Ok(Reply::empty()))
+        .object(PROMPT, PROMPT_XML, |_| Ok(Reply::empty()))
         .start(address)
 }
 
@@ -123,7 +122,7 @@ fn secrets_are_read_through_the_unlock_prompt_and_stored() {
     unsafe { std::env::set_var("DBUS_SESSION_BUS_ADDRESS", bus.address()) };
     let keyring = keyring(bus.address());
     let pretender = Service::builder("org.example.Pretender")
-        .object(PROMPT, PROMPT_XML, |_| Ok(None))
+        .object(PROMPT, PROMPT_XML, |_| Ok(Reply::empty()))
         .start(bus.address());
     let mut running = Loop::new().expect("a loop");
 
@@ -132,17 +131,12 @@ fn secrets_are_read_through_the_unlock_prompt_and_stored() {
         if !completed && !keyring.calls_to("Prompt").is_empty() {
             completed = true;
             // Only the Secret Service says how its prompt went.
-            pretender.emit(
-                PROMPT,
-                PROMPT_INTERFACE,
-                "Completed",
-                Some(&(true, "".to_variant()).to_variant()),
-            );
+            pretender.emit(PROMPT, PROMPT_INTERFACE, "Completed", &(true, value("")));
             keyring.emit(
                 PROMPT,
                 PROMPT_INTERFACE,
                 "Completed",
-                Some(&(false, vec![path(COLLECTION)].to_variant()).to_variant()),
+                &(false, value(vec![path(COLLECTION)])),
             );
         }
     })
@@ -155,12 +149,9 @@ fn secrets_are_read_through_the_unlock_prompt_and_stored() {
         read,
         HashMap::from([("token".to_owned(), "hunter2".to_owned())])
     );
-    let searched = keyring.calls_to("SearchItems")[0]
-        .parameters
-        .get::<(HashMap<String, String>,)>()
-        .expect("attributes searched for");
+    let searched = keyring.calls_to("SearchItems")[0].args::<HashMap<String, String>>();
     assert_eq!(
-        searched.0,
+        searched,
         HashMap::from([
             ("instance".to_owned(), "someone/x#1".to_owned()),
             ("xdg:schema".to_owned(), "org.meridian.Applet".to_owned()),
@@ -179,37 +170,35 @@ fn secrets_are_read_through_the_unlock_prompt_and_stored() {
                     PROMPT,
                     PROMPT_INTERFACE,
                     "Completed",
-                    Some(&(false, Vec::<ObjectPath>::new().to_variant()).to_variant()),
+                    &(false, value(Vec::<OwnedObjectPath>::new())),
                 );
             }
         },
     )
     .expect("the secret stored");
-    let created = &keyring.calls_to("CreateItem")[0].parameters;
-    let properties = glib::VariantDict::new(Some(&created.child_value(0)));
+    let (properties, secret, replace) = keyring.calls_to("CreateItem")[0].args::<(
+        HashMap<String, OwnedValue>,
+        (OwnedObjectPath, Vec<u8>, Vec<u8>, String),
+        bool,
+    )>();
     assert_eq!(
-        properties
-            .lookup_value("org.freedesktop.Secret.Item.Label", None)
-            .and_then(|label| label.get::<String>()),
+        meridian_loop::bus::get::<String>(&properties, "org.freedesktop.Secret.Item.Label"),
         Some("A token".to_owned())
     );
     assert_eq!(
-        properties
-            .lookup_value("org.freedesktop.Secret.Item.Attributes", None)
-            .and_then(|attributes| attributes.get::<HashMap<String, String>>()),
+        meridian_loop::bus::get::<HashMap<String, String>>(
+            &properties,
+            "org.freedesktop.Secret.Item.Attributes",
+        ),
         Some(HashMap::from([
             ("key".to_owned(), "token".to_owned()),
             ("instance".to_owned(), "someone/x#1".to_owned()),
             ("xdg:schema".to_owned(), "org.meridian.Applet".to_owned()),
         ]))
     );
-    let secret = created
-        .child_value(1)
-        .get::<(ObjectPath, Vec<u8>, Vec<u8>, String)>()
-        .expect("a secret");
     assert_eq!(
         (secret.0.as_str(), secret.2.as_slice(), secret.3.as_str()),
         (SESSION, b"swordfish".as_slice(), "text/plain; charset=utf8")
     );
-    assert_eq!(created.child_value(2).get::<bool>(), Some(true));
+    assert!(replace);
 }

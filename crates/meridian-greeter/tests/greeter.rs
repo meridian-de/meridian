@@ -15,9 +15,9 @@ use std::{
     time::Duration,
 };
 
-use glib::{prelude::*, variant::ObjectPath};
 use meridian_dm::protocol::{self, Reply, Request, Session as Desktop, User};
-use meridian_testing::{Client, Fake, Service, Session, wait_until};
+use meridian_testing::{Client, Fake, Reply as BusReply, Service, Session, value, wait_until};
+use zbus::zvariant::OwnedObjectPath;
 
 const GREETER: &str = env!("CARGO_BIN_EXE_meridian-greeter");
 const PASSWORD: &str = "secret";
@@ -338,12 +338,12 @@ const SESSION_XML: &str = r#"<node><interface name="org.freedesktop.login1.Sessi
 </interface></node>"#;
 
 fn set_active(logind: &Service, active: bool) {
-    let changed = HashMap::from([("Active".to_owned(), active.to_variant())]);
+    let changed = HashMap::from([("Active", value(active))]);
     logind.emit(
         SESSION_PATH,
         "org.freedesktop.DBus.Properties",
         "PropertiesChanged",
-        Some(&(SESSION, changed, Vec::<String>::new()).to_variant()),
+        &(SESSION, changed, Vec::<&str>::new()),
     );
 }
 
@@ -354,10 +354,13 @@ fn away_from_the_front_a_login_is_given_up_and_begins_afresh_once_back() {
     let desktop = middle(&session);
     let logind = Service::builder(LOGIND)
         .object(LOGIND_PATH, MANAGER_XML, |call| {
-            Ok((call.method == "GetSession")
-                .then(|| (ObjectPath::try_from(SESSION_PATH).unwrap(),).to_variant()))
+            Ok(if call.method == "GetSession" {
+                BusReply::with((OwnedObjectPath::try_from(SESSION_PATH).expect("session path"),))
+            } else {
+                BusReply::empty()
+            })
         })
-        .object(SESSION_PATH, SESSION_XML, |_| Ok(None))
+        .object(SESSION_PATH, SESSION_XML, |_| Ok(BusReply::empty()))
         .start(session.system_bus().address());
     let (dm, socket) = Dm::start(&session);
     let _login = greeter(&session, &socket);

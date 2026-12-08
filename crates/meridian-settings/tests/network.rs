@@ -3,8 +3,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use glib::{Variant, prelude::*, variant::ObjectPath};
-use meridian_testing::Properties;
+use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
 use super::*;
 
@@ -102,24 +101,21 @@ const DEVICE_BLUETOOTH_XML: &str = r#"<node><interface name="org.bluez.Device1">
   <property name="Trusted" type="b" access="readwrite"/>
 </interface></node>"#;
 
-fn path(path: &str) -> ObjectPath {
-    ObjectPath::try_from(path.to_owned()).unwrap()
+fn path(path: &str) -> OwnedObjectPath {
+    OwnedObjectPath::try_from(path.to_owned()).expect("a path")
 }
 
-fn paths(list: &[&str]) -> Variant {
-    list.iter()
-        .map(|each| path(each))
-        .collect::<Vec<_>>()
-        .to_variant()
+fn paths(list: &[&str]) -> OwnedValue {
+    value(list.iter().map(|each| path(each)).collect::<Vec<_>>())
 }
 
-fn access_point(name: &str, strength: u8, secured: bool) -> [(&'static str, Variant); 5] {
+fn access_point(name: &str, strength: u8, secured: bool) -> [(&'static str, OwnedValue); 5] {
     [
-        ("Ssid", name.as_bytes().to_vec().to_variant()),
-        ("Strength", strength.to_variant()),
-        ("Flags", u32::from(secured).to_variant()),
-        ("WpaFlags", 0u32.to_variant()),
-        ("RsnFlags", 0u32.to_variant()),
+        ("Ssid", value(name.as_bytes().to_vec())),
+        ("Strength", value(strength)),
+        ("Flags", value(u32::from(secured))),
+        ("WpaFlags", value(0u32)),
+        ("RsnFlags", value(0u32)),
     ]
 }
 
@@ -128,204 +124,224 @@ fn network_manager(session: &Session) -> Service {
         .object_with_properties(
             NM,
             MANAGER_XML,
-            &[
+            [
                 ("Devices", paths(&[PORT, WIRED, PHONE, WIFI])),
                 ("ActiveConnections", paths(&[ACTIVE])),
-                ("WirelessEnabled", true.to_variant()),
+                ("WirelessEnabled", value(true)),
             ],
             |call, _| Ok(manager_called(call)),
         )
         .object_with_properties(
             WIRED,
             DEVICE_XML,
-            &[
-                ("DeviceType", 1u32.to_variant()),
-                ("State", 100u32.to_variant()),
-                ("Managed", true.to_variant()),
-                ("ActiveConnection", path(ACTIVE).to_variant()),
+            [
+                ("DeviceType", value(1u32)),
+                ("State", value(100u32)),
+                ("Managed", value(true)),
+                ("ActiveConnection", value(path(ACTIVE))),
                 (
                     "Udi",
-                    "/sys/devices/pci0000:00/0000:00:14.0/usb1/1-2/1-2:1.0/net/usb0".to_variant(),
+                    value("/sys/devices/pci0000:00/0000:00:14.0/usb1/1-2/1-2:1.0/net/usb0"),
                 ),
-                ("Ip4Config", path(WIRED_IP4).to_variant()),
+                ("Ip4Config", value(path(WIRED_IP4))),
             ],
-            |_, _| Ok(None),
+            |_, _| Ok(Reply::empty()),
         )
         .properties(
             PORT,
             DEVICE_XML,
-            &[
-                ("DeviceType", 1u32.to_variant()),
-                ("State", 20u32.to_variant()),
-                ("Managed", true.to_variant()),
-                ("ActiveConnection", path("/").to_variant()),
+            [
+                ("DeviceType", value(1u32)),
+                ("State", value(20u32)),
+                ("Managed", value(true)),
+                ("ActiveConnection", value(path("/"))),
                 (
                     "Udi",
-                    "/sys/devices/pci0000:00/0000:00:1f.6/net/enp0s31f6".to_variant(),
+                    value("/sys/devices/pci0000:00/0000:00:1f.6/net/enp0s31f6"),
                 ),
             ],
         )
         .properties(
             PHONE,
             DEVICE_XML,
-            &[
-                ("DeviceType", 5u32.to_variant()),
-                ("State", 30u32.to_variant()),
-                ("Managed", true.to_variant()),
-                ("ActiveConnection", path("/").to_variant()),
+            [
+                ("DeviceType", value(5u32)),
+                ("State", value(30u32)),
+                ("Managed", value(true)),
+                ("ActiveConnection", value(path("/"))),
             ],
         )
-        .properties(PHONE, NM_BLUETOOTH_XML, &[("Name", "Pixel".to_variant())])
+        .properties(PHONE, NM_BLUETOOTH_XML, [("Name", value("Pixel"))])
         .properties(
             WIFI,
             DEVICE_XML,
-            &[
-                ("DeviceType", 2u32.to_variant()),
-                ("State", 30u32.to_variant()),
-                ("Managed", true.to_variant()),
-                ("ActiveConnection", path("/").to_variant()),
+            [
+                ("DeviceType", value(2u32)),
+                ("State", value(30u32)),
+                ("Managed", value(true)),
+                ("ActiveConnection", value(path("/"))),
             ],
         )
         .properties(
             WIFI,
             WIRELESS_XML,
-            &[
+            [
                 ("AccessPoints", paths(&[HOME, CAFE, OFFICE])),
-                ("ActiveAccessPoint", path("/").to_variant()),
+                ("ActiveAccessPoint", value(path("/"))),
             ],
         )
-        .properties(HOME, ACCESS_POINT_XML, &access_point("Home", 80, true))
-        .properties(CAFE, ACCESS_POINT_XML, &access_point("Cafe", 40, false))
-        .properties(OFFICE, ACCESS_POINT_XML, &access_point("Office", 60, true))
+        .properties(HOME, ACCESS_POINT_XML, access_point("Home", 80, true))
+        .properties(CAFE, ACCESS_POINT_XML, access_point("Cafe", 40, false))
+        .properties(OFFICE, ACCESS_POINT_XML, access_point("Office", 60, true))
         .properties(
             ACTIVE,
             ACTIVE_XML,
-            &[
-                ("Id", "Wired connection 1".to_variant()),
-                ("Connection", path(SAVED_WIRED).to_variant()),
+            [
+                ("Id", value("Wired connection 1")),
+                ("Connection", value(path(SAVED_WIRED))),
             ],
         )
         .object(&format!("{NM}/Settings"), SETTINGS_XML, |_| {
-            Ok(Some(
-                (vec![path(SAVED_HOME), path(SAVED_WORK)],).to_variant(),
-            ))
+            Ok(Reply::with((vec![path(SAVED_HOME), path(SAVED_WORK)],)))
         });
     wired(home(work(builder))).start(session.system_bus().address())
 }
 
 fn wired(builder: ServiceBuilder) -> ServiceBuilder {
-    let address = |address: &str| HashMap::from([("address", address.to_variant())]);
+    let address = |address: &str| HashMap::from([("address", Value::from(address.to_owned()))]);
     builder
-        .properties(WIRED, ETHERNET_XML, &[("Speed", 1000u32.to_variant())])
+        .properties(WIRED, ETHERNET_XML, [("Speed", value(1000u32))])
         .properties(
             WIRED_IP4,
             IP4_XML,
-            &[
-                ("AddressData", vec![address("192.168.1.20")].to_variant()),
-                ("Gateway", "192.168.1.1".to_variant()),
-                ("NameserverData", vec![address("192.168.1.1")].to_variant()),
+            [
+                ("AddressData", value(vec![address("192.168.1.20")])),
+                ("Gateway", value("192.168.1.1")),
+                ("NameserverData", value(vec![address("192.168.1.1")])),
             ],
         )
         .object(SAVED_WIRED, CONNECTION_XML, |call| {
-            Ok((call.method == "GetSettings").then(|| {
-                let settings: HashMap<&str, HashMap<&str, Variant>> = HashMap::from([(
-                    "connection",
-                    HashMap::from([
-                        ("id", "Wired connection 1".to_variant()),
-                        ("type", "802-3-ethernet".to_variant()),
-                    ]),
-                )]);
-                (settings,).to_variant()
-            }))
+            if call.method != "GetSettings" {
+                return Ok(Reply::empty());
+            }
+            let settings: HashMap<&str, HashMap<&str, OwnedValue>> = HashMap::from([(
+                "connection",
+                HashMap::from([
+                    ("id", value("Wired connection 1")),
+                    ("type", value("802-3-ethernet")),
+                ]),
+            )]);
+            Ok(Reply::with((settings,)))
         })
 }
 
 fn home(builder: ServiceBuilder) -> ServiceBuilder {
     builder.object(SAVED_HOME, CONNECTION_XML, |call| {
-        let settings: HashMap<&str, HashMap<&str, Variant>> = match call.method.as_str() {
+        let settings: HashMap<&str, HashMap<&str, OwnedValue>> = match call.method.as_str() {
             "GetSettings" => HashMap::from([
                 (
                     "connection",
-                    HashMap::from([
-                        ("id", "Home".to_variant()),
-                        ("type", "802-11-wireless".to_variant()),
-                    ]),
+                    HashMap::from([("id", value("Home")), ("type", value("802-11-wireless"))]),
                 ),
                 (
                     "802-11-wireless",
-                    HashMap::from([("ssid", b"Home".to_vec().to_variant())]),
+                    HashMap::from([("ssid", value(b"Home".to_vec()))]),
                 ),
                 (
                     "802-11-wireless-security",
-                    HashMap::from([("key-mgmt", "wpa-psk".to_variant())]),
+                    HashMap::from([("key-mgmt", value("wpa-psk"))]),
                 ),
             ]),
             "GetSecrets" => HashMap::from([(
                 "802-11-wireless-security",
-                HashMap::from([("psk", "correct horse".to_variant())]),
+                HashMap::from([("psk", value("correct horse"))]),
             )]),
-            _ => return Ok(None),
+            _ => return Ok(Reply::empty()),
         };
-        Ok(Some((settings,).to_variant()))
+        Ok(Reply::with((settings,)))
     })
 }
 
-fn manager_called(call: &meridian_testing::Call) -> Option<Variant> {
+fn manager_called(call: &Call) -> Reply {
     match call.method.as_str() {
-        "ActivateConnection" => Some((path(ACTIVE),).to_variant()),
-        "DeactivateConnection" => None,
-        _ => Some((path(SAVED_HOME), path(ACTIVE)).to_variant()),
+        "ActivateConnection" => Reply::with((path(ACTIVE),)),
+        "DeactivateConnection" => Reply::empty(),
+        _ => Reply::with((path(SAVED_HOME), path(ACTIVE))),
     }
 }
 
 fn work(builder: ServiceBuilder) -> ServiceBuilder {
     builder.object(SAVED_WORK, CONNECTION_XML, |call| {
-        Ok((call.method == "GetSettings").then(|| {
-            let settings: HashMap<&str, HashMap<&str, Variant>> = HashMap::from([(
-                "connection",
-                HashMap::from([
-                    ("id", "Work".to_variant()),
-                    ("type", "wireguard".to_variant()),
-                ]),
-            )]);
-            (settings,).to_variant()
-        }))
+        if call.method != "GetSettings" {
+            return Ok(Reply::empty());
+        }
+        let settings: HashMap<&str, HashMap<&str, OwnedValue>> = HashMap::from([(
+            "connection",
+            HashMap::from([("id", value("Work")), ("type", value("wireguard"))]),
+        )]);
+        Ok(Reply::with((settings,)))
     })
 }
 
+type ManagedObjects = HashMap<OwnedObjectPath, HashMap<String, HashMap<String, OwnedValue>>>;
+
+fn clone_objects(objects: &ManagedObjects) -> ManagedObjects {
+    objects
+        .iter()
+        .map(|(object, interfaces)| {
+            let interfaces = interfaces
+                .iter()
+                .map(|(iface, props)| {
+                    let props = props
+                        .iter()
+                        .map(|(name, val)| (name.clone(), val.try_clone().expect("value")))
+                        .collect();
+                    (iface.clone(), props)
+                })
+                .collect();
+            (object.clone(), interfaces)
+        })
+        .collect()
+}
+
 fn bluez(session: &Session) -> Service {
-    let adapter = [
-        ("Powered", true.to_variant()),
-        ("Alias", "Desk".to_variant()),
-        ("Discoverable", false.to_variant()),
-    ];
-    let managed = |interface: &str, properties: &[(&str, Variant)]| {
+    let adapter = || {
+        [
+            ("Powered", value(true)),
+            ("Alias", value("Desk")),
+            ("Discoverable", value(false)),
+        ]
+    };
+    let managed = |interface: &str, properties: Vec<(&str, OwnedValue)>| {
         HashMap::from([(
             interface.to_owned(),
             properties
-                .iter()
-                .map(|(name, value)| ((*name).to_owned(), value.clone()))
-                .collect::<HashMap<String, Variant>>(),
+                .into_iter()
+                .map(|(name, prop)| (name.to_owned(), prop))
+                .collect::<HashMap<String, OwnedValue>>(),
         )])
     };
-    let objects = HashMap::from([
-        (path(ADAPTER), managed("org.bluez.Adapter1", &adapter)),
+    let objects: ManagedObjects = HashMap::from([
+        (
+            path(ADAPTER),
+            managed("org.bluez.Adapter1", adapter().into()),
+        ),
         (
             path(HEADPHONES),
             [
                 managed(
                     "org.bluez.Device1",
-                    &[
-                        ("Alias", "Headphones".to_variant()),
-                        ("Name", "Headphones".to_variant()),
-                        ("Address", "00:11:22:33:44:55".to_variant()),
-                        ("Paired", true.to_variant()),
-                        ("Connected", false.to_variant()),
-                        ("Trusted", false.to_variant()),
-                        ("Icon", "audio-headphones".to_variant()),
+                    vec![
+                        ("Alias", value("Headphones")),
+                        ("Name", value("Headphones")),
+                        ("Address", value("00:11:22:33:44:55")),
+                        ("Paired", value(true)),
+                        ("Connected", value(false)),
+                        ("Trusted", value(false)),
+                        ("Icon", value("audio-headphones")),
                     ],
                 ),
-                managed("org.bluez.Battery1", &[("Percentage", 80u8.to_variant())]),
+                managed("org.bluez.Battery1", vec![("Percentage", value(80u8))]),
             ]
             .into_iter()
             .flatten()
@@ -335,11 +351,11 @@ fn bluez(session: &Session) -> Service {
             path(SPEAKER),
             managed(
                 "org.bluez.Device1",
-                &[
-                    ("Alias", "Speaker".to_variant()),
-                    ("Name", "Speaker".to_variant()),
-                    ("Paired", false.to_variant()),
-                    ("Connected", false.to_variant()),
+                vec![
+                    ("Alias", value("Speaker")),
+                    ("Name", value("Speaker")),
+                    ("Paired", value(false)),
+                    ("Connected", value(false)),
                 ],
             ),
         ),
@@ -349,40 +365,36 @@ fn bluez(session: &Session) -> Service {
     let read = Arc::clone(&live);
     let service = Service::builder("org.bluez")
         .object("/", OBJECT_MANAGER_XML, move |_| {
-            let mut objects = objects.clone();
-            if let Some(now) = read.lock().unwrap().as_ref() {
+            let mut objects = clone_objects(&objects);
+            if let Some(now) = read.lock().expect("adapter").as_ref() {
                 let kept = objects
                     .get_mut(&path(ADAPTER))
                     .and_then(|interfaces| interfaces.get_mut("org.bluez.Adapter1"))
                     .expect("the adapter");
-                for (name, value) in kept.iter_mut() {
-                    *value = now.get(name).unwrap_or_else(|| value.clone());
+                for (name, prop) in kept.iter_mut() {
+                    if let Some(current) = now.get(name) {
+                        *prop = current;
+                    }
                 }
             }
-            Ok(Some((objects,).to_variant()))
+            Ok(Reply::with((objects,)))
         })
-        .object_with_properties(ADAPTER, ADAPTER_XML, &adapter, |_, _| Ok(None))
+        .object_with_properties(ADAPTER, ADAPTER_XML, adapter(), |_, _| Ok(Reply::empty()))
         .object_with_properties(
             HEADPHONES,
             DEVICE_BLUETOOTH_XML,
-            &[
-                ("Alias", "Headphones".to_variant()),
-                ("Trusted", false.to_variant()),
-            ],
-            |_, _| Ok(None),
+            [("Alias", value("Headphones")), ("Trusted", value(false))],
+            |_, _| Ok(Reply::empty()),
         )
         .object_with_properties(
             SPEAKER,
             DEVICE_BLUETOOTH_XML,
-            &[
-                ("Alias", "Speaker".to_variant()),
-                ("Trusted", false.to_variant()),
-            ],
-            |_, _| Ok(None),
+            [("Alias", value("Speaker")), ("Trusted", value(false))],
+            |_, _| Ok(Reply::empty()),
         )
         .start(session.system_bus().address());
     live.lock()
-        .unwrap()
+        .expect("adapter")
         .replace(service.properties_of(ADAPTER, "org.bluez.Adapter1").clone());
     service
 }
@@ -450,7 +462,7 @@ fn open_prepared(page: super::Page, prepare: impl FnOnce(&Session)) -> Page {
 }
 
 #[track_caller]
-fn wait_call(service: &Service, path: &str, method: &str) -> Variant {
+fn wait_call(service: &Service, path: &str, method: &str) -> Call {
     wait_until(&format!("{method} called on {path}"), || {
         service
             .calls_to(method)
@@ -461,29 +473,27 @@ fn wait_call(service: &Service, path: &str, method: &str) -> Variant {
         .calls_to(method)
         .into_iter()
         .find(|call| call.path == path)
-        .unwrap()
-        .parameters
+        .expect("call")
 }
 
 #[track_caller]
-fn wait_set(service: &Service, path: &str, name: &str, value: &Variant) {
-    wait_until(&format!("{name} set to {value}"), || {
+fn wait_set(service: &Service, path: &str, name: &str, expected: &OwnedValue) {
+    wait_until(&format!("{name} set to {expected:?}"), || {
         service.calls_to("Set").iter().any(|call| {
             call.path == path
-                && call.parameters.get::<(String, Variant)>()
-                    == Some((name.to_owned(), value.clone()))
+                && call
+                    .try_args::<(String, OwnedValue)>()
+                    .is_ok_and(|(prop, val)| prop == name && &val == expected)
         })
     });
 }
 
-fn joined(page: &Page) -> (HashMap<String, HashMap<String, Variant>>, String, String) {
+fn joined(page: &Page) -> (HashMap<String, HashMap<String, OwnedValue>>, String, String) {
     let (settings, device, point): (
-        HashMap<String, HashMap<String, Variant>>,
-        ObjectPath,
-        ObjectPath,
-    ) = wait_call(&page.network, NM, "AddAndActivateConnection")
-        .get()
-        .unwrap();
+        HashMap<String, HashMap<String, OwnedValue>>,
+        OwnedObjectPath,
+        OwnedObjectPath,
+    ) = wait_call(&page.network, NM, "AddAndActivateConnection").args();
     (settings, device.to_string(), point.to_string())
 }
 
@@ -491,10 +501,8 @@ fn joined(page: &Page) -> (HashMap<String, HashMap<String, Variant>>, String, St
 fn a_vpn_brought_up() {
     let page = open(super::Page::Network);
     page.settings.click_on(Role::ToggleButton, "Work");
-    let (saved, _, _): (ObjectPath, ObjectPath, ObjectPath) =
-        wait_call(&page.network, NM, "ActivateConnection")
-            .get()
-            .unwrap();
+    let (saved, _, _): (OwnedObjectPath, OwnedObjectPath, OwnedObjectPath) =
+        wait_call(&page.network, NM, "ActivateConnection").args();
     assert_eq!(saved.as_str(), SAVED_WORK);
 }
 
@@ -510,14 +518,9 @@ fn a_cable_s_connection_kept_from_joining_by_itself() {
     page.settings.session.compositor().settle();
     page.settings
         .click_on(Role::ToggleButton, "Connect Automatically");
-    let (settings,): (HashMap<String, HashMap<String, Variant>>,) =
-        wait_call(&page.network, SAVED_WIRED, "Update")
-            .get()
-            .unwrap();
-    assert_eq!(
-        settings["connection"]["autoconnect"].get::<bool>(),
-        Some(false)
-    );
+    let settings: HashMap<String, HashMap<String, OwnedValue>> =
+        wait_call(&page.network, SAVED_WIRED, "Update").args();
+    assert_eq!(settings["connection"]["autoconnect"], value(false));
 }
 
 fn fake_virsh(session: &Session, script: &str) {
@@ -589,8 +592,8 @@ fn wifi_switched_off() {
     let page = open(super::Page::Wifi);
     page.settings.click_on(Role::ToggleButton, "Wi-Fi");
     assert_eq!(
-        wait_call(&page.network, NM, "Set").get::<(String, Variant)>(),
-        Some(("WirelessEnabled".to_owned(), false.to_variant()))
+        wait_call(&page.network, NM, "Set").args::<(String, OwnedValue)>(),
+        ("WirelessEnabled".to_owned(), value(false))
     );
 }
 
@@ -598,10 +601,8 @@ fn wifi_switched_off() {
 fn a_known_network_joined_as_saved() {
     let page = open(super::Page::Wifi);
     page.settings.click_on(Role::Button, "Home");
-    let (saved, device, point): (ObjectPath, ObjectPath, ObjectPath) =
-        wait_call(&page.network, NM, "ActivateConnection")
-            .get()
-            .unwrap();
+    let (saved, device, point): (OwnedObjectPath, OwnedObjectPath, OwnedObjectPath) =
+        wait_call(&page.network, NM, "ActivateConnection").args();
     assert_eq!(
         (saved.as_str(), device.as_str(), point.as_str()),
         (SAVED_HOME, WIFI, HOME)
@@ -630,8 +631,8 @@ fn a_network_joined_with_its_password() {
     page.settings.keys(&["Return"]);
     let (settings, device, point) = joined(&page);
     let security = &settings["802-11-wireless-security"];
-    assert_eq!(security["psk"].str(), Some("correct horse"));
-    assert_eq!(security["key-mgmt"].str(), Some("wpa-psk"));
+    assert_eq!(security["psk"], value("correct horse"));
+    assert_eq!(security["key-mgmt"], value("wpa-psk"));
     assert_eq!((device.as_str(), point.as_str()), (WIFI, OFFICE));
 }
 
@@ -655,16 +656,11 @@ fn a_known_network_made_metered() {
     let page = open(super::Page::Wifi);
     open_home_details(&page);
     page.settings.click_on(Role::ToggleButton, "Metered");
-    let (settings,): (HashMap<String, HashMap<String, Variant>>,) =
-        wait_call(&page.network, SAVED_HOME, "Update")
-            .get()
-            .unwrap();
-    assert_eq!(settings["connection"]["metered"].get::<i32>(), Some(1));
+    let settings: HashMap<String, HashMap<String, OwnedValue>> =
+        wait_call(&page.network, SAVED_HOME, "Update").args();
+    assert_eq!(settings["connection"]["metered"], value(1i32));
     // The rest is written back as it was saved.
-    assert_eq!(
-        settings["802-11-wireless"]["ssid"].get::<Vec<u8>>(),
-        Some(b"Home".to_vec())
-    );
+    assert_eq!(settings["802-11-wireless"]["ssid"], value(b"Home".to_vec()));
 }
 
 #[test]
@@ -672,9 +668,7 @@ fn a_known_network_s_password_shown() {
     let page = open(super::Page::Wifi);
     open_home_details(&page);
     page.settings.click_on(Role::Button, "Show");
-    let (setting,): (String,) = wait_call(&page.network, SAVED_HOME, "GetSecrets")
-        .get()
-        .unwrap();
+    let setting: String = wait_call(&page.network, SAVED_HOME, "GetSecrets").args();
     assert_eq!(setting, "802-11-wireless-security");
 }
 
@@ -688,8 +682,8 @@ fn a_hidden_network_joined() {
     page.settings.click_on(Role::Button, "Join");
     let (settings, device, point) = joined(&page);
     let wireless = &settings["802-11-wireless"];
-    assert_eq!(wireless["ssid"].get::<Vec<u8>>(), Some(b"Attic".to_vec()));
-    assert_eq!(wireless["hidden"].get::<bool>(), Some(true));
+    assert_eq!(wireless["ssid"], value(b"Attic".to_vec()));
+    assert_eq!(wireless["hidden"], value(true));
     assert!(!settings.contains_key("802-11-wireless-security"));
     assert_eq!((device.as_str(), point.as_str()), (WIFI, "/"));
 }
@@ -698,7 +692,7 @@ fn a_hidden_network_joined() {
 fn bluetooth_turned_off() {
     let page = open(super::Page::Bluetooth);
     page.settings.click_on(Role::ToggleButton, "Bluetooth");
-    wait_set(&page.bluetooth, ADAPTER, "Powered", &false.to_variant());
+    wait_set(&page.bluetooth, ADAPTER, "Powered", &value(false));
 }
 
 #[test]
@@ -720,9 +714,7 @@ fn paired_headphones_forgotten() {
     let page = open(super::Page::Bluetooth);
     open_headphones_details(&page);
     page.settings.click_on(Role::Button, "Forget This Device");
-    let (device,): (ObjectPath,) = wait_call(&page.bluetooth, ADAPTER, "RemoveDevice")
-        .get()
-        .unwrap();
+    let device: OwnedObjectPath = wait_call(&page.bluetooth, ADAPTER, "RemoveDevice").args();
     assert_eq!(device.as_str(), HEADPHONES);
 }
 
@@ -733,8 +725,8 @@ fn paired_headphones_trusted() {
     page.settings
         .click_on(Role::ToggleButton, "Connect Automatically");
     assert_eq!(
-        wait_call(&page.bluetooth, HEADPHONES, "Set").get::<(String, Variant)>(),
-        Some(("Trusted".to_owned(), true.to_variant()))
+        wait_call(&page.bluetooth, HEADPHONES, "Set").args::<(String, OwnedValue)>(),
+        ("Trusted".to_owned(), value(true))
     );
 }
 
@@ -746,50 +738,45 @@ fn the_computer_renamed() {
         .keys(&["End", "BackSpace", "BackSpace", "BackSpace", "BackSpace"]);
     page.settings.session.compositor().type_text("Studio");
     page.settings.keys(&["Return"]);
-    wait_set(&page.bluetooth, ADAPTER, "Alias", &"Studio".to_variant());
+    wait_set(&page.bluetooth, ADAPTER, "Alias", &value("Studio"));
 }
 
 #[test]
 fn visible_while_open() {
     let page = open(super::Page::Bluetooth);
-    wait_set(&page.bluetooth, ADAPTER, "Discoverable", &true.to_variant());
+    wait_set(&page.bluetooth, ADAPTER, "Discoverable", &value(true));
 }
 
 #[test]
 fn hidden_again_as_the_window_closes() {
     let mut page = open(super::Page::Bluetooth);
-    wait_set(&page.bluetooth, ADAPTER, "Discoverable", &true.to_variant());
+    wait_set(&page.bluetooth, ADAPTER, "Discoverable", &value(true));
     page.settings
         .session
         .compositor()
         .close(page.settings.window);
     assert!(page.settings.app.wait().success());
-    wait_set(
-        &page.bluetooth,
-        ADAPTER,
-        "Discoverable",
-        &false.to_variant(),
-    );
+    wait_set(&page.bluetooth, ADAPTER, "Discoverable", &value(false));
 }
 
 #[test]
 fn visible_again_once_bluez_hides_it() {
     let page = open(super::Page::Bluetooth);
-    wait_set(&page.bluetooth, ADAPTER, "Discoverable", &true.to_variant());
+    wait_set(&page.bluetooth, ADAPTER, "Discoverable", &value(true));
     let adapter = page.bluetooth.properties_of(ADAPTER, "org.bluez.Adapter1");
-    adapter.set("Discoverable", true.to_variant());
+    adapter.set("Discoverable", value(true));
     // Read as visible, past the page's wait for changes to settle.
     std::thread::sleep(std::time::Duration::from_millis(500));
     // BlueZ's discoverable timeout running out.
-    adapter.set("Discoverable", false.to_variant());
+    adapter.set("Discoverable", value(false));
     wait_until("visibility asked again", || {
         page.bluetooth
             .calls_to("Set")
             .iter()
             .filter(|call| {
                 call.path == ADAPTER
-                    && call.parameters.get::<(String, Variant)>()
-                        == Some(("Discoverable".to_owned(), true.to_variant()))
+                    && call.try_args::<(String, OwnedValue)>().ok()
+                        == Some(("Discoverable".to_owned(), value(true)))
             })
             .count()
             == 2
@@ -863,9 +850,7 @@ fn a_phone_sharing_over_usb_is_taken_down() {
 fn a_phone_is_brought_up_over_bluetooth() {
     let page = open(super::Page::Network);
     page.settings.click_on(Role::ToggleButton, "Pixel");
-    let (_, device, _): (ObjectPath, ObjectPath, ObjectPath) =
-        wait_call(&page.network, NM, "ActivateConnection")
-            .get()
-            .unwrap();
+    let (_, device, _): (OwnedObjectPath, OwnedObjectPath, OwnedObjectPath) =
+        wait_call(&page.network, NM, "ActivateConnection").args();
     assert_eq!(device.as_str(), PHONE);
 }

@@ -14,12 +14,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use glib::prelude::*;
 use meridian_config::groups::{self, AppletValue};
 use meridian_testing::{
-    Client, Fake, Image, KeyAction, OutputInfo, Rect, Service, Session, SessionBuilder, Song,
-    TouchAction, Window, WindowId, WindowInfo, wait_until,
+    Client, Fake, Image, KeyAction, OutputInfo, Rect, Reply, Service, Session, SessionBuilder,
+    Song, TouchAction, Window, WindowId, WindowInfo, value, wait_until,
 };
+use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 
 const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
 const ALPHA: &str = "org.example.Alpha";
@@ -244,52 +244,38 @@ impl Dock {
         wait_until("the notification server", || {
             bus.has_owner(&connection, NOTIFICATIONS)
         });
-        let hints = HashMap::from([
-            ("desktop-entry", entry.to_variant()),
-            ("urgency", urgency.to_variant()),
-        ]);
+        let hints = HashMap::from([("desktop-entry", value(entry)), ("urgency", value(urgency))]);
         let reply = connection
-            .call_sync(
+            .call_method(
                 Some(NOTIFICATIONS),
                 NOTIFICATIONS_PATH,
-                NOTIFICATIONS,
+                Some(NOTIFICATIONS),
                 "Notify",
-                Some(
-                    &(
-                        "",
-                        0u32,
-                        "",
-                        "Hello",
-                        "",
-                        vec!["default", "Open"],
-                        hints,
-                        -1i32,
-                    )
-                        .to_variant(),
+                &(
+                    "",
+                    0u32,
+                    "",
+                    "Hello",
+                    "",
+                    vec!["default", "Open"],
+                    hints,
+                    -1i32,
                 ),
-                Some(glib::VariantTy::new("(u)").expect("a type")),
-                gio::DBusCallFlags::NONE,
-                -1,
-                gio::Cancellable::NONE,
             )
             .expect("the notification sent");
-        reply.get::<(u32,)>().expect("its id").0
+        reply.body().deserialize().expect("its id")
     }
 
     fn withdraw(&self, id: u32) {
         self.session
             .session_bus()
             .connect()
-            .call_sync(
+            .call_method(
                 Some(NOTIFICATIONS),
                 NOTIFICATIONS_PATH,
-                NOTIFICATIONS,
+                Some(NOTIFICATIONS),
                 "CloseNotification",
-                Some(&(id,).to_variant()),
-                None,
-                gio::DBusCallFlags::NONE,
-                -1,
-                gio::Cancellable::NONE,
+                &(id,),
             )
             .expect("the notification taken back");
     }
@@ -716,8 +702,8 @@ const SYSTEMD_XML: &str = r#"<node>
 type TransientUnit = (
     String,
     String,
-    Vec<(String, glib::Variant)>,
-    Vec<(String, Vec<(String, glib::Variant)>)>,
+    Vec<(String, OwnedValue)>,
+    Vec<(String, Vec<(String, OwnedValue)>)>,
 );
 
 #[test]
@@ -725,9 +711,9 @@ fn an_app_started_from_the_dock_runs_in_a_scope_of_its_own() {
     let dock = Dock::start();
     let systemd = Service::builder("org.freedesktop.systemd1")
         .object("/org/freedesktop/systemd1", SYSTEMD_XML, |_| {
-            let unit = glib::variant::ObjectPath::try_from("/org/freedesktop/systemd1/unit/app")
-                .expect("a path");
-            Ok(Some((unit,).to_variant()))
+            let unit =
+                OwnedObjectPath::try_from("/org/freedesktop/systemd1/unit/app").expect("a path");
+            Ok(Reply::with((unit,)))
         })
         .start(dock.session.session_bus().address());
     dock.click(dock.dock_centre());
@@ -736,7 +722,7 @@ fn an_app_started_from_the_dock_runs_in_a_scope_of_its_own() {
         !systemd.calls_to("StartTransientUnit").is_empty()
     });
     let call = &systemd.calls_to("StartTransientUnit")[0];
-    let (name, _, properties, _): TransientUnit = call.parameters.get().expect("the arguments");
+    let (name, _, properties, _): TransientUnit = call.args();
     let pid = name
         .strip_prefix("app-meridian-org.example.Alpha-")
         .and_then(|rest| rest.strip_suffix(".scope"))
@@ -746,13 +732,11 @@ fn an_app_started_from_the_dock_runs_in_a_scope_of_its_own() {
         properties
             .iter()
             .find(|(name, _)| name == key)
-            .map(|(_, value)| value.clone())
+            .map(|(_, val)| val)
     };
-    assert_eq!(
-        property("Slice").and_then(|slice| slice.get::<String>()),
-        Some("app.slice".to_owned())
-    );
-    let pids = property("PIDs").and_then(|pids| pids.get::<Vec<u32>>());
+    assert_eq!(property("Slice"), Some(&value("app.slice")));
+    let pids = property("PIDs")
+        .and_then(|pids| Vec::<u32>::try_from(pids.try_clone().expect("value")).ok());
     assert!(
         pids.is_some_and(|pids| pids.len() == 1 && pids[0] > 0),
         "{properties:?}"
@@ -2396,11 +2380,24 @@ const DRIVE_XML: &str = r#"<node><interface name="org.freedesktop.UDisks2.Drive"
 const STICK_DRIVE: &str = "/org/freedesktop/UDisks2/drives/Stick";
 const STICK_BLOCK: &str = "/org/freedesktop/UDisks2/block_devices/sdb1";
 
-type Interfaces = HashMap<String, HashMap<String, glib::Variant>>;
+type Interfaces = HashMap<String, HashMap<String, OwnedValue>>;
+
+fn clone_interfaces(interfaces: &Interfaces) -> Interfaces {
+    interfaces
+        .iter()
+        .map(|(iface, props)| {
+            let props = props
+                .iter()
+                .map(|(name, val)| (name.clone(), val.try_clone().expect("value")))
+                .collect();
+            (iface.clone(), props)
+        })
+        .collect()
+}
 
 struct Stick {
     udisks: Service,
-    objects: Arc<Mutex<HashMap<glib::variant::ObjectPath, Interfaces>>>,
+    objects: Arc<Mutex<HashMap<OwnedObjectPath, Interfaces>>>,
     root: PathBuf,
 }
 
@@ -2411,16 +2408,20 @@ impl Stick {
     ) -> Self {
         let root = session.directory().join("media/STICK");
         fs::create_dir_all(&root).expect("the stick's folder");
-        let objects = Arc::new(Mutex::new(HashMap::new()));
+        let objects = Arc::new(Mutex::new(HashMap::<OwnedObjectPath, Interfaces>::new()));
         let managed = Arc::clone(&objects);
         let udisks = Service::builder("org.freedesktop.UDisks2")
             .object("/org/freedesktop/UDisks2", UDISKS_MANAGER_XML, move |_| {
-                Ok(Some(
-                    (managed.lock().expect("the objects").clone(),).to_variant(),
-                ))
+                let snapshot: HashMap<OwnedObjectPath, Interfaces> = managed
+                    .lock()
+                    .expect("the objects")
+                    .iter()
+                    .map(|(path, ifaces)| (path.clone(), clone_interfaces(ifaces)))
+                    .collect();
+                Ok(Reply::with((snapshot,)))
             })
             .object(STICK_BLOCK, FILESYSTEM_XML, unmount)
-            .object(STICK_DRIVE, DRIVE_XML, |_| Ok(None))
+            .object(STICK_DRIVE, DRIVE_XML, |_| Ok(Reply::empty()))
             .start(session.system_bus().address());
         Self {
             udisks,
@@ -2430,24 +2431,24 @@ impl Stick {
     }
 
     fn interfaces(&self) -> [(&'static str, Interfaces); 2] {
-        let properties = |pairs: Vec<(&str, glib::Variant)>| {
+        let properties = |pairs: Vec<(&str, OwnedValue)>| {
             pairs
                 .into_iter()
-                .map(|(name, value)| (name.to_owned(), value))
+                .map(|(name, prop)| (name.to_owned(), prop))
                 .collect::<HashMap<_, _>>()
         };
         let mut mount_point = self.root.as_os_str().as_encoded_bytes().to_vec();
         mount_point.push(0);
-        let drive = glib::variant::ObjectPath::try_from(STICK_DRIVE).expect("an object path");
+        let drive = OwnedObjectPath::try_from(STICK_DRIVE).expect("an object path");
         [
             (
                 STICK_DRIVE,
                 HashMap::from([(
                     "org.freedesktop.UDisks2.Drive".to_owned(),
                     properties(vec![
-                        ("Removable", true.to_variant()),
-                        ("Ejectable", true.to_variant()),
-                        ("ConnectionBus", "usb".to_variant()),
+                        ("Removable", value(true)),
+                        ("Ejectable", value(true)),
+                        ("ConnectionBus", value("usb")),
                     ]),
                 )]),
             ),
@@ -2457,14 +2458,14 @@ impl Stick {
                     (
                         "org.freedesktop.UDisks2.Block".to_owned(),
                         properties(vec![
-                            ("Drive", drive.to_variant()),
-                            ("HintSystem", false.to_variant()),
-                            ("IdLabel", "STICK".to_variant()),
+                            ("Drive", value(drive)),
+                            ("HintSystem", value(false)),
+                            ("IdLabel", value("STICK")),
                         ]),
                     ),
                     (
                         "org.freedesktop.UDisks2.Filesystem".to_owned(),
-                        properties(vec![("MountPoints", vec![mount_point].to_variant())]),
+                        properties(vec![("MountPoints", value(vec![mount_point]))]),
                     ),
                 ]),
             ),
@@ -2473,47 +2474,44 @@ impl Stick {
 
     fn plug(&self) {
         for (path, interfaces) in self.interfaces() {
-            let path = glib::variant::ObjectPath::try_from(path).expect("an object path");
+            let path = OwnedObjectPath::try_from(path).expect("an object path");
             self.objects
                 .lock()
                 .expect("the objects")
-                .insert(path.clone(), interfaces.clone());
+                .insert(path.clone(), clone_interfaces(&interfaces));
             self.udisks.emit(
                 "/org/freedesktop/UDisks2",
                 "org.freedesktop.DBus.ObjectManager",
                 "InterfacesAdded",
-                Some(&(path, interfaces).to_variant()),
+                &(path, interfaces),
             );
         }
     }
 
     fn unplug(&self) {
         for (path, interfaces) in self.interfaces() {
-            let path = glib::variant::ObjectPath::try_from(path).expect("an object path");
+            let path = OwnedObjectPath::try_from(path).expect("an object path");
             self.objects.lock().expect("the objects").remove(&path);
             let names: Vec<String> = interfaces.into_keys().collect();
             self.udisks.emit(
                 "/org/freedesktop/UDisks2",
                 "org.freedesktop.DBus.ObjectManager",
                 "InterfacesRemoved",
-                Some(&(path, names).to_variant()),
+                &(path, names),
             );
         }
     }
 }
 
 fn by_force(call: &meridian_testing::Call) -> bool {
-    glib::VariantDict::new(Some(&call.parameters.child_value(0)))
-        .lookup::<bool>("force")
-        .ok()
-        .flatten()
-        .unwrap_or(false)
+    let options: HashMap<String, OwnedValue> = call.args();
+    meridian_loop::bus::get::<bool>(&options, "force").unwrap_or(false)
 }
 
 #[test]
 fn a_drive_plugged_in_joins_the_applets_opens_and_leaves_when_taken_out() {
     let dock = Dock::start_with(Dock::builder().system_bus());
-    let stick = Stick::start(&dock.session, |_| Ok(None));
+    let stick = Stick::start(&dock.session, |_| Ok(Reply::empty()));
     install(
         &dock.session,
         "org.example.Files",
@@ -2555,7 +2553,7 @@ fn a_drive_in_use_names_its_apps_and_is_taken_out_by_force_once_asked() {
     let dock = Dock::start_with(Dock::builder().system_bus());
     let stick = Stick::start(&dock.session, |call| {
         if by_force(call) {
-            Ok(None)
+            Ok(Reply::empty())
         } else {
             Err((
                 "org.freedesktop.UDisks2.Error.DeviceBusy".to_owned(),

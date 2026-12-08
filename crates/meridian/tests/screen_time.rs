@@ -24,12 +24,9 @@ fn open(session: &Session, app: &str) -> Running {
 }
 
 fn kept(file: &Path, app: &str) -> Option<u64> {
-    let keyfile = glib::KeyFile::new();
-    keyfile
-        .load_from_file(file, glib::KeyFileFlags::NONE)
-        .ok()?;
+    let keyfile = meridian_desktop::KeyFile::load(file).ok()?;
     let today = jiff::ZonedDateTime::now().date().to_string();
-    keyfile.uint64(&today, app).ok()
+    keyfile.uint64(&today, app)
 }
 
 fn lock(session: &Session) -> Locker {

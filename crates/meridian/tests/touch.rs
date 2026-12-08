@@ -1,7 +1,8 @@
 use crate::support;
 use std::{collections::HashMap, time::Duration};
 
-use glib::prelude::*;
+use meridian_testing::{Reply, value};
+use zbus::zvariant::OwnedValue;
 
 use meridian::{
     Config,
@@ -611,7 +612,7 @@ impl WithShell {
         let directory = tempfile::tempdir().expect("a directory for the bus");
         let bus = support::bus::Bus::start(directory.path());
         let shell = meridian_testing::Service::builder("org.meridian.Shell")
-            .object("/org/meridian/Shell", SHELL_XML, |_| Ok(None))
+            .object("/org/meridian/Shell", SHELL_XML, |_| Ok(Reply::empty()))
             .start(&bus.address);
         let address = bus.address.clone();
         let probe = Probe::configured(|config| {
@@ -633,10 +634,8 @@ impl WithShell {
             .calls_to("Activate")
             .iter()
             .map(|call| {
-                let (action, _, _) = call
-                    .parameters
-                    .get::<(String, Vec<glib::Variant>, HashMap<String, glib::Variant>)>()
-                    .expect("an action");
+                let (action, _, _): (String, Vec<OwnedValue>, HashMap<String, OwnedValue>) =
+                    call.args();
                 action
             })
             .collect()
@@ -648,10 +647,12 @@ impl WithShell {
             .iter()
             .rev()
             .find_map(|call| {
-                let (action, parameters, _) =
-                    call.parameters
-                        .get::<(String, Vec<glib::Variant>, HashMap<String, glib::Variant>)>()?;
-                (action == told).then(|| parameters.first()?.get::<f64>())?
+                let (action, parameters, _): (
+                    String,
+                    Vec<OwnedValue>,
+                    HashMap<String, OwnedValue>,
+                ) = call.try_args().ok()?;
+                (action == told).then(|| parameters.first()?.downcast_ref::<f64>().ok())?
             })
     }
 
@@ -1024,15 +1025,15 @@ impl WithSensors {
             .object_with_properties(
                 SENSORS_PATH,
                 SENSORS_XML,
-                &[
-                    ("HasProximity", true.to_variant()),
-                    ("ProximityNear", near.to_variant()),
+                [
+                    ("HasProximity", value(true)),
+                    ("ProximityNear", value(near)),
                 ],
                 move |call, _| {
                     if call.method == "ClaimProximity" {
                         std::thread::sleep(reads);
                     }
-                    Ok(None)
+                    Ok(Reply::empty())
                 },
             )
             .start(&bus.address);
@@ -1099,7 +1100,7 @@ fn something_near_a_handheld_s_dark_screen_keeps_double_taps_from_lighting_it() 
 
     with.sensors
         .properties(SENSORS_PATH)
-        .set("ProximityNear", false.to_variant());
+        .set("ProximityNear", value(false));
     tap(probe, probe.at(50, 50));
     tap(probe, probe.at(50, 50));
     wait_until(|| !dark(&probe.session), "the screen lit by a double tap");

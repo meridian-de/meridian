@@ -10,6 +10,7 @@
 use std::{
     fs,
     io::{BufRead, BufReader, Write},
+    ops::Deref,
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -17,8 +18,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gio::prelude::*;
+use meridian_testing::{Reply, Service, value};
 use tempfile::TempDir;
+use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 
 use crate::support::bus::{Bus, Killed};
 
@@ -328,88 +330,66 @@ const SYSTEMD: &str = r#"<node><interface name="org.freedesktop.systemd1.Manager
 <property name="Environment" type="as" access="read"/>
 </interface></node>"#;
 
+struct FakeSystemd {
+    _service: Service,
+    heard: mpsc::Receiver<String>,
+}
+
+impl Deref for FakeSystemd {
+    type Target = mpsc::Receiver<String>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.heard
+    }
+}
+
 /// Stands in for systemd's manager on the bus, once it has the name,
 /// telling what it is asked, its environment `environment` until it is
 /// set otherwise.
-fn fake_systemd(address: &str, environment: &[&str]) -> mpsc::Receiver<String> {
+fn fake_systemd(address: &str, environment: &[&str]) -> FakeSystemd {
     let (told, heard) = mpsc::channel();
-    let address = address.to_owned();
-    let environment: Vec<String> = environment.iter().map(|&set| set.to_owned()).collect();
-    std::thread::spawn(move || {
-        let context = glib::MainContext::new();
-        context
-            .with_thread_default(|| {
-                let bus = gio::DBusConnection::for_address_sync(
-                    &address,
-                    gio::DBusConnectionFlags::AUTHENTICATION_CLIENT
-                        | gio::DBusConnectionFlags::MESSAGE_BUS_CONNECTION,
-                    None,
-                    gio::Cancellable::NONE,
-                )
-                .expect("the bus");
-                let node = gio::DBusNodeInfo::for_xml(SYSTEMD).unwrap();
-                let interface = node
-                    .lookup_interface("org.freedesktop.systemd1.Manager")
-                    .unwrap();
-                let calls = told.clone();
-                let environment = std::rc::Rc::new(std::cell::RefCell::new(environment));
-                let read = std::rc::Rc::clone(&environment);
-                bus.register_object("/org/freedesktop/systemd1", &interface)
-                    .property(move |_, _, _, _, _| read.borrow().to_variant())
-                    .method_call(move |_, _, _, _, method, arguments, invocation| {
-                        let unit_and_mode = (method == "StartTransientUnit")
-                            .then(|| {
-                                Some((
-                                    arguments.try_child_value(0)?.get::<String>()?,
-                                    arguments.try_child_value(1)?.get::<String>()?,
-                                ))
-                            })
-                            .flatten()
-                            .or_else(|| arguments.get::<(String, String)>());
-                        if let Some((unit, mode)) = unit_and_mode {
-                            let _ = calls.send(format!("{method} {unit} {mode}"));
-                            let job = glib::variant::ObjectPath::try_from(
-                                "/org/freedesktop/systemd1/job/1",
-                            )
-                            .unwrap();
-                            invocation.return_value(Some(&(job,).to_variant()));
-                            return;
-                        }
-                        let (names,): (Vec<String>,) = arguments.get().unwrap_or_default();
-                        let _ = calls.send(format!("{method} {}", names.join(" ")));
-                        let mut environment = environment.borrow_mut();
-                        for name in &names {
-                            let variable = name.split_once('=').map_or(name.as_str(), |(n, _)| n);
-                            environment.retain(|set| {
-                                set.split_once('=').map(|(n, _)| n) != Some(variable)
-                            });
-                            if method == "SetEnvironment" {
-                                environment.push(name.clone());
-                            }
-                        }
-                        invocation.return_value(None);
-                    })
-                    .build()
-                    .unwrap();
-                bus.call_sync(
-                    Some("org.freedesktop.DBus"),
-                    "/org/freedesktop/DBus",
-                    "org.freedesktop.DBus",
-                    "RequestName",
-                    Some(&("org.freedesktop.systemd1", 4_u32).to_variant()),
-                    None,
-                    gio::DBusCallFlags::NONE,
-                    -1,
-                    gio::Cancellable::NONE,
-                )
-                .expect("the systemd name");
-                let _ = told.send("READY".to_owned());
-                glib::MainLoop::new(Some(&context), false).run();
-            })
-            .unwrap();
-    });
-    assert_eq!(heard.recv_timeout(WAIT).unwrap(), "READY");
-    heard
+    let initial: Vec<String> = environment.iter().map(|&set| set.to_owned()).collect();
+    let service = Service::builder("org.freedesktop.systemd1")
+        .object_with_properties(
+            "/org/freedesktop/systemd1",
+            SYSTEMD,
+            [("Environment", value(initial))],
+            move |call, properties| {
+                let unit_and_mode = if call.method == "StartTransientUnit" {
+                    type Aux = Vec<(String, Vec<(String, OwnedValue)>)>;
+                    let (unit, mode, _, _): (String, String, Vec<(String, OwnedValue)>, Aux) =
+                        call.args();
+                    Some((unit, mode))
+                } else if matches!(call.method.as_str(), "StartUnit" | "StopUnit") {
+                    Some(call.args::<(String, String)>())
+                } else {
+                    None
+                };
+                if let Some((unit, mode)) = unit_and_mode {
+                    let _ = told.send(format!("{} {unit} {mode}", call.method));
+                    let job = OwnedObjectPath::try_from("/org/freedesktop/systemd1/job/1")
+                        .expect("valid job path");
+                    return Ok(Reply::with((job,)));
+                }
+                let names: Vec<String> = call.try_args().unwrap_or_default();
+                let _ = told.send(format!("{} {}", call.method, names.join(" ")));
+                let mut current: Vec<String> = properties.get_as("Environment").unwrap_or_default();
+                for name in &names {
+                    let variable = name.split_once('=').map_or(name.as_str(), |(n, _)| n);
+                    current.retain(|set| set.split_once('=').map(|(n, _)| n) != Some(variable));
+                    if call.method == "SetEnvironment" {
+                        current.push(name.clone());
+                    }
+                }
+                properties.set_quietly("Environment", value(current));
+                Ok(Reply::empty())
+            },
+        )
+        .start(address);
+    FakeSystemd {
+        _service: service,
+        heard,
+    }
 }
 
 #[test]

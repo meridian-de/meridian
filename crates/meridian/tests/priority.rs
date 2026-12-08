@@ -6,19 +6,21 @@
 use crate::support;
 use std::{
     fs,
+    ops::Deref,
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::mpsc,
     time::Duration,
 };
 
-use gio::prelude::*;
 use meridian::{
     control::{Prioritized, Request, Response},
     settings::{Action, Shortcut, parse_accelerator},
 };
 use meridian_dmem::Places;
+use meridian_testing::{Reply, Service, value};
 use support::{Session, Solid, bus::Bus, locker::Locker, wait_until};
+use zbus::zvariant::OwnedValue;
 
 struct Tree {
     directory: tempfile::TempDir,
@@ -143,72 +145,48 @@ const SYSTEMD: &str = r#"<node><interface name="org.freedesktop.systemd1.Manager
 <arg type="a(sv)" direction="in"/><arg type="a(sa(sv))" direction="in"/></method>
 </interface></node>"#;
 
-fn fake_systemd(bus: &Bus) -> mpsc::Receiver<String> {
+struct FakeSystemd {
+    _service: Service,
+    heard: mpsc::Receiver<String>,
+}
+
+impl Deref for FakeSystemd {
+    type Target = mpsc::Receiver<String>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.heard
+    }
+}
+
+fn fake_systemd(bus: &Bus) -> FakeSystemd {
     let (told, heard) = mpsc::channel();
-    let address = bus.address.clone();
-    std::thread::spawn(move || {
-        let context = glib::MainContext::new();
-        context
-            .with_thread_default(|| {
-                let bus = gio::DBusConnection::for_address_sync(
-                    &address,
-                    gio::DBusConnectionFlags::AUTHENTICATION_CLIENT
-                        | gio::DBusConnectionFlags::MESSAGE_BUS_CONNECTION,
-                    None,
-                    gio::Cancellable::NONE,
-                )
-                .unwrap();
-                let node = gio::DBusNodeInfo::for_xml(SYSTEMD).unwrap();
-                let interface = node
-                    .lookup_interface("org.freedesktop.systemd1.Manager")
-                    .unwrap();
-                let calls = told.clone();
-                bus.register_object("/org/freedesktop/systemd1", &interface)
-                    .method_call(move |_, _, _, _, method, arguments, invocation| {
-                        if method == "StartTransientUnit" {
-                            type Aux = Vec<(String, Vec<(String, glib::Variant)>)>;
-                            let (unit, _, properties, _) = arguments
-                                .get::<(String, String, Vec<(String, glib::Variant)>, Aux)>()
-                                .unwrap();
-                            let slice = properties
-                                .iter()
-                                .find(|(name, _)| name == "Slice")
-                                .and_then(|(_, slice)| slice.get::<String>())
-                                .unwrap_or_default();
-                            let _ = calls.send(format!("{unit} Slice={slice}"));
-                            invocation.return_value(None);
-                            return;
-                        }
-                        let (unit, runtime, properties) = arguments
-                            .get::<(String, bool, Vec<(String, glib::Variant)>)>()
-                            .unwrap();
-                        for (name, value) in properties {
-                            let weight = value.get::<u64>().unwrap();
-                            let _ = calls.send(format!("{unit} {runtime} {name}={weight}"));
-                        }
-                        invocation.return_value(None);
-                    })
-                    .build()
-                    .unwrap();
-                bus.call_sync(
-                    Some("org.freedesktop.DBus"),
-                    "/org/freedesktop/DBus",
-                    "org.freedesktop.DBus",
-                    "RequestName",
-                    Some(&("org.freedesktop.systemd1", 4_u32).to_variant()),
-                    None,
-                    gio::DBusCallFlags::NONE,
-                    -1,
-                    gio::Cancellable::NONE,
-                )
-                .unwrap();
-                let _ = told.send("READY".to_owned());
-                glib::MainLoop::new(Some(&context), false).run();
-            })
-            .unwrap();
-    });
-    assert_eq!(heard.recv_timeout(WAIT).unwrap(), "READY");
-    heard
+    let service = Service::builder("org.freedesktop.systemd1")
+        .object("/org/freedesktop/systemd1", SYSTEMD, move |call| {
+            if call.method == "StartTransientUnit" {
+                type Aux = Vec<(String, Vec<(String, OwnedValue)>)>;
+                let (unit, _, properties, _): (String, String, Vec<(String, OwnedValue)>, Aux) =
+                    call.args();
+                let slice = properties
+                    .iter()
+                    .find(|(name, _)| name == "Slice")
+                    .and_then(|(_, slice)| slice.downcast_ref::<&str>().ok())
+                    .unwrap_or_default();
+                let _ = told.send(format!("{unit} Slice={slice}"));
+                return Ok(Reply::empty());
+            }
+            let (unit, runtime, properties): (String, bool, Vec<(String, OwnedValue)>) =
+                call.args();
+            for (name, value) in properties {
+                let weight: u64 = value.try_into().expect("u64 weight");
+                let _ = told.send(format!("{unit} {runtime} {name}={weight}"));
+            }
+            Ok(Reply::empty())
+        })
+        .start(&bus.address);
+    FakeSystemd {
+        _service: service,
+        heard,
+    }
 }
 
 const WAIT: Duration = Duration::from_secs(10);
@@ -500,12 +478,12 @@ fn on_power_saver_no_clamp_is_lifted() {
     tree.control_cpu_of_apps();
     let bus = Bus::start(&tree.directory.path().join("bus"));
     let system = Bus::start(&tree.directory.path().join("system"));
-    let profiles = meridian_testing::Service::builder("org.freedesktop.UPower.PowerProfiles")
+    let profiles = Service::builder("org.freedesktop.UPower.PowerProfiles")
         .object_with_properties(
             "/org/freedesktop/UPower/PowerProfiles",
             PROFILES,
-            &[("ActiveProfile", "power-saver".to_variant())],
-            |_, _| Ok(None),
+            [("ActiveProfile", value("power-saver"))],
+            |_, _| Ok(Reply::empty()),
         )
         .start(&system.address);
     let heard = fake_systemd(&bus);
@@ -532,12 +510,12 @@ fn on_power_saver_no_clamp_is_lifted() {
 
     profiles
         .properties("/org/freedesktop/UPower/PowerProfiles")
-        .set("ActiveProfile", "balanced".to_variant());
+        .set("ActiveProfile", value("balanced"));
     wait_clamp(&tree.unit("a"), "50");
     wait_clamp(&tree.apps, "50");
     profiles
         .properties("/org/freedesktop/UPower/PowerProfiles")
-        .set("ActiveProfile", "power-saver".to_variant());
+        .set("ActiveProfile", value("power-saver"));
     wait_clamp(&tree.unit("a"), "25.00");
     wait_clamp(&tree.apps, "25.00");
 }

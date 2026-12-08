@@ -239,40 +239,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn keyfile_reads_files_written_by_glib() {
-        let written = glib::KeyFile::new();
+    fn keyfile_roundtrips_escaped_values_and_window_sizes() {
+        let mut written = KeyFile::new();
         written.set_string("Sample", "escaped", " leading\tand\nlines\\slash ");
-        written.set_value("Sample", "list", r"one;two\;three;four\\five;\ssix\tseven;");
+        written.set_raw("Sample", "list", r"one;two\;three;four\\five;\ssix\tseven;");
         written.set_integer("org.example.App", "width", 1200);
         written.set_integer("org.example.App", "height", 800);
         written.set_boolean("org.example.App", "maximized", false);
         written.set_boolean("org.example.Wide", "maximized", true);
         written.set_uint64("Sample", "seconds", 987_654_321_012);
 
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir().expect("temp dir");
         let path = dir.path().join("window-sizes");
-        std::fs::write(&path, written.to_data().as_bytes()).unwrap();
+        written.save(&path).expect("keyfile saved");
 
-        let parsed = KeyFile::load(&path).unwrap();
+        let parsed = KeyFile::load(&path).expect("keyfile loaded");
         assert_eq!(
             parsed.string("Sample", "escaped").as_deref(),
-            Some(written.string("Sample", "escaped").unwrap().as_str())
+            Some(" leading\tand\nlines\\slash ")
         );
         assert_eq!(
             parsed.strings("Sample", "list"),
-            Some(
-                written
-                    .string_list("Sample", "list")
-                    .unwrap()
-                    .iter()
-                    .map(|item| item.as_str().to_owned())
-                    .collect()
-            )
+            Some(vec![
+                "one".to_owned(),
+                "two;three".to_owned(),
+                "four\\five".to_owned(),
+                " six\tseven".to_owned(),
+            ])
         );
-        assert_eq!(
-            parsed.uint64("Sample", "seconds"),
-            Some(written.uint64("Sample", "seconds").unwrap())
-        );
+        assert_eq!(parsed.uint64("Sample", "seconds"), Some(987_654_321_012));
 
         let loaded = WindowSizes::load(Some(path));
         assert_eq!(

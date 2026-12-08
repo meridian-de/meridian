@@ -3,9 +3,9 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use glib::{Variant, prelude::*, variant::ObjectPath};
 use meridian_config::groups::{AccessPoint, MobileNetwork};
 use meridian_testing::{ICCID, MODEM_PATH, ModemManager, NETWORKS, PIN};
+use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 
 use super::*;
 
@@ -53,30 +53,43 @@ const SAVED_XML: &str = r#"<node><interface name="org.freedesktop.NetworkManager
   <method name="Delete"/>
 </interface></node>"#;
 
-type Saved = HashMap<String, HashMap<String, Variant>>;
+type Saved = HashMap<String, HashMap<String, OwnedValue>>;
 
-fn path(path: &str) -> ObjectPath {
-    ObjectPath::try_from(path.to_owned()).unwrap()
+fn path(path: &str) -> OwnedObjectPath {
+    OwnedObjectPath::try_from(path.to_owned()).expect("a path")
 }
 
-type Kept = Arc<Mutex<Vec<(String, Variant)>>>;
+fn clone_saved(saved: &Saved) -> Saved {
+    saved
+        .iter()
+        .map(|(group, entries)| {
+            let entries = entries
+                .iter()
+                .map(|(key, val)| (key.clone(), val.try_clone().expect("value without fd")))
+                .collect();
+            (group.clone(), entries)
+        })
+        .collect()
+}
+
+type Kept = Arc<Mutex<Vec<(String, Saved)>>>;
 
 fn saved(builder: ServiceBuilder, at: &'static str, kept: &Kept) -> ServiceBuilder {
     let kept = Arc::clone(kept);
-    builder.object_with_properties(at, SAVED_XML, &[], move |call, properties| {
-        let mut kept = kept.lock().unwrap();
+    builder.object_with_properties(at, SAVED_XML, [], move |call, properties| {
+        let mut kept = kept.lock().expect("kept");
         let place = kept.iter().position(|(path, _)| path == at);
         let answer = match (call.method.as_str(), place) {
             ("GetSettings", Some(place)) => {
-                return Ok(Some(Variant::tuple_from_iter([kept[place].1.clone()])));
+                return Ok(Reply::with((clone_saved(&kept[place].1),)));
             }
             ("Update", Some(place)) => {
-                kept[place].1 = call.parameters.child_value(0);
-                Ok(None)
+                kept[place].1 = call.args();
+                Ok(Reply::empty())
             }
             ("Delete", Some(place)) => {
                 kept.remove(place);
-                Ok(None)
+                Ok(Reply::empty())
             }
             _ => Err((
                 "org.freedesktop.DBus.Error.UnknownObject".to_owned(),
@@ -84,7 +97,7 @@ fn saved(builder: ServiceBuilder, at: &'static str, kept: &Kept) -> ServiceBuild
             )),
         };
         // Whoever follows the service reads it again.
-        properties.set("Unsaved", false.to_variant());
+        properties.set("Unsaved", value(false));
         answer
     })
 }
@@ -94,22 +107,22 @@ fn network_manager(session: &Session, set_up: bool) -> (Service, Kept) {
         (
             "connection".to_owned(),
             HashMap::from([
-                ("id".to_owned(), "Home Mobile".to_variant()),
-                ("type".to_owned(), "gsm".to_variant()),
+                ("id".to_owned(), value("Home Mobile")),
+                ("type".to_owned(), value("gsm")),
             ]),
         ),
         (
             "gsm".to_owned(),
             HashMap::from([
-                ("apn".to_owned(), "internet".to_variant()),
-                ("sim-id".to_owned(), ICCID.to_variant()),
-                ("home-only".to_owned(), true.to_variant()),
+                ("apn".to_owned(), value("internet")),
+                ("sim-id".to_owned(), value(ICCID)),
+                ("home-only".to_owned(), value(true)),
             ]),
         ),
     ]);
     let kept: Kept = Arc::new(Mutex::new(
         set_up
-            .then(|| (SAVED.to_owned(), settings.to_variant()))
+            .then(|| (SAVED.to_owned(), settings))
             .into_iter()
             .collect(),
     ));
@@ -118,38 +131,41 @@ fn network_manager(session: &Session, set_up: bool) -> (Service, Kept) {
         .object_with_properties(
             NM,
             MANAGER_XML,
-            &[
-                ("Devices", vec![path(DEVICE)].to_variant()),
-                ("ActiveConnections", Vec::<ObjectPath>::new().to_variant()),
-                ("WirelessEnabled", true.to_variant()),
+            [
+                ("Devices", value(vec![path(DEVICE)])),
+                ("ActiveConnections", value(Vec::<OwnedObjectPath>::new())),
+                ("WirelessEnabled", value(true)),
             ],
-            |_, _| Ok(Some((path("/"),).to_variant())),
+            |_, _| Ok(Reply::with((path("/"),))),
         )
         .object_with_properties(
             DEVICE,
             DEVICE_XML,
-            &[
-                ("DeviceType", 8u32.to_variant()),
-                ("State", 100u32.to_variant()),
-                ("Managed", true.to_variant()),
-                ("ActiveConnection", path("/").to_variant()),
-                ("Udi", MODEM_PATH.to_variant()),
+            [
+                ("DeviceType", value(8u32)),
+                ("State", value(100u32)),
+                ("Managed", value(true)),
+                ("ActiveConnection", value(path("/"))),
+                ("Udi", value(MODEM_PATH)),
             ],
             |_, properties| {
-                properties.set("State", 30u32.to_variant());
-                Ok(None)
+                properties.set("State", value(30u32));
+                Ok(Reply::empty())
             },
         )
-        .object_with_properties(SETTINGS_PATH, SETTINGS_XML, &[], move |call, properties| {
+        .object_with_properties(SETTINGS_PATH, SETTINGS_XML, [], move |call, properties| {
             if call.method == "ListConnections" {
-                let paths: Vec<ObjectPath> = (listed.lock().unwrap().iter())
+                let paths: Vec<OwnedObjectPath> = (listed.lock().expect("kept").iter())
                     .map(|(saved, _)| path(saved))
                     .collect();
-                return Ok(Some((paths,).to_variant()));
+                return Ok(Reply::with((paths,)));
             }
-            (added.lock().unwrap()).push((ADDED.to_owned(), call.parameters.child_value(0)));
-            properties.set("CanModify", true.to_variant());
-            Ok(Some((path(ADDED),).to_variant()))
+            added
+                .lock()
+                .expect("kept")
+                .push((ADDED.to_owned(), call.args()));
+            properties.set("CanModify", value(true));
+            Ok(Reply::with((path(ADDED),)))
         });
     let service =
         saved(saved(builder, SAVED, &kept), ADDED, &kept).start(session.system_bus().address());
@@ -170,10 +186,10 @@ impl Page {
             .access_points
     }
 
-    fn setting(&self, at: &str, group: &str, key: &str) -> Option<Variant> {
-        let kept = self.kept.lock().unwrap();
+    fn setting(&self, at: &str, group: &str, key: &str) -> Option<OwnedValue> {
+        let kept = self.kept.lock().expect("kept");
         let (_, settings) = kept.iter().find(|(path, _)| path == at)?;
-        settings.get::<Saved>()?.get(group)?.get(key).cloned()
+        settings.get(group)?.get(key)?.try_clone().ok()
     }
 
     fn modem(&self) -> &Service {
@@ -273,14 +289,14 @@ const OPERATORS: (Role, &str) = (Role::Dialog, "Operator");
 const SIM_PATH: &str = "/org/freedesktop/ModemManager1/SIM/0";
 
 #[track_caller]
-fn wait_call(service: &Service, at: &str, method: &str) -> Variant {
+fn wait_call(service: &Service, at: &str, method: &str) -> Call {
     let called = || {
         (service.calls_to(method).into_iter())
             .rev()
             .find(|call| call.path == at)
     };
     wait_until(&format!("{method} called on {at}"), || called().is_some());
-    called().unwrap().parameters
+    called().expect("call")
 }
 
 #[test]
@@ -289,18 +305,19 @@ fn mobile_data_is_switched_off_for_good_and_on_again() {
     page.settings.click_on(Role::ToggleButton, "Mobile Data");
     wait_call(&page.network, DEVICE, "Disconnect");
     wait_until("the connection kept from coming up", || {
-        page.setting(SAVED, "connection", "autoconnect") == Some(false.to_variant())
+        page.setting(SAVED, "connection", "autoconnect") == Some(value(false))
     });
     page.settings.session.compositor().settle();
     page.settings.click_on(Role::ToggleButton, "Mobile Data");
-    let up = wait_call(&page.network, NM, "ActivateConnection");
-    assert_eq!(up, (path(SAVED), path(DEVICE), path("/")).to_variant());
+    let up: (OwnedObjectPath, OwnedObjectPath, OwnedObjectPath) =
+        wait_call(&page.network, NM, "ActivateConnection").args();
+    assert_eq!(up, (path(SAVED), path(DEVICE), path("/")));
     wait_until("the connection coming up by itself", || {
-        page.setting(SAVED, "connection", "autoconnect") == Some(true.to_variant())
+        page.setting(SAVED, "connection", "autoconnect") == Some(value(true))
     });
     assert_eq!(
         page.network.properties(DEVICE).get("Autoconnect"),
-        Some(true.to_variant())
+        Some(value(true))
     );
 }
 
@@ -310,13 +327,13 @@ fn data_on_other_operators_networks_is_allowed_by_its_switch() {
     page.settings
         .click_on(Role::ToggleButton, "Data While Roaming");
     wait_until("roaming allowed", || {
-        page.setting(SAVED, "gsm", "home-only") == Some(false.to_variant())
+        page.setting(SAVED, "gsm", "home-only") == Some(value(false))
     });
     page.settings.session.compositor().settle();
     page.settings
         .click_on(Role::ToggleButton, "Data While Roaming");
     wait_until("the connection staying at home", || {
-        page.setting(SAVED, "gsm", "home-only") == Some(true.to_variant())
+        page.setting(SAVED, "gsm", "home-only") == Some(value(true))
     });
 }
 
@@ -325,8 +342,8 @@ fn the_modem_is_kept_to_older_networks() {
     let page = open();
     // From LTE, the one under it: up to 3G.
     page.settings.choose("Network Type", &["Down"]);
-    let kept_to = wait_call(page.modem(), MODEM_PATH, "SetCurrentModes");
-    assert_eq!(kept_to, ((6u32, 0u32),).to_variant());
+    let kept_to: (u32, u32) = wait_call(page.modem(), MODEM_PATH, "SetCurrentModes").args();
+    assert_eq!(kept_to, (6u32, 0u32));
 }
 
 #[test]
@@ -338,10 +355,10 @@ fn the_modem_is_kept_to_an_operator_in_reach_and_let_choose_again() {
     page.settings
         .click_within(&[OPERATORS], Role::Button, "Near Mobile");
     let (code, _) = NETWORKS[1];
-    let registered = wait_call(page.modem(), MODEM_PATH, "Register");
-    assert_eq!(registered, (code,).to_variant());
+    let registered: String = wait_call(page.modem(), MODEM_PATH, "Register").args();
+    assert_eq!(registered, code);
     wait_until("the connection kept to the network", || {
-        page.setting(SAVED, "gsm", "network-id") == Some(code.to_variant())
+        page.setting(SAVED, "gsm", "network-id") == Some(value(code))
     });
     page.settings.wait_still();
     page.settings.click_on(Role::Button, "Operator");
@@ -352,7 +369,7 @@ fn the_modem_is_kept_to_an_operator_in_reach_and_let_choose_again() {
     page.settings
         .click_within(&[OPERATORS], Role::Button, "Automatic");
     wait_until("the modem let choose", || {
-        wait_call(page.modem(), MODEM_PATH, "Register") == ("",).to_variant()
+        wait_call(page.modem(), MODEM_PATH, "Register").args::<String>() == ""
     });
     wait_until("the connection kept to no network", || {
         page.setting(SAVED, "gsm", "network-id").is_none()
@@ -390,14 +407,15 @@ fn mobile_data_moves_to_another_access_point_of_the_operator() {
     wait_call(&page.network, SETTINGS_PATH, "AddConnection");
     wait_call(&page.network, SAVED, "Delete");
     let text = |key: &str| page.setting(ADDED, "gsm", key);
-    assert_eq!(text("apn"), Some("prepaid".to_variant()));
-    assert_eq!(text("username"), Some("pre".to_variant()));
-    assert_eq!(text("password"), Some("paid".to_variant()));
+    assert_eq!(text("apn"), Some(value("prepaid")));
+    assert_eq!(text("username"), Some(value("pre")));
+    assert_eq!(text("password"), Some(value("paid")));
     // The SIM's own still, and at home as before.
-    assert_eq!(text("sim-id"), Some(ICCID.to_variant()));
-    assert_eq!(text("home-only"), Some(true.to_variant()));
-    let up = wait_call(&page.network, NM, "ActivateConnection");
-    assert_eq!(up, (path(ADDED), path(DEVICE), path("/")).to_variant());
+    assert_eq!(text("sim-id"), Some(value(ICCID)));
+    assert_eq!(text("home-only"), Some(value(true)));
+    let up: (OwnedObjectPath, OwnedObjectPath, OwnedObjectPath) =
+        wait_call(&page.network, NM, "ActivateConnection").args();
+    assert_eq!(up, (path(ADDED), path(DEVICE), path("/")));
 }
 
 #[test]
@@ -412,10 +430,7 @@ fn an_access_point_of_one_s_own_is_kept_and_used() {
         page.own_points() == [mine("my.apn")]
     });
     wait_call(&page.network, SETTINGS_PATH, "AddConnection");
-    assert_eq!(
-        page.setting(ADDED, "gsm", "apn"),
-        Some("my.apn".to_variant())
-    );
+    assert_eq!(page.setting(ADDED, "gsm", "apn"), Some(value("my.apn")));
     assert_eq!(page.setting(ADDED, "gsm", "password"), None);
 }
 
@@ -461,17 +476,11 @@ fn a_sim_with_no_connection_gets_one_through_the_access_point_picked() {
     page.settings
         .click_within(&[ACCESS_POINTS], Role::Button, "Contract");
     wait_call(&page.network, SETTINGS_PATH, "AddConnection");
-    assert_eq!(
-        page.setting(ADDED, "gsm", "apn"),
-        Some("internet".to_variant())
-    );
-    assert_eq!(
-        page.setting(ADDED, "gsm", "sim-id"),
-        Some(ICCID.to_variant())
-    );
+    assert_eq!(page.setting(ADDED, "gsm", "apn"), Some(value("internet")));
+    assert_eq!(page.setting(ADDED, "gsm", "sim-id"), Some(value(ICCID)));
     assert_eq!(
         page.setting(ADDED, "connection", "autoconnect"),
-        Some(true.to_variant())
+        Some(value(true))
     );
     assert!(page.network.calls_to("Disconnect").is_empty());
 }
@@ -482,8 +491,8 @@ fn the_sim_is_locked_with_its_pin_and_the_pin_changed() {
     page.settings.click_on(Role::ToggleButton, LOCK);
     page.settings.session.compositor().type_text(PIN);
     page.settings.keys(&["Return"]);
-    let locked = wait_call(page.modem(), SIM_PATH, "EnablePin");
-    assert_eq!(locked, (PIN, true).to_variant());
+    let locked: (String, bool) = wait_call(page.modem(), SIM_PATH, "EnablePin").args();
+    assert_eq!(locked, (PIN.to_owned(), true));
     // The row to change it comes with the lock.
     page.settings.wait_still();
     page.settings.click_on(Role::Button, "Change PIN…");
@@ -494,8 +503,8 @@ fn the_sim_is_locked_with_its_pin_and_the_pin_changed() {
         "4321",
     );
     page.settings.click_on(Role::Button, "Change");
-    let changed = wait_call(page.modem(), SIM_PATH, "ChangePin");
-    assert_eq!(changed, (PIN, "4321").to_variant());
+    let changed: (String, String) = wait_call(page.modem(), SIM_PATH, "ChangePin").args();
+    assert_eq!(changed, (PIN.to_owned(), "4321".to_owned()));
 }
 
 #[test]
@@ -516,16 +525,16 @@ fn a_sim_that_waits_for_its_pin_is_unlocked_from_the_page() {
     page.settings.click_on(Role::Button, "Unlock…");
     page.settings.session.compositor().type_text(PIN);
     page.settings.keys(&["Return"]);
-    let unlocked = wait_call(page.modem(), SIM_PATH, "SendPin");
-    assert_eq!(unlocked, (PIN,).to_variant());
+    let unlocked: String = wait_call(page.modem(), SIM_PATH, "SendPin").args();
+    assert_eq!(unlocked, PIN);
 }
 
 #[test]
 fn the_sim_in_another_slot_is_put_in_use() {
     let page = open_with(true, ModemManager::start_with_two_sims);
     page.settings.choose("SIM", &["Down"]);
-    let slot = wait_call(page.modem(), MODEM_PATH, "SetPrimarySimSlot");
-    assert_eq!(slot, (2u32,).to_variant());
+    let slot: u32 = wait_call(page.modem(), MODEM_PATH, "SetPrimarySimSlot").args();
+    assert_eq!(slot, 2u32);
 }
 
 #[test]

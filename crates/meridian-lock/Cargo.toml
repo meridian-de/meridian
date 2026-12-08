@@ -39,8 +39,6 @@ zbus.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
-gio = { workspace = true, features = ["v2_80"] }
-glib.workspace = true
 meridian-testing.workspace = true
 png.workspace = true
 rustix = { workspace = true, features = ["event", "pipe", "process"] }

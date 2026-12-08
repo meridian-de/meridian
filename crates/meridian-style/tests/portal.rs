@@ -2,9 +2,9 @@
 
 use std::{cell::Cell, collections::HashMap, rc::Rc};
 
-use glib::{Variant, prelude::*};
 use meridian_style::{Scheme, Session};
-use meridian_testing::{Bus, Service};
+use meridian_testing::{Bus, Reply, Service, value};
+use zbus::zvariant::OwnedValue;
 
 const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
 const SETTINGS: &str = "org.freedesktop.portal.Settings";
@@ -24,13 +24,11 @@ fn the_look_is_read_and_followed_through_the_portal() {
     let bus = Bus::start(directory.path());
     let portal = Service::builder("org.freedesktop.portal.Desktop")
         .object(PORTAL_PATH, SETTINGS_XML, |_| {
-            let appearance: HashMap<&str, Variant> = HashMap::from([
-                ("color-scheme", 1u32.to_variant()),
-                ("accent-color", (0.0, 0.5, 1.0).to_variant()),
+            let appearance: HashMap<&str, OwnedValue> = HashMap::from([
+                ("color-scheme", value(1u32)),
+                ("accent-color", value((0.0, 0.5, 1.0))),
             ]);
-            Ok(Some(
-                (HashMap::from([(APPEARANCE, appearance)]),).to_variant(),
-            ))
+            Ok(Reply::with((HashMap::from([(APPEARANCE, appearance)]),)))
         })
         .start(bus.address());
     let connection = zbus::block_on(async {
@@ -54,7 +52,7 @@ fn the_look_is_read_and_followed_through_the_portal() {
         PORTAL_PATH,
         SETTINGS,
         "SettingChanged",
-        Some(&(APPEARANCE, "color-scheme", 0u32.to_variant()).to_variant()),
+        &(APPEARANCE, "color-scheme", value(0u32)),
     );
     running.turn_until(|| told.get() > before);
     assert_eq!(session.choices().scheme, Scheme::Light);
@@ -64,7 +62,7 @@ fn the_look_is_read_and_followed_through_the_portal() {
         PORTAL_PATH,
         SETTINGS,
         "SettingChanged",
-        Some(&("org.meridian.glass", "enabled", false.to_variant()).to_variant()),
+        &("org.meridian.glass", "enabled", value(false)),
     );
     running.turn_until(|| told.get() > before);
     assert!(!session.choices().glass);
@@ -79,13 +77,11 @@ fn portal_session_does_not_block_while_portal_is_slow() {
     let _portal = Service::builder("org.freedesktop.portal.Desktop")
         .object(PORTAL_PATH, SETTINGS_XML, |_| {
             std::thread::sleep(Duration::from_millis(600));
-            let appearance: HashMap<&str, Variant> = HashMap::from([
-                ("color-scheme", 1u32.to_variant()),
-                ("accent-color", (0.0, 0.5, 1.0).to_variant()),
+            let appearance: HashMap<&str, OwnedValue> = HashMap::from([
+                ("color-scheme", value(1u32)),
+                ("accent-color", value((0.0, 0.5, 1.0))),
             ]);
-            Ok(Some(
-                (HashMap::from([(APPEARANCE, appearance)]),).to_variant(),
-            ))
+            Ok(Reply::with((HashMap::from([(APPEARANCE, appearance)]),)))
         })
         .start(bus.address());
     let connection = zbus::block_on(async {

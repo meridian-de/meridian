@@ -23,7 +23,6 @@ tracing.workspace = true
 zbus.workspace = true
 
 [dev-dependencies]
-glib.workspace = true
 meridian-testing.workspace = true
 tempfile.workspace = true
 

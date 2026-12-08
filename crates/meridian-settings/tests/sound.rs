@@ -1,4 +1,3 @@
-use glib::{Variant, prelude::*};
 use meridian_config::groups;
 
 use super::*;
@@ -52,42 +51,42 @@ fn daemon(session: &Session) -> Service {
         .object_with_properties(
             AUDIO_PATH,
             AUDIO_XML,
-            &[
-                ("Available", true.to_variant()),
-                ("Volume", 0.5.to_variant()),
-                ("Muted", false.to_variant()),
+            [
+                ("Available", value(true)),
+                ("Volume", value(0.5_f64)),
+                ("Muted", value(false)),
                 (
                     "Outputs",
-                    vec![("one", "Speakers One"), ("two", "Speakers Two")].to_variant(),
+                    value(vec![("one", "Speakers One"), ("two", "Speakers Two")]),
                 ),
-                ("DefaultOutput", "one".to_variant()),
-                ("HasInput", true.to_variant()),
-                ("InputMuted", false.to_variant()),
+                ("DefaultOutput", value("one")),
+                ("HasInput", value(true)),
+                ("InputMuted", value(false)),
                 (
                     "Inputs",
-                    vec![("headset", "Headset"), ("microphone", "Microphone")].to_variant(),
+                    value(vec![("headset", "Headset"), ("microphone", "Microphone")]),
                 ),
-                ("DefaultInput", "microphone".to_variant()),
-                ("InputVolume", 0.5.to_variant()),
+                ("DefaultInput", value("microphone")),
+                ("InputVolume", value(0.5_f64)),
                 (
                     "Streams",
-                    vec![(42u32, "Player", "", "zz-player", 0.5, false, "")].to_variant(),
+                    value(vec![(42u32, "Player", "", "zz-player", 0.5_f64, false, "")]),
                 ),
                 (
                     "RecordingStreams",
-                    vec![(43u32, "Recorder", "", "", 0.5, false, "")].to_variant(),
+                    value(vec![(43u32, "Recorder", "", "", 0.5_f64, false, "")]),
                 ),
-                ("Balance", 0.0.to_variant()),
-                ("Channels", vec!["FL", "FR"].to_variant()),
+                ("Balance", value(0.0_f64)),
+                ("Channels", value(vec!["FL", "FR"])),
                 (
                     "OutputProfiles",
-                    vec![(2, "Digital Stereo"), (1, "Analog Stereo")].to_variant(),
+                    value(vec![(2i32, "Digital Stereo"), (1, "Analog Stereo")]),
                 ),
-                ("OutputProfile", 1.to_variant()),
-                ("InputProfiles", Vec::<(i32, String)>::new().to_variant()),
-                ("InputProfile", (-1).to_variant()),
+                ("OutputProfile", value(1i32)),
+                ("InputProfiles", value(Vec::<(i32, String)>::new())),
+                ("InputProfile", value(-1i32)),
             ],
-            |_, _| Ok(None),
+            |_, _| Ok(Reply::empty()),
         )
         .start(session.session_bus().address())
 }
@@ -157,11 +156,11 @@ fn open_apps(settings: &Settings) {
 }
 
 #[track_caller]
-fn called(daemon: &Service, method: &str) -> Variant {
+fn called(daemon: &Service, method: &str) -> Call {
     wait_until(&format!("{method} called"), || {
         !daemon.calls_to(method).is_empty()
     });
-    daemon.calls_to(method).pop().unwrap().parameters
+    daemon.calls_to(method).pop().expect("call")
 }
 
 #[test]
@@ -211,8 +210,8 @@ fn a_sound_theme_picked_is_heard() {
     settings.click_on(Role::RadioMenuItem, "Zz Sounds");
     wait_until("the theme picked", || sound(&settings).theme == "zz-sounds");
     assert_eq!(
-        called(&daemon, "Play"),
-        ("message-new-instant",).to_variant()
+        called(&daemon, "Play").args::<String>(),
+        "message-new-instant"
     );
 }
 
@@ -222,8 +221,8 @@ fn the_alert_volume_turned_down_is_heard() {
     let (x, y) = along(&settings.view(&[], Role::Slider, "Alert Volume"), 0.1);
     settings.click(x, y);
     assert_eq!(
-        called(&daemon, "Play"),
-        ("message-new-instant",).to_variant()
+        called(&daemon, "Play").args::<String>(),
+        "message-new-instant"
     );
     let volume = sound(&settings).alert_volume;
     assert!(volume < 0.2, "turned to {volume}");
@@ -233,7 +232,7 @@ fn the_alert_volume_turned_down_is_heard() {
 fn an_output_picked() {
     let (settings, daemon) = open();
     settings.choose("Output Device", &["Down"]);
-    assert_eq!(called(&daemon, "SetDefaultOutput"), ("two",).to_variant());
+    assert_eq!(called(&daemon, "SetDefaultOutput").args::<String>(), "two");
 }
 
 #[test]
@@ -241,11 +240,11 @@ fn the_output_turned_up_and_muted() {
     let (settings, daemon) = open();
     let (x, y) = along(&output_volume(&settings), 0.9);
     settings.click(x, y);
-    let (volume,): (f64,) = called(&daemon, "SetVolume").get().unwrap();
+    let volume: f64 = called(&daemon, "SetVolume").args();
     assert!(volume > 0.5, "turned to {volume}");
     let (x, y) = output_mute(&settings);
     settings.click(x, y);
-    assert_eq!(called(&daemon, "SetMuted"), (true,).to_variant());
+    assert!(called(&daemon, "SetMuted").args::<bool>());
 }
 
 #[test]
@@ -261,9 +260,7 @@ fn what_is_louder_than_full_shows_red() {
     (settings.session.config())
         .update::<groups::Sound>(|sound| sound.louder = true)
         .unwrap();
-    daemon
-        .properties(AUDIO_PATH)
-        .set("Volume", 1.4.to_variant());
+    daemon.properties(AUDIO_PATH).set("Volume", value(1.4_f64));
     let volume = output_volume(&settings);
     let reddened = |level: f64| {
         let (x, y) = along(&volume, level / 1.5);
@@ -285,9 +282,7 @@ fn a_muted_output_shows_its_icon_in_full() {
             .unwrap_or(u8::MAX)
     };
     assert!(darkest() > 0x60, "dim at {}", darkest());
-    daemon
-        .properties(AUDIO_PATH)
-        .set("Muted", true.to_variant());
+    daemon.properties(AUDIO_PATH).set("Muted", value(true));
     wait_until("the icon in full", || darkest() < 0x50);
     settings.view(&[OUTPUT], Role::Button, "Unmute");
 }
@@ -297,8 +292,8 @@ fn an_input_picked() {
     let (settings, daemon) = open();
     settings.choose("Input Device", &["Up"]);
     assert_eq!(
-        called(&daemon, "SetDefaultInput"),
-        ("headset",).to_variant()
+        called(&daemon, "SetDefaultInput").args::<String>(),
+        "headset"
     );
 }
 
@@ -306,7 +301,7 @@ fn an_input_picked() {
 fn a_profile_picked() {
     let (settings, daemon) = open();
     settings.choose("Profile", &["Up"]);
-    assert_eq!(called(&daemon, "SetOutputProfile"), (2,).to_variant());
+    assert_eq!(called(&daemon, "SetOutputProfile").args::<i32>(), 2);
 }
 
 #[test]
@@ -328,7 +323,7 @@ fn the_balance_leant_left() {
     let (settings, daemon) = open();
     let (x, y) = along(&settings.view(&[], Role::Slider, "Balance"), 0.2);
     settings.click(x, y);
-    let (balance,): (f64,) = called(&daemon, "SetBalance").get().unwrap();
+    let balance: f64 = called(&daemon, "SetBalance").args();
     assert!(balance < 0.0, "leant to {balance}");
 }
 
@@ -338,7 +333,7 @@ fn a_speaker_tested() {
     let (x, y) = settings.place(Role::Button, "Test");
     settings.click_to_open(x, y);
     settings.click_on(Role::Button, "Front Left");
-    assert_eq!(called(&daemon, "TestChannel"), ("FL",).to_variant());
+    assert_eq!(called(&daemon, "TestChannel").args::<String>(), "FL");
 }
 
 #[test]
@@ -357,7 +352,7 @@ fn the_level_is_watched_and_shown() {
             AUDIO_PATH,
             "org.meridian.Audio",
             "Levels",
-            Some(&(1.0, 0.0).to_variant()),
+            &(1.0_f64, 0.0_f64),
         );
         lit(&settings)
     });
@@ -379,7 +374,7 @@ fn the_level_goes_as_far_as_the_volume_lets_it() {
             AUDIO_PATH,
             "org.meridian.Audio",
             "Levels",
-            Some(&(0.5, 0.0).to_variant()),
+            &(0.5_f64, 0.0_f64),
         );
         lit(0.15) && !lit(0.35)
     });
@@ -393,8 +388,8 @@ fn an_app_sent_to_another_output() {
     settings.click_to_open(x, y);
     settings.click_on(Role::MenuItem, "Speakers Two");
     assert_eq!(
-        called(&daemon, "SetStreamTarget"),
-        (42u32, "two").to_variant()
+        called(&daemon, "SetStreamTarget").args::<(u32, String)>(),
+        (42u32, "two".to_owned())
     );
 }
 
@@ -412,7 +407,7 @@ fn an_app_recording_turned_down() {
     open_apps(&settings);
     let (x, y) = along(&settings.view(&[APPS], Role::Slider, "Recorder"), 0.1);
     settings.click(x, y);
-    let (id, volume): (u32, f64) = called(&daemon, "SetStreamVolume").get().unwrap();
+    let (id, volume): (u32, f64) = called(&daemon, "SetStreamVolume").args();
     assert_eq!(id, 43);
     assert!(volume < 0.5, "turned to {volume}");
 }
@@ -423,12 +418,12 @@ fn an_app_turned_down_and_muted() {
     open_apps(&settings);
     let (x, y) = along(&settings.view(&[APPS], Role::Slider, "Player"), 0.1);
     settings.click(x, y);
-    let (id, volume): (u32, f64) = called(&daemon, "SetStreamVolume").get().unwrap();
+    let (id, volume): (u32, f64) = called(&daemon, "SetStreamVolume").args();
     assert_eq!(id, 42);
     assert!(volume < 0.5, "turned to {volume}");
     settings.click_within(&[APPS, (Role::Panel, "Player")], Role::Button, "Mute");
     assert_eq!(
-        called(&daemon, "SetStreamMuted"),
-        (42u32, true).to_variant()
+        called(&daemon, "SetStreamMuted").args::<(u32, bool)>(),
+        (42u32, true)
     );
 }

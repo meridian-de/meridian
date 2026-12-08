@@ -2,12 +2,16 @@
 //! an installed desktop does: through its .portal file and portals.conf.
 
 use crate::support;
-use std::{cell::RefCell, collections::HashMap, path::Path, rc::Rc};
+use std::{collections::HashMap, path::Path};
 
-use gio::{DBusCallFlags, DBusConnection, DBusSignalFlags, prelude::*};
-use glib::{Variant, VariantDict};
-use meridian_testing::{Client, Service, wait_until};
-use support::{OBJECT, Portal};
+use meridian_testing::{Client, Reply, Service, value, wait_until};
+use serde::Serialize;
+use support::{OBJECT, Portal, Props, SignalLog, get};
+use zbus::{
+    Message,
+    blocking::Connection,
+    zvariant::{DynamicType, OwnedValue},
+};
 
 const FRONTEND: &str = "/usr/libexec/xdg-desktop-portal";
 const PERMISSION_STORE: &str = "/usr/libexec/xdg-permission-store";
@@ -72,12 +76,8 @@ impl Frontend {
             .map(|&name| {
                 let stand_in = Service::builder(&format!("org.example.stub.{name}"))
                     .object(OBJECT, CHOOSER_XML, |_| {
-                        let results = VariantDict::new(None);
-                        results.insert("uris", vec![CHOSEN]);
-                        Ok(Some(Variant::tuple_from_iter([
-                            0u32.to_variant(),
-                            results.end(),
-                        ])))
+                        let results = HashMap::from([("uris".to_owned(), value(vec![CHOSEN]))]);
+                        Ok(Reply::with((0u32, results)))
                     })
                     .start(portal.session.session_bus().address());
                 (name, stand_in)
@@ -103,23 +103,19 @@ impl Frontend {
     }
 }
 
-fn call(
-    connection: &DBusConnection,
+fn call<B: Serialize + DynamicType>(
+    connection: &Connection,
     interface: &str,
     method: &str,
-    parameters: &Variant,
-) -> Variant {
+    parameters: &B,
+) -> Message {
     connection
-        .call_sync(
+        .call_method(
             Some(DESKTOP),
             OBJECT,
-            &format!("org.freedesktop.portal.{interface}"),
+            Some(format!("org.freedesktop.portal.{interface}").as_str()),
             method,
-            Some(parameters),
-            None,
-            DBusCallFlags::NONE,
-            -1,
-            gio::Cancellable::NONE,
+            parameters,
         )
         .unwrap_or_else(|error| panic!("{interface}.{method} fails: {error}"))
 }
@@ -132,15 +128,17 @@ fn settings_come_from_this_backend() {
     let portal = &frontend.portal;
     portal.dark();
     wait_until("the scheme read as dark through the frontend", || {
-        call(
+        let reply = call(
             &portal.connection,
             "Settings",
             "ReadOne",
-            &("org.freedesktop.appearance", "color-scheme").to_variant(),
-        )
-        .child_value(0)
-        .as_variant()
-        .and_then(|value| value.get::<u32>())
+            &("org.freedesktop.appearance", "color-scheme"),
+        );
+        reply
+            .body()
+            .deserialize::<OwnedValue>()
+            .ok()
+            .and_then(|v| get::<u32>(&v))
             == Some(1)
     });
 }
@@ -151,102 +149,61 @@ fn a_screenshot_asks_in_this_backends_dialog() {
         return;
     };
     let portal = &frontend.portal;
-    let context = glib::MainContext::new();
-    let answer = Rc::new(RefCell::new(None));
-    let answering = Rc::clone(&answer);
     let connection = portal.session.session_bus().connect();
     let sender = connection
         .unique_name()
         .expect("a unique name")
+        .as_str()
         .trim_start_matches(':')
         .replace('.', "_");
     let token = "screenshot";
     let request = format!("{OBJECT}/request/{sender}/{token}");
-    let _subscription = context
-        .with_thread_default(|| {
-            connection.subscribe_to_signal(
-                Some(DESKTOP),
-                Some("org.freedesktop.portal.Request"),
-                Some("Response"),
-                Some(&request),
-                None,
-                DBusSignalFlags::NONE,
-                move |signal| {
-                    *answering.borrow_mut() =
-                        signal.parameters.get::<(u32, HashMap<String, Variant>)>();
-                },
-            )
-        })
-        .expect("the context taken");
-    let options = VariantDict::new(None);
-    options.insert("handle_token", token);
-    call(
+    let signals = SignalLog::subscribe(
         &connection,
-        "Screenshot",
-        "Screenshot",
-        &Variant::tuple_from_iter(["".to_variant(), options.end()]),
+        Some(DESKTOP),
+        "org.freedesktop.portal.Request",
+        Some("Response"),
+        Some(&request),
     );
+    let options = HashMap::from([("handle_token", value(token))]);
+    call(&connection, "Screenshot", "Screenshot", &("", options));
 
     portal.answer("Screenshot", &["Tab", "space"]);
-    wait_until("the frontend's response", || {
-        while context.iteration(false) {}
-        answer.borrow().is_some()
+    let (response, results) = signals.wait("the frontend's response", |_, message| {
+        message.body().deserialize::<(u32, Props)>().ok()
     });
-    let (response, results) = answer.take().expect("a response");
     assert_eq!(response, 0);
-    let uri = results["uri"].get::<String>().expect("a uri");
+    let uri = get::<String>(&results["uri"]).expect("a uri");
     assert!(uri.starts_with("file://"), "{uri}");
 }
 
-fn choose_file(frontend: &Frontend) -> Result<(u32, HashMap<String, Variant>), glib::Error> {
+fn choose_file(frontend: &Frontend) -> zbus::Result<(u32, Props)> {
     let connection = frontend.portal.session.session_bus().connect();
-    let context = glib::MainContext::new();
-    let answer = Rc::new(RefCell::new(None));
-    let answering = Rc::clone(&answer);
     let sender = connection
         .unique_name()
         .expect("a unique name")
+        .as_str()
         .trim_start_matches(':')
         .replace('.', "_");
     let request = format!("{OBJECT}/request/{sender}/chooser");
-    let _subscription = context
-        .with_thread_default(|| {
-            connection.subscribe_to_signal(
-                Some(DESKTOP),
-                Some("org.freedesktop.portal.Request"),
-                Some("Response"),
-                Some(&request),
-                None,
-                DBusSignalFlags::NONE,
-                move |signal| {
-                    *answering.borrow_mut() =
-                        signal.parameters.get::<(u32, HashMap<String, Variant>)>();
-                },
-            )
-        })
-        .expect("the context taken");
-    let options = VariantDict::new(None);
-    options.insert("handle_token", "chooser");
-    connection.call_sync(
+    let signals = SignalLog::subscribe(
+        &connection,
+        Some(DESKTOP),
+        "org.freedesktop.portal.Request",
+        Some("Response"),
+        Some(&request),
+    );
+    let options = HashMap::from([("handle_token", value("chooser"))]);
+    connection.call_method(
         Some(DESKTOP),
         OBJECT,
-        "org.freedesktop.portal.FileChooser",
+        Some("org.freedesktop.portal.FileChooser"),
         "OpenFile",
-        Some(&Variant::tuple_from_iter([
-            "".to_variant(),
-            "Open".to_variant(),
-            options.end(),
-        ])),
-        None,
-        DBusCallFlags::NONE,
-        -1,
-        gio::Cancellable::NONE,
+        &("", "Open", options),
     )?;
-    wait_until("the frontend's response", || {
-        while context.iteration(false) {}
-        answer.borrow().is_some()
-    });
-    Ok(answer.take().expect("a response"))
+    Ok(signals.wait("the frontend's response", |_, message| {
+        message.body().deserialize::<(u32, Props)>().ok()
+    }))
 }
 
 #[test]
@@ -257,7 +214,7 @@ fn a_file_chooser_asked_for_goes_to_spiral_when_it_is_installed() {
     let (response, results) = choose_file(&frontend).expect("the chooser opened");
     assert_eq!(response, 0);
     assert_eq!(
-        results["uris"].get::<Vec<String>>().as_deref(),
+        get::<Vec<String>>(&results["uris"]).as_deref(),
         Some([CHOSEN.to_owned()].as_slice())
     );
     let chooser = &frontend.choosers[0].1;
@@ -267,15 +224,17 @@ fn a_file_chooser_asked_for_goes_to_spiral_when_it_is_installed() {
     let portal = &frontend.portal;
     portal.dark();
     wait_until("the scheme read as dark through the frontend", || {
-        call(
+        let reply = call(
             &portal.connection,
             "Settings",
             "ReadOne",
-            &("org.freedesktop.appearance", "color-scheme").to_variant(),
-        )
-        .child_value(0)
-        .as_variant()
-        .and_then(|value| value.get::<u32>())
+            &("org.freedesktop.appearance", "color-scheme"),
+        );
+        reply
+            .body()
+            .deserialize::<OwnedValue>()
+            .ok()
+            .and_then(|v| get::<u32>(&v))
             == Some(1)
     });
     assert_eq!(chooser.calls_to("OpenFile").len(), 1, "settings went to it");
@@ -314,7 +273,7 @@ fn a_stand_in_without_a_portal_file_is_not_reached() {
     // Running on the bus under the name Spiral would have, but not
     // installed as far as the frontend knows.
     let not_installed = Service::builder("org.example.stub.spiral")
-        .object(OBJECT, CHOOSER_XML, |_| Ok(None))
+        .object(OBJECT, CHOOSER_XML, |_| Ok(Reply::empty()))
         .start(frontend.portal.session.session_bus().address());
     choose_file(&frontend).expect("the chooser opened");
     assert!(not_installed.calls_to("OpenFile").is_empty());

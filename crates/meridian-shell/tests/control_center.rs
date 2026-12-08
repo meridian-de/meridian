@@ -9,22 +9,18 @@ use std::{
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
-        mpsc,
     },
     thread,
     time::Duration,
 };
 
-use glib::{
-    Variant,
-    variant::{ObjectPath, ToVariant},
-};
 use meridian_config::groups;
 use meridian_testing::{
     Call, Client, Compositor, Fake, ICCID, Image, KeyAction, MODEM_PATH, ModemManager, PIN,
-    PLAYER_PATH, PUK, Properties, Service, ServiceBuilder, Session, SessionBuilder, Song,
-    Tailscaled, TouchAction, Window, close_to, wait_until,
+    PLAYER_PATH, PUK, Properties, Reply, Service, ServiceBuilder, Session, SessionBuilder, Song,
+    Tailscaled, TouchAction, Window, close_to, value, wait_until,
 };
+use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
 const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
 
@@ -204,15 +200,12 @@ const LOGIND_MANAGER_XML: &str = r#"<node><interface name="org.freedesktop.login
   <method name="Suspend"><arg type="b" direction="in"/></method>
 </interface></node>"#;
 
-fn path(path: &str) -> ObjectPath {
-    ObjectPath::try_from(path).expect("an object path")
+fn path(path: &str) -> OwnedObjectPath {
+    OwnedObjectPath::try_from(path).expect("an object path")
 }
 
-fn paths(list: &[&str]) -> Variant {
-    list.iter()
-        .map(|each| path(each))
-        .collect::<Vec<_>>()
-        .to_variant()
+fn paths(list: &[&str]) -> OwnedValue {
+    value(list.iter().map(|each| path(each)).collect::<Vec<_>>())
 }
 
 fn daemon(session: &Session, hold_volume: Arc<AtomicBool>) -> Service {
@@ -220,90 +213,91 @@ fn daemon(session: &Session, hold_volume: Arc<AtomicBool>) -> Service {
         .object_with_properties(
             AUDIO_PATH,
             AUDIO_XML,
-            &[
-                ("Available", true.to_variant()),
-                ("Volume", 0.5.to_variant()),
-                ("Muted", false.to_variant()),
+            [
+                ("Available", value(true)),
+                ("Volume", value(0.5_f64)),
+                ("Muted", value(false)),
                 (
                     "Outputs",
-                    vec![("one", "Speakers One"), ("two", "Speakers Two")].to_variant(),
+                    value(vec![("one", "Speakers One"), ("two", "Speakers Two")]),
                 ),
-                ("DefaultOutput", "one".to_variant()),
-                ("HasInput", true.to_variant()),
-                ("InputMuted", false.to_variant()),
-                ("InputVolume", 0.5.to_variant()),
+                ("DefaultOutput", value("one")),
+                ("HasInput", value(true)),
+                ("InputMuted", value(false)),
+                ("InputVolume", value(0.5_f64)),
                 (
                     "Inputs",
-                    vec![("microphone", "Microphone"), ("headset", "Headset")].to_variant(),
+                    value(vec![("microphone", "Microphone"), ("headset", "Headset")]),
                 ),
-                ("DefaultInput", "microphone".to_variant()),
+                ("DefaultInput", value("microphone")),
                 (
                     "Streams",
-                    vec![(7u32, "Player", "", "", 0.8, false, "one")].to_variant(),
+                    value(vec![(7u32, "Player", "", "", 0.8_f64, false, "one")]),
                 ),
             ],
             move |call, properties| {
                 if call.method == "SetVolume" && hold_volume.load(Ordering::Acquire) {
-                    return Ok(None);
+                    return Ok(Reply::empty());
                 }
-                let name = match call.method.as_str() {
-                    "Play" | "PlayIfQuiet" | "PlayFile" | "SetStreamVolume" => return Ok(None),
-                    "SetVolume" => "Volume",
-                    "SetMuted" => "Muted",
-                    "SetDefaultOutput" => "DefaultOutput",
-                    "SetInputVolume" => "InputVolume",
-                    "SetDefaultInput" => "DefaultInput",
-                    _ => "InputMuted",
+                let (name, prop) = match call.method.as_str() {
+                    "Play" | "PlayIfQuiet" | "PlayFile" | "SetStreamVolume" => {
+                        return Ok(Reply::empty());
+                    }
+                    "SetVolume" => ("Volume", value(call.args::<f64>())),
+                    "SetMuted" => ("Muted", value(call.args::<bool>())),
+                    "SetDefaultOutput" => ("DefaultOutput", value(call.args::<String>())),
+                    "SetInputVolume" => ("InputVolume", value(call.args::<f64>())),
+                    "SetDefaultInput" => ("DefaultInput", value(call.args::<String>())),
+                    _ => ("InputMuted", value(call.args::<bool>())),
                 };
-                properties.set(name, call.parameters.child_value(0));
-                Ok(None)
+                properties.set(name, prop);
+                Ok(Reply::empty())
             },
         )
         .object_with_properties(
             PRIVACY_PATH,
             PRIVACY_XML,
-            &[
-                ("Recording", Vec::<String>::new().to_variant()),
-                ("Filming", false.to_variant()),
-                ("SharingScreen", false.to_variant()),
+            [
+                ("Recording", value(Vec::<String>::new())),
+                ("Filming", value(false)),
+                ("SharingScreen", value(false)),
             ],
-            |_, _| Ok(None),
+            |_, _| Ok(Reply::empty()),
         )
         .object_with_properties(
             BRIGHTNESS_PATH,
             BRIGHTNESS_XML,
-            &[
-                ("Available", true.to_variant()),
-                ("Brightness", 0.5.to_variant()),
-                ("Displays", vec![("eDP-1", 0.5, false)].to_variant()),
+            [
+                ("Available", value(true)),
+                ("Brightness", value(0.5_f64)),
+                ("Displays", value(vec![("eDP-1", 0.5_f64, false)])),
             ],
             |call, properties| {
                 if call.method == "StepBrightness" {
-                    let (step,) = call.parameters.get::<(f64,)>().expect("a step");
+                    let step: f64 = call.args();
                     let level = properties
-                        .get("Brightness")
-                        .and_then(|level| level.get::<f64>())
+                        .get_as::<f64>("Brightness")
                         .expect("a brightness")
                         + step;
-                    properties.set("Brightness", level.to_variant());
-                    return Ok(Some((level,).to_variant()));
+                    properties.set("Brightness", value(level));
+                    return Ok(Reply::with((level,)));
                 }
                 if call.method == "SetBrightness" {
-                    properties.set("Brightness", call.parameters.child_value(0));
+                    properties.set("Brightness", value(call.args::<f64>()));
                 }
-                Ok(None)
+                Ok(Reply::empty())
             },
         )
         .start(session.session_bus().address())
 }
 
-fn access_point(ssid: &str, strength: u8, secured: bool) -> [(&'static str, Variant); 5] {
+fn access_point(ssid: &str, strength: u8, secured: bool) -> [(&'static str, OwnedValue); 5] {
     [
-        ("Ssid", ssid.as_bytes().to_variant()),
-        ("Strength", strength.to_variant()),
-        ("Flags", u32::from(secured).to_variant()),
-        ("WpaFlags", 0u32.to_variant()),
-        ("RsnFlags", if secured { 0x188u32 } else { 0 }.to_variant()),
+        ("Ssid", value(ssid.as_bytes().to_vec())),
+        ("Strength", value(strength)),
+        ("Flags", value(u32::from(secured))),
+        ("WpaFlags", value(0u32)),
+        ("RsnFlags", value(if secured { 0x188u32 } else { 0 })),
     ]
 }
 
@@ -312,101 +306,111 @@ fn network_manager(session: &Session, vpn: bool) -> Service {
         .object_with_properties(
             NM,
             MANAGER_XML,
-            &[
+            [
                 ("Devices", paths(&[PORT, WIRED, PHONE, WIFI])),
                 ("ActiveConnections", paths(&[ACTIVE])),
-                ("WirelessEnabled", true.to_variant()),
-                ("WwanEnabled", true.to_variant()),
-                ("PrimaryConnectionType", "802-3-ethernet".to_variant()),
-                ("State", 70u32.to_variant()),
+                ("WirelessEnabled", value(true)),
+                ("WwanEnabled", value(true)),
+                ("PrimaryConnectionType", value("802-3-ethernet")),
+                ("State", value(70u32)),
             ],
             |call, properties| Ok(manager_called(call, properties)),
         )
         .object_with_properties(
             WIRED,
             DEVICE_XML,
-            &[
-                ("DeviceType", 1u32.to_variant()),
-                ("State", 100u32.to_variant()),
-                ("Managed", true.to_variant()),
-                ("ActiveConnection", path(ACTIVE).to_variant()),
+            [
+                ("DeviceType", value(1u32)),
+                ("State", value(100u32)),
+                ("Managed", value(true)),
+                ("ActiveConnection", value(path(ACTIVE))),
                 (
                     "Udi",
-                    "/sys/devices/pci0000:00/0000:00:14.0/usb1/1-2/1-2:1.0/net/usb0".to_variant(),
+                    value("/sys/devices/pci0000:00/0000:00:14.0/usb1/1-2/1-2:1.0/net/usb0"),
                 ),
             ],
             |_, properties| {
-                properties.set("State", 30u32.to_variant());
-                Ok(None)
+                properties.set("State", value(30u32));
+                Ok(Reply::empty())
             },
         )
         .properties(
             PORT,
             DEVICE_XML,
-            &[
-                ("DeviceType", 1u32.to_variant()),
-                ("State", 20u32.to_variant()),
-                ("Managed", true.to_variant()),
-                ("ActiveConnection", path("/").to_variant()),
+            [
+                ("DeviceType", value(1u32)),
+                ("State", value(20u32)),
+                ("Managed", value(true)),
+                ("ActiveConnection", value(path("/"))),
                 (
                     "Udi",
-                    "/sys/devices/pci0000:00/0000:00:1f.6/net/enp0s31f6".to_variant(),
+                    value("/sys/devices/pci0000:00/0000:00:1f.6/net/enp0s31f6"),
                 ),
             ],
         )
         .properties(
             PHONE,
             DEVICE_XML,
-            &[
-                ("DeviceType", 5u32.to_variant()),
-                ("State", 30u32.to_variant()),
-                ("Managed", true.to_variant()),
-                ("ActiveConnection", path("/").to_variant()),
+            [
+                ("DeviceType", value(5u32)),
+                ("State", value(30u32)),
+                ("Managed", value(true)),
+                ("ActiveConnection", value(path("/"))),
             ],
         )
-        .properties(PHONE, NM_BLUETOOTH_XML, &[("Name", "Pixel".to_variant())])
+        .properties(PHONE, NM_BLUETOOTH_XML, [("Name", value("Pixel"))])
         .properties(
             WIFI,
             DEVICE_XML,
-            &[
-                ("DeviceType", 2u32.to_variant()),
-                ("State", 30u32.to_variant()),
-                ("Managed", true.to_variant()),
-                ("ActiveConnection", path("/").to_variant()),
+            [
+                ("DeviceType", value(2u32)),
+                ("State", value(30u32)),
+                ("Managed", value(true)),
+                ("ActiveConnection", value(path("/"))),
             ],
         )
         .object_with_properties(
             WIFI,
             WIRELESS_XML,
-            &[
+            [
                 ("AccessPoints", paths(&[HOME, CAFE, FAR])),
-                ("ActiveAccessPoint", path("/").to_variant()),
+                ("ActiveAccessPoint", value(path("/"))),
             ],
-            |_, _| Ok(None),
+            |_, _| Ok(Reply::empty()),
         )
-        .properties(HOME, ACCESS_POINT_XML, &access_point("Home", 80, true))
-        .properties(CAFE, ACCESS_POINT_XML, &access_point("Cafe", 40, false))
+        .properties(HOME, ACCESS_POINT_XML, access_point("Home", 80, true))
+        .properties(CAFE, ACCESS_POINT_XML, access_point("Cafe", 40, false))
         .properties(
             FAR,
             ACCESS_POINT_XML,
-            &access_point("The Network Upstairs Behind The Kitchen Door", 10, false),
+            access_point("The Network Upstairs Behind The Kitchen Door", 10, false),
         )
-        .properties(
-            ACTIVE,
-            ACTIVE_XML,
-            &[("Id", "Wired connection 1".to_variant())],
-        )
+        .properties(ACTIVE, ACTIVE_XML, [("Id", value("Wired connection 1"))])
         .object(&format!("{NM}/Settings"), SETTINGS_XML, move |call| {
             if call.method == "AddConnection" {
-                return Ok(Some((path(&format!("{NM}/Settings/9")),).to_variant()));
+                return Ok(Reply::with((path(&format!("{NM}/Settings/9")),)));
             }
             let mut saved = vec![path(MOBILE_SAVED)];
             if vpn {
                 saved.push(path(OFFICE));
             }
-            Ok(Some((saved,).to_variant()))
+            Ok(Reply::with((saved,)))
         });
     mobile(tunnel(office(builder))).start(session.system_bus().address())
+}
+
+fn settings_value(settings: HashMap<String, HashMap<String, OwnedValue>>) -> OwnedValue {
+    let converted: HashMap<String, HashMap<String, Value<'static>>> = settings
+        .into_iter()
+        .map(|(group, entries)| {
+            let entries = entries
+                .into_iter()
+                .map(|(key, prop)| (key, Value::from(prop)))
+                .collect();
+            (group, entries)
+        })
+        .collect();
+    value(converted)
 }
 
 fn mobile(builder: ServiceBuilder) -> ServiceBuilder {
@@ -414,16 +418,16 @@ fn mobile(builder: ServiceBuilder) -> ServiceBuilder {
         (
             "connection".to_owned(),
             HashMap::from([
-                ("id".to_owned(), "Home Mobile".to_variant()),
-                ("type".to_owned(), "gsm".to_variant()),
+                ("id".to_owned(), value("Home Mobile")),
+                ("type".to_owned(), value("gsm")),
             ]),
         ),
         (
             "gsm".to_owned(),
             HashMap::from([
-                ("apn".to_owned(), "internet".to_variant()),
-                ("sim-id".to_owned(), ICCID.to_variant()),
-                ("home-only".to_owned(), true.to_variant()),
+                ("apn".to_owned(), value("internet")),
+                ("sim-id".to_owned(), value(ICCID)),
+                ("home-only".to_owned(), value(true)),
             ]),
         ),
     ]);
@@ -431,52 +435,52 @@ fn mobile(builder: ServiceBuilder) -> ServiceBuilder {
         .object_with_properties(
             MOBILE,
             DEVICE_XML,
-            &[
-                ("DeviceType", 8u32.to_variant()),
-                ("State", 100u32.to_variant()),
-                ("Managed", true.to_variant()),
-                ("ActiveConnection", path("/").to_variant()),
-                ("Udi", MODEM_PATH.to_variant()),
+            [
+                ("DeviceType", value(8u32)),
+                ("State", value(100u32)),
+                ("Managed", value(true)),
+                ("ActiveConnection", value(path("/"))),
+                ("Udi", value(MODEM_PATH)),
             ],
             |_, properties| {
-                properties.set("State", 30u32.to_variant());
-                Ok(None)
+                properties.set("State", value(30u32));
+                Ok(Reply::empty())
             },
         )
         .object_with_properties(
             MOBILE_SAVED,
             MOBILE_SAVED_XML,
-            &[("Settings", settings.to_variant())],
+            [("Settings", settings_value(settings))],
             |call, properties| {
                 if call.method == "Update" {
-                    properties.set("Settings", call.parameters.child_value(0));
-                    return Ok(None);
+                    let updated: HashMap<String, HashMap<String, OwnedValue>> = call.args();
+                    properties.set("Settings", settings_value(updated));
+                    return Ok(Reply::empty());
                 }
-                let settings = properties.get("Settings").expect("its settings");
-                Ok(Some(Variant::tuple_from_iter([settings])))
+                let settings: HashMap<String, HashMap<String, OwnedValue>> =
+                    properties.get_as("Settings").expect("its settings");
+                Ok(Reply::with((settings,)))
             },
         )
 }
 
-fn manager_called(call: &Call, properties: &Properties) -> Option<Variant> {
+fn manager_called(call: &Call, properties: &Properties) -> Reply {
     match call.method.as_str() {
         "ActivateConnection" => {
-            let (connection, _, _) = call
-                .parameters
-                .get::<(ObjectPath, ObjectPath, ObjectPath)>()
-                .expect("a connection to bring up");
+            let (connection, _, _): (OwnedObjectPath, OwnedObjectPath, OwnedObjectPath) =
+                call.args();
             if connection.as_str() == OFFICE {
                 properties.set("ActiveConnections", paths(&[ACTIVE, OFFICE_ACTIVE]));
-                Some((path(OFFICE_ACTIVE),).to_variant())
+                Reply::with((path(OFFICE_ACTIVE),))
             } else {
-                Some((path(ACTIVE),).to_variant())
+                Reply::with((path(ACTIVE),))
             }
         }
         "DeactivateConnection" => {
             properties.set("ActiveConnections", paths(&[ACTIVE]));
-            None
+            Reply::empty()
         }
-        _ => Some((path(&format!("{NM}/Settings/1")), path(ACTIVE)).to_variant()),
+        _ => Reply::with((path(&format!("{NM}/Settings/1")), path(ACTIVE))),
     }
 }
 
@@ -484,20 +488,21 @@ fn office(builder: ServiceBuilder) -> ServiceBuilder {
     builder
         .object(OFFICE, CONNECTION_XML, |_| {
             let about = HashMap::from([
-                ("id".to_owned(), "Office".to_variant()),
-                ("type".to_owned(), "vpn".to_variant()),
+                ("id".to_owned(), value("Office")),
+                ("type".to_owned(), value("vpn")),
             ]);
-            Ok(Some(
-                (HashMap::from([("connection".to_owned(), about)]),).to_variant(),
-            ))
+            Ok(Reply::with((HashMap::from([(
+                "connection".to_owned(),
+                about,
+            )]),)))
         })
         .properties(
             OFFICE_ACTIVE,
             VPN_ACTIVE_XML,
-            &[
-                ("Id", "Office".to_variant()),
-                ("Connection", path(OFFICE).to_variant()),
-                ("State", 2u32.to_variant()),
+            [
+                ("Id", value("Office")),
+                ("Connection", value(path(OFFICE))),
+                ("State", value(2u32)),
             ],
         )
 }
@@ -507,64 +512,91 @@ fn tunnel(builder: ServiceBuilder) -> ServiceBuilder {
         .properties(
             TUNNEL_ACTIVE,
             VPN_ACTIVE_XML,
-            &[
-                ("Id", "vnet0".to_variant()),
-                ("Connection", path("/").to_variant()),
-                ("State", 2u32.to_variant()),
-                ("Type", "tun".to_variant()),
+            [
+                ("Id", value("vnet0")),
+                ("Connection", value(path("/"))),
+                ("State", value(2u32)),
+                ("Type", value("tun")),
             ],
         )
         .properties(
             WIREGUARD_ACTIVE,
             VPN_ACTIVE_XML,
-            &[
-                ("Id", "wg0".to_variant()),
-                ("Connection", path("/").to_variant()),
-                ("State", 2u32.to_variant()),
-                ("Type", "wireguard".to_variant()),
+            [
+                ("Id", value("wg0")),
+                ("Connection", value(path("/"))),
+                ("State", value(2u32)),
+                ("Type", value("wireguard")),
             ],
         )
 }
 
+type BluezObjects = HashMap<OwnedObjectPath, HashMap<String, HashMap<String, OwnedValue>>>;
+
+fn clone_bluez_objects(objects: &BluezObjects) -> BluezObjects {
+    objects
+        .iter()
+        .map(|(object, interfaces)| {
+            let interfaces = interfaces
+                .iter()
+                .map(|(iface, props)| {
+                    let props = props
+                        .iter()
+                        .map(|(name, prop)| (name.clone(), prop.try_clone().expect("value")))
+                        .collect();
+                    (iface.clone(), props)
+                })
+                .collect();
+            (object.clone(), interfaces)
+        })
+        .collect()
+}
+
 fn bluez(session: &Session) -> Service {
-    let adapter = [("Powered", true.to_variant())];
-    let headphones = [
-        ("Alias", "Headphones".to_variant()),
-        ("Paired", true.to_variant()),
-        ("Connected", false.to_variant()),
-        ("Icon", "audio-headphones".to_variant()),
-    ];
-    let managed = |interface: &str, properties: &[(&str, Variant)]| {
+    let adapter = || [("Powered", value(true))];
+    let headphones = || {
+        [
+            ("Alias", value("Headphones")),
+            ("Paired", value(true)),
+            ("Connected", value(false)),
+            ("Icon", value("audio-headphones")),
+        ]
+    };
+    let managed = |interface: &str, properties: Vec<(&str, OwnedValue)>| {
         HashMap::from([(
             interface.to_owned(),
             properties
-                .iter()
-                .map(|(name, value)| ((*name).to_owned(), value.clone()))
-                .collect::<HashMap<String, Variant>>(),
+                .into_iter()
+                .map(|(name, prop)| (name.to_owned(), prop))
+                .collect::<HashMap<String, OwnedValue>>(),
         )])
     };
-    let battery = [("Percentage", 80u8.to_variant())];
-    let mut headphones_object = managed("org.bluez.Device1", &headphones);
-    headphones_object.extend(managed("org.bluez.Battery1", &battery));
-    let objects = HashMap::from([
-        (path(ADAPTER), managed("org.bluez.Adapter1", &adapter)),
+    let battery = || [("Percentage", value(80u8))];
+    let mut headphones_object = managed("org.bluez.Device1", headphones().into());
+    headphones_object.extend(managed("org.bluez.Battery1", battery().into()));
+    let objects: BluezObjects = HashMap::from([
+        (
+            path(ADAPTER),
+            managed("org.bluez.Adapter1", adapter().into()),
+        ),
         (path(HEADPHONES), headphones_object),
     ]);
-    let objects = (objects,).to_variant();
     Service::builder("org.bluez")
-        .object("/", OBJECT_MANAGER_XML, move |_| Ok(Some(objects.clone())))
-        .object("/org/bluez", AGENT_MANAGER_XML, |_| Ok(None))
-        .properties(ADAPTER, ADAPTER_XML, &adapter)
+        .object("/", OBJECT_MANAGER_XML, move |_| {
+            Ok(Reply::with((clone_bluez_objects(&objects),)))
+        })
+        .object("/org/bluez", AGENT_MANAGER_XML, |_| Ok(Reply::empty()))
+        .properties(ADAPTER, ADAPTER_XML, adapter())
         .object_with_properties(
             HEADPHONES,
             BLUETOOTH_DEVICE_XML,
-            &headphones,
+            headphones(),
             |call, properties| {
-                properties.set("Connected", (call.method == "Connect").to_variant());
-                Ok(None)
+                properties.set("Connected", value(call.method == "Connect"));
+                Ok(Reply::empty())
             },
         )
-        .properties(HEADPHONES, DEVICE_BATTERY_XML, &battery)
+        .properties(HEADPHONES, DEVICE_BATTERY_XML, battery())
         .start(session.system_bus().address())
 }
 
@@ -579,7 +611,7 @@ fn player(session: &Session, cover: &std::path::Path) -> Service {
 struct Notifier {
     id: u32,
     heard: Arc<Mutex<Vec<String>>>,
-    main_loop: glib::MainLoop,
+    connection: zbus::blocking::Connection,
     thread: Option<thread::JoinHandle<()>>,
 }
 
@@ -634,101 +666,57 @@ impl Notifier {
         const NAME: &str = "org.freedesktop.Notifications";
         const PATH: &str = "/org/freedesktop/Notifications";
         let heard = Arc::new(Mutex::new(Vec::new()));
-        let address = session.session_bus().address().to_owned();
-        let (app, body) = (app.to_owned(), body.to_owned());
-        let actions: Vec<String> = actions.iter().map(|&action| action.to_owned()).collect();
-        let (sent, sending) = mpsc::channel();
+        let connection = session.session_bus().connect();
+        let rule = zbus::MatchRule::builder()
+            .msg_type(zbus::message::Type::Signal)
+            .sender(NAME)
+            .expect("sender")
+            .interface(NAME)
+            .expect("interface")
+            .path(PATH)
+            .expect("path")
+            .build();
+        let signals = zbus::blocking::MessageIterator::for_match_rule(rule, &connection, None)
+            .expect("notification signals");
+        let mut hints = HashMap::from([("urgency", value(u8::from(critical) + 1))]);
+        if ringing {
+            hints.insert("category", value("call.incoming"));
+            hints.insert("suppress-sound", value(true));
+        }
+        let id: u32 = connection
+            .call_method(
+                Some(NAME),
+                PATH,
+                Some(NAME),
+                "Notify",
+                &(
+                    app,
+                    0u32,
+                    "mail-unread-symbolic",
+                    "Hello",
+                    body,
+                    actions,
+                    hints,
+                    -1i32,
+                ),
+            )
+            .expect("the notification sent")
+            .body()
+            .deserialize()
+            .expect("its id");
         let hearing = Arc::clone(&heard);
         let thread = thread::spawn(move || {
-            let context = glib::MainContext::new();
-            let _default = context.acquire().expect("the notifier's own context");
-            context
-                .with_thread_default(|| {
-                    let main_loop = glib::MainLoop::new(Some(&context), false);
-                    let connection = gio::DBusConnection::for_address_sync(
-                        &address,
-                        gio::DBusConnectionFlags::AUTHENTICATION_CLIENT
-                            | gio::DBusConnectionFlags::MESSAGE_BUS_CONNECTION,
-                        None,
-                        gio::Cancellable::NONE,
-                    )
-                    .expect("the notifier connects");
-                    let mut hints =
-                        HashMap::from([("urgency", (u8::from(critical) + 1).to_variant())]);
-                    if ringing {
-                        hints.insert("category", "call.incoming".to_variant());
-                        hints.insert("suppress-sound", true.to_variant());
-                    }
-                    let (id,): (u32,) = connection
-                        .call_sync(
-                            Some(NAME),
-                            PATH,
-                            NAME,
-                            "Notify",
-                            Some(
-                                &(
-                                    app.as_str(),
-                                    0u32,
-                                    "mail-unread-symbolic",
-                                    "Hello",
-                                    body.as_str(),
-                                    actions,
-                                    hints,
-                                    -1i32,
-                                )
-                                    .to_variant(),
-                            ),
-                            Some(glib::VariantTy::new("(u)").expect("a type")),
-                            gio::DBusCallFlags::NONE,
-                            -1,
-                            gio::Cancellable::NONE,
-                        )
-                        .expect("the notification sent")
-                        .get()
-                        .expect("its id");
-                    let _subscriptions: Vec<_> = [
-                        "ActivationToken",
-                        "ActionInvoked",
-                        "NotificationClosed",
-                        "NotificationReplied",
-                    ]
-                    .into_iter()
-                    .map(|member| {
-                        let hearing = Arc::clone(&hearing);
-                        connection.subscribe_to_signal(
-                            Some(NAME),
-                            Some(NAME),
-                            Some(member),
-                            Some(PATH),
-                            None,
-                            gio::DBusSignalFlags::NONE,
-                            move |signal| {
-                                let line = heard_line(signal, id);
-                                if let Some(line) = line {
-                                    hearing.lock().expect("what it heard").push(line);
-                                }
-                            },
-                        )
-                    })
-                    .collect();
-                    // Handed out once it runs: a quit before then is lost.
-                    let mut sent = Some((sent, main_loop.clone()));
-                    glib::idle_source_new(None, glib::Priority::DEFAULT, move || {
-                        if let Some((sent, main_loop)) = sent.take() {
-                            let _ = sent.send((main_loop, id));
-                        }
-                        glib::ControlFlow::Break
-                    })
-                    .attach(Some(&context));
-                    main_loop.run();
-                })
-                .expect("the notifier's context made the default");
+            for message in signals {
+                let Ok(signal) = message else { break };
+                if let Some(line) = heard_line(&signal, id) {
+                    hearing.lock().expect("what it heard").push(line);
+                }
+            }
         });
-        let (main_loop, id) = sending.recv().expect("the notification sent");
         Self {
             id,
             heard,
-            main_loop,
+            connection,
             thread: Some(thread),
         }
     }
@@ -745,35 +733,39 @@ impl Notifier {
     }
 }
 
-fn heard_line(signal: gio::DBusSignalRef<'_>, id: u32) -> Option<String> {
+fn heard_line(signal: &zbus::Message, id: u32) -> Option<String> {
+    let header = signal.header();
+    let member = header.member()?.as_str();
+    let body = signal.body();
     let of = |(of, _): &(u32, String)| *of == id;
-    match signal.signal_name {
-        "ActivationToken" => signal
-            .parameters
-            .get::<(u32, String)>()
+    match member {
+        "ActivationToken" => body
+            .deserialize::<(u32, String)>()
+            .ok()
             .filter(|(of, token)| *of == id && !token.is_empty())
             .map(|_| "Token".to_owned()),
-        "ActionInvoked" => signal
-            .parameters
-            .get::<(u32, String)>()
+        "ActionInvoked" => body
+            .deserialize::<(u32, String)>()
+            .ok()
             .filter(of)
             .map(|(_, action)| format!("Invoked {action}")),
-        "NotificationReplied" => signal
-            .parameters
-            .get::<(u32, String)>()
+        "NotificationReplied" => body
+            .deserialize::<(u32, String)>()
+            .ok()
             .filter(of)
             .map(|(_, answer)| format!("Replied {answer}")),
-        _ => signal
-            .parameters
-            .get::<(u32, u32)>()
+        "NotificationClosed" => body
+            .deserialize::<(u32, u32)>()
+            .ok()
             .filter(|(of, _)| *of == id)
             .map(|(_, reason)| format!("Closed {reason}")),
+        _ => None,
     }
 }
 
 impl Drop for Notifier {
     fn drop(&mut self) {
-        self.main_loop.quit();
+        let _ = self.connection.clone().close();
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
@@ -782,7 +774,7 @@ impl Drop for Notifier {
 
 struct Overhearer {
     heard: Arc<Mutex<Vec<String>>>,
-    main_loop: glib::MainLoop,
+    connection: zbus::blocking::Connection,
     thread: Option<thread::JoinHandle<()>>,
 }
 
@@ -790,59 +782,30 @@ impl Overhearer {
     fn start(session: &Session, id: u32) -> Self {
         const NAME: &str = "org.freedesktop.Notifications";
         let heard = Arc::new(Mutex::new(Vec::new()));
-        let address = session.session_bus().address().to_owned();
-        let (sent, listening) = mpsc::channel();
+        let connection = session.session_bus().connect();
+        let rule = zbus::MatchRule::builder()
+            .msg_type(zbus::message::Type::Signal)
+            .sender(NAME)
+            .expect("sender")
+            .interface(NAME)
+            .expect("interface")
+            .path("/org/freedesktop/Notifications")
+            .expect("path")
+            .build();
+        let signals = zbus::blocking::MessageIterator::for_match_rule(rule, &connection, None)
+            .expect("notification signals");
         let hearing = Arc::clone(&heard);
         let thread = thread::spawn(move || {
-            let context = glib::MainContext::new();
-            let _default = context.acquire().expect("the overhearer's own context");
-            context
-                .with_thread_default(|| {
-                    let main_loop = glib::MainLoop::new(Some(&context), false);
-                    let connection = gio::DBusConnection::for_address_sync(
-                        &address,
-                        gio::DBusConnectionFlags::AUTHENTICATION_CLIENT
-                            | gio::DBusConnectionFlags::MESSAGE_BUS_CONNECTION,
-                        None,
-                        gio::Cancellable::NONE,
-                    )
-                    .expect("the overhearer connects");
-                    let _subscription = connection.subscribe_to_signal(
-                        Some(NAME),
-                        Some(NAME),
-                        None,
-                        Some("/org/freedesktop/Notifications"),
-                        None,
-                        gio::DBusSignalFlags::NONE,
-                        move |signal| {
-                            if let Some(line) = heard_line(signal, id) {
-                                hearing.lock().expect("what it heard").push(line);
-                            }
-                        },
-                    );
-                    // The bus has the subscription once it answers after it.
-                    connection
-                        .call_sync(
-                            Some("org.freedesktop.DBus"),
-                            "/org/freedesktop/DBus",
-                            "org.freedesktop.DBus",
-                            "GetId",
-                            None,
-                            None,
-                            gio::DBusCallFlags::NONE,
-                            -1,
-                            gio::Cancellable::NONE,
-                        )
-                        .expect("the bus answers");
-                    let _ = sent.send(main_loop.clone());
-                    main_loop.run();
-                })
-                .expect("the overhearer's context made the default");
+            for message in signals {
+                let Ok(signal) = message else { break };
+                if let Some(line) = heard_line(&signal, id) {
+                    hearing.lock().expect("what it heard").push(line);
+                }
+            }
         });
-        let main_loop = listening.recv().expect("the overhearer listening");
         Self {
             heard,
-            main_loop,
+            connection,
             thread: Some(thread),
         }
     }
@@ -854,7 +817,7 @@ impl Overhearer {
 
 impl Drop for Overhearer {
     fn drop(&mut self) {
-        self.main_loop.quit();
+        let _ = self.connection.clone().close();
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
@@ -900,35 +863,28 @@ fn boxed(session: &Session, script: &str) -> String {
 
 fn notify_replacing(session: &Session, replaces: u32) -> u32 {
     let connection = session.session_bus().connect();
-    let hints: HashMap<&str, Variant> = HashMap::new();
+    let hints: HashMap<&str, OwnedValue> = HashMap::new();
     connection
-        .call_sync(
+        .call_method(
             Some("org.freedesktop.Notifications"),
             "/org/freedesktop/Notifications",
-            "org.freedesktop.Notifications",
+            Some("org.freedesktop.Notifications"),
             "Notify",
-            Some(
-                &(
-                    "Tester",
-                    replaces,
-                    "",
-                    "Again",
-                    "",
-                    Vec::<String>::new(),
-                    hints,
-                    -1i32,
-                )
-                    .to_variant(),
+            &(
+                "Tester",
+                replaces,
+                "",
+                "Again",
+                "",
+                Vec::<String>::new(),
+                hints,
+                -1i32,
             ),
-            Some(glib::VariantTy::new("(u)").expect("a type")),
-            gio::DBusCallFlags::NONE,
-            -1,
-            gio::Cancellable::NONE,
         )
         .expect("the notification sent")
-        .get::<(u32,)>()
+        .body()
+        .deserialize()
         .expect("its id")
-        .0
 }
 
 // Places on the display the default session's size: the button that opens
@@ -1184,15 +1140,16 @@ impl Center {
             .properties(
                 PROFILES_PATH,
                 PROFILES_XML,
-                &[
-                    ("ActiveProfile", "balanced".to_variant()),
+                [
+                    ("ActiveProfile", value("balanced")),
                     (
                         "Profiles",
-                        ["power-saver", "balanced", "performance"]
-                            .iter()
-                            .map(|profile| HashMap::from([("Profile", profile.to_variant())]))
-                            .collect::<Vec<_>>()
-                            .to_variant(),
+                        value(
+                            ["power-saver", "balanced", "performance"]
+                                .iter()
+                                .map(|profile| HashMap::from([("Profile", Value::from(*profile))]))
+                                .collect::<Vec<_>>(),
+                        ),
                     ),
                 ],
             )
@@ -1201,23 +1158,21 @@ impl Center {
             .properties(
                 BATTERY_PATH,
                 BATTERY_XML,
-                &[
-                    ("IsPresent", true.to_variant()),
-                    ("Percentage", 83.0.to_variant()),
+                [
+                    ("IsPresent", value(true)),
+                    ("Percentage", value(83.0_f64)),
                     // Discharging.
-                    ("State", 2u32.to_variant()),
-                    ("TimeToEmpty", 0i64.to_variant()),
-                    ("TimeToFull", 0i64.to_variant()),
+                    ("State", value(2u32)),
+                    ("TimeToEmpty", value(0i64)),
+                    ("TimeToFull", value(0i64)),
                 ],
             )
-            .properties(
-                UPOWER_PATH,
-                UPOWER_XML,
-                &[("OnBattery", false.to_variant())],
-            )
+            .properties(UPOWER_PATH, UPOWER_XML, [("OnBattery", value(false))])
             .start(session.system_bus().address());
         let logind = Service::builder("org.freedesktop.login1")
-            .object("/org/freedesktop/login1", LOGIND_MANAGER_XML, |_| Ok(None))
+            .object("/org/freedesktop/login1", LOGIND_MANAGER_XML, |_| {
+                Ok(Reply::empty())
+            })
             .start(session.system_bus().address());
         let hold_volume = Arc::new(AtomicBool::new(false));
         let center = Self {
@@ -1310,15 +1265,12 @@ impl Center {
         self.session.config().get::<groups::Appearance>().style == groups::Style::Dark
     }
 
-    fn audio(&self, name: &str) -> Variant {
-        self.daemon
-            .properties(AUDIO_PATH)
-            .get(name)
-            .unwrap_or_else(|| panic!("no {name}"))
+    fn audio<T: TryFrom<OwnedValue>>(&self, name: &str) -> Option<T> {
+        self.daemon.properties(AUDIO_PATH).get_as(name)
     }
 
     fn volume(&self) -> f64 {
-        self.audio("Volume").get().expect("a volume")
+        self.audio("Volume").expect("a volume")
     }
 
     #[track_caller]
@@ -1354,12 +1306,11 @@ fn wait_called(service: &Service, method: &str) -> Call {
 }
 
 #[track_caller]
-fn wait_set(service: &Service, name: &str, value: &Variant) {
-    wait_until(&format!("{name} to be set to {value}"), || {
+fn wait_set(service: &Service, name: &str, expected: &OwnedValue) {
+    wait_until(&format!("{name} to be set to {expected:?}"), || {
         service.calls_to("Set").iter().any(|call| {
-            call.parameters
-                .get::<(String, Variant)>()
-                .is_some_and(|(set, to)| set == name && &to == value)
+            call.try_args::<(String, OwnedValue)>()
+                .is_ok_and(|(set, to)| set == name && &to == expected)
         })
     });
 }
@@ -1370,8 +1321,8 @@ fn wait_set_volume(daemon: &Service, label: &str, wanted: f64, tolerance: f64) {
         daemon
             .calls_to("SetVolume")
             .last()
-            .and_then(|call| call.parameters.get::<(f64,)>())
-            .is_some_and(|(volume,)| (volume - wanted).abs() < tolerance)
+            .and_then(|call| call.try_args::<f64>().ok())
+            .is_some_and(|volume| (volume - wanted).abs() < tolerance)
     });
 }
 
@@ -1434,7 +1385,7 @@ fn the_level_fills_red_while_louder_than_normal() {
     center
         .daemon
         .properties(AUDIO_PATH)
-        .set("Volume", 1.4.to_variant());
+        .set("Volume", value(1.4_f64));
     wait_until("the level filled red", || {
         close_to(
             center.screenshot().pixel(quarter.0, quarter.1),
@@ -1451,7 +1402,7 @@ fn the_slider_follows_the_volume() {
     center
         .daemon
         .properties(AUDIO_PATH)
-        .set("Volume", 0.25.to_variant());
+        .set("Volume", value(0.25_f64));
     let filled = |fraction: f64| {
         let x = SLIDER_LEFT + (f64::from(SLIDER_RIGHT - SLIDER_LEFT) * fraction) as i32;
         close_to(center.screenshot().pixel(x, VOLUME_Y), FILLED, 6)
@@ -1478,7 +1429,7 @@ fn the_microphone_comes_under_the_volume_while_an_app_records() {
         center
             .daemon
             .properties(PRIVACY_PATH)
-            .set("Recording", apps.to_variant());
+            .set("Recording", value(apps));
     };
     recording(vec!["Recorder"]);
     wait_until("the microphone at half", || filled(0.3) && !filled(0.7));
@@ -1492,7 +1443,7 @@ fn the_microphone_is_turned_down_and_the_input_chosen() {
     center
         .daemon
         .properties(PRIVACY_PATH)
-        .set("Recording", vec!["Recorder"].to_variant());
+        .set("Recording", value(vec!["Recorder"]));
     center.open_menu();
     // The level comes in once the shell hears of the recording, and its
     // button for the inputs once it hears of them.
@@ -1504,14 +1455,13 @@ fn the_microphone_is_turned_down_and_the_input_chosen() {
     center.click((SLIDER_LEFT + (SLIDER_RIGHT - SLIDER_LEFT) / 4, INPUT_Y));
     wait_until("the microphone at a quarter", || {
         center
-            .audio("InputVolume")
-            .get::<f64>()
+            .audio::<f64>("InputVolume")
             .is_some_and(|volume| (volume - 0.25).abs() < 0.06)
     });
     center.click_and_settle(INPUTS);
     center.click(choice(1));
     wait_until("the second input to be the default", || {
-        center.audio("DefaultInput").get::<String>().as_deref() == Some("headset")
+        center.audio::<String>("DefaultInput").as_deref() == Some("headset")
     });
 }
 
@@ -1521,15 +1471,12 @@ fn with_one_output_its_page_opens_for_the_apps_playing() {
     center
         .daemon
         .properties(AUDIO_PATH)
-        .set("Outputs", vec![("one", "Speakers One")].to_variant());
+        .set("Outputs", value(vec![("one", "Speakers One")]));
     center.open_menu();
     center.click_and_settle(OUTPUTS);
     center.click(PLAYER_LOWER);
     let turned = wait_called(&center.daemon, "SetStreamVolume");
-    let (id, volume) = turned
-        .parameters
-        .get::<(u32, f64)>()
-        .expect("an app's volume");
+    let (id, volume): (u32, f64) = turned.args();
     assert!(id == 7 && volume < 0.5, "{id} to {volume}");
 }
 
@@ -1540,7 +1487,7 @@ fn the_output_is_chosen_from_its_list() {
     center.click_and_settle(OUTPUTS);
     center.click(choice(1));
     wait_until("the second output to be the default", || {
-        center.audio("DefaultOutput").get::<String>().as_deref() == Some("two")
+        center.audio::<String>("DefaultOutput").as_deref() == Some("two")
     });
 }
 
@@ -1549,18 +1496,10 @@ fn the_power_mode_tile_goes_to_the_next_mode() {
     let center = Center::start();
     center.open_menu();
     center.click(POWER_MODE);
-    wait_set(
-        &center.profiles,
-        "ActiveProfile",
-        &"performance".to_variant(),
-    );
+    wait_set(&center.profiles, "ActiveProfile", &value("performance"));
     center.session.compositor().settle();
     center.click(POWER_MODE);
-    wait_set(
-        &center.profiles,
-        "ActiveProfile",
-        &"power-saver".to_variant(),
-    );
+    wait_set(&center.profiles, "ActiveProfile", &value("power-saver"));
 }
 
 const VPN_CHOICE: (i32, i32) = choice_under(3, 3);
@@ -1572,23 +1511,12 @@ fn a_vpn_set_up_is_brought_up_and_down_from_the_network_page() {
     center.click_and_settle(NETWORK_PAGE);
     center.click(VPN_CHOICE);
     let activate = wait_called(center.network(), "ActivateConnection");
-    let (connection, _, _) = activate
-        .parameters
-        .get::<(ObjectPath, ObjectPath, ObjectPath)>()
-        .expect("a connection to bring up");
+    let (connection, _, _): (OwnedObjectPath, OwnedObjectPath, OwnedObjectPath) = activate.args();
     assert_eq!(connection.as_str(), OFFICE);
     center.session.compositor().settle();
     center.click(VPN_CHOICE);
     let deactivate = wait_called(center.network(), "DeactivateConnection");
-    assert_eq!(
-        deactivate
-            .parameters
-            .get::<(ObjectPath,)>()
-            .expect("an active connection")
-            .0
-            .as_str(),
-        OFFICE_ACTIVE
-    );
+    assert_eq!(deactivate.args::<OwnedObjectPath>().as_str(), OFFICE_ACTIVE);
 }
 
 const VPN_A: &str = "/org/freedesktop/NetworkManager/Settings/2";
@@ -2003,7 +1931,7 @@ fn a_modem_on_a_network_shows_its_signal_in_the_bar_and_what_it_carries_data_ove
         bar(&center.screenshot()) == signal
     });
     // Without a SIM.
-    modems.set("State", (-1i32).to_variant());
+    modems.set("State", value(-1i32));
     wait_until("nothing for a modem that cannot be used", || {
         bar(&center.screenshot()) == before
     });
@@ -2061,23 +1989,14 @@ fn a_sim_not_seen_before_gets_a_connection_to_its_operator_s_access_point() {
     let center = Center::start();
     operators(&center);
     let _modems = ModemManager::start_with_sim(&center.session, "8900000000000000002", "00101");
-    let (settings,) = wait_called(center.network(), "AddConnection")
-        .parameters
-        .get::<(HashMap<String, HashMap<String, Variant>>,)>()
-        .expect("a connection");
-    let text = |group: &str, key: &str| settings[group][key].get::<String>();
-    assert_eq!(text("connection", "type").as_deref(), Some("gsm"));
-    assert_eq!(text("gsm", "apn").as_deref(), Some("internet.test"));
-    assert_eq!(text("gsm", "username").as_deref(), Some("test"));
-    assert_eq!(
-        text("gsm", "sim-id").as_deref(),
-        Some("8900000000000000002")
-    );
-    assert_eq!(settings["gsm"]["home-only"].get::<bool>(), Some(true));
-    assert_eq!(
-        settings["connection"]["autoconnect"].get::<bool>(),
-        Some(true)
-    );
+    let settings: HashMap<String, HashMap<String, OwnedValue>> =
+        wait_called(center.network(), "AddConnection").args();
+    assert_eq!(settings["connection"]["type"], value("gsm"));
+    assert_eq!(settings["gsm"]["apn"], value("internet.test"));
+    assert_eq!(settings["gsm"]["username"], value("test"));
+    assert_eq!(settings["gsm"]["sim-id"], value("8900000000000000002"));
+    assert_eq!(settings["gsm"]["home-only"], value(true));
+    assert_eq!(settings["connection"]["autoconnect"], value(true));
     // Told of again, the SIM is not set up a second time.
     center
         .network()
@@ -2107,12 +2026,11 @@ fn a_sim_with_a_connection_saved_for_it_gets_no_other() {
 
 const DESKTOP: (i32, i32) = (20, 300);
 
-fn sent(modems: &ModemManager, method: &str) -> Vec<String> {
-    modems
-        .sim_calls(method)
-        .iter()
-        .map(|call| call.parameters.print(false).to_string())
-        .collect()
+fn sent<T: serde::de::DeserializeOwned + zbus::zvariant::Type>(
+    modems: &ModemManager,
+    method: &str,
+) -> Vec<T> {
+    modems.sim_calls(method).iter().map(Call::args).collect()
 }
 
 fn answer(center: &Center, lit: [u8; 3], text: &str) {
@@ -2133,16 +2051,20 @@ fn a_locked_sim_is_asked_for_its_pin_once_and_opened_with_it_when_it_locks_again
     let lit = center.screenshot().pixel(DESKTOP.0, DESKTOP.1);
     let modems = ModemManager::start_locked(&center.session);
     answer(&center, lit, PIN);
-    wait_until("the PIN sent", || sent(&modems, "SendPin").len() == 1);
-    assert_eq!(sent(&modems, "SendPin"), [format!("('{PIN}',)")]);
+    wait_until("the PIN sent", || {
+        sent::<String>(&modems, "SendPin").len() == 1
+    });
+    assert_eq!(sent::<String>(&modems, "SendPin"), [PIN]);
     modems.set_locked(false);
     wait_until("the question gone", || {
         center.screenshot().pixel(DESKTOP.0, DESKTOP.1) == lit
     });
     let_services_be_read();
     modems.set_locked(true);
-    wait_until("the PIN sent again", || sent(&modems, "SendPin").len() == 2);
-    assert_eq!(sent(&modems, "SendPin")[1], format!("('{PIN}',)"));
+    wait_until("the PIN sent again", || {
+        sent::<String>(&modems, "SendPin").len() == 2
+    });
+    assert_eq!(sent::<String>(&modems, "SendPin")[1], PIN);
     assert_eq!(center.screenshot().pixel(DESKTOP.0, DESKTOP.1), lit);
 }
 
@@ -2152,22 +2074,23 @@ fn a_wrong_pin_is_asked_for_again_and_not_kept() {
     let lit = center.screenshot().pixel(DESKTOP.0, DESKTOP.1);
     let modems = ModemManager::start_locked(&center.session);
     answer(&center, lit, "0000");
-    wait_until("the wrong PIN sent", || sent(&modems, "SendPin").len() == 1);
+    wait_until("the wrong PIN sent", || {
+        sent::<String>(&modems, "SendPin").len() == 1
+    });
     modems.set(
         "UnlockRetries",
-        HashMap::from([(2u32, 2u32), (4, 10)]).to_variant(),
+        value(HashMap::from([(2u32, 2u32), (4, 10)])),
     );
     let_services_be_read();
     answer(&center, lit, PIN);
-    wait_until("the PIN sent", || sent(&modems, "SendPin").len() == 2);
+    wait_until("the PIN sent", || {
+        sent::<String>(&modems, "SendPin").len() == 2
+    });
     // Locked again without having opened, it is asked, not sent the wrong
     // one.
-    modems.set("SignalQuality", (10u32, true).to_variant());
+    modems.set("SignalQuality", value((10u32, true)));
     let_services_be_read();
-    assert_eq!(
-        sent(&modems, "SendPin"),
-        ["('0000',)".to_owned(), format!("('{PIN}',)")]
-    );
+    assert_eq!(sent::<String>(&modems, "SendPin"), ["0000", PIN]);
 }
 
 #[test]
@@ -2178,13 +2101,18 @@ fn a_blocked_sim_is_opened_with_its_puk_and_given_a_new_pin() {
     wait_until("the PIN to be asked", || {
         center.screenshot().pixel(DESKTOP.0, DESKTOP.1) != lit
     });
-    modems.set("UnlockRequired", 4u32.to_variant());
+    modems.set("UnlockRequired", value(4u32));
     let_services_be_read();
     answer(&center, lit, PUK);
     answer(&center, lit, "4321");
-    wait_until("the PUK sent", || !sent(&modems, "SendPuk").is_empty());
-    assert_eq!(sent(&modems, "SendPuk"), [format!("('{PUK}', '4321')")]);
-    assert!(sent(&modems, "SendPin").is_empty());
+    wait_until("the PUK sent", || {
+        !sent::<(String, String)>(&modems, "SendPuk").is_empty()
+    });
+    assert_eq!(
+        sent::<(String, String)>(&modems, "SendPuk"),
+        [(PUK.to_owned(), "4321".to_owned())]
+    );
+    assert!(sent::<String>(&modems, "SendPin").is_empty());
 }
 
 #[test]
@@ -2201,14 +2129,16 @@ fn a_question_for_the_pin_left_comes_back_only_from_the_page_of_mobile_data() {
     wait_until("the question gone", || {
         center.screenshot().pixel(DESKTOP.0, DESKTOP.1) == lit
     });
-    modems.set("SignalQuality", (10u32, true).to_variant());
+    modems.set("SignalQuality", value((10u32, true)));
     let_services_be_read();
     assert_eq!(center.screenshot().pixel(DESKTOP.0, DESKTOP.1), lit);
     center.open_menu();
     center.click_and_settle(MOBILE_PAGE);
     center.click(choice_under(1, 0));
     answer(&center, lit, PIN);
-    wait_until("the PIN sent", || sent(&modems, "SendPin").len() == 1);
+    wait_until("the PIN sent", || {
+        sent::<String>(&modems, "SendPin").len() == 1
+    });
 }
 
 #[test]
@@ -2233,9 +2163,9 @@ impl Center {
         self.session.config().get()
     }
 
-    fn last_set(service: &Service, name: &str) -> Option<Variant> {
+    fn last_set(service: &Service, name: &str) -> Option<OwnedValue> {
         (service.calls_to("Set").iter().rev()).find_map(|call| {
-            let (set, to) = call.parameters.get::<(String, Variant)>()?;
+            let (set, to) = call.try_args::<(String, OwnedValue)>().ok()?;
             (set == name).then_some(to)
         })
     }
@@ -2258,7 +2188,7 @@ fn airplane_mode_switches_the_radios_off_together_and_those_that_were_on_back_on
         (center.network(), "WwanEnabled"),
         (center.bluez(), "Powered"),
     ] {
-        wait_set(service, radio, &false.to_variant());
+        wait_set(service, radio, &value(false));
     }
     wait_until("its symbol in the bar", || {
         icons(&center.screenshot()) != before
@@ -2273,7 +2203,7 @@ fn airplane_mode_switches_the_radios_off_together_and_those_that_were_on_back_on
         (center.network(), "WwanEnabled"),
         (center.bluez(), "Powered"),
     ] {
-        wait_set(service, radio, &true.to_variant());
+        wait_set(service, radio, &value(true));
     }
     wait_until("its symbol gone", || icons(&center.screenshot()) == before);
 }
@@ -2284,15 +2214,16 @@ fn a_radio_that_was_off_stays_off_once_airplane_mode_ends() {
     center
         .bluez()
         .properties(ADAPTER)
-        .set("Powered", false.to_variant());
+        .set("Powered", value(false));
     let_services_be_read();
     center.set_airplane_mode(true);
-    wait_set(center.network(), "WwanEnabled", &false.to_variant());
+    wait_set(center.network(), "WwanEnabled", &value(false));
     center.set_airplane_mode(false);
-    wait_set(center.network(), "WwanEnabled", &true.to_variant());
-    wait_set(center.network(), "WirelessEnabled", &true.to_variant());
+    wait_set(center.network(), "WwanEnabled", &value(true));
+    wait_set(center.network(), "WirelessEnabled", &value(true));
     let_services_be_read();
-    let switched_on = Center::last_set(center.bluez(), "Powered").and_then(|on| on.get::<bool>());
+    let switched_on =
+        Center::last_set(center.bluez(), "Powered").and_then(|on| bool::try_from(on).ok());
     assert_ne!(switched_on, Some(true));
 }
 
@@ -2301,19 +2232,22 @@ fn a_session_started_in_airplane_mode_has_bluetooth_and_the_modems_off() {
     let center = Center::start_configured(|builder| {
         builder.config(|toggles: &mut groups::Toggles| toggles.airplane_mode = true)
     });
-    wait_set(center.bluez(), "Powered", &false.to_variant());
-    wait_set(center.network(), "WwanEnabled", &false.to_variant());
+    wait_set(center.bluez(), "Powered", &value(false));
+    wait_set(center.network(), "WwanEnabled", &value(false));
     // Wi-Fi is as it was left: it may have been switched back on.
     assert_eq!(Center::last_set(center.network(), "WirelessEnabled"), None);
 }
 
+fn mobile_setting_value(center: &Center, group: &str, key: &str) -> Option<OwnedValue> {
+    let settings: HashMap<String, HashMap<String, OwnedValue>> = center
+        .network()
+        .properties(MOBILE_SAVED)
+        .get_as("Settings")?;
+    settings.get(group)?.get(key)?.try_clone().ok()
+}
+
 fn mobile_setting(center: &Center, group: &str, key: &str) -> Option<bool> {
-    let settings = center.network().properties(MOBILE_SAVED).get("Settings")?;
-    settings
-        .get::<HashMap<String, HashMap<String, Variant>>>()?
-        .get(group)?
-        .get(key)?
-        .get()
+    bool::try_from(mobile_setting_value(center, group, key)?).ok()
 }
 
 #[test]
@@ -2328,10 +2262,8 @@ fn mobile_data_comes_onto_the_card_with_a_modem_and_is_switched_off_there() {
     });
     wait_until("Mobile Data dark", || !center.lit(MOBILE_FILL));
     center.click(MOBILE_TOGGLE);
-    let (connection, device, _) = wait_called(center.network(), "ActivateConnection")
-        .parameters
-        .get::<(ObjectPath, ObjectPath, ObjectPath)>()
-        .expect("a connection to bring up");
+    let (connection, device, _): (OwnedObjectPath, OwnedObjectPath, OwnedObjectPath) =
+        wait_called(center.network(), "ActivateConnection").args();
     assert_eq!(
         (connection.as_str(), device.as_str()),
         (MOBILE_SAVED, MOBILE)
@@ -2353,14 +2285,9 @@ fn data_abroad_is_allowed_from_the_page_of_mobile_data() {
         mobile_setting(&center, "gsm", "home-only") == Some(false)
     });
     // Everything else of the connection is kept.
-    assert!(
-        center
-            .network()
-            .properties(MOBILE_SAVED)
-            .get("Settings")
-            .expect("its settings")
-            .print(false)
-            .contains("'apn': <'internet'>")
+    assert_eq!(
+        mobile_setting_value(&center, "gsm", "apn"),
+        Some(value("internet"))
     );
 }
 
@@ -2373,14 +2300,11 @@ fn the_modem_is_no_link_on_the_network_s_page_once_it_has_a_tile() {
     // The open network is where it is without a modem: no link was added
     // above it.
     center.click(choice_under(3, 4));
-    let (_, _, point) = wait_called(center.network(), "AddAndActivateConnection")
-        .parameters
-        .get::<(
-            HashMap<String, HashMap<String, Variant>>,
-            ObjectPath,
-            ObjectPath,
-        )>()
-        .expect("a network to join");
+    let (_, _, point): (
+        HashMap<String, HashMap<String, OwnedValue>>,
+        OwnedObjectPath,
+        OwnedObjectPath,
+    ) = wait_called(center.network(), "AddAndActivateConnection").args();
     assert_eq!(point.as_str(), CAFE);
 }
 
@@ -2394,9 +2318,9 @@ fn a_modem_abroad_shows_it_roams_whether_it_carries_data_or_not() {
     });
     center.session.compositor().settle();
     let home = bar(&center.screenshot());
-    modems.set_network("RegistrationState", 5u32.to_variant());
+    modems.set_network("RegistrationState", value(5u32));
     wait_until("the mark of roaming", || bar(&center.screenshot()) != home);
-    modems.set_network("RegistrationState", 1u32.to_variant());
+    modems.set_network("RegistrationState", value(1u32));
     wait_until("the mark gone at home", || {
         bar(&center.screenshot()) == home
     });
@@ -2422,8 +2346,6 @@ fn a_page_comes_in_once_the_card_is_gone() {
 
 #[test]
 fn a_switch_on_takes_an_accent_beyond_the_named_ones() {
-    use gio::prelude::FileExt;
-
     let center = Center::start_configured(|builder| {
         builder.config(|appearance: &mut groups::Appearance| {
             appearance.accent_from_wallpaper = true;
@@ -2438,7 +2360,7 @@ fn a_switch_on_takes_an_accent_beyond_the_named_ones() {
         .write_image_data(&magenta.repeat(32 * 32))
         .expect("the picture saved");
     writer.finish().expect("the picture saved");
-    let uri = gio::File::for_path(&path).uri();
+    let uri = meridian_desktop::exec::uri_of_path(&path);
     (center.session.config())
         .update::<groups::Wallpaper>(|wallpaper| wallpaper.show(&uri, ""))
         .expect("the wallpaper written");
@@ -2829,11 +2751,11 @@ fn light_sensor(center: &Center, found: bool) -> Service {
         .object_with_properties(
             SENSORS_PATH,
             SENSORS_XML,
-            &[
-                ("HasAmbientLight", found.to_variant()),
-                ("LightLevel", 100.0.to_variant()),
+            [
+                ("HasAmbientLight", value(found)),
+                ("LightLevel", value(100.0_f64)),
             ],
-            |_, _| Ok(None),
+            |_, _| Ok(Reply::empty()),
         )
         .start(center.session.system_bus().address())
 }
@@ -2859,15 +2781,15 @@ fn light_sensor_still_looking(center: &Center, found: bool) -> Service {
         .object_with_properties(
             SENSORS_PATH,
             SENSORS_XML,
-            &[
-                ("HasAmbientLight", false.to_variant()),
-                ("LightLevel", 0.0.to_variant()),
+            [
+                ("HasAmbientLight", value(false)),
+                ("LightLevel", value(0.0_f64)),
             ],
             move |call, properties| {
                 if call.method == "ClaimLight" && found {
-                    properties.set_quietly("HasAmbientLight", true.to_variant());
+                    properties.set_quietly("HasAmbientLight", value(true));
                 }
-                Ok(None)
+                Ok(Reply::empty())
             },
         )
         .start(center.session.system_bus().address())
@@ -2925,7 +2847,7 @@ fn a_light_sensor_puts_automatic_brightness_on_one_s_own_layout_once() {
     set_layout(&center, OWN);
     sensors
         .properties(SENSORS_PATH)
-        .set("LightLevel", 500.0.to_variant());
+        .set("LightLevel", value(500.0_f64));
     center.session.compositor().settle();
     assert_eq!(layout(&center), OWN);
 }
@@ -2984,7 +2906,7 @@ fn wifi_is_switched_off_from_the_page_while_wired() {
     // The switch at the end of the Wi-Fi heading.
     let (_, y) = choice_under(2, 3);
     center.click((901, y - 1));
-    wait_set(center.network(), "WirelessEnabled", &false.to_variant());
+    wait_set(center.network(), "WirelessEnabled", &value(false));
 }
 
 #[test]
@@ -2994,10 +2916,7 @@ fn a_phone_is_brought_up_over_bluetooth_from_the_page() {
     center.click_and_settle(NETWORK_PAGE);
     center.click(choice_under(2, 2));
     let activate = wait_called(center.network(), "ActivateConnection");
-    let (_, device, _) = activate
-        .parameters
-        .get::<(ObjectPath, ObjectPath, ObjectPath)>()
-        .expect("a device to bring up");
+    let (_, device, _): (OwnedObjectPath, OwnedObjectPath, OwnedObjectPath) = activate.args();
     assert_eq!(device.as_str(), PHONE);
 }
 
@@ -3028,14 +2947,11 @@ fn an_open_network_is_joined_from_the_list() {
     wait_called(center.network(), "RequestScan");
     center.click(choice_under(3, 4));
     let join = wait_called(center.network(), "AddAndActivateConnection");
-    let (settings, _, point) = join
-        .parameters
-        .get::<(
-            HashMap<String, HashMap<String, Variant>>,
-            ObjectPath,
-            ObjectPath,
-        )>()
-        .expect("a connection to add");
+    let (settings, _, point): (
+        HashMap<String, HashMap<String, OwnedValue>>,
+        OwnedObjectPath,
+        OwnedObjectPath,
+    ) = join.args();
     assert_eq!(point.as_str(), CAFE);
     assert!(!settings.contains_key("802-11-wireless-security"));
 }
@@ -3057,17 +2973,16 @@ fn a_secured_network_asks_for_its_password() {
     compositor.type_text("hunter22");
     compositor.tap("Return");
     let join = wait_called(center.network(), "AddAndActivateConnection");
-    let (settings, _, point) = join
-        .parameters
-        .get::<(
-            HashMap<String, HashMap<String, Variant>>,
-            ObjectPath,
-            ObjectPath,
-        )>()
-        .expect("a connection to add");
+    let (settings, _, point): (
+        HashMap<String, HashMap<String, OwnedValue>>,
+        OwnedObjectPath,
+        OwnedObjectPath,
+    ) = join.args();
     assert_eq!(point.as_str(), HOME);
-    let password = settings["802-11-wireless-security"]["psk"].get::<String>();
-    assert_eq!(password.as_deref(), Some("hunter22"));
+    assert_eq!(
+        settings["802-11-wireless-security"]["psk"],
+        value("hunter22")
+    );
 }
 
 #[test]
@@ -3078,7 +2993,7 @@ fn a_wpa3_sae_network_is_joined_with_sae_key_mgmt() {
     center
         .network()
         .properties(HOME)
-        .set("RsnFlags", 0x488u32.to_variant());
+        .set("RsnFlags", value(0x488u32));
     wait_until("the updated AP security read", || {
         center.network().calls_to("GetSettings").len() > before_reads
     });
@@ -3094,46 +3009,46 @@ fn a_wpa3_sae_network_is_joined_with_sae_key_mgmt() {
     compositor.type_text("hunter22");
     compositor.tap("Return");
     let join = wait_called(center.network(), "AddAndActivateConnection");
-    let (settings, _, point) = join
-        .parameters
-        .get::<(
-            HashMap<String, HashMap<String, Variant>>,
-            ObjectPath,
-            ObjectPath,
-        )>()
-        .expect("a connection to add");
+    let (settings, _, point): (
+        HashMap<String, HashMap<String, OwnedValue>>,
+        OwnedObjectPath,
+        OwnedObjectPath,
+    ) = join.args();
     assert_eq!(point.as_str(), HOME);
     let security = &settings["802-11-wireless-security"];
-    assert_eq!(security["psk"].get::<String>().as_deref(), Some("hunter22"));
-    assert_eq!(security["key-mgmt"].get::<String>().as_deref(), Some("sae"));
+    assert_eq!(security["psk"], value("hunter22"));
+    assert_eq!(security["key-mgmt"], value("sae"));
 }
 
-fn ask_agent(
+fn ask_agent<B>(
     center: &Center,
-    connection: &gio::DBusConnection,
+    connection: &zbus::blocking::Connection,
     method: &str,
-    parameters: &[Variant],
-) -> thread::JoinHandle<Result<Variant, glib::Error>> {
+    body: B,
+) -> thread::JoinHandle<zbus::Result<zbus::Message>>
+where
+    B: serde::Serialize + zbus::zvariant::DynamicType + Send + 'static,
+{
     let default = wait_called(center.bluez(), "RequestDefaultAgent");
+    let agent: OwnedObjectPath = default.args();
     let shell = default.sender.expect("the shell's name");
-    let agent = default.parameters.child_value(0);
     let (connection, method) = (connection.clone(), method.to_owned());
-    let parameters = Variant::tuple_from_iter(
-        std::iter::once(path(HEADPHONES).to_variant()).chain(parameters.iter().cloned()),
-    );
     thread::spawn(move || {
-        connection.call_sync(
-            Some(&shell),
-            agent.str().expect("an object path"),
-            "org.bluez.Agent1",
-            &method,
-            Some(&parameters),
-            None,
-            gio::DBusCallFlags::NONE,
-            -1,
-            gio::Cancellable::NONE,
+        connection.call_method(
+            Some(shell.as_str()),
+            agent.as_str(),
+            Some("org.bluez.Agent1"),
+            method.as_str(),
+            &body,
         )
     })
+}
+
+fn remote_error(error: &zbus::Error) -> Option<&str> {
+    match error {
+        zbus::Error::MethodError(name, _, _) => Some(name.as_str()),
+        _ => None,
+    }
 }
 
 fn wait_asked(center: &Center, before: [u8; 3]) {
@@ -3147,26 +3062,36 @@ fn wait_asked(center: &Center, before: [u8; 3]) {
 fn a_passkey_typed_pairs_the_device() {
     let center = Center::start();
     let before = center.screenshot().pixel(20, 300);
-    let asked = ask_agent(&center, center.bluez().connection(), "RequestPasskey", &[]);
+    let asked = ask_agent(
+        &center,
+        center.bluez().connection(),
+        "RequestPasskey",
+        (path(HEADPHONES),),
+    );
     wait_asked(&center, before);
     let compositor = center.session.compositor();
     compositor.type_text("012345");
     compositor.tap("Return");
-    let passkey = asked.join().unwrap().expect("a passkey");
-    assert_eq!(passkey.get::<(u32,)>(), Some((12345,)));
+    let passkey = asked.join().expect("agent thread").expect("a passkey");
+    assert_eq!(passkey.body().deserialize::<u32>().ok(), Some(12345));
 }
 
 #[test]
 fn a_passkey_takes_six_digits_at_most() {
     let center = Center::start();
     let before = center.screenshot().pixel(20, 300);
-    let asked = ask_agent(&center, center.bluez().connection(), "RequestPasskey", &[]);
+    let asked = ask_agent(
+        &center,
+        center.bluez().connection(),
+        "RequestPasskey",
+        (path(HEADPHONES),),
+    );
     wait_asked(&center, before);
     let compositor = center.session.compositor();
     compositor.type_text("6543210");
     compositor.tap("Return");
-    let passkey = asked.join().unwrap().expect("a passkey");
-    assert_eq!(passkey.get::<(u32,)>(), Some((654_321,)));
+    let passkey = asked.join().expect("agent thread").expect("a passkey");
+    assert_eq!(passkey.body().deserialize::<u32>().ok(), Some(654_321));
 }
 
 #[test]
@@ -3177,34 +3102,29 @@ fn a_passkey_to_compare_left_refuses_the_pairing() {
         &center,
         center.bluez().connection(),
         "RequestConfirmation",
-        &[123_456u32.to_variant()],
+        (path(HEADPHONES), 123_456u32),
     );
     wait_asked(&center, before);
     center.key("Escape");
-    let refused = asked.join().unwrap().expect_err("refused");
-    assert_eq!(
-        gio::DBusError::remote_error(&refused).as_deref(),
-        Some("org.bluez.Error.Rejected")
-    );
+    let refused = asked.join().expect("agent thread").expect_err("refused");
+    assert_eq!(remote_error(&refused), Some("org.bluez.Error.Rejected"));
 }
 
 #[test]
 fn only_bluez_asks_the_pairing_agent() {
     let center = Center::start();
-    let stranger = gio::DBusConnection::for_address_sync(
-        center.session.system_bus().address(),
-        gio::DBusConnectionFlags::AUTHENTICATION_CLIENT
-            | gio::DBusConnectionFlags::MESSAGE_BUS_CONNECTION,
-        None,
-        gio::Cancellable::NONE,
+    let stranger = center.session.system_bus().connect();
+    let refused = ask_agent(
+        &center,
+        &stranger,
+        "RequestAuthorization",
+        (path(HEADPHONES),),
     )
-    .expect("a connection of another program");
-    let refused = ask_agent(&center, &stranger, "RequestAuthorization", &[])
-        .join()
-        .unwrap()
-        .expect_err("refused");
+    .join()
+    .expect("agent thread")
+    .expect_err("refused");
     assert_eq!(
-        gio::DBusError::remote_error(&refused).as_deref(),
+        remote_error(&refused),
         Some("org.freedesktop.DBus.Error.AccessDenied")
     );
 }
@@ -3401,7 +3321,7 @@ fn a_connected_device_shows_its_battery() {
     center
         .bluez()
         .properties_of(HEADPHONES, "org.bluez.Battery1")
-        .set("Percentage", 20u8.to_variant());
+        .set("Percentage", value(20u8));
     wait_until("the battery's new level", || {
         row(&center.screenshot()) != at_80
     });
@@ -3421,7 +3341,7 @@ fn bluetooth_is_switched_off() {
     let center = Center::start();
     center.open_menu();
     center.click(BLUETOOTH_TOGGLE);
-    wait_set(center.bluez(), "Powered", &false.to_variant());
+    wait_set(center.bluez(), "Powered", &value(false));
 }
 
 #[test]
@@ -3431,7 +3351,7 @@ fn the_power_menu_suspends() {
     center.click_and_settle(POWER);
     center.click(choice(0));
     let suspend = wait_called(&center.logind, "Suspend");
-    assert_eq!(suspend.parameters.get::<(bool,)>(), Some((true,)));
+    assert!(suspend.args::<bool>());
 }
 
 #[test]
@@ -3722,7 +3642,7 @@ fn glass_and_the_microphone_are_switched_from_their_controls() {
     });
     center.click((814, NETWORK_TOGGLE.1));
     let muted = wait_called(&center.daemon, "SetInputMuted");
-    assert_eq!(muted.parameters.get::<(bool,)>(), Some((true,)));
+    assert!(muted.args::<bool>());
 }
 
 #[test]
@@ -4128,7 +4048,7 @@ fn a_held_volume_key_goes_on_turning_it_up() {
     center
         .daemon
         .properties(AUDIO_PATH)
-        .set("Volume", 0.2.to_variant());
+        .set("Volume", value(0.2_f64));
     let compositor = center.session.compositor();
     compositor.key("XF86AudioRaiseVolume", KeyAction::Press);
     thread::sleep(Duration::from_millis(1500));
@@ -4142,7 +4062,7 @@ fn the_volume_keys_go_louder_than_normal_once_allowed() {
     center
         .daemon
         .properties(AUDIO_PATH)
-        .set("Volume", 1.0.to_variant());
+        .set("Volume", value(1.0_f64));
     center.key("XF86AudioRaiseVolume");
     center.wait_volume(1.05);
 }
@@ -4153,7 +4073,7 @@ fn the_volume_keys_go_no_louder_than_normal_until_allowed() {
     center
         .daemon
         .properties(AUDIO_PATH)
-        .set("Volume", 0.98.to_variant());
+        .set("Volume", value(0.98_f64));
     center.key("XF86AudioRaiseVolume");
     center.wait_volume(1.0);
     center.key("XF86AudioRaiseVolume");
@@ -4165,12 +4085,10 @@ fn the_volume_keys_go_no_louder_than_normal_until_allowed() {
 fn the_mute_keys_mute_the_sound_and_the_microphone() {
     let center = Center::start();
     center.key("XF86AudioMute");
-    wait_until("the sound muted", || {
-        center.audio("Muted").get() == Some(true)
-    });
+    wait_until("the sound muted", || center.audio("Muted") == Some(true));
     center.key("XF86AudioMicMute");
     wait_until("the microphone muted", || {
-        center.audio("InputMuted").get() == Some(true)
+        center.audio("InputMuted") == Some(true)
     });
 }
 
@@ -4194,7 +4112,7 @@ fn the_on_screen_level_fills_red_while_louder_than_normal() {
     center
         .daemon
         .properties(AUDIO_PATH)
-        .set("Volume", 1.35.to_variant());
+        .set("Volume", value(1.35_f64));
     center.key("XF86AudioRaiseVolume");
     center.wait_volume(1.4);
     wait_until("the level filled red", || {
@@ -4375,7 +4293,7 @@ fn the_brightness_slider_sets_it() {
         BRIGHTNESS_Y,
     ));
     let set = wait_called(&center.daemon, "SetBrightness");
-    let (level,) = set.parameters.get::<(f64,)>().expect("a level");
+    let level: f64 = set.args();
     assert!((level - 0.25).abs() < 0.06, "the brightness set to {level}");
 }
 
@@ -4387,7 +4305,7 @@ fn a_turn_of_the_wheel_over_the_brightness_is_a_step() {
     compositor.move_pointer(BRIGHTNESS_LEFT.midpoint(BRIGHTNESS_RIGHT), BRIGHTNESS_Y);
     compositor.scroll(0.0, 1.0);
     let stepped = wait_called(&center.daemon, "StepBrightness");
-    assert_eq!(stepped.parameters.get::<(f64,)>(), Some((-0.05,)));
+    assert!((stepped.args::<f64>() - -0.05).abs() < f64::EPSILON);
 }
 
 #[test]
@@ -4397,7 +4315,7 @@ fn each_display_has_a_slider_while_they_are_not_the_same() {
     let center = Center::start();
     center.daemon.properties(BRIGHTNESS_PATH).set(
         "Displays",
-        vec![("eDP-1", 0.5, false), ("DP-1", 0.8, true)].to_variant(),
+        value(vec![("eDP-1", 0.5_f64, false), ("DP-1", 0.8_f64, true)]),
     );
     center.open_menu();
     center.click((
@@ -4405,7 +4323,7 @@ fn each_display_has_a_slider_while_they_are_not_the_same() {
         SECOND_DISPLAY_Y,
     ));
     let set = wait_called(&center.daemon, "SetDisplayBrightness");
-    let (display, level) = set.parameters.get::<(String, f64)>().expect("a display");
+    let (display, level): (String, f64) = set.args();
     assert_eq!(display, "DP-1");
     assert!((level - 0.25).abs() < 0.06, "the brightness set to {level}");
     assert!(center.daemon.calls_to("SetBrightness").is_empty());
@@ -4418,7 +4336,7 @@ fn displays_at_the_same_brightness_share_a_slider() {
     });
     center.daemon.properties(BRIGHTNESS_PATH).set(
         "Displays",
-        vec![("eDP-1", 0.5, false), ("DP-1", 0.8, true)].to_variant(),
+        value(vec![("eDP-1", 0.5_f64, false), ("DP-1", 0.8_f64, true)]),
     );
     center.open_menu();
     center.click((
@@ -4437,23 +4355,16 @@ fn a_brightness_set_elsewhere_shows_on_the_osd() {
         .session
         .session_bus()
         .connect()
-        .call_sync(
+        .call_method(
             Some("org.meridian.Shell"),
             "/org/meridian/Shell",
-            "org.gtk.Actions",
+            Some("org.gtk.Actions"),
             "Activate",
-            Some(
-                &(
-                    "brightness-osd",
-                    vec![0.3.to_variant()],
-                    std::collections::HashMap::<String, Variant>::new(),
-                )
-                    .to_variant(),
+            &(
+                "brightness-osd",
+                vec![value(0.3_f64)],
+                HashMap::<String, OwnedValue>::new(),
             ),
-            None,
-            gio::DBusCallFlags::NONE,
-            -1,
-            gio::Cancellable::NONE,
         )
         .expect("the action run");
     wait_until("the level to show", || center.shows(OSD, MENU_COLOR));
@@ -4466,8 +4377,7 @@ fn the_brightness_keys_step_it() {
         center
             .daemon
             .properties(BRIGHTNESS_PATH)
-            .get("Brightness")
-            .and_then(|level| level.get::<f64>())
+            .get_as::<f64>("Brightness")
             .expect("a brightness")
     };
     center.key("XF86MonBrightnessUp");
@@ -4507,39 +4417,25 @@ fn a_banner_shows_it_for_a_while() {
 fn the_oldest_goes_once_a_hundred_newer_are_listed() {
     let center = Center::start();
     let oldest = Notifier::send(&center.session, false);
-    let connection = gio::DBusConnection::for_address_sync(
-        center.session.session_bus().address(),
-        gio::DBusConnectionFlags::AUTHENTICATION_CLIENT
-            | gio::DBusConnectionFlags::MESSAGE_BUS_CONNECTION,
-        None,
-        gio::Cancellable::NONE,
-    )
-    .expect("a connection to the session bus");
-    let hints: HashMap<&str, Variant> = HashMap::new();
+    let connection = center.session.session_bus().connect();
+    let hints: HashMap<&str, OwnedValue> = HashMap::new();
     for count in 0..100 {
         connection
-            .call_sync(
+            .call_method(
                 Some("org.freedesktop.Notifications"),
                 "/org/freedesktop/Notifications",
-                "org.freedesktop.Notifications",
+                Some("org.freedesktop.Notifications"),
                 "Notify",
-                Some(
-                    &(
-                        "Chat",
-                        0u32,
-                        "",
-                        format!("Message {count}"),
-                        "",
-                        Vec::<String>::new(),
-                        &hints,
-                        -1i32,
-                    )
-                        .to_variant(),
+                &(
+                    "Chat",
+                    0u32,
+                    "",
+                    format!("Message {count}"),
+                    "",
+                    Vec::<String>::new(),
+                    &hints,
+                    -1i32,
                 ),
-                None,
-                gio::DBusCallFlags::NONE,
-                -1,
-                gio::Cancellable::NONE,
             )
             .expect("a notification sent");
     }
@@ -4796,16 +4692,12 @@ fn a_ringing_call_buzzes_on_until_it_is_answered() {
         .session
         .session_bus()
         .connect()
-        .call_sync(
+        .call_method(
             Some("org.freedesktop.Notifications"),
             "/org/freedesktop/Notifications",
-            "org.freedesktop.Notifications",
+            Some("org.freedesktop.Notifications"),
             "CloseNotification",
-            Some(&(notifier.id,).to_variant()),
-            None,
-            gio::DBusCallFlags::NONE,
-            -1,
-            gio::Cancellable::NONE,
+            &(notifier.id,),
         )
         .expect("the notification closed");
     notifier.wait_heard("Closed 3");
@@ -5241,7 +5133,7 @@ impl Center {
             .into_iter()
             .filter(|call| call.method.starts_with("Play"))
             .map(|call| {
-                let (name,) = call.parameters.get::<(String,)>().expect("a name");
+                let name: String = call.args();
                 (call.method, name)
             })
             .collect()
@@ -5316,9 +5208,9 @@ fn the_charger_is_heard_plugged_and_pulled() {
     let center = Center::start();
     let upower = center.battery.properties(UPOWER_PATH);
     let_services_be_read();
-    upower.set("OnBattery", true.to_variant());
+    upower.set("OnBattery", value(true));
     center.wait_sound("Play", "power-unplug");
-    upower.set("OnBattery", false.to_variant());
+    upower.set("OnBattery", value(false));
     center.wait_sound("Play", "power-plug");
 }
 
@@ -5329,18 +5221,17 @@ fn a_battery_running_low_is_told_of_and_saves_power_until_it_charges() {
     let profiles = center.profiles.properties(PROFILES_PATH);
     let mode = || {
         profiles
-            .get("ActiveProfile")
-            .and_then(|mode| mode.get::<String>())
+            .get_as::<String>("ActiveProfile")
             .unwrap_or_default()
     };
     let_services_be_read();
-    battery.set("Percentage", 19.0.to_variant());
+    battery.set("Percentage", value(19.0_f64));
     center.wait_sound("Play", "battery-low");
     wait_until("Power Saver", || mode() == "power-saver");
-    battery.set("Percentage", 4.0.to_variant());
+    battery.set("Percentage", value(4.0_f64));
     center.wait_sound("Play", "battery-caution");
     // Charging.
-    battery.set("State", 1u32.to_variant());
+    battery.set("State", value(1u32));
     wait_until("the mode before", || mode() == "balanced");
 }
 
@@ -5351,15 +5242,14 @@ fn a_mode_picked_while_saving_power_is_kept_once_it_charges() {
     let profiles = center.profiles.properties(PROFILES_PATH);
     let mode = || {
         profiles
-            .get("ActiveProfile")
-            .and_then(|mode| mode.get::<String>())
+            .get_as::<String>("ActiveProfile")
             .unwrap_or_default()
     };
     let_services_be_read();
-    battery.set("Percentage", 15.0.to_variant());
+    battery.set("Percentage", value(15.0_f64));
     wait_until("Power Saver", || mode() == "power-saver");
-    profiles.set("ActiveProfile", "performance".to_variant());
-    battery.set("State", 1u32.to_variant());
+    profiles.set("ActiveProfile", value("performance"));
+    battery.set("State", value(1u32));
     let_services_be_read();
     assert_eq!(mode(), "performance");
 }
@@ -5386,9 +5276,9 @@ fn the_battery_on_the_bar_is_red_nearly_empty_and_green_charging() {
     let battery = center.battery.properties(BATTERY_PATH);
     let_services_be_read();
     assert_eq!(bar_pixels(&center, reddish), 0);
-    battery.set("Percentage", 4.0.to_variant());
+    battery.set("Percentage", value(4.0_f64));
     wait_until("a red battery", || bar_pixels(&center, reddish) > 4);
-    battery.set("State", 1u32.to_variant());
+    battery.set("State", value(1u32));
     wait_until("a green battery", || bar_pixels(&center, greenish) > 4);
     assert_eq!(bar_pixels(&center, reddish), 0);
 }
@@ -5408,12 +5298,12 @@ fn the_card_tells_how_long_the_battery_has_left_while_it_is_known() {
     center
         .battery
         .properties(UPOWER_PATH)
-        .set("OnBattery", true.to_variant());
+        .set("OnBattery", value(true));
     let_services_be_read();
     center.open_menu();
     let beside = center.screenshot().pixel(520, 300);
     let percentage = pill_text(&center);
-    battery.set("TimeToEmpty", 9000i64.to_variant());
+    battery.set("TimeToEmpty", value(9000i64));
     wait_until("the time left", || pill_text(&center) > percentage + 20);
     assert_eq!(
         center.screenshot().pixel(520, 300),
@@ -5421,11 +5311,11 @@ fn the_card_tells_how_long_the_battery_has_left_while_it_is_known() {
         "the card grew wider"
     );
     // Charging, it tells the time to full, and nothing while unknown.
-    battery.set("State", 1u32.to_variant());
+    battery.set("State", value(1u32));
     wait_until("no time told", || pill_text(&center) < percentage + 20);
     center.session.compositor().settle();
     let charging = pill_text(&center);
-    battery.set("TimeToFull", 1800i64.to_variant());
+    battery.set("TimeToFull", value(1800i64));
     wait_until("the time to full", || pill_text(&center) > charging + 20);
 }
 
@@ -5433,16 +5323,16 @@ fn the_card_tells_how_long_the_battery_has_left_while_it_is_known() {
 fn a_battery_held_at_its_limit_while_plugged_in_tells_no_time_left() {
     let center = Center::start();
     let upower = center.battery.properties(UPOWER_PATH);
-    upower.set("OnBattery", true.to_variant());
+    upower.set("OnBattery", value(true));
     let_services_be_read();
     center.open_menu();
     let percentage = pill_text(&center);
     center
         .battery
         .properties(BATTERY_PATH)
-        .set("TimeToEmpty", 7_948_800i64.to_variant());
+        .set("TimeToEmpty", value(7_948_800i64));
     wait_until("the time left", || pill_text(&center) > percentage + 20);
-    upower.set("OnBattery", false.to_variant());
+    upower.set("OnBattery", value(false));
     wait_until("no time told", || pill_text(&center) < percentage + 20);
 }
 
@@ -5451,9 +5341,9 @@ fn the_network_is_heard_lost_and_found() {
     let center = Center::start();
     let manager = center.network().properties(NM);
     let_services_be_read();
-    manager.set("State", 20u32.to_variant());
+    manager.set("State", value(20u32));
     center.wait_sound("Play", "network-connectivity-lost");
-    manager.set("State", 70u32.to_variant());
+    manager.set("State", value(70u32));
     center.wait_sound("Play", "network-connectivity-established");
 }
 
@@ -5466,18 +5356,18 @@ fn a_network_growing_stronger_or_faster_is_not_read_again() {
     });
     let_services_be_read();
     let read = network.calls_to("ListConnections").len();
-    network.properties(HOME).set("Strength", 30u8.to_variant());
-    network.properties(CAFE).set("Strength", 90u8.to_variant());
+    network.properties(HOME).set("Strength", value(30u8));
+    network.properties(CAFE).set("Strength", value(90u8));
     network
         .properties_of(WIFI, "org.freedesktop.NetworkManager.Device.Wireless")
-        .set("Bitrate", 866_700u32.to_variant());
+        .set("Bitrate", value(866_700u32));
     let_services_be_read();
     assert_eq!(
         network.calls_to("ListConnections").len(),
         read,
         "read again for a strength or a bitrate"
     );
-    network.properties(WIFI).set("State", 50u32.to_variant());
+    network.properties(WIFI).set("State", value(50u32));
     wait_until("the network read again", || {
         network.calls_to("ListConnections").len() > read
     });
@@ -5522,20 +5412,17 @@ fn the_lock_screen_is_told_how_many_wait_from_the_apps_it_may_show() {
     });
     let connection = center.session.session_bus().connect();
     let waiting = || -> Vec<(String, u32)> {
-        let (apps,): (Vec<(String, String, u32)>,) = connection
-            .call_sync(
+        let apps: Vec<(String, String, u32)> = connection
+            .call_method(
                 Some("org.freedesktop.Notifications"),
                 "/org/freedesktop/Notifications",
-                "org.meridian.Notifications",
+                Some("org.meridian.Notifications"),
                 "LockScreen",
-                None,
-                Some(glib::VariantTy::new("(a(ssu))").expect("a type")),
-                gio::DBusCallFlags::NONE,
-                -1,
-                gio::Cancellable::NONE,
+                &(),
             )
             .expect("the lock screen told")
-            .get()
+            .body()
+            .deserialize()
             .expect("apps and counts");
         apps.into_iter()
             .map(|(app, _, count)| (app, count))
@@ -5762,7 +5649,7 @@ fn a_symbol_put_in_the_place_of_another_fades_in_as_that_one_fades_out() {
     center
         .daemon
         .properties(AUDIO_PATH)
-        .set("Muted", true.to_variant());
+        .set("Muted", value(true));
     let seen = (0..40)
         .map(|_| {
             thread::sleep(Duration::from_millis(40));
@@ -5793,9 +5680,9 @@ fn the_symbol_of_a_network_being_joined_pulses() {
     let network = center.network();
     network
         .properties(NM)
-        .set("PrimaryConnectionType", "".to_variant());
-    network.properties(WIRED).set("State", 30u32.to_variant());
-    network.properties(WIFI).set("State", 50u32.to_variant());
+        .set("PrimaryConnectionType", value(""));
+    network.properties(WIRED).set("State", value(30u32));
+    network.properties(WIFI).set("State", value(50u32));
     let before = symbols_shown(&center);
     wait_until("the symbol of no network yet", || {
         symbols_shown(&center) != before
@@ -5840,21 +5727,19 @@ impl Center {
     }
 
     fn next_song_cover(&self, cover: Option<&std::path::Path>) {
-        let url =
-            cover.map(|cover| glib::filename_to_uri(cover, None).expect("the cover's address"));
+        let url = cover.map(meridian_desktop::exec::uri_of_path);
         self.next_song_cover_at(url.as_deref());
     }
 
     fn next_song_cover_at(&self, url: Option<&str>) {
-        let mut metadata = HashMap::from([
-            ("xesam:title", "Another Song".to_variant()),
-            ("xesam:artist", vec!["Someone Else"].to_variant()),
+        let mut metadata: HashMap<&str, Value<'_>> = HashMap::from([
+            ("xesam:title", Value::from("Another Song")),
+            ("xesam:artist", Value::from(vec!["Someone Else"])),
         ]);
         if let Some(url) = url {
-            metadata.insert("mpris:artUrl", url.to_variant());
+            metadata.insert("mpris:artUrl", Value::from(url));
         }
-        self.player_properties()
-            .set("Metadata", metadata.to_variant());
+        self.player_properties().set("Metadata", value(metadata));
     }
 
     fn icon_cover(&self) -> std::path::PathBuf {
@@ -5905,11 +5790,11 @@ fn a_song_played_again_after_a_pause_shows() {
     assert!(center.shows_no_song(), "the first song seen shown");
     center
         .player_properties()
-        .set("PlaybackStatus", "Paused".to_variant());
+        .set("PlaybackStatus", value("Paused"));
     assert!(center.shows_no_song(), "a song shown as it paused");
     center
         .player_properties()
-        .set("PlaybackStatus", "Playing".to_variant());
+        .set("PlaybackStatus", value("Playing"));
     wait_until("the song to show", || center.shows(SONG_COVER, [255, 0, 0]));
 }
 
@@ -6172,11 +6057,11 @@ const BLUETOOTH_EDGE: (i32, i32) = (904, 97);
 
 fn bluetooth_off(center: &Center) {
     center.click(BLUETOOTH_TOGGLE);
-    wait_set(center.bluez(), "Powered", &false.to_variant());
+    wait_set(center.bluez(), "Powered", &value(false));
     center
         .bluez()
         .properties(ADAPTER)
-        .set("Powered", false.to_variant());
+        .set("Powered", value(false));
 }
 
 #[test]
@@ -6262,7 +6147,7 @@ fn the_screenshot_goes_to_the_start_with_no_battery() {
     center
         .battery
         .properties(BATTERY_PATH)
-        .set("IsPresent", false.to_variant());
+        .set("IsPresent", value(false));
     let desktop = center.screenshot().pixel(480, 400);
     center.open_menu();
     center.click(AT_THE_START);
@@ -6724,23 +6609,16 @@ fn settings_connects_to_a_pc_through_the_shell() {
     let (started, _) = pair_with_desk(&center.session);
     let bus = center.session.session_bus();
     bus.connect()
-        .call_sync(
+        .call_method(
             Some("org.meridian.Shell"),
             "/org/meridian/Shell",
-            "org.gtk.Actions",
+            Some("org.gtk.Actions"),
             "Activate",
-            Some(
-                &(
-                    "stream-connect",
-                    vec!["ab12".to_variant()],
-                    HashMap::<String, Variant>::new(),
-                )
-                    .to_variant(),
+            &(
+                "stream-connect",
+                vec![value("ab12")],
+                HashMap::<String, OwnedValue>::new(),
             ),
-            None,
-            gio::DBusCallFlags::NONE,
-            -1,
-            gio::Cancellable::NONE,
         )
         .expect("the shell takes the action");
     wait_until("the stream started", || {
@@ -6842,20 +6720,21 @@ bus.close_sync(None)
     let connection = center.session.session_bus().connect();
     wait_until("the notification listed", || {
         connection
-            .call_sync(
+            .call_method(
                 Some("org.freedesktop.Notifications"),
                 "/org/freedesktop/Notifications",
-                "org.meridian.Notifications",
+                Some("org.meridian.Notifications"),
                 "LockScreen",
-                None,
-                Some(glib::VariantTy::new("(a(ssu))").expect("a type")),
-                gio::DBusCallFlags::NONE,
-                -1,
-                gio::Cancellable::NONE,
+                &(),
             )
             .ok()
-            .and_then(|apps| apps.get::<(Vec<(String, String, u32)>,)>())
-            .is_some_and(|(apps,)| {
+            .and_then(|reply| {
+                reply
+                    .body()
+                    .deserialize::<Vec<(String, String, u32)>>()
+                    .ok()
+            })
+            .is_some_and(|apps| {
                 apps.iter()
                     .any(|(app, _, count)| app == "Gone" && *count == 1)
             })
@@ -6864,33 +6743,24 @@ bus.close_sync(None)
 
 fn notify_with_hints(session: &Session, hints: &[(&str, &str)]) {
     let connection = session.session_bus().connect();
-    let hints: HashMap<&str, Variant> = hints
-        .iter()
-        .map(|&(key, value)| (key, value.to_variant()))
-        .collect();
+    let hints: HashMap<&str, OwnedValue> =
+        hints.iter().map(|&(key, val)| (key, value(val))).collect();
     connection
-        .call_sync(
+        .call_method(
             Some("org.freedesktop.Notifications"),
             "/org/freedesktop/Notifications",
-            "org.freedesktop.Notifications",
+            Some("org.freedesktop.Notifications"),
             "Notify",
-            Some(
-                &(
-                    "Tester",
-                    0u32,
-                    "",
-                    "Alert",
-                    "",
-                    Vec::<String>::new(),
-                    hints,
-                    -1i32,
-                )
-                    .to_variant(),
+            &(
+                "Tester",
+                0u32,
+                "",
+                "Alert",
+                "",
+                Vec::<String>::new(),
+                hints,
+                -1i32,
             ),
-            Some(glib::VariantTy::new("(u)").expect("a type")),
-            gio::DBusCallFlags::NONE,
-            -1,
-            gio::Cancellable::NONE,
         )
         .expect("the notification sent");
 }
@@ -6899,7 +6769,7 @@ fn daemon_sound_args(daemon: &Service, method: &str) -> Vec<String> {
     daemon
         .calls_to(method)
         .into_iter()
-        .filter_map(|call| call.parameters.get::<(String,)>().map(|(arg,)| arg))
+        .filter_map(|call| call.try_args::<String>().ok())
         .collect()
 }
 
@@ -6954,44 +6824,37 @@ notify({"sound-name": GLib.Variant("s", "device-added")})
 fn notify_call(session: &Session, replaces: u32, ringing: bool) -> u32 {
     let connection = session.session_bus().connect();
     let mut hints = HashMap::from([
-        ("urgency", (u8::from(ringing) + 1).to_variant()),
-        ("suppress-sound", true.to_variant()),
+        ("urgency", value(u8::from(ringing) + 1)),
+        ("suppress-sound", value(true)),
     ]);
     if ringing {
-        hints.insert("category", "call.incoming".to_variant());
+        hints.insert("category", value("call.incoming"));
     }
     connection
-        .call_sync(
+        .call_method(
             Some("org.freedesktop.Notifications"),
             "/org/freedesktop/Notifications",
-            "org.freedesktop.Notifications",
+            Some("org.freedesktop.Notifications"),
             "Notify",
-            Some(
-                &(
-                    "Phone",
-                    replaces,
-                    "",
-                    if ringing {
-                        "Incoming call"
-                    } else {
-                        "Missed call"
-                    },
-                    "",
-                    Vec::<String>::new(),
-                    hints,
-                    -1i32,
-                )
-                    .to_variant(),
+            &(
+                "Phone",
+                replaces,
+                "",
+                if ringing {
+                    "Incoming call"
+                } else {
+                    "Missed call"
+                },
+                "",
+                Vec::<String>::new(),
+                hints,
+                -1i32,
             ),
-            Some(glib::VariantTy::new("(u)").expect("a type")),
-            gio::DBusCallFlags::NONE,
-            -1,
-            gio::Cancellable::NONE,
         )
         .expect("the call notification sent")
-        .get::<(u32,)>()
+        .body()
+        .deserialize()
         .expect("its id")
-        .0
 }
 
 #[test]
@@ -7045,53 +6908,42 @@ fn notify_with_image(session: &Session) -> u32 {
     let connection = session.session_bus().connect();
     let image = (2_i32, 2_i32, 8_i32, true, 8_i32, 4_i32, vec![255_u8; 16]);
     let hints = HashMap::from([
-        ("image-data", image.to_variant()),
-        ("suppress-sound", true.to_variant()),
+        ("image-data", value(image)),
+        ("suppress-sound", value(true)),
     ]);
     connection
-        .call_sync(
+        .call_method(
             Some("org.freedesktop.Notifications"),
             "/org/freedesktop/Notifications",
-            "org.freedesktop.Notifications",
+            Some("org.freedesktop.Notifications"),
             "Notify",
-            Some(
-                &(
-                    "Photos",
-                    0u32,
-                    "",
-                    "Album",
-                    "Ready",
-                    Vec::<String>::new(),
-                    hints,
-                    -1i32,
-                )
-                    .to_variant(),
+            &(
+                "Photos",
+                0u32,
+                "",
+                "Album",
+                "Ready",
+                Vec::<String>::new(),
+                hints,
+                -1i32,
             ),
-            Some(glib::VariantTy::new("(u)").expect("a type")),
-            gio::DBusCallFlags::NONE,
-            -1,
-            gio::Cancellable::NONE,
         )
         .expect("notification with image sent")
-        .get::<(u32,)>()
+        .body()
+        .deserialize()
         .expect("its id")
-        .0
 }
 
 fn close_notification(session: &Session, id: u32) {
     session
         .session_bus()
         .connect()
-        .call_sync(
+        .call_method(
             Some("org.freedesktop.Notifications"),
             "/org/freedesktop/Notifications",
-            "org.freedesktop.Notifications",
+            Some("org.freedesktop.Notifications"),
             "CloseNotification",
-            Some(&(id,).to_variant()),
-            None,
-            gio::DBusCallFlags::NONE,
-            -1,
-            gio::Cancellable::NONE,
+            &(id,),
         )
         .expect("notification closed");
 }

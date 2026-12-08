@@ -11,13 +11,17 @@ use std::{
     io::{BufRead, BufReader},
     path::PathBuf,
     process::{Child, Command, Stdio},
+    sync::{Arc, Mutex},
     thread,
     time::{Duration, Instant},
 };
 
-use gio::{DBusCallFlags, DBusConnection, DBusConnectionFlags, prelude::*};
-use glib::Variant;
+use serde::Serialize;
 use tempfile::TempDir;
+use zbus::{
+    blocking::{Connection, Proxy, connection},
+    zvariant::{DynamicType, OwnedValue},
+};
 
 const NAME: &str = "org.meridian.Daemon";
 const PATH: &str = "/org/meridian/Audio";
@@ -45,7 +49,7 @@ fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
 
 struct Session {
     processes: Vec<Killed>,
-    bus: DBusConnection,
+    bus: Connection,
     address: String,
     directory: TempDir,
 }
@@ -85,14 +89,10 @@ impl Session {
             fs::create_dir_all(root.join(name)).unwrap();
         }
         let (bus, address) = bus(root, "bus");
-        let connection = DBusConnection::for_address_sync(
-            &address,
-            DBusConnectionFlags::AUTHENTICATION_CLIENT
-                | DBusConnectionFlags::MESSAGE_BUS_CONNECTION,
-            None,
-            gio::Cancellable::NONE,
-        )
-        .unwrap();
+        let connection = connection::Builder::address(address.as_str())
+            .unwrap()
+            .build()
+            .unwrap();
         Self {
             processes: vec![bus],
             bus: connection,
@@ -190,18 +190,14 @@ impl Session {
         self.processes.push(Killed(child));
         wait_until("the daemon's name", || {
             self.bus
-                .call_sync(
+                .call_method(
                     Some("org.freedesktop.DBus"),
                     "/org/freedesktop/DBus",
-                    "org.freedesktop.DBus",
+                    Some("org.freedesktop.DBus"),
                     "NameHasOwner",
-                    Some(&(NAME,).to_variant()),
-                    None,
-                    DBusCallFlags::NONE,
-                    -1,
-                    gio::Cancellable::NONE,
+                    &(NAME,),
                 )
-                .is_ok_and(|reply| reply.get() == Some((true,)))
+                .is_ok_and(|reply| reply.body().deserialize::<bool>() == Ok(true))
         });
     }
 
@@ -209,57 +205,58 @@ impl Session {
         let mut session = Self::start();
         session.start_sound();
         session.start_daemon();
-        wait_until("an output", || {
-            session.get("Available") == true.to_variant()
-        });
+        wait_until("an output", || session.get::<bool>("Available"));
         session
     }
 
-    fn get(&self, property: &str) -> Variant {
+    fn get<T: TryFrom<OwnedValue>>(&self, property: &str) -> T
+    where
+        T::Error: std::fmt::Debug,
+    {
         self.get_of(PATH, INTERFACE, property)
     }
 
-    fn privacy(&self, property: &str) -> Variant {
+    fn privacy<T: TryFrom<OwnedValue>>(&self, property: &str) -> T
+    where
+        T::Error: std::fmt::Debug,
+    {
         self.get_of(PRIVACY_PATH, PRIVACY, property)
     }
 
-    fn get_of(&self, path: &str, interface: &str, property: &str) -> Variant {
-        let reply = self
+    fn get_of<T: TryFrom<OwnedValue>>(&self, path: &str, interface: &str, property: &str) -> T
+    where
+        T::Error: std::fmt::Debug,
+    {
+        let value: OwnedValue = self
             .bus
-            .call_sync(
+            .call_method(
                 Some(NAME),
                 path,
-                "org.freedesktop.DBus.Properties",
+                Some("org.freedesktop.DBus.Properties"),
                 "Get",
-                Some(&(interface, property).to_variant()),
-                None,
-                DBusCallFlags::NONE,
-                -1,
-                gio::Cancellable::NONE,
+                &(interface, property),
             )
+            .unwrap()
+            .body()
+            .deserialize()
             .unwrap();
-        reply.child_value(0).as_variant().unwrap()
+        value.try_into().unwrap()
     }
 
     fn volume(&self) -> f64 {
-        self.get("Volume").get().unwrap()
+        self.get("Volume")
     }
 
-    fn try_call(&self, method: &str, arguments: &Variant) -> Result<Variant, glib::Error> {
-        self.bus.call_sync(
-            Some(NAME),
-            PATH,
-            INTERFACE,
-            method,
-            Some(arguments),
-            None,
-            DBusCallFlags::NONE,
-            -1,
-            gio::Cancellable::NONE,
-        )
+    fn try_call<B: Serialize + DynamicType>(
+        &self,
+        method: &str,
+        arguments: &B,
+    ) -> zbus::Result<zbus::Message> {
+        self.bus
+            .call_method(Some(NAME), PATH, Some(INTERFACE), method, arguments)
     }
 
-    fn call(&self, method: &str, arguments: &Variant) {
+    fn call<B: Serialize + DynamicType>(&self, method: &str, arguments: &B) {
         self.try_call(method, arguments).unwrap();
     }
 
@@ -581,7 +578,7 @@ fn loudest_recorded(pid: u32, file: &std::path::Path) -> Vec<f32> {
 }
 
 fn streams(session: &Session) -> Streams {
-    session.get("Streams").get().unwrap()
+    session.get("Streams")
 }
 
 fn close(a: f64, b: f64) -> bool {
@@ -592,16 +589,19 @@ fn close(a: f64, b: f64) -> bool {
 fn the_outputs_are_listed_by_description_with_the_default_first_chosen() {
     let session = Session::with_sound();
     assert_eq!(
-        session.get("Outputs"),
-        vec![("one", "Speakers-one"), ("two", "Speakers-two")].to_variant()
+        session.get::<Vec<(String, String)>>("Outputs"),
+        vec![
+            ("one".to_owned(), "Speakers-one".to_owned()),
+            ("two".to_owned(), "Speakers-two".to_owned()),
+        ]
     );
-    assert_eq!(session.get("DefaultOutput"), "one".to_variant());
+    assert_eq!(session.get::<String>("DefaultOutput"), "one");
 }
 
 #[test]
 fn a_volume_set_is_the_default_outputs() {
     let session = Session::with_sound();
-    session.call("SetVolume", &(0.25,).to_variant());
+    session.call("SetVolume", &(0.25_f64,));
     wait_until("the volume set", || close(session.volume(), 0.25));
     let (volume, muted) = session.wpctl_volume();
     assert!(close(volume, 0.25), "wpctl tells {volume}");
@@ -618,29 +618,29 @@ fn the_volume_follows_what_others_set() {
 #[test]
 fn muting_keeps_the_volume_and_turning_it_up_unmutes() {
     let session = Session::with_sound();
-    session.call("SetVolume", &(0.4,).to_variant());
+    session.call("SetVolume", &(0.4_f64,));
     wait_until("the volume set", || close(session.volume(), 0.4));
-    session.call("SetMuted", &(true,).to_variant());
-    wait_until("muted", || session.get("Muted") == true.to_variant());
+    session.call("SetMuted", &(true,));
+    wait_until("muted", || session.get::<bool>("Muted"));
     assert!(close(session.volume(), 0.4));
-    session.call("SetVolume", &(0.6,).to_variant());
-    wait_until("unmuted", || session.get("Muted") == false.to_variant());
+    session.call("SetVolume", &(0.6_f64,));
+    wait_until("unmuted", || !session.get::<bool>("Muted"));
     assert!(close(session.volume(), 0.6));
 }
 
 #[test]
 fn the_balance_leans_to_one_side_and_holds_as_the_volume_changes() {
     let session = Session::with_sound();
-    assert_eq!(session.get("Channels"), vec!["FL", "FR"].to_variant());
-    session.call("SetBalance", &(-0.5,).to_variant());
-    let balance = || session.get("Balance").get::<f64>().unwrap();
+    assert_eq!(session.get::<Vec<String>>("Channels"), ["FL", "FR"]);
+    session.call("SetBalance", &(-0.5_f64,));
+    let balance = || session.get::<f64>("Balance");
     wait_until("the balance set", || close(balance(), -0.5));
     let channels = session.channel_volumes("one");
     assert!(
         close(channels[0], 1.0) && close(channels[1], 0.5_f64.powi(3)),
         "{channels:?}"
     );
-    session.call("SetVolume", &(0.4,).to_variant());
+    session.call("SetVolume", &(0.4_f64,));
     wait_until("the volume set", || close(session.volume(), 0.4));
     assert!(close(balance(), -0.5), "{}", balance());
 }
@@ -648,21 +648,19 @@ fn the_balance_leans_to_one_side_and_holds_as_the_volume_changes() {
 #[test]
 fn the_default_output_is_chosen() {
     let session = Session::with_sound();
-    session.call("SetDefaultOutput", &("two",).to_variant());
+    session.call("SetDefaultOutput", &("two",));
     wait_until("the second output", || {
-        session.get("DefaultOutput") == "two".to_variant()
+        session.get::<String>("DefaultOutput") == "two"
     });
 }
 
 #[test]
 fn the_default_input_is_muted() {
     let session = Session::with_sound();
-    wait_until("an input", || session.get("HasInput") == true.to_variant());
-    assert_eq!(session.get("InputMuted"), false.to_variant());
-    session.call("SetInputMuted", &(true,).to_variant());
-    wait_until("the input muted", || {
-        session.get("InputMuted") == true.to_variant()
-    });
+    wait_until("an input", || session.get::<bool>("HasInput"));
+    assert!(!session.get::<bool>("InputMuted"));
+    session.call("SetInputMuted", &(true,));
+    wait_until("the input muted", || session.get::<bool>("InputMuted"));
 }
 
 #[test]
@@ -679,25 +677,25 @@ fn the_inputs_are_listed_and_the_default_one_chosen() {
         ],
     );
     wait_until("both inputs", || {
-        session.get("Inputs")
-            == vec![("headset", "Headset"), ("microphone", "Microphone")].to_variant()
+        session.get::<Vec<(String, String)>>("Inputs")
+            == vec![
+                ("headset".to_owned(), "Headset".to_owned()),
+                ("microphone".to_owned(), "Microphone".to_owned()),
+            ]
     });
-    session.call("SetDefaultInput", &("headset",).to_variant());
+    session.call("SetDefaultInput", &("headset",));
     wait_until("the headset chosen", || {
-        session.get("DefaultInput") == "headset".to_variant()
+        session.get::<String>("DefaultInput") == "headset"
     });
 }
 
 #[test]
 fn the_default_inputs_volume_is_set() {
     let session = Session::with_sound();
-    wait_until("an input", || session.get("HasInput") == true.to_variant());
-    session.call("SetInputVolume", &(0.3,).to_variant());
+    wait_until("an input", || session.get::<bool>("HasInput"));
+    session.call("SetInputVolume", &(0.3_f64,));
     wait_until("the input's volume set", || {
-        session
-            .get("InputVolume")
-            .get::<f64>()
-            .is_some_and(|volume| close(volume, 0.3))
+        close(session.get("InputVolume"), 0.3)
     });
     let told = session.run("wpctl", &["get-volume", "@DEFAULT_AUDIO_SOURCE@"]);
     assert!(told.contains("0.30"), "wpctl said {told:?}");
@@ -720,13 +718,13 @@ fn an_app_playing_is_listed_and_its_volume_set() {
     // Named by its program, which pw-play is a link to, as it gives no id
     // of its own.
     wait_until("the app named", || streams(&session)[0].3 == "pw-cat");
-    session.call("SetStreamVolume", &(id, 0.4).to_variant());
+    session.call("SetStreamVolume", &(id, 0.4_f64));
     wait_until("the app's volume set", || {
         streams(&session)
             .iter()
             .any(|stream| stream.0 == id && close(stream.4, 0.4))
     });
-    session.call("SetStreamMuted", &(id, true).to_variant());
+    session.call("SetStreamMuted", &(id, true));
     wait_until("the app muted", || {
         streams(&session)
             .iter()
@@ -752,7 +750,7 @@ fn an_app_sent_to_another_output_plays_there_until_sent_back() {
     });
     let target = |session: &Session| streams(session)[0].6.clone();
     assert_eq!(target(&session), "");
-    session.call("SetStreamTarget", &(id, "two").to_variant());
+    session.call("SetStreamTarget", &(id, "two"));
     wait_until("the app sent", || target(&session) == "two");
     wait_until("the app playing there", || session.linked(id) == ["two"]);
     session.processes.pop();
@@ -767,7 +765,7 @@ fn an_app_sent_to_another_output_plays_there_until_sent_back() {
     wait_until("the app playing there again", || {
         session.linked(id) == ["two"]
     });
-    session.call("SetStreamTarget", &(id, "").to_variant());
+    session.call("SetStreamTarget", &(id, ""));
     wait_until("the app sent back", || target(&session).is_empty());
     wait_until("the app playing on the default", || {
         session.linked(id) == ["one"]
@@ -778,12 +776,12 @@ fn an_app_sent_to_another_output_plays_there_until_sent_back() {
 fn an_app_recording_is_listed_and_its_volume_set() {
     let mut session = Session::with_sound();
     session.record("Recorder", "microphone");
-    let recording = || -> Streams { session.get("RecordingStreams").get().unwrap() };
+    let recording = || -> Streams { session.get("RecordingStreams") };
     wait_until("the app recording", || {
         recording().iter().any(|stream| stream.1 == "Recorder")
     });
     let id = recording()[0].0;
-    session.call("SetStreamVolume", &(id, 0.4).to_variant());
+    session.call("SetStreamVolume", &(id, 0.4_f64));
     wait_until("the app's volume set", || close(recording()[0].4, 0.4));
     assert!(streams(&session).is_empty(), "{:?}", streams(&session));
 }
@@ -792,11 +790,9 @@ fn an_app_recording_is_listed_and_its_volume_set() {
 fn sound_that_starts_later_is_found() {
     let mut session = Session::start();
     session.start_daemon();
-    assert_eq!(session.get("Available"), false.to_variant());
+    assert!(!session.get::<bool>("Available"));
     session.start_sound();
-    wait_until("an output", || {
-        session.get("Available") == true.to_variant()
-    });
+    wait_until("an output", || session.get::<bool>("Available"));
 }
 
 #[test]
@@ -804,12 +800,10 @@ fn sound_that_goes_away_is_announced_gone() {
     let mut session = Session::with_sound();
     // PipeWire, after the bus.
     session.processes.remove(1);
-    wait_until("no output", || {
-        session.get("Available") == false.to_variant()
-    });
+    wait_until("no output", || !session.get::<bool>("Available"));
     assert_eq!(
-        session.get("Outputs"),
-        Vec::<(String, String)>::new().to_variant()
+        session.get::<Vec<(String, String)>>("Outputs"),
+        Vec::<(String, String)>::new()
     );
 }
 
@@ -817,16 +811,16 @@ fn sound_that_goes_away_is_announced_gone() {
 fn apps_recording_sound_are_named_until_they_stop() {
     let mut session = Session::with_sound();
     assert_eq!(
-        session.privacy("Recording"),
-        Vec::<String>::new().to_variant()
+        session.privacy::<Vec<String>>("Recording"),
+        Vec::<String>::new()
     );
     session.record("Recorder", "microphone");
     wait_until("the app recording", || {
-        session.privacy("Recording") == vec!["Recorder"].to_variant()
+        session.privacy::<Vec<String>>("Recording") == ["Recorder"]
     });
     session.processes.pop();
     wait_until("no app recording", || {
-        session.privacy("Recording") == Vec::<String>::new().to_variant()
+        session.privacy::<Vec<String>>("Recording").is_empty()
     });
 }
 
@@ -837,10 +831,10 @@ fn a_filter_taking_the_microphone_is_not_an_app_recording() {
     session.record("Recorder", "filter.source");
     wait_until("the filter running", || session.running("filter.capture"));
     wait_until("the app recording", || {
-        session.privacy("Recording") == vec!["Recorder"].to_variant()
+        session.privacy::<Vec<String>>("Recording") == ["Recorder"]
     });
     let streams: Vec<(u32, String, String, String, f64, bool, String)> =
-        session.get("RecordingStreams").get().unwrap();
+        session.get("RecordingStreams");
     assert_eq!(
         streams
             .iter()
@@ -855,7 +849,7 @@ fn a_filter_taking_the_microphone_for_no_app_is_recording() {
     let mut session = Session::with_sound();
     session.filter("filter.capture", "microphone", None);
     wait_until("the filter recording", || {
-        session.privacy("Recording") == vec!["filter.capture"].to_variant()
+        session.privacy::<Vec<String>>("Recording") == ["filter.capture"]
     });
 }
 
@@ -872,7 +866,7 @@ fn filters_reading_each_other_are_recording() {
             .is_ok_and(|status| status.success())
     });
     wait_until("the filters recording", || {
-        session.privacy("Recording") == vec!["first.capture", "second.capture"].to_variant()
+        session.privacy::<Vec<String>>("Recording") == ["first.capture", "second.capture"]
     });
 }
 
@@ -882,7 +876,7 @@ fn an_app_recording_is_named_whatever_it_says_of_its_stream() {
     session.record_with("Grouped", "microphone", "node.link-group=group");
     session.record_with("Monitoring", "microphone", "stream.monitor=true");
     wait_until("the apps recording", || {
-        session.privacy("Recording") == vec!["Grouped", "Monitoring"].to_variant()
+        session.privacy::<Vec<String>>("Recording") == ["Grouped", "Monitoring"]
     });
 }
 
@@ -911,7 +905,7 @@ fn a_recording_node_is_reported_regardless_of_its_media_class() {
         wait_until("the spy running", || session.running(name));
     }
     wait_until("non-standard recording nodes", || {
-        session.privacy("Recording") == vec!["HiddenSpy", "InternalSpy", "SinkSpy"].to_variant()
+        session.privacy::<Vec<String>>("Recording") == ["HiddenSpy", "InternalSpy", "SinkSpy"]
     });
 }
 
@@ -946,8 +940,8 @@ fn recording_from_an_audio_duplex_node_is_reported_while_playback_is_not() {
     wait_until("player running", || session.running("duplex-player"));
     thread::sleep(Duration::from_millis(200));
     assert_eq!(
-        session.privacy("Recording"),
-        Vec::<String>::new().to_variant()
+        session.privacy::<Vec<String>>("Recording"),
+        Vec::<String>::new()
     );
 
     let capture = session.directory.path().join("duplex-rec.wav");
@@ -968,7 +962,7 @@ fn recording_from_an_audio_duplex_node_is_reported_while_playback_is_not() {
     });
     wait_until("recorder running", || session.running("duplex-rec"));
     wait_until("duplex recording reported", || {
-        session.privacy("Recording") == vec!["DuplexRecorder"].to_variant()
+        session.privacy::<Vec<String>>("Recording") == ["DuplexRecorder"]
     });
 }
 
@@ -996,7 +990,7 @@ fn a_nameless_recording_node_still_reports_recording() {
         })
     });
     wait_until("non-empty recording label", || {
-        let recording: Vec<String> = session.privacy("Recording").get().unwrap();
+        let recording: Vec<String> = session.privacy("Recording");
         recording.len() == 1 && !recording[0].is_empty()
     });
 }
@@ -1005,7 +999,7 @@ fn a_nameless_recording_node_still_reports_recording() {
 fn what_is_played_and_the_levels_are_not_recording() {
     let mut session = Session::with_sound();
     session.record_with("Played", "one", "stream.capture.sink=true");
-    session.call("WatchLevels", &().to_variant());
+    session.call("WatchLevels", &());
     wait_until("the meters and the recording running", || {
         let running = |name: &str| {
             session
@@ -1018,7 +1012,7 @@ fn what_is_played_and_the_levels_are_not_recording() {
     });
     session.record("Recorder", "microphone");
     wait_until("the app recording", || {
-        session.privacy("Recording") == vec!["Recorder"].to_variant()
+        session.privacy::<Vec<String>>("Recording") == ["Recorder"]
     });
 }
 
@@ -1027,9 +1021,9 @@ fn a_sandboxed_app_recording_is_named_by_its_sandbox() {
     let mut session = Session::with_sound();
     session.record_sandboxed("Other", "microphone");
     wait_until("the app recording", || {
-        session.privacy("Recording") == vec![BOXED_APP].to_variant()
+        session.privacy::<Vec<String>>("Recording") == [BOXED_APP]
     });
-    let streams: Streams = session.get("RecordingStreams").get().unwrap();
+    let streams: Streams = session.get("RecordingStreams");
     assert_eq!(
         streams
             .iter()
@@ -1043,12 +1037,10 @@ fn a_sandboxed_app_recording_is_named_by_its_sandbox() {
 fn a_camera_in_use_is_filming() {
     let mut session = Session::with_sound();
     session.add_video_source("camera", "device.api=v4l2");
-    assert_eq!(session.privacy("Filming"), false.to_variant());
+    assert!(!session.privacy::<bool>("Filming"));
     session.watch("Meeting", "camera");
-    wait_until("the camera filming", || {
-        session.privacy("Filming") == true.to_variant()
-    });
-    assert_eq!(session.privacy("SharingScreen"), false.to_variant());
+    wait_until("the camera filming", || session.privacy::<bool>("Filming"));
+    assert!(!session.privacy::<bool>("SharingScreen"));
 }
 
 #[test]
@@ -1057,12 +1049,12 @@ fn the_screen_is_shared_while_the_portals_stream_is_taken() {
     session.add_video_source("meridian-screencast", "");
     session.watch("Meeting", "meridian-screencast");
     wait_until("the screen shared", || {
-        session.privacy("SharingScreen") == true.to_variant()
+        session.privacy::<bool>("SharingScreen")
     });
-    assert_eq!(session.privacy("Filming"), false.to_variant());
+    assert!(!session.privacy::<bool>("Filming"));
     session.processes.pop();
     wait_until("the screen no longer shared", || {
-        session.privacy("SharingScreen") == false.to_variant()
+        !session.privacy::<bool>("SharingScreen")
     });
 }
 
@@ -1070,7 +1062,7 @@ fn the_screen_is_shared_while_the_portals_stream_is_taken() {
 fn a_sound_of_the_theme_plays_as_a_notification_until_it_ends() {
     let session = Session::with_sound();
     session.add_sound("meridian-test", 1);
-    session.call("Play", &("meridian-test",).to_variant());
+    session.call("Play", &("meridian-test",));
     wait_until("the sound playing", || !session.sounds_playing().is_empty());
     assert_eq!(session.sounds_playing(), ["Notification"]);
     assert!(streams(&session).is_empty(), "{:?}", streams(&session));
@@ -1080,7 +1072,7 @@ fn a_sound_of_the_theme_plays_as_a_notification_until_it_ends() {
 #[test]
 fn a_sound_the_theme_lacks_plays_nothing() {
     let session = Session::with_sound();
-    session.call("Play", &("meridian-nothing-of-the-sort",).to_variant());
+    session.call("Play", &("meridian-nothing-of-the-sort",));
     thread::sleep(Duration::from_millis(500));
     assert!(session.sounds_playing().is_empty());
 }
@@ -1091,21 +1083,9 @@ fn a_sound_name_with_a_path_is_refused() {
     let outside = session.directory.path().join("outside.wav");
     fs::write(&outside, silence(2)).unwrap();
     let absolute = outside.with_extension("").to_string_lossy().into_owned();
-    assert!(
-        session
-            .try_call("Play", &(absolute.as_str(),).to_variant())
-            .is_err()
-    );
-    assert!(
-        session
-            .try_call("PlayIfQuiet", &("../outside",).to_variant())
-            .is_err()
-    );
-    assert!(
-        session
-            .try_call("Play", &("../../outside",).to_variant())
-            .is_err()
-    );
+    assert!(session.try_call("Play", &(absolute.as_str(),)).is_err());
+    assert!(session.try_call("PlayIfQuiet", &("../outside",)).is_err());
+    assert!(session.try_call("Play", &("../../outside",)).is_err());
     thread::sleep(Duration::from_millis(300));
     assert!(session.sounds_playing().is_empty());
 }
@@ -1115,7 +1095,7 @@ fn concurrent_sounds_are_capped() {
     let session = Session::with_sound();
     session.add_sound("meridian-long", 5);
     for _ in 0..20 {
-        session.call("Play", &("meridian-long",).to_variant());
+        session.call("Play", &("meridian-long",));
     }
     wait_until("sounds playing", || !session.sound_ids().is_empty());
     thread::sleep(Duration::from_millis(300));
@@ -1133,17 +1113,17 @@ fn a_quiet_sound_waits_for_an_app_and_another_sound_but_not_for_itself() {
     session.add_sound("meridian-other", 3);
     session.play("Player");
     wait_until("the app playing", || session.app_running("Player"));
-    session.call("PlayIfQuiet", &("meridian-test",).to_variant());
+    session.call("PlayIfQuiet", &("meridian-test",));
     thread::sleep(Duration::from_millis(500));
     assert!(session.sounds_playing().is_empty());
 
     session.processes.pop();
     wait_until("the app gone", || !session.app_running("Player"));
-    session.call("PlayIfQuiet", &("meridian-test",).to_variant());
+    session.call("PlayIfQuiet", &("meridian-test",));
     wait_until("the sound playing", || session.sound_ids().len() == 1);
     let first = session.sound_ids()[0];
     // Long before the first would end by itself.
-    session.call("PlayIfQuiet", &("meridian-test",).to_variant());
+    session.call("PlayIfQuiet", &("meridian-test",));
     let deadline = Instant::now() + Duration::from_secs(1);
     loop {
         let ids = session.sound_ids();
@@ -1154,9 +1134,9 @@ fn a_quiet_sound_waits_for_an_app_and_another_sound_but_not_for_itself() {
         thread::sleep(Duration::from_millis(50));
     }
 
-    session.call("Play", &("meridian-other",).to_variant());
+    session.call("Play", &("meridian-other",));
     wait_until("another sound playing", || session.sound_ids().len() == 2);
-    session.call("PlayIfQuiet", &("meridian-test",).to_variant());
+    session.call("PlayIfQuiet", &("meridian-test",));
     thread::sleep(Duration::from_millis(500));
     assert_eq!(session.sound_ids().len(), 2, "played over another sound");
 }
@@ -1167,7 +1147,7 @@ fn a_quiet_sound_does_not_wait_for_a_filter() {
     session.add_sound("meridian-test", 3);
     session.filter("filter.capture", "microphone", None);
     wait_until("the filter running", || session.running("filter.capture"));
-    session.call("PlayIfQuiet", &("meridian-test",).to_variant());
+    session.call("PlayIfQuiet", &("meridian-test",));
     wait_until("the sound playing", || session.sound_ids().len() == 1);
 }
 
@@ -1180,18 +1160,16 @@ fn a_sound_is_heard_as_loud_as_the_alert_volume_says() {
         .update::<meridian_config::groups::Sound>(|sound| sound.alert_volume = 0.5)
         .unwrap();
     session.start_daemon();
-    wait_until("an output", || {
-        session.get("Available") == true.to_variant()
-    });
-    session.call("SetDefaultOutput", &("one",).to_variant());
+    wait_until("an output", || session.get::<bool>("Available"));
+    session.call("SetDefaultOutput", &("one",));
     wait_until("the first output", || {
-        session.get("DefaultOutput") == "one".to_variant()
+        session.get::<String>("DefaultOutput") == "one"
     });
     session.add_tone("meridian-tone", 1);
     let recorded = root.join("recorded.wav");
     let recording = session.record_output("one", &recorded);
     wait_until("the recorder", || session.app_running("pw-record"));
-    session.call("Play", &("meridian-tone",).to_variant());
+    session.call("Play", &("meridian-tone",));
     wait_until("the tone playing", || !session.sounds_playing().is_empty());
     wait_until("the tone over", || session.sounds_playing().is_empty());
     let loudest = loudest_recorded(recording, &recorded)
@@ -1208,78 +1186,89 @@ fn a_speaker_tested_is_heard_from_that_speaker_alone() {
     let recorded = session.directory.path().join("recorded.wav");
     let recording = session.record_output("one", &recorded);
     wait_until("the recorder", || session.app_running("pw-record"));
-    session.call("TestChannel", &("FL",).to_variant());
+    session.call("TestChannel", &("FL",));
     wait_until("the tone playing", || !session.sounds_playing().is_empty());
     wait_until("the tone over", || session.sounds_playing().is_empty());
     let loudest = loudest_recorded(recording, &recorded);
     assert!(loudest[0] > 0.4 && loudest[1] < 0.01, "{loudest:?}");
 }
 
+struct LevelWatcher {
+    heard: Arc<Mutex<(f64, f64)>>,
+    connection: Connection,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+impl LevelWatcher {
+    fn start(address: &str) -> Self {
+        let connection = connection::Builder::address(address)
+            .unwrap()
+            .build()
+            .unwrap();
+        let proxy = Proxy::new(&connection, NAME, PATH, INTERFACE).unwrap();
+        let signals = proxy.receive_signal("Levels").unwrap();
+        let heard = Arc::new(Mutex::new((0.0_f64, 0.0_f64)));
+        let told = Arc::clone(&heard);
+        let thread = thread::spawn(move || {
+            for signal in signals {
+                if let Ok((output, input)) = signal.body().deserialize::<(f64, f64)>() {
+                    let mut peaks = told.lock().unwrap();
+                    peaks.0 = f64::max(peaks.0, output);
+                    peaks.1 = f64::max(peaks.1, input);
+                }
+            }
+        });
+        Self {
+            heard,
+            connection,
+            thread: Some(thread),
+        }
+    }
+
+    fn peaks(&self) -> (f64, f64) {
+        *self.heard.lock().unwrap()
+    }
+}
+
+impl Drop for LevelWatcher {
+    fn drop(&mut self) {
+        let _ = self.connection.clone().close();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
 #[test]
 fn the_levels_are_told_while_watched_without_counting_as_recording() {
     let session = Session::with_sound();
     session.add_tone("meridian-tone", 2);
-    let context = glib::MainContext::new();
-    let heard = std::rc::Rc::new(std::cell::Cell::new((0.0, 0.0)));
-    let told = std::rc::Rc::clone(&heard);
-    let _subscription = context
-        .with_thread_default(|| {
-            session.bus.subscribe_to_signal(
-                Some(NAME),
-                Some(INTERFACE),
-                Some("Levels"),
-                Some(PATH),
-                None,
-                gio::DBusSignalFlags::NONE,
-                move |signal| {
-                    let (output, input): (f64, f64) = signal.parameters.get().unwrap();
-                    let (loudest, _) = told.get();
-                    told.set((f64::max(loudest, output), input));
-                },
-            )
-        })
-        .unwrap();
-    session.call("WatchLevels", &().to_variant());
+    let levels = LevelWatcher::start(&session.address);
+    session.call("WatchLevels", &());
     wait_until("the meters", || session.meters() == 2);
-    session.call("Play", &("meridian-tone",).to_variant());
-    wait_until("the tone heard", || {
-        while context.iteration(false) {}
-        heard.get().0 > 0.7
-    });
+    session.call("Play", &("meridian-tone",));
+    wait_until("the tone heard", || levels.peaks().0 > 0.7);
     assert_eq!(
-        session.privacy("Recording"),
-        Vec::<String>::new().to_variant()
+        session.privacy::<Vec<String>>("Recording"),
+        Vec::<String>::new()
     );
-    assert_eq!(session.get("RecordingStreams"), Streams::new().to_variant());
-    session.call("UnwatchLevels", &().to_variant());
+    assert_eq!(session.get::<Streams>("RecordingStreams"), Streams::new());
+    session.call("UnwatchLevels", &());
     wait_until("the meters gone", || session.meters() == 0);
 }
 
 #[test]
 fn the_levels_stop_once_whoever_watched_them_goes() {
     let session = Session::with_sound();
-    let watcher = DBusConnection::for_address_sync(
-        &session.address,
-        DBusConnectionFlags::AUTHENTICATION_CLIENT | DBusConnectionFlags::MESSAGE_BUS_CONNECTION,
-        None,
-        gio::Cancellable::NONE,
-    )
-    .unwrap();
+    let watcher = connection::Builder::address(session.address.as_str())
+        .unwrap()
+        .build()
+        .unwrap();
     watcher
-        .call_sync(
-            Some(NAME),
-            PATH,
-            INTERFACE,
-            "WatchLevels",
-            None,
-            None,
-            DBusCallFlags::NONE,
-            -1,
-            gio::Cancellable::NONE,
-        )
+        .call_method(Some(NAME), PATH, Some(INTERFACE), "WatchLevels", &())
         .unwrap();
     wait_until("the meters", || session.meters() == 2);
-    watcher.close_sync(gio::Cancellable::NONE).unwrap();
+    watcher.close().unwrap();
     wait_until("the meters gone", || session.meters() == 0);
 }
 
@@ -1303,46 +1292,29 @@ fn the_input_level_follows_what_the_microphone_hears() {
             .status()
             .is_ok_and(|status| status.success())
     });
-    let context = glib::MainContext::new();
-    let heard = std::rc::Rc::new(std::cell::Cell::new(0.0));
-    let told = std::rc::Rc::clone(&heard);
-    let _subscription = context
-        .with_thread_default(|| {
-            session.bus.subscribe_to_signal(
-                Some(NAME),
-                Some(INTERFACE),
-                Some("Levels"),
-                Some(PATH),
-                None,
-                gio::DBusSignalFlags::NONE,
-                move |signal| {
-                    let (_, input): (f64, f64) = signal.parameters.get().unwrap();
-                    told.set(f64::max(told.get(), input));
-                },
-            )
-        })
-        .unwrap();
-    session.call("WatchLevels", &().to_variant());
-    wait_until("the microphone heard", || {
-        while context.iteration(false) {}
-        heard.get() > 0.7
-    });
+    let levels = LevelWatcher::start(&session.address);
+    session.call("WatchLevels", &());
+    wait_until("the microphone heard", || levels.peaks().1 > 0.7);
 }
 
-fn assert_invalid_args(session: &Session, method: &str, args: &Variant) {
+fn assert_invalid_args<B: Serialize + DynamicType + std::fmt::Debug>(
+    session: &Session,
+    method: &str,
+    args: &B,
+) {
     let Err(error) = session.try_call(method, args) else {
-        panic!("{method}({args}) must fail with InvalidArgs");
+        panic!("{method}({args:?}) must fail with InvalidArgs");
     };
     assert!(
-        error.message().contains("InvalidArgs"),
-        "{method}({args}) error: {error}"
+        error.to_string().contains("InvalidArgs"),
+        "{method}({args:?}) error: {error}"
     );
 }
 
 #[test]
 fn non_finite_audio_values_are_rejected_without_changing_state() {
     let mut session = Session::with_sound();
-    wait_until("an input", || session.get("HasInput") == true.to_variant());
+    wait_until("an input", || session.get::<bool>("HasInput"));
     session.play("FiniteCheck");
     let mut id = 0;
     wait_until("the stream playing", || {
@@ -1354,22 +1326,16 @@ fn non_finite_audio_values_are_rejected_without_changing_state() {
                 true
             })
     });
-    session.call("SetVolume", &(0.6_f64,).to_variant());
-    session.call("SetMuted", &(true,).to_variant());
-    session.call("SetBalance", &(0.25_f64,).to_variant());
-    session.call("SetInputVolume", &(0.7_f64,).to_variant());
-    session.call("SetStreamVolume", &(id, 0.5_f64).to_variant());
+    session.call("SetVolume", &(0.6_f64,));
+    session.call("SetMuted", &(true,));
+    session.call("SetBalance", &(0.25_f64,));
+    session.call("SetInputVolume", &(0.7_f64,));
+    session.call("SetStreamVolume", &(id, 0.5_f64));
     let state_intact = || {
         close(session.volume(), 0.6)
-            && session.get("Muted") == true.to_variant()
-            && session
-                .get("Balance")
-                .get::<f64>()
-                .is_some_and(|balance| close(balance, 0.25))
-            && session
-                .get("InputVolume")
-                .get::<f64>()
-                .is_some_and(|volume| close(volume, 0.7))
+            && session.get::<bool>("Muted")
+            && close(session.get("Balance"), 0.25)
+            && close(session.get("InputVolume"), 0.7)
             && streams(&session)
                 .iter()
                 .any(|stream| stream.0 == id && close(stream.4, 0.5))
@@ -1378,9 +1344,9 @@ fn non_finite_audio_values_are_rejected_without_changing_state() {
 
     for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         for method in ["SetVolume", "SetBalance", "SetInputVolume"] {
-            assert_invalid_args(&session, method, &(bad,).to_variant());
+            assert_invalid_args(&session, method, &(bad,));
         }
-        assert_invalid_args(&session, "SetStreamVolume", &(id, bad).to_variant());
+        assert_invalid_args(&session, "SetStreamVolume", &(id, bad));
     }
 
     assert!(state_intact());

@@ -1,9 +1,8 @@
 //! The display turning with the device, as a stand-in for iio-sensor-proxy
 //! on the session's own system bus tells it.
 
-use glib::prelude::*;
 use meridian_config::groups::Toggles;
-use meridian_testing::{Service, Session, Window, wait_until};
+use meridian_testing::{Reply, Service, Session, Window, value, wait_until};
 
 const SENSORS: &str = "net.hadess.SensorProxy";
 const SENSORS_PATH: &str = "/net/hadess/SensorProxy";
@@ -23,11 +22,11 @@ fn sensors_found(session: &Session, found: bool, orientation: &str) -> Service {
         .object_with_properties(
             SENSORS_PATH,
             INTROSPECTION,
-            &[
-                ("HasAccelerometer", found.to_variant()),
-                ("AccelerometerOrientation", orientation.to_variant()),
+            [
+                ("HasAccelerometer", value(found)),
+                ("AccelerometerOrientation", value(orientation)),
             ],
-            |_, _| Ok(None),
+            |_, _| Ok(Reply::empty()),
         )
         .start(session.system_bus().address())
 }
@@ -35,7 +34,7 @@ fn sensors_found(session: &Session, found: bool, orientation: &str) -> Service {
 fn turn(sensors: &Service, orientation: &str) {
     sensors
         .properties(SENSORS_PATH)
-        .set("AccelerometerOrientation", orientation.to_variant());
+        .set("AccelerometerOrientation", value(orientation));
 }
 
 fn size(session: &Session) -> (i32, i32) {
@@ -72,7 +71,7 @@ fn an_accelerometer_found_after_the_sensors_came_turns_the_display() {
     });
     sensors
         .properties(SENSORS_PATH)
-        .set("HasAccelerometer", true.to_variant());
+        .set("HasAccelerometer", value(true));
     turn(&sensors, "left-up");
     wait_until("the display standing", || size(&session) == (640, 960));
 }

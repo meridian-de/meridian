@@ -1467,17 +1467,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "92d699e522242e69e3003b94ecc1f960f3a5e015aa7c5d7486e65ad01dd94f5e"
 
 [[package]]
-name = "futures-executor"
-version = "0.3.34"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "031b47cf1a3c6cc8bc2fc76cd437f521619387907d469316e7c0bc278f1f5432"
-dependencies = [
- "futures-core",
- "futures-task",
- "futures-util",
-]
-
-[[package]]
 name = "futures-io"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1613,100 +1602,16 @@ dependencies = [
 ]
 
 [[package]]
-name = "gio"
-version = "0.22.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "536990682bab3b8bf68a78d298ccae69702a114290b096edf2bec6eb2e4013b3"
-dependencies = [
- "futures-channel",
- "futures-core",
- "futures-io",
- "futures-util",
- "gio-sys",
- "glib",
- "libc",
- "pin-project-lite",
- "smallvec",
-]
-
-[[package]]
-name = "gio-sys"
-version = "0.22.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b9c253490f9a475047f109bf6ccb68c407e9d186b7bfab01849188f4e669e669"
-dependencies = [
- "glib-sys",
- "gobject-sys",
- "libc",
- "system-deps 9.0.1",
- "windows-sys 0.61.2",
-]
-
-[[package]]
 name = "glam"
 version = "0.33.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "37bfe73dc8ec21f54d181e5a60554327ec3f1c600c455a75ccbfc65d2106a6c4"
 
 [[package]]
-name = "glib"
-version = "0.22.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c9c4cbf1972a07741ae5ce9b23a582a90efc69745fc713f8b037b8d962f604da"
-dependencies = [
- "bitflags",
- "futures-channel",
- "futures-core",
- "futures-executor",
- "futures-task",
- "futures-util",
- "gio-sys",
- "glib-macros",
- "glib-sys",
- "gobject-sys",
- "libc",
- "memchr",
- "smallvec",
-]
-
-[[package]]
-name = "glib-macros"
-version = "0.22.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d4014e54e2049108c93cf278b64e89f490849402e09b455a25dfa2098cc35093"
-dependencies = [
- "heck",
- "proc-macro2",
- "quote",
- "syn 3.0.10",
-]
-
-[[package]]
-name = "glib-sys"
-version = "0.22.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8b01e8b94529c2698b98f765b887f1e001b76195c1e25d1139aa9336019e745d"
-dependencies = [
- "libc",
- "system-deps 9.0.1",
-]
-
-[[package]]
 name = "glob"
 version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
-
-[[package]]
-name = "gobject-sys"
-version = "0.22.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "07595c9ba696bd9819cb6a8df39f08078f3dd679508fe052dd558492c2053834"
-dependencies = [
- "glib-sys",
- "libc",
- "system-deps 9.0.1",
-]
 
 [[package]]
 name = "group"
@@ -2647,7 +2552,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "26590d55b8819f9c6b0d95d9d12dc9edbfd1f2413e88814a33b631ac049bb51f"
 dependencies = [
  "semver",
- "system-deps 7.0.8",
+ "system-deps",
 ]
 
 [[package]]
@@ -2728,7 +2633,7 @@ dependencies = [
  "libspa-sys",
  "nom 8.0.0",
  "rustix 1.1.6",
- "system-deps 7.0.8",
+ "system-deps",
 ]
 
 [[package]]
@@ -2739,7 +2644,7 @@ checksum = "3b6e17bdaf63ed0d5e4144022624032b41fd9733112e8c74ac26fc9bf1291924"
 dependencies = [
  "bindgen",
  "cc",
- "system-deps 7.0.8",
+ "system-deps",
 ]
 
 [[package]]
@@ -2851,8 +2756,6 @@ dependencies = [
  "foldhash",
  "futures-util",
  "gbm",
- "gio",
- "glib",
  "input",
  "jiff",
  "libc",
@@ -2927,7 +2830,6 @@ dependencies = [
  "async-process",
  "futures-channel",
  "futures-util",
- "glib",
  "jiff",
  "meridian-config",
  "meridian-desktop",
@@ -3020,8 +2922,6 @@ name = "meridian-daemon"
 version = "0.1.0"
 dependencies = [
  "futures-util",
- "gio",
- "glib",
  "hound",
  "lewton",
  "meridian-config",
@@ -3180,7 +3080,6 @@ dependencies = [
  "async-io",
  "async-process",
  "futures-util",
- "glib",
  "meridian-config",
  "meridian-dm",
  "meridian-face",
@@ -3235,7 +3134,6 @@ name = "meridian-keyboard"
 version = "0.1.0"
 dependencies = [
  "futures-util",
- "glib",
  "meridian-config",
  "meridian-control",
  "meridian-device",
@@ -3270,8 +3168,6 @@ dependencies = [
  "futures-channel",
  "futures-util",
  "getrandom 0.4.3",
- "gio",
- "glib",
  "hkdf 0.13.0",
  "hmac 0.13.0",
  "jiff",
@@ -3327,8 +3223,6 @@ version = "0.1.0"
 dependencies = [
  "async-channel",
  "futures-util",
- "gio",
- "glib",
  "jiff",
  "libpam-sys",
  "meridian-config",
@@ -3399,7 +3293,6 @@ version = "0.1.0"
 dependencies = [
  "base64ct",
  "futures-util",
- "glib",
  "meridian-desktop",
  "meridian-dirs",
  "meridian-files",
@@ -3506,8 +3399,6 @@ version = "0.1.0"
 dependencies = [
  "async-io",
  "futures-util",
- "gio",
- "glib",
  "meridian-desktop",
  "meridian-i18n",
  "meridian-keyring",
@@ -3535,8 +3426,6 @@ dependencies = [
  "futures-util",
  "gbm",
  "getrandom 0.4.3",
- "gio",
- "glib",
  "jiff",
  "libc",
  "meridian-accent",
@@ -3655,8 +3544,6 @@ dependencies = [
  "async-io",
  "async-process",
  "futures-util",
- "gio",
- "glib",
  "jiff",
  "meridian-accent",
  "meridian-applets",
@@ -3707,8 +3594,6 @@ dependencies = [
  "async-io",
  "async-process",
  "futures-util",
- "gio",
- "glib",
  "jiff",
  "libc",
  "meridian-accent",
@@ -3781,8 +3666,6 @@ dependencies = [
  "evdev",
  "futures-util",
  "getrandom 0.4.3",
- "gio",
- "glib",
  "hex",
  "hound",
  "libc",
@@ -3826,7 +3709,6 @@ name = "meridian-style"
 version = "0.1.0"
 dependencies = [
  "futures-util",
- "glib",
  "meridian-accent",
  "meridian-config",
  "meridian-dirs",
@@ -3855,19 +3737,21 @@ dependencies = [
 name = "meridian-testing"
 version = "0.1.0"
 dependencies = [
- "gio",
- "glib",
  "meridian",
  "meridian-config",
+ "meridian-desktop",
  "meridian-dmem",
+ "meridian-loop",
  "meridian-text",
  "rustix 1.1.6",
+ "serde",
  "tempfile",
  "wayland-client",
  "wayland-protocols",
  "wayland-protocols-misc",
  "wayland-protocols-wlr",
  "xkbcommon",
+ "zbus",
 ]
 
 [[package]]
@@ -3917,8 +3801,6 @@ dependencies = [
  "drm-ffi",
  "drm-fourcc",
  "futures-util",
- "gio",
- "glib",
  "icu_normalizer",
  "meridian-accent",
  "meridian-canvas",
@@ -4483,7 +4365,7 @@ checksum = "9ce653f53e63e5b93853218092ee9a8906a5d082c92f3f1db26316955dd63ce0"
 dependencies = [
  "bindgen",
  "libspa-sys",
- "system-deps 7.0.8",
+ "system-deps",
 ]
 
 [[package]]
@@ -5434,19 +5316,6 @@ name = "system-deps"
 version = "7.0.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "396a35feb67335377e0251fcbc1092fc85c484bd4e3a7a54319399da127796e7"
-dependencies = [
- "cfg-expr",
- "heck",
- "pkg-config",
- "toml",
- "version-compare",
-]
-
-[[package]]
-name = "system-deps"
-version = "9.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "db551ad38aac61d5e0343e0eeeb0163be3115c4e23b6a025959570ee0c03c67d"
 dependencies = [
  "cfg-expr",
  "heck",

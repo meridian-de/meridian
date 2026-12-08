@@ -5,7 +5,7 @@ use std::{
     process::{Command, Stdio},
 };
 
-use gio::{DBusConnection, DBusConnectionFlags};
+use zbus::blocking::Connection;
 
 use crate::Killed;
 
@@ -59,32 +59,25 @@ impl Bus {
     }
 
     /// A connection of the test's own.
-    pub fn connect(&self) -> DBusConnection {
-        DBusConnection::for_address_sync(
-            &self.address,
-            DBusConnectionFlags::AUTHENTICATION_CLIENT
-                | DBusConnectionFlags::MESSAGE_BUS_CONNECTION,
-            None,
-            gio::Cancellable::NONE,
-        )
-        .expect("a connection to the test's bus")
+    pub fn connect(&self) -> Connection {
+        zbus::blocking::connection::Builder::address(self.address.as_str())
+            .expect("the bus's address is valid")
+            .build()
+            .expect("a connection to the test's bus")
     }
 
     /// Whether someone has `name` on this bus.
-    pub fn has_owner(&self, connection: &DBusConnection, name: &str) -> bool {
-        use glib::prelude::*;
+    pub fn has_owner(&self, connection: &Connection, name: &str) -> bool {
         connection
-            .call_sync(
+            .call_method(
                 Some("org.freedesktop.DBus"),
                 "/org/freedesktop/DBus",
-                "org.freedesktop.DBus",
+                Some("org.freedesktop.DBus"),
                 "NameHasOwner",
-                Some(&(name,).to_variant()),
-                None,
-                gio::DBusCallFlags::NONE,
-                -1,
-                gio::Cancellable::NONE,
+                &(name,),
             )
-            .is_ok_and(|reply| reply.get() == Some((true,)))
+            .ok()
+            .and_then(|reply| reply.body().deserialize::<bool>().ok())
+            .unwrap_or(false)
     }
 }

@@ -1,8 +1,10 @@
 use crate::support;
-use std::{os::unix::net::UnixStream, path::Path};
+use std::{
+    collections::HashMap,
+    os::{fd::OwnedFd, unix::net::UnixStream},
+    path::Path,
+};
 
-use gio::prelude::*;
-use glib::variant::Handle;
 use meridian::{
     control::{Event, KeyAction, LayoutSwitch, Request, Response, WindowInfo},
     settings::{Action, KeyRepeat, KeyboardLayout, Shortcut, TileGaps, parse_accelerator},
@@ -729,7 +731,7 @@ fn holding_the_power_button(
     let directory = tempfile::tempdir().expect("a directory");
     let bus = Bus::start(directory.path());
     let logind = Service::builder("org.freedesktop.login1")
-        .object_passing_fds("/org/freedesktop/login1", LOGIND_XML, move |call| {
+        .object("/org/freedesktop/login1", LOGIND_XML, move |call| {
             if refusing && call.method != "Inhibit" {
                 return Err((
                     "org.freedesktop.DBus.Error.AccessDenied".to_owned(),
@@ -737,12 +739,10 @@ fn holding_the_power_button(
                 ));
             }
             Ok(if call.method == "Inhibit" {
-                Reply {
-                    value: Some((Handle(0),).to_variant()),
-                    fds: vec![UnixStream::pair().expect("a socket pair").0.into()],
-                }
+                let fd = OwnedFd::from(UnixStream::pair().expect("a socket pair").0);
+                Reply::with((zbus::zvariant::OwnedFd::from(fd),))
             } else {
-                Reply::default()
+                Reply::empty()
             })
         })
         .start(&bus.address);
@@ -761,10 +761,7 @@ fn holding_the_power_button(
         "the power button taken from logind",
     );
     let inhibit = logind.calls_to("Inhibit");
-    let (what, _, _, mode) = inhibit[0]
-        .parameters
-        .get::<(String, String, String, String)>()
-        .expect("what to inhibit");
+    let (what, _, _, mode): (String, String, String, String) = inhibit[0].args();
     assert_eq!(
         (what.as_str(), mode.as_str()),
         ("handle-power-key", "block")
@@ -778,10 +775,7 @@ fn the_power_button_held_from_logind_suspends() {
         holding_the_power_button(PowerButton::Suspend, false, false);
     session.key("XF86PowerOff", KeyAction::Tap);
     wait_until(|| !logind.calls_to("Suspend").is_empty(), "a suspend");
-    assert_eq!(
-        logind.calls_to("Suspend")[0].parameters.get::<(bool,)>(),
-        Some((true,))
-    );
+    assert_eq!(logind.calls_to("Suspend")[0].args::<(bool,)>(), (true,));
     assert!(logind.calls_to("PowerOff").is_empty());
 }
 
@@ -820,7 +814,7 @@ fn a_handheld_s_power_button_held_opens_the_power_menu() {
     let directory = tempfile::tempdir().expect("a directory");
     let bus = Bus::start(directory.path());
     let shell = Service::builder("org.meridian.Shell")
-        .object("/org/meridian/Shell", SHELL_XML, |_| Ok(None))
+        .object("/org/meridian/Shell", SHELL_XML, |_| Ok(Reply::empty()))
         .start(&bus.address);
     let address = bus.address.clone();
     let session = Session::configured(|config| {
@@ -833,7 +827,15 @@ fn a_handheld_s_power_button_held_opens_the_power_menu() {
         shell
             .calls_to("Activate")
             .iter()
-            .filter_map(|call| call.parameters.child_value(0).get::<String>())
+            .filter_map(|call| {
+                call.try_args::<(
+                    String,
+                    Vec<zbus::zvariant::OwnedValue>,
+                    HashMap<String, zbus::zvariant::OwnedValue>,
+                )>()
+                .ok()
+                .map(|(action, _, _)| action)
+            })
             .collect()
     };
     session.key("XF86PowerOff", KeyAction::Press);

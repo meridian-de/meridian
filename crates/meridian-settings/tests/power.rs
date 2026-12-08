@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use glib::prelude::*;
+use zbus::zvariant::{OwnedObjectPath, Value};
 
 use super::*;
 
@@ -75,16 +75,16 @@ fn with_services(services: &mut Vec<Service>) -> Settings {
             let bus = session.system_bus().address();
             let profiles = ["power-saver", "balanced", "performance"]
                 .iter()
-                .map(|profile| HashMap::from([("Profile", profile.to_variant())]))
+                .map(|profile| HashMap::from([("Profile", Value::from(*profile))]))
                 .collect::<Vec<_>>();
             services.push(
                 Service::builder(PROFILES)
                     .properties(
                         PROFILES_PATH,
                         PROFILES_XML,
-                        &[
-                            ("ActiveProfile", "balanced".to_variant()),
-                            ("Profiles", profiles.to_variant()),
+                        [
+                            ("ActiveProfile", value("balanced")),
+                            ("Profiles", value(profiles)),
                         ],
                     )
                     .start(bus),
@@ -94,45 +94,43 @@ fn with_services(services: &mut Vec<Service>) -> Settings {
                     .properties(
                         BATTERY_PATH,
                         BATTERY_XML,
-                        &[
-                            ("IsPresent", true.to_variant()),
-                            ("Percentage", 77.0.to_variant()),
+                        [
+                            ("IsPresent", value(true)),
+                            ("Percentage", value(77.0_f64)),
                             // Discharging, three hours and twenty
                             // minutes left.
-                            ("State", 2u32.to_variant()),
-                            ("TimeToEmpty", 12_000i64.to_variant()),
-                            ("TimeToFull", 0i64.to_variant()),
+                            ("State", value(2u32)),
+                            ("TimeToEmpty", value(12_000i64)),
+                            ("TimeToFull", value(0i64)),
                         ],
                     )
                     .object_with_properties(
                         UPOWER_PATH,
                         UPOWER_XML,
-                        &[("OnBattery", true.to_variant())],
+                        [("OnBattery", value(true))],
                         |_, _| {
-                            let paths = vec![
-                                glib::variant::ObjectPath::try_from(CELL_PATH).expect("a path"),
-                            ];
-                            Ok(Some((paths,).to_variant()))
+                            let paths = vec![OwnedObjectPath::try_from(CELL_PATH).expect("a path")];
+                            Ok(Reply::with((paths,)))
                         },
                     )
                     .object_with_properties(
                         CELL_PATH,
                         CELL_XML,
-                        &[
-                            ("Type", 2u32.to_variant()),
-                            ("PowerSupply", true.to_variant()),
-                            ("Capacity", 96.0.to_variant()),
-                            ("ChargeCycles", 145i32.to_variant()),
-                            ("ChargeThresholdSupported", true.to_variant()),
-                            ("ChargeThresholdEnabled", false.to_variant()),
-                            ("ChargeStartThreshold", 75u32.to_variant()),
-                            ("ChargeEndThreshold", 80u32.to_variant()),
+                        [
+                            ("Type", value(2u32)),
+                            ("PowerSupply", value(true)),
+                            ("Capacity", value(96.0_f64)),
+                            ("ChargeCycles", value(145i32)),
+                            ("ChargeThresholdSupported", value(true)),
+                            ("ChargeThresholdEnabled", value(false)),
+                            ("ChargeStartThreshold", value(75u32)),
+                            ("ChargeEndThreshold", value(80u32)),
                         ],
                         |call, properties| {
-                            if let Some((on,)) = call.parameters.get::<(bool,)>() {
-                                properties.set("ChargeThresholdEnabled", on.to_variant());
+                            if let Ok(on) = call.try_args::<bool>() {
+                                properties.set("ChargeThresholdEnabled", value(on));
                             }
-                            Ok(None)
+                            Ok(Reply::empty())
                         },
                     )
                     .start(bus),
@@ -149,7 +147,7 @@ const CHECKED: [u8; 3] = [0x0F, 0x8B, 0x8D];
 #[track_caller]
 fn wait_mode(services: &[Service], mode: &str) {
     wait_until(&format!("the {mode} mode"), || {
-        services[0].properties(PROFILES_PATH).get("ActiveProfile") == Some(mode.to_variant())
+        services[0].properties(PROFILES_PATH).get("ActiveProfile") == Some(value(mode))
     });
 }
 
@@ -167,7 +165,7 @@ fn a_mode_set_elsewhere_is_checked() {
     let settings = with_services(&mut services);
     services[0]
         .properties(PROFILES_PATH)
-        .set("ActiveProfile", "performance".to_variant());
+        .set("ActiveProfile", value("performance"));
     let performance = settings.view(&[], Role::RadioButton, "Performance");
     let (_, y) = performance.middle();
     wait_until("performance checked", || {
@@ -198,8 +196,7 @@ fn the_limit_to_the_battery_s_charge() {
     let enabled = || {
         services[1]
             .properties(CELL_PATH)
-            .get("ChargeThresholdEnabled")
-            .and_then(|on| on.get::<bool>())
+            .get_as::<bool>("ChargeThresholdEnabled")
     };
     assert_eq!(enabled(), Some(false));
     settings.click_on(Role::ToggleButton, "Limit Charging");

@@ -9,19 +9,21 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-gio.workspace = true
-glib.workspace = true
 meridian.workspace = true
 meridian-config.workspace = true
+meridian-desktop.workspace = true
 meridian-dmem.workspace = true
+meridian-loop.workspace = true
 meridian-text.workspace = true
 rustix = { workspace = true, features = ["fs", "pipe", "process"] }
+serde.workspace = true
 tempfile.workspace = true
 wayland-client.workspace = true
 wayland-protocols = { workspace = true, features = ["unstable", "staging"] }
 wayland-protocols-misc.workspace = true
 wayland-protocols-wlr.workspace = true
 xkbcommon.workspace = true
+zbus.workspace = true
 
 [lints]
 workspace = true

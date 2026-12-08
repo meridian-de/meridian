@@ -2,12 +2,14 @@
 //! driven as apps and the login drive it: libsecret's secret-tool, Python's
 //! secretstorage, plain D-Bus calls and the control socket.
 
-use std::os::unix::fs::PermissionsExt;
+use std::{collections::HashMap, os::unix::fs::PermissionsExt};
 
-use gio::{DBusCallFlags, prelude::*};
-use glib::{Variant, variant::ObjectPath};
 use meridian_keyring::control;
-use meridian_testing::{Client, wait_until};
+use meridian_testing::{Client, value, wait_until};
+use zbus::{
+    blocking::Connection,
+    zvariant::{OwnedObjectPath, OwnedValue},
+};
 
 use crate::support::*;
 
@@ -16,21 +18,17 @@ fn the_login_password_makes_the_login_keyring() {
     let home = Home::new();
     assert_eq!(home.login("correct horse"), control::DONE);
     let connection = home.bus.connect();
-    let reply = call(
-        &connection,
-        ROOT,
-        SERVICE,
-        "ReadAlias",
-        Some(&("default",).to_variant()),
-    )
-    .unwrap();
-    assert_eq!(reply.child_value(0).str(), Some(LOGIN));
+    let reply = call(&connection, ROOT, SERVICE, "ReadAlias", &("default",)).unwrap();
+    let alias: OwnedObjectPath = reply.body().deserialize().unwrap();
+    assert_eq!(alias.as_str(), LOGIN);
     assert_eq!(
-        property(&connection, LOGIN, COLLECTION, "Locked").get(),
+        bool::try_from(property(&connection, LOGIN, COLLECTION, "Locked")).ok(),
         Some(false)
     );
     assert_eq!(
-        property(&connection, LOGIN, COLLECTION, "Label").str(),
+        String::try_from(property(&connection, LOGIN, COLLECTION, "Label"))
+            .ok()
+            .as_deref(),
         Some("Login")
     );
     let file = home.keyrings().join("login.keyring");
@@ -99,7 +97,7 @@ fn secrets_last_and_wait_for_the_password_after_a_restart() {
     assert!(unlocked.is_empty());
     assert_eq!(locked.len(), 1);
     assert_eq!(
-        property(&connection, &locked[0], ITEM, "Locked").get(),
+        bool::try_from(property(&connection, &locked[0], ITEM, "Locked")).ok(),
         Some(true)
     );
     let session = plain_session(&connection);
@@ -108,7 +106,7 @@ fn secrets_last_and_wait_for_the_password_after_a_restart() {
         &locked[0],
         ITEM,
         "GetSecret",
-        Some(&(object(&session),).to_variant()),
+        &(object(&session),),
     )
     .unwrap_err();
     assert_eq!(
@@ -136,18 +134,13 @@ fn a_plain_session_carries_secrets_both_ways() {
     )
     .unwrap();
     assert!(item.starts_with(LOGIN), "{item}");
-    let reply = call(
-        &connection,
-        &item,
-        ITEM,
-        "GetSecret",
-        Some(&(object(&session),).to_variant()),
-    )
-    .unwrap();
-    let secret = reply.child_value(0);
-    assert_eq!(secret.child_value(2).fixed_array::<u8>().unwrap(), b"t0ken");
+    let reply = call(&connection, &item, ITEM, "GetSecret", &(object(&session),)).unwrap();
+    let secret: (OwnedObjectPath, Vec<u8>, Vec<u8>, String) = reply.body().deserialize().unwrap();
+    assert_eq!(secret.2, b"t0ken");
     assert_eq!(
-        property(&connection, &item, ITEM, "Label").str(),
+        String::try_from(property(&connection, &item, ITEM, "Label"))
+            .ok()
+            .as_deref(),
         Some("Token")
     );
     // The same attributes again, with replace: the same item, a new secret.
@@ -166,13 +159,14 @@ fn a_plain_session_carries_secrets_both_ways() {
         ROOT,
         SERVICE,
         "GetSecrets",
-        Some(&(vec![object(&item)], object(&session)).to_variant()),
+        &(vec![object(&item)], object(&session)),
     )
     .unwrap();
-    let secrets = reply.child_value(0);
-    assert_eq!(secrets.n_children(), 1);
-    let value = secrets.child_value(0).child_value(1).child_value(2);
-    assert_eq!(value.fixed_array::<u8>().unwrap(), b"n3w");
+    let secrets: HashMap<OwnedObjectPath, (OwnedObjectPath, Vec<u8>, Vec<u8>, String)> =
+        reply.body().deserialize().unwrap();
+    assert_eq!(secrets.len(), 1);
+    let got = secrets.values().next().unwrap();
+    assert_eq!(got.2, b"n3w");
 }
 
 #[test]
@@ -183,14 +177,7 @@ fn another_clients_session_is_refused() {
     let other = home.bus.connect();
     let session = plain_session(&owner);
     let item = create_item(&owner, LOGIN, &session, "Token", &[("a", "b")], b"x").unwrap();
-    let error = call(
-        &other,
-        &item,
-        ITEM,
-        "GetSecret",
-        Some(&(object(&session),).to_variant()),
-    )
-    .unwrap_err();
+    let error = call(&other, &item, ITEM, "GetSecret", &(object(&session),)).unwrap_err();
     assert_eq!(
         error_name(&error).as_deref(),
         Some("org.freedesktop.Secret.Error.NoSession")
@@ -209,15 +196,15 @@ fn a_clients_sessions_close_when_it_leaves() {
             "/org/freedesktop/secrets/session",
             "org.freedesktop.DBus.Introspectable",
             "Introspect",
-            None,
+            &(),
         )
         .ok()
-        .and_then(|reply| reply.child_value(0).str().map(str::to_owned))
+        .and_then(|reply| reply.body().deserialize::<String>().ok())
         .unwrap_or_default()
     };
     let name = session.rsplit('/').next().unwrap().to_owned();
     assert!(children().contains(&name));
-    connection.close_sync(gio::Cancellable::NONE).unwrap();
+    connection.close().unwrap();
     wait_until("the session closed", || !children().contains(&name));
 }
 
@@ -251,20 +238,11 @@ fn a_locked_keyring_takes_no_new_items() {
     let home = Home::new();
     assert_eq!(home.login("correct horse"), control::DONE);
     let connection = home.bus.connect();
-    let reply = call(
-        &connection,
-        ROOT,
-        SERVICE,
-        "Lock",
-        Some(&(vec![object(LOGIN)],).to_variant()),
-    )
-    .unwrap();
+    let reply = call(&connection, ROOT, SERVICE, "Lock", &(vec![object(LOGIN)],)).unwrap();
+    let (locked, _): (Vec<OwnedObjectPath>, OwnedObjectPath) = reply.body().deserialize().unwrap();
+    assert_eq!(locked.len(), 1);
     assert_eq!(
-        reply.child_value(0).get::<Vec<ObjectPath>>().unwrap().len(),
-        1
-    );
-    assert_eq!(
-        property(&connection, LOGIN, COLLECTION, "Locked").get(),
+        bool::try_from(property(&connection, LOGIN, COLLECTION, "Locked")).ok(),
         Some(true)
     );
     let session = plain_session(&connection);
@@ -285,15 +263,8 @@ fn a_keyring_is_deleted_only_unlocked_and_kept_aside() {
     let home = Home::new();
     assert_eq!(home.login("correct horse"), control::DONE);
     let connection = home.bus.connect();
-    let delete = || call(&connection, LOGIN, COLLECTION, "Delete", None);
-    call(
-        &connection,
-        ROOT,
-        SERVICE,
-        "Lock",
-        Some(&(vec![object(LOGIN)],).to_variant()),
-    )
-    .unwrap();
+    let delete = || call(&connection, LOGIN, COLLECTION, "Delete", &());
+    call(&connection, ROOT, SERVICE, "Lock", &(vec![object(LOGIN)],)).unwrap();
     assert_eq!(
         error_name(&delete().unwrap_err()).as_deref(),
         Some("org.freedesktop.Secret.Error.IsLocked")
@@ -324,20 +295,13 @@ fn a_content_type_too_long_is_refused_and_saving_goes_on() {
     let connection = home.bus.connect();
     let session = plain_session(&connection);
     let item = create_item(&connection, LOGIN, &session, "Mail", &[("a", "b")], b"x").unwrap();
-    let long = Variant::tuple_from_iter([
-        object(&session).to_variant(),
-        Variant::array_from_fixed_array::<u8>(&[]),
-        Variant::array_from_fixed_array(b"y"),
-        "x".repeat(64 * 1024 + 1).to_variant(),
-    ]);
-    let error = call(
-        &connection,
-        &item,
-        ITEM,
-        "SetSecret",
-        Some(&Variant::tuple_from_iter([long])),
-    )
-    .unwrap_err();
+    let long = (
+        object(&session),
+        Vec::<u8>::new(),
+        b"y".to_vec(),
+        "x".repeat(64 * 1024 + 1),
+    );
+    let error = call(&connection, &item, ITEM, "SetSecret", &(long,)).unwrap_err();
     assert_eq!(
         error_name(&error).as_deref(),
         Some("org.freedesktop.DBus.Error.InvalidArgs")
@@ -415,7 +379,7 @@ fn a_damaged_keyring_is_never_written_over() {
     home.start();
     let connection = home.bus.connect();
     assert_eq!(
-        property(&connection, LOGIN, COLLECTION, "Locked").get(),
+        bool::try_from(property(&connection, LOGIN, COLLECTION, "Locked")).ok(),
         Some(true)
     );
     assert_eq!(home.login("correct horse"), control::FAILED);
@@ -439,16 +403,12 @@ fn a_name_held_elsewhere_is_reported_and_the_rest_goes_on() {
     let home = Home::empty();
     let squatter = home.bus.connect();
     squatter
-        .call_sync(
+        .call_method(
             Some("org.freedesktop.DBus"),
             "/org/freedesktop/DBus",
-            "org.freedesktop.DBus",
+            Some("org.freedesktop.DBus"),
             "RequestName",
-            Some(&(NAME, 4u32).to_variant()),
-            None,
-            DBusCallFlags::NONE,
-            -1,
-            gio::Cancellable::NONE,
+            &(NAME, 4u32),
         )
         .unwrap();
     let daemon = home.spawn_daemon();
@@ -472,7 +432,7 @@ fn a_write_that_fails_keeps_the_old_file_and_says_so() {
         error_name(&error).as_deref(),
         Some("org.freedesktop.DBus.Error.Failed")
     );
-    assert!(error.message().contains("could not be saved"), "{error}");
+    assert!(error.to_string().contains("could not be saved"), "{error}");
     assert_eq!(std::fs::read(&file).unwrap(), before);
 }
 
@@ -643,42 +603,33 @@ impl Drop for ReadOnlyDir {
     }
 }
 
-fn read_secret(connection: &gio::DBusConnection, item: &str, session: &str) -> Vec<u8> {
-    let reply = call(
-        connection,
-        item,
-        ITEM,
-        "GetSecret",
-        Some(&(object(session),).to_variant()),
-    )
-    .expect("GetSecret succeeds");
-    reply
-        .child_value(0)
-        .child_value(2)
-        .fixed_array::<u8>()
-        .expect("secret bytes")
-        .to_vec()
+fn read_secret(connection: &Connection, item: &str, session: &str) -> Vec<u8> {
+    let reply =
+        call(connection, item, ITEM, "GetSecret", &(object(session),)).expect("GetSecret succeeds");
+    let (_, _, bytes, _): (OwnedObjectPath, Vec<u8>, Vec<u8>, String) =
+        reply.body().deserialize().expect("secret tuple");
+    bytes
 }
 
 fn set_dbus_property(
-    connection: &gio::DBusConnection,
+    connection: &Connection,
     path: &str,
     interface: &str,
     name: &str,
-    value: &Variant,
-) -> Result<Variant, glib::Error> {
+    prop: OwnedValue,
+) -> zbus::Result<zbus::Message> {
     call(
         connection,
         path,
         "org.freedesktop.DBus.Properties",
         "Set",
-        Some(&(interface, name, value.clone()).to_variant()),
+        &(interface, name, prop),
     )
 }
 
 fn attempt_mutations_while_read_only(
     home: &Home,
-    connection: &gio::DBusConnection,
+    connection: &Connection,
     session: &str,
     existing: &str,
 ) {
@@ -700,45 +651,22 @@ fn attempt_mutations_while_read_only(
             existing,
             ITEM,
             "SetSecret",
-            Some(&Variant::tuple_from_iter([secret(
-                session,
-                b"second-secret"
-            )])),
+            &(secret(session, b"second-secret"),),
         )
         .is_err()
     );
-    assert!(
-        set_dbus_property(connection, existing, ITEM, "Label", &"Renamed".to_variant()).is_err()
-    );
-    let changed = std::collections::HashMap::from([("kind".to_owned(), "changed".to_owned())]);
-    assert!(
-        set_dbus_property(
-            connection,
-            existing,
-            ITEM,
-            "Attributes",
-            &changed.to_variant(),
-        )
-        .is_err()
-    );
-    assert!(
-        set_dbus_property(
-            connection,
-            LOGIN,
-            COLLECTION,
-            "Label",
-            &"Renamed".to_variant()
-        )
-        .is_err()
-    );
-    assert!(call(connection, existing, ITEM, "Delete", None).is_err());
+    assert!(set_dbus_property(connection, existing, ITEM, "Label", value("Renamed")).is_err());
+    let changed = HashMap::from([("kind".to_owned(), "changed".to_owned())]);
+    assert!(set_dbus_property(connection, existing, ITEM, "Attributes", value(changed)).is_err());
+    assert!(set_dbus_property(connection, LOGIN, COLLECTION, "Label", value("Renamed")).is_err());
+    assert!(call(connection, existing, ITEM, "Delete", &()).is_err());
     assert!(
         call(
             connection,
             ROOT,
             SERVICE,
             "SetAlias",
-            Some(&("work", object(LOGIN)).to_variant()),
+            &("work", object(LOGIN))
         )
         .is_err()
     );
@@ -780,22 +708,21 @@ fn failed_save_rolls_back_in_memory_state() {
         b"first-secret"
     );
     assert_eq!(
-        property(&connection, &existing, ITEM, "Label").str(),
+        String::try_from(property(&connection, &existing, ITEM, "Label"))
+            .ok()
+            .as_deref(),
         Some("Original")
     );
     assert_eq!(
-        property(&connection, LOGIN, COLLECTION, "Label").str(),
+        String::try_from(property(&connection, LOGIN, COLLECTION, "Label"))
+            .ok()
+            .as_deref(),
         Some("Login")
     );
-    let alias_reply = call(
-        &connection,
-        ROOT,
-        SERVICE,
-        "ReadAlias",
-        Some(&("work",).to_variant()),
-    )
-    .expect("ReadAlias succeeds");
-    assert_eq!(alias_reply.child_value(0).str(), Some("/"));
+    let alias_reply =
+        call(&connection, ROOT, SERVICE, "ReadAlias", &("work",)).expect("ReadAlias succeeds");
+    let alias: OwnedObjectPath = alias_reply.body().deserialize().expect("alias path");
+    assert_eq!(alias.as_str(), "/");
 
     assert!(
         create_item(

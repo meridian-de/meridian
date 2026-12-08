@@ -1,8 +1,8 @@
-use std::process::Stdio;
+use std::{collections::HashMap, process::Stdio};
 
-use glib::prelude::*;
-use meridian_testing::{Service, Session, wait_until};
+use meridian_testing::{Reply, Service, Session, wait_until};
 use meridian_toolkit::wallpaper;
+use zbus::zvariant::{OwnedFd, OwnedObjectPath, OwnedValue};
 
 const AS_SETTER: &str = "MERIDIAN_TOOLKIT_WALLPAPER";
 
@@ -32,12 +32,15 @@ fn setter() {
 }
 
 fn request(call: &meridian_testing::Call) -> (String, String) {
-    let options = call.parameters.child_value(2);
-    let token: String = glib::VariantDict::new(Some(&options))
-        .lookup("handle_token")
-        .ok()
-        .flatten()
-        .expect("a handle token");
+    let (_, _, options): (String, OwnedFd, HashMap<String, OwnedValue>) = call.args();
+    let token = String::try_from(
+        options
+            .get("handle_token")
+            .expect("a handle token")
+            .try_clone()
+            .expect("token value"),
+    )
+    .expect("string handle token");
     let sender = call.sender.clone().expect("a sender");
     let path = format!(
         "{PORTAL_PATH}/request/{}/{token}",
@@ -46,14 +49,14 @@ fn request(call: &meridian_testing::Call) -> (String, String) {
     (sender, path)
 }
 
-fn set(response: u32) -> (String, glib::VariantDict) {
+fn set(response: u32) -> (String, HashMap<String, OwnedValue>) {
     let session = Session::start();
     let portal = Service::builder(PORTAL)
         .object(PORTAL_PATH, WALLPAPER_XML, |call| {
             let (_, path) = request(call);
-            Ok(Some(
-                (glib::variant::ObjectPath::try_from(path).expect("a request path"),).to_variant(),
-            ))
+            Ok(Reply::with((
+                OwnedObjectPath::try_from(path).expect("a request path"),
+            )))
         })
         .start(session.session_bus().address());
     let picture = session.directory().join("holiday.png");
@@ -75,25 +78,19 @@ fn set(response: u32) -> (String, glib::VariantDict) {
         !portal.calls_to("SetWallpaperFile").is_empty()
     });
     let call = portal.calls_to("SetWallpaperFile").remove(0);
-    let options = glib::VariantDict::new(Some(&call.parameters.child_value(2)));
+    let (_, _, options): (String, OwnedFd, HashMap<String, OwnedValue>) = call.args();
     let (sender, path) = request(&call);
+    let empty_results: HashMap<&str, OwnedValue> = HashMap::new();
     portal
         .connection()
         .emit_signal(
-            Some(&sender),
-            &path,
+            Some(sender.as_str()),
+            path.as_str(),
             "org.freedesktop.portal.Request",
             "Response",
-            Some(&glib::Variant::tuple_from_iter([
-                response.to_variant(),
-                glib::VariantDict::new(None).end(),
-            ])),
+            &(response, empty_results),
         )
         .expect("the answer sent");
-    portal
-        .connection()
-        .flush_sync(gio::Cancellable::NONE)
-        .expect("the answer flushed");
     let output = setter.wait_with_output().expect("the setter's output");
     assert!(output.status.success());
     (
@@ -106,9 +103,23 @@ fn set(response: u32) -> (String, glib::VariantDict) {
 fn a_picture_is_shown_as_the_wallpaper_once_the_portal_says_so() {
     let (printed, options) = set(0);
     assert!(printed.contains("shown true"), "{printed}");
-    let preview: bool = options.lookup("show-preview").unwrap().unwrap();
+    let preview = bool::try_from(
+        options
+            .get("show-preview")
+            .expect("show-preview option")
+            .try_clone()
+            .expect("preview value"),
+    )
+    .expect("bool show-preview");
     assert!(!preview, "asked for at a press, so shown at once");
-    let on: String = options.lookup("set-on").unwrap().unwrap();
+    let on = String::try_from(
+        options
+            .get("set-on")
+            .expect("set-on option")
+            .try_clone()
+            .expect("set-on value"),
+    )
+    .expect("string set-on");
     assert_eq!(on, "background");
 }
 

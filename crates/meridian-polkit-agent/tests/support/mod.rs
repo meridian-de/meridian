@@ -13,10 +13,9 @@
 
 use std::collections::HashMap;
 
-use gio::{DBusCallFlags, prelude::*};
-use glib::Variant;
 use meridian_keyring::{exchange::Exchange, sys::Locked};
-use meridian_testing::{Service, wait_until};
+use meridian_testing::{Reply, Service, wait_until};
+use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 
 pub const PROMPTER: &str = "org.gnome.keyring.SystemPrompter";
 const PATH: &str = "/org/gnome/keyring/Prompter";
@@ -33,7 +32,7 @@ pub const CALLBACK_PATH: &str = "/org/example/prompt";
 /// and the password, decrypted.
 pub struct Answer {
     pub reply: String,
-    pub properties: HashMap<String, Variant>,
+    pub properties: HashMap<String, OwnedValue>,
     pub password: Option<Locked>,
     pub text: String,
 }
@@ -59,7 +58,7 @@ impl Asker {
         let service = Service::builder(name)
             .object(CALLBACK_PATH, CALLBACK, move |_| {
                 if takes {
-                    Ok(None)
+                    Ok(Reply::empty())
                 } else {
                     Err((
                         "org.freedesktop.DBus.Error.Failed".to_owned(),
@@ -75,31 +74,24 @@ impl Asker {
         }
     }
 
-    fn call(&self, method: &str, arguments: &Variant) -> Result<(), glib::Error> {
+    fn call<B: serde::Serialize + zbus::zvariant::DynamicType>(
+        &self,
+        method: &str,
+        arguments: &B,
+    ) -> zbus::Result<()> {
         self.service
             .connection()
-            .call_sync(
-                Some(PROMPTER),
-                PATH,
-                INTERFACE,
-                method,
-                Some(arguments),
-                None,
-                DBusCallFlags::NONE,
-                -1,
-                gio::Cancellable::NONE,
-            )
+            .call_method(Some(PROMPTER), PATH, Some(INTERFACE), method, arguments)
             .map(|_| ())
     }
 
-    fn path() -> glib::variant::ObjectPath {
-        glib::variant::ObjectPath::try_from(CALLBACK_PATH).unwrap()
+    fn path() -> OwnedObjectPath {
+        OwnedObjectPath::try_from(CALLBACK_PATH).unwrap()
     }
 
     /// Asks for the card; it comes when the prompter says it is ready.
     pub fn begin(&self) {
-        self.call("BeginPrompting", &(Self::path(),).to_variant())
-            .unwrap();
+        self.call("BeginPrompting", &(Self::path(),)).unwrap();
     }
 
     pub fn readies(&self) -> usize {
@@ -112,22 +104,14 @@ impl Asker {
         assert_eq!(answer.reply, "");
     }
 
-    pub fn perform(&self, kind: &str, properties: &[(&str, Variant)]) {
-        let dict = glib::VariantDict::new(None);
-        for (name, value) in properties {
-            dict.insert_value(name, value);
-        }
+    pub fn perform(&self, kind: &str, properties: &[(&str, OwnedValue)]) {
+        let dict: HashMap<&str, &OwnedValue> = properties
+            .iter()
+            .map(|(name, value)| (*name, value))
+            .collect();
         let exchange = self.exchange.send(None).unwrap();
-        self.call(
-            "PerformPrompt",
-            &Variant::tuple_from_iter([
-                Self::path().to_variant(),
-                kind.to_variant(),
-                dict.end(),
-                exchange.to_variant(),
-            ]),
-        )
-        .unwrap();
+        self.call("PerformPrompt", &(Self::path(), kind, dict, exchange))
+            .unwrap();
     }
 
     /// The prompter's next `PromptReady`.
@@ -136,9 +120,7 @@ impl Asker {
         wait_until("the prompter's answer", || self.readies() > index);
         self.answers += 1;
         let call = self.service.calls_to("PromptReady").remove(index);
-        let reply: String = call.parameters.child_value(0).get().unwrap();
-        let properties: HashMap<String, Variant> = call.parameters.child_value(1).get().unwrap();
-        let text: String = call.parameters.child_value(2).get().unwrap();
+        let (reply, properties, text): (String, HashMap<String, OwnedValue>, String) = call.args();
         let password = self.exchange.receive(&text).unwrap();
         Answer {
             reply,
@@ -149,7 +131,6 @@ impl Asker {
     }
 
     pub fn stop(&self) {
-        self.call("StopPrompting", &(Self::path(),).to_variant())
-            .unwrap();
+        self.call("StopPrompting", &(Self::path(),)).unwrap();
     }
 }

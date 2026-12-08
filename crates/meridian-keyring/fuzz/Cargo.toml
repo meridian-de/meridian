@@ -8,9 +8,9 @@ publish = false
 cargo-fuzz = true
 
 [dependencies]
-glib = "0.22"
 libfuzzer-sys = "0.4"
 meridian-keyring = { path = ".." }
+zbus = { version = "5", default-features = false }
 
 # Fuzzed apart from the workspace, on nightly.
 [workspace]

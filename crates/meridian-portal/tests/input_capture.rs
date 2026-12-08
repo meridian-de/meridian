@@ -2,19 +2,13 @@
 //! once the pointer crosses a barrier at the edge of the screen, and giving
 //! them back.
 
-#![expect(
-    clippy::unwrap_used,
-    reason = "helpers fail the test by panicking, as the tests do"
-)]
-
 use crate::support;
-use std::{cell::RefCell, collections::HashMap, os::unix::net::UnixStream, rc::Rc};
+use std::{collections::HashMap, os::unix::net::UnixStream};
 
-use gio::{DBusSignalFlags, prelude::*};
-use glib::{Variant, VariantDict, variant::ObjectPath};
-use meridian_testing::{PATIENCE, wait_until};
+use meridian_testing::{PATIENCE, value};
 use reis::ei::{self, handshake::ContextType};
-use support::{BACKEND, OBJECT, Portal, response};
+use support::{BACKEND, OBJECT, Portal, Props, SignalLog, error_name, get, object_path, response};
+use zbus::zvariant::OwnedObjectPath;
 
 const INTERFACE: &str = "InputCapture";
 const APP: &str = "org.example.Share";
@@ -22,7 +16,7 @@ const KEYBOARD_AND_POINTER: u32 = 3;
 const RIGHT_EDGE: u32 = 1;
 const MIDDLE: u32 = 2;
 
-type Options = HashMap<String, Variant>;
+type Options = Props;
 
 struct Capture {
     portal: Portal,
@@ -48,19 +42,17 @@ impl Capture {
 
     fn create(&self, keys: &[&str]) -> (String, u32, Options) {
         let (handle, session) = (self.path("request"), self.path("session"));
-        let options = VariantDict::new(None);
-        options.insert("capabilities", KEYBOARD_AND_POINTER);
+        let options = HashMap::from([("capabilities".to_owned(), value(KEYBOARD_AND_POINTER))]);
         let answer = self.portal.call(
             INTERFACE,
             "CreateSession",
             (
-                ObjectPath::try_from(handle).unwrap(),
-                ObjectPath::try_from(session.clone()).unwrap(),
-                APP,
-                "",
+                object_path(&handle),
+                object_path(&session),
+                APP.to_owned(),
+                String::new(),
                 options,
-            )
-                .to_variant(),
+            ),
         );
         self.portal.answer("Input Capture", keys);
         let (code, results) = response(&answer);
@@ -72,113 +64,82 @@ impl Capture {
             INTERFACE,
             "GetZones",
             (
-                ObjectPath::try_from(self.path("request")).unwrap(),
-                ObjectPath::try_from(session).unwrap(),
-                APP,
-                VariantDict::new(None),
-            )
-                .to_variant(),
+                object_path(&self.path("request")),
+                object_path(session),
+                APP.to_owned(),
+                Options::new(),
+            ),
         );
         let (code, results) = response(&answer);
         assert_eq!(code, 0);
         (
-            results["zones"].get().expect("zones"),
-            results["zone_set"].get().expect("a zone set"),
+            get(&results["zones"]).expect("zones"),
+            get(&results["zone_set"]).expect("a zone set"),
         )
     }
 
     fn set_barriers(&self, session: &str, barriers: &[(u32, [i32; 4])], zone_set: u32) -> Vec<u32> {
-        let barriers: Vec<VariantDict> = barriers
+        let barriers: Vec<Options> = barriers
             .iter()
             .map(|&(id, [x1, y1, x2, y2])| {
-                let barrier = VariantDict::new(None);
-                barrier.insert("barrier_id", id);
-                barrier.insert("position", (x1, y1, x2, y2));
-                barrier
+                HashMap::from([
+                    ("barrier_id".to_owned(), value(id)),
+                    ("position".to_owned(), value((x1, y1, x2, y2))),
+                ])
             })
             .collect();
         let answer = self.portal.call(
             INTERFACE,
             "SetPointerBarriers",
             (
-                ObjectPath::try_from(self.path("request")).unwrap(),
-                ObjectPath::try_from(session).unwrap(),
-                APP,
-                VariantDict::new(None),
+                object_path(&self.path("request")),
+                object_path(session),
+                APP.to_owned(),
+                Options::new(),
                 barriers,
                 zone_set,
-            )
-                .to_variant(),
+            ),
         );
         let (code, results) = response(&answer);
         assert_eq!(code, 0);
-        results["failed_barriers"]
-            .get()
-            .expect("the barriers failed")
+        get(&results["failed_barriers"]).expect("the barriers failed")
     }
 
-    fn call(&self, session: &str, method: &str, options: &VariantDict) {
+    fn call(&self, session: &str, method: &str, options: Options) {
         let answer = self.portal.call(
             INTERFACE,
             method,
-            (ObjectPath::try_from(session).unwrap(), APP, options).to_variant(),
+            (object_path(session), APP.to_owned(), options),
         );
         assert_eq!(response(&answer).0, 0);
     }
 }
 
 struct Heard {
-    context: glib::MainContext,
-    signals: Rc<RefCell<Vec<(String, Variant)>>>,
-    _subscription: gio::SignalSubscription,
+    signals: SignalLog,
 }
 
 impl Heard {
     fn listen(portal: &Portal) -> Self {
-        let context = glib::MainContext::new();
-        let signals: Rc<RefCell<Vec<(String, Variant)>>> = Rc::default();
-        let hearing = Rc::clone(&signals);
-        let subscription = context
-            .with_thread_default(|| {
-                portal.connection.subscribe_to_signal(
-                    Some(BACKEND),
-                    Some("org.freedesktop.impl.portal.InputCapture"),
-                    None,
-                    Some(OBJECT),
-                    None,
-                    DBusSignalFlags::NONE,
-                    move |signal| {
-                        hearing
-                            .borrow_mut()
-                            .push((signal.signal_name.to_owned(), signal.parameters.clone()));
-                    },
-                )
-            })
-            .expect("the context taken");
-        // The match rule reaches the bus before anything to hear does.
+        let signals = SignalLog::subscribe(
+            &portal.connection,
+            Some(BACKEND),
+            "org.freedesktop.impl.portal.InputCapture",
+            None,
+            Some(OBJECT),
+        );
         portal.version(INTERFACE);
-        Self {
-            context,
-            signals,
-            _subscription: subscription,
-        }
+        Self { signals }
     }
 
     fn wait(&self, session: &str, name: &str) -> Options {
-        let mut found = None;
-        wait_until(name, || {
-            while self.context.iteration(false) {}
-            found = self
-                .signals
-                .borrow()
-                .iter()
-                .find_map(|(heard, parameters)| {
-                    let (path, options) = parameters.get::<(ObjectPath, Options)>()?;
-                    (heard == name && path.as_str() == session).then_some(options)
-                });
-            found.is_some()
-        });
-        found.expect("found")
+        self.signals.wait(name, |heard, message| {
+            let (path, options) = message
+                .body()
+                .deserialize::<(OwnedObjectPath, Options)>()
+                .ok()?;
+            (heard == name && path.as_str() == session).then_some(options)
+        })
     }
 }
 
@@ -189,7 +150,7 @@ fn an_app_allowed_takes_the_input_past_its_barrier_and_gives_it_back() {
     let (session, code, results) = capture.create(&["Tab", "space"]);
     assert_eq!(code, 0);
     assert_eq!(
-        results["capabilities"].get::<u32>(),
+        get::<u32>(&results["capabilities"]),
         Some(KEYBOARD_AND_POINTER)
     );
 
@@ -215,19 +176,14 @@ fn an_app_allowed_takes_the_input_past_its_barrier_and_gives_it_back() {
         zone_set,
     );
     assert_eq!(failed, [MIDDLE]);
-    capture.call(&session, "Enable", &VariantDict::new(None));
+    capture.call(&session, "Enable", Options::new());
 
     let fd = capture
         .portal
         .call_for_fd(
             INTERFACE,
             "ConnectToEIS",
-            (
-                ObjectPath::try_from(session.as_str()).unwrap(),
-                APP,
-                VariantDict::new(None),
-            )
-                .to_variant(),
+            (object_path(&session), APP.to_owned(), Options::new()),
         )
         .expect("a connection");
     let context = ei::Context::new(UnixStream::from(fd)).expect("an EI context");
@@ -237,21 +193,22 @@ fn an_app_allowed_takes_the_input_past_its_barrier_and_gives_it_back() {
     compositor.move_pointer(right - 10, 300);
     compositor.move_pointer_by(40.0, 0.0);
     let activated = capture.heard.wait(&session, "Activated");
-    assert_eq!(activated["barrier_id"].get::<u32>(), Some(RIGHT_EDGE));
+    assert_eq!(get::<u32>(&activated["barrier_id"]), Some(RIGHT_EDGE));
     assert_eq!(
-        activated["cursor_position"].get::<(f64, f64)>(),
+        get::<(f64, f64)>(&activated["cursor_position"]),
         Some((f64::from(right - 1), 300.0))
     );
-    let activation: u32 = activated["activation_id"].get().expect("an activation");
+    let activation: u32 = get(&activated["activation_id"]).expect("an activation");
 
-    let release = VariantDict::new(None);
-    release.insert("activation_id", activation);
-    release.insert("cursor_position", (100.0, 120.0));
-    capture.call(&session, "Release", &release);
+    let release = HashMap::from([
+        ("activation_id".to_owned(), value(activation)),
+        ("cursor_position".to_owned(), value((100.0, 120.0))),
+    ]);
+    capture.call(&session, "Release", release);
     let deactivated = capture.heard.wait(&session, "Deactivated");
-    assert_eq!(deactivated["activation_id"].get::<u32>(), Some(activation));
+    assert_eq!(get::<u32>(&deactivated["activation_id"]), Some(activation));
     assert_eq!(
-        deactivated["cursor_position"].get::<(f64, f64)>(),
+        get::<(f64, f64)>(&deactivated["cursor_position"]),
         Some((100.0, 120.0))
     );
 }
@@ -264,18 +221,17 @@ fn an_app_refused_has_no_session() {
     let answer = capture.portal.call(
         INTERFACE,
         "Enable",
-        (
-            ObjectPath::try_from(session).unwrap(),
-            APP,
-            VariantDict::new(None),
-        )
-            .to_variant(),
+        (object_path(&session), APP.to_owned(), Options::new()),
     );
     let error = answer
         .recv_timeout(PATIENCE)
         .expect("an answer")
         .expect_err("no session");
-    assert!(error.matches(gio::DBusError::AccessDenied));
+    assert_eq!(
+        error_name(&error),
+        Some("org.freedesktop.DBus.Error.AccessDenied"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -299,19 +255,17 @@ fn concurrent_create_session_for_same_path_is_refused() {
     let capture = Capture::start();
     let session_path = capture.path("session");
     let make_call = |request_path: String| {
-        let options = VariantDict::new(None);
-        options.insert("capabilities", KEYBOARD_AND_POINTER);
+        let options = HashMap::from([("capabilities".to_owned(), value(KEYBOARD_AND_POINTER))]);
         capture.portal.call(
             INTERFACE,
             "CreateSession",
             (
-                ObjectPath::try_from(request_path).expect("request path"),
-                ObjectPath::try_from(session_path.clone()).expect("session path"),
-                APP,
-                "",
+                object_path(&request_path),
+                object_path(&session_path),
+                APP.to_owned(),
+                String::new(),
                 options,
-            )
-                .to_variant(),
+            ),
         )
     };
     let first = make_call(capture.path("request"));
@@ -325,8 +279,9 @@ fn concurrent_create_session_for_same_path_is_refused() {
         .recv_timeout(std::time::Duration::from_secs(2))
         .expect("duplicate CreateSession must fail immediately without opening a second dialog")
         .expect_err("duplicate CreateSession must be refused");
-    assert!(
-        second_error.matches(gio::DBusError::InvalidArgs),
+    assert_eq!(
+        error_name(&second_error),
+        Some("org.freedesktop.DBus.Error.InvalidArgs"),
         "{second_error}"
     );
     assert_eq!(capture.portal.dialogs("Input Capture"), 1);
@@ -348,21 +303,21 @@ fn overlapping_set_pointer_barriers_keep_each_calls_failed_barriers() {
     let bottom = output.y + output.height - 1;
 
     let call_barrier = |id: u32, x: i32| {
-        let barrier = VariantDict::new(None);
-        barrier.insert("barrier_id", id);
-        barrier.insert("position", (x, output.y, x, bottom));
+        let barrier = HashMap::from([
+            ("barrier_id".to_owned(), value(id)),
+            ("position".to_owned(), value((x, output.y, x, bottom))),
+        ]);
         capture.portal.call(
             INTERFACE,
             "SetPointerBarriers",
             (
-                ObjectPath::try_from(capture.path("request")).expect("request path"),
-                ObjectPath::try_from(session.as_str()).expect("session path"),
-                APP,
-                VariantDict::new(None),
+                object_path(&capture.path("request")),
+                object_path(&session),
+                APP.to_owned(),
+                Options::new(),
                 vec![barrier],
                 zone_set,
-            )
-                .to_variant(),
+            ),
         )
     };
 
@@ -375,12 +330,10 @@ fn overlapping_set_pointer_barriers_keep_each_calls_failed_barriers() {
         let (second_code, second_results) = response(&second);
         assert_eq!(first_code, 0);
         assert_eq!(second_code, 0);
-        let first_failed: Vec<u32> = first_results["failed_barriers"]
-            .get()
-            .expect("first failed_barriers");
-        let second_failed: Vec<u32> = second_results["failed_barriers"]
-            .get()
-            .expect("second failed_barriers");
+        let first_failed: Vec<u32> =
+            get(&first_results["failed_barriers"]).expect("first failed_barriers");
+        let second_failed: Vec<u32> =
+            get(&second_results["failed_barriers"]).expect("second failed_barriers");
         assert_eq!(
             first_failed,
             [first_id],
@@ -406,12 +359,11 @@ fn disconnecting_caller_closes_input_capture_session() {
             INTERFACE,
             "GetZones",
             (
-                ObjectPath::try_from(capture.path("request")).expect("request path"),
-                ObjectPath::try_from(session.as_str()).expect("session path"),
-                APP,
-                VariantDict::new(None),
-            )
-                .to_variant(),
+                object_path(&capture.path("request")),
+                object_path(&session),
+                APP.to_owned(),
+                Options::new(),
+            ),
         );
         answer
             .recv_timeout(PATIENCE)

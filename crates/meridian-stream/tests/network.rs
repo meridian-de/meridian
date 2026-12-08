@@ -9,6 +9,7 @@
 )]
 
 use std::{
+    collections::HashMap,
     fs,
     io::{BufRead, BufReader, Write},
     net::UdpSocket,
@@ -18,9 +19,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use glib::prelude::ToVariant;
 use meridian::control::{PlugMode, Request};
-use meridian_testing::{Compositor, Fake, Input, KeyAction, Service, Session, TouchAction, Window};
+use meridian_testing::{
+    Compositor, Fake, Input, KeyAction, Reply, Service, Session, TouchAction, Window, value,
+};
+use zbus::zvariant::OwnedValue;
 
 #[path = "../../meridian/tests/support/screencopy.rs"]
 #[expect(dead_code, reason = "only part of the helper is of use here")]
@@ -1070,33 +1073,33 @@ fn levels_daemon(machine: &Machine, volume: f64, brightness: f64) -> Service {
         .object_with_properties(
             BRIGHTNESS_PATH,
             BRIGHTNESS_XML,
-            &[
-                ("Available", true.to_variant()),
-                ("Brightness", brightness.to_variant()),
+            [
+                ("Available", value(true)),
+                ("Brightness", value(brightness)),
             ],
             |call, properties| {
                 if call.method == "SetBrightness" {
-                    properties.set("Brightness", call.parameters.child_value(0));
+                    let level: f64 = call.args();
+                    properties.set("Brightness", value(level));
                 }
-                Ok(None)
+                Ok(Reply::empty())
             },
         )
         .object_with_properties(
             AUDIO_PATH,
             AUDIO_XML,
-            &[
-                ("Volume", volume.to_variant()),
-                ("Muted", false.to_variant()),
-                ("DefaultOutput", "speakers".to_variant()),
+            [
+                ("Volume", value(volume)),
+                ("Muted", value(false)),
+                ("DefaultOutput", value("speakers")),
             ],
             |call, properties| {
-                let property = match call.method.as_str() {
-                    "SetVolume" => "Volume",
-                    "SetMuted" => "Muted",
-                    _ => return Ok(None),
-                };
-                properties.set(property, call.parameters.child_value(0));
-                Ok(None)
+                match call.method.as_str() {
+                    "SetVolume" => properties.set("Volume", value(call.args::<f64>())),
+                    "SetMuted" => properties.set("Muted", value(call.args::<bool>())),
+                    _ => {}
+                }
+                Ok(Reply::empty())
             },
         )
         .start(machine.session.session_bus().address())
@@ -1138,7 +1141,7 @@ fn wait_for_set(daemon: &Service, method: &str, wanted: f64) {
         set = daemon
             .calls_to(method)
             .iter()
-            .filter_map(|call| call.parameters.child_value(0).get::<f64>())
+            .filter_map(|call| call.try_args::<f64>().ok())
             .collect();
         if set.last().is_some_and(|last| (last - wanted).abs() < 0.01) {
             return;
@@ -1193,9 +1196,7 @@ fn the_pc_and_the_client_play_at_the_clients_volume() {
     assert!((loudest - 8192).abs() < 1600, "loudest {loudest}");
 
     // The client's own keys.
-    daemon
-        .properties(AUDIO_PATH)
-        .set("Volume", 0.25.to_variant());
+    daemon.properties(AUDIO_PATH).set("Volume", value(0.25));
     wait_for_sink_volume(&pc, 0.25);
 
     drop(connecting.0.stdin.take());
@@ -1212,24 +1213,24 @@ fn wait_for_stream_display(pc: &Machine, wanted: f64) -> String {
     let mut said = None;
     while started.elapsed() < Duration::from_secs(10) {
         said = bus
-            .call_sync(
+            .call_method(
                 Some(STREAM_DISPLAY),
                 STREAM_DISPLAY_PATH,
-                "org.freedesktop.DBus.Properties",
+                Some("org.freedesktop.DBus.Properties"),
                 "GetAll",
-                Some(&(STREAM_DISPLAY,).to_variant()),
-                None,
-                gio::DBusCallFlags::NONE,
-                1000,
-                gio::Cancellable::NONE,
+                &(STREAM_DISPLAY,),
             )
             .ok()
-            .map(|all| glib::VariantDict::new(Some(&all.child_value(0))))
+            .and_then(|reply| {
+                reply
+                    .body()
+                    .deserialize::<HashMap<String, OwnedValue>>()
+                    .ok()
+            })
             .and_then(|all| {
-                Some((
-                    all.lookup::<String>("Display").ok()??,
-                    all.lookup::<f64>("Brightness").ok()??,
-                ))
+                let display = String::try_from(all.get("Display")?.try_clone().ok()?).ok()?;
+                let level = f64::try_from(all.get("Brightness")?.try_clone().ok()?).ok()?;
+                Some((display, level))
             });
         if let Some((display, level)) = &said
             && (level - wanted).abs() < 0.01
@@ -1256,24 +1257,20 @@ fn the_pcs_brightness_controls_light_the_clients_screen() {
     assert_eq!(wait_for_stream_display(&pc, 0.5), "HEADLESS-1");
 
     let bus = pc.session.session_bus().connect();
-    bus.call_sync(
+    bus.call_method(
         Some(STREAM_DISPLAY),
         STREAM_DISPLAY_PATH,
-        STREAM_DISPLAY,
+        Some(STREAM_DISPLAY),
         "SetBrightness",
-        Some(&(0.8,).to_variant()),
-        None,
-        gio::DBusCallFlags::NONE,
-        1000,
-        gio::Cancellable::NONE,
+        &(0.8_f64,),
     )
-    .unwrap();
+    .expect("SetBrightness");
     wait_for_set(&daemon, "SetBrightness", 0.8);
 
     // The client's own keys.
     daemon
         .properties(BRIGHTNESS_PATH)
-        .set("Brightness", 0.3.to_variant());
+        .set("Brightness", value(0.3));
     wait_for_stream_display(&pc, 0.3);
 
     drop(connecting.0.stdin.take());
@@ -1756,7 +1753,11 @@ fn asked_at_pc() -> Option<(Machine, Machine, Killed, Killed, Service, Window)> 
         .unwrap();
     let notifications = Service::builder(NOTIFICATIONS)
         .object(NOTIFICATIONS_PATH, NOTIFICATIONS_XML, |call| {
-            Ok((call.method == "Notify").then(|| (7_u32,).to_variant()))
+            if call.method == "Notify" {
+                Ok(Reply::with((7_u32,)))
+            } else {
+                Ok(Reply::empty())
+            }
         })
         .start(pc.session.session_bus().address());
     let serving = serve(&pc, port, &[]);
@@ -1785,13 +1786,13 @@ fn someone_at_the_pc_lets_a_device_in() {
         NOTIFICATIONS_PATH,
         NOTIFICATIONS,
         "ActivationToken",
-        Some(&(7_u32, "a token").to_variant()),
+        &(7_u32, "a token"),
     );
     notifications.emit(
         NOTIFICATIONS_PATH,
         NOTIFICATIONS,
         "ActionInvoked",
-        Some(&(7_u32, "allow").to_variant()),
+        &(7_u32, "allow"),
     );
     wait_for_colour(&pc, &client, [0, 0, 255]);
 }
@@ -1806,7 +1807,7 @@ fn someone_at_the_pc_keeps_a_device_out() {
         NOTIFICATIONS_PATH,
         NOTIFICATIONS,
         "ActionInvoked",
-        Some(&(7_u32, "refuse").to_variant()),
+        &(7_u32, "refuse"),
     );
     let status = connecting.0.wait().unwrap();
     assert!(!status.success());

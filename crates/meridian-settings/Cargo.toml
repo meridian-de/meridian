@@ -64,8 +64,6 @@ name = "mark"
 path = "tests/mark.rs"
 
 [dev-dependencies]
-gio = { workspace = true, features = ["v2_80"] }
-glib = { workspace = true, features = ["v2_72"] }
 meridian-testing.workspace = true
 rustix = { workspace = true, features = ["process"] }
 tempfile.workspace = true

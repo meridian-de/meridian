@@ -14,10 +14,15 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use gio::{DBusCallFlags, prelude::*};
-use glib::{Variant, variant::ObjectPath};
-use meridian_testing::Service;
-use support::{BACKEND, OBJECT, Portal};
+use meridian_testing::{Answer, Reply, Service, value};
+use support::{BACKEND, OBJECT, Portal, Props, get, object_path as path};
+use zbus::{
+    blocking::Connection,
+    zvariant::{OwnedFd, OwnedObjectPath},
+};
+
+type SecretBlob = (OwnedObjectPath, Vec<u8>, Vec<u8>, String);
+type CreateItemArgs = (Props, SecretBlob, bool);
 
 const SERVICE: &str = r#"<node><interface name="org.freedesktop.Secret.Service">
   <method name="OpenSession">
@@ -54,10 +59,6 @@ const OPENED: &str = "/org/freedesktop/secrets/session/s1";
 
 type Items = Arc<Mutex<Vec<(HashMap<String, String>, Vec<u8>)>>>;
 
-fn path(path: &str) -> ObjectPath {
-    ObjectPath::try_from(path).unwrap()
-}
-
 fn item_path(number: usize) -> String {
     format!("{LOGIN}/{number}")
 }
@@ -67,36 +68,38 @@ fn keyring(portal: &Portal) -> (Service, Items) {
     let (searched, created, read) = (Arc::clone(&items), Arc::clone(&items), Arc::clone(&items));
     let service = Service::builder("org.freedesktop.secrets")
         .object("/org/freedesktop/secrets", SERVICE, move |call| {
-            Ok(Some(match call.method.as_str() {
-                "OpenSession" => ("".to_variant(), path(OPENED)).to_variant(),
-                "ReadAlias" => (path(LOGIN),).to_variant(),
-                "Unlock" => (vec![path(LOGIN)], path("/")).to_variant(),
+            Ok(match call.method.as_str() {
+                "OpenSession" => Reply::with((value(""), path(OPENED))),
+                "ReadAlias" => Reply::with((path(LOGIN),)),
+                "Unlock" => Reply::with((vec![path(LOGIN)], path("/"))),
                 "GetSecrets" => {
-                    let (wanted, _): (Vec<ObjectPath>, ObjectPath) = call.parameters.get().unwrap();
+                    let (wanted, _): (Vec<OwnedObjectPath>, OwnedObjectPath) = call.args();
                     let items = read.lock().unwrap();
-                    let secrets: HashMap<ObjectPath, (ObjectPath, Vec<u8>, Vec<u8>, String)> =
-                        wanted
-                            .into_iter()
-                            .filter_map(|wanted| {
-                                let (_, secret) = (0..items.len())
-                                    .find(|&number| item_path(number) == wanted.as_str())
-                                    .map(|number| &items[number])?;
-                                Some((
-                                    wanted,
-                                    (path(OPENED), Vec::new(), secret.clone(), String::new()),
-                                ))
-                            })
-                            .collect();
-                    (secrets,).to_variant()
+                    let secrets: HashMap<
+                        OwnedObjectPath,
+                        (OwnedObjectPath, Vec<u8>, Vec<u8>, String),
+                    > = wanted
+                        .into_iter()
+                        .filter_map(|wanted| {
+                            let (_, secret) = (0..items.len())
+                                .find(|&number| item_path(number) == wanted.as_str())
+                                .map(|number| &items[number])?;
+                            Some((
+                                wanted,
+                                (path(OPENED), Vec::new(), secret.clone(), String::new()),
+                            ))
+                        })
+                        .collect();
+                    Reply::with((secrets,))
                 }
-                _ => return Ok(None),
-            }))
+                _ => Reply::empty(),
+            })
         })
         .object(LOGIN, COLLECTION, move |call| {
-            Ok(Some(match call.method.as_str() {
+            Ok(match call.method.as_str() {
                 "SearchItems" => {
-                    let (wanted,): (HashMap<String, String>,) = call.parameters.get().unwrap();
-                    let found: Vec<ObjectPath> = searched
+                    let (wanted,): (HashMap<String, String>,) = call.args();
+                    let found: Vec<OwnedObjectPath> = searched
                         .lock()
                         .unwrap()
                         .iter()
@@ -104,29 +107,24 @@ fn keyring(portal: &Portal) -> (Service, Items) {
                         .filter(|(_, (attributes, _))| {
                             wanted
                                 .iter()
-                                .all(|(name, value)| attributes.get(name) == Some(value))
+                                .all(|(name, val)| attributes.get(name) == Some(val))
                         })
                         .map(|(number, _)| path(&item_path(number)))
                         .collect();
-                    (found,).to_variant()
+                    Reply::with((found,))
                 }
                 "CreateItem" => {
-                    let properties: HashMap<String, Variant> =
-                        call.parameters.child_value(0).get().unwrap();
+                    let (properties, (_, _, secret, _), _): CreateItemArgs = call.args();
                     let attributes: HashMap<String, String> =
-                        properties["org.freedesktop.Secret.Item.Attributes"]
-                            .get()
-                            .unwrap();
-                    let (_, _, secret, _): (ObjectPath, Vec<u8>, Vec<u8>, String) =
-                        call.parameters.child_value(1).get().unwrap();
+                        get(&properties["org.freedesktop.Secret.Item.Attributes"]).unwrap();
                     let mut items = created.lock().unwrap();
                     items.push((attributes, secret));
-                    (path(&item_path(items.len() - 1)), path("/")).to_variant()
+                    Reply::with((path(&item_path(items.len() - 1)), path("/")))
                 }
-                _ => return Ok(None),
-            }))
+                _ => Reply::empty(),
+            })
         })
-        .object(OPENED, SESSION, |_| Ok(None))
+        .object(OPENED, SESSION, |_| Ok(Reply::empty()))
         .start(portal.session.session_bus().address());
     (service, items)
 }
@@ -135,34 +133,23 @@ fn retrieve(portal: &Portal, app_id: &str) -> (u32, Vec<u8>) {
     retrieve_on(&portal.connection, "t1", app_id)
 }
 
-fn retrieve_on(connection: &gio::DBusConnection, token: &str, app_id: &str) -> (u32, Vec<u8>) {
+fn retrieve_on(connection: &Connection, token: &str, app_id: &str) -> (u32, Vec<u8>) {
     let (read, write) = rustix::pipe::pipe().unwrap();
-    let fds = gio::UnixFDList::from_array([write]);
-    let reply = connection.call_with_unix_fd_list_sync(
+    let reply = connection.call_method(
         Some(BACKEND),
         OBJECT,
-        "org.freedesktop.impl.portal.Secret",
+        Some("org.freedesktop.impl.portal.Secret"),
         "RetrieveSecret",
-        Some(
-            &(
-                path(&format!(
-                    "/org/freedesktop/portal/desktop/request/1_1/{token}"
-                )),
-                app_id,
-                glib::variant::Handle(0),
-                HashMap::<String, Variant>::new(),
-            )
-                .to_variant(),
+        &(
+            path(&format!(
+                "/org/freedesktop/portal/desktop/request/1_1/{token}"
+            )),
+            app_id,
+            OwnedFd::from(write),
+            Props::new(),
         ),
-        None,
-        DBusCallFlags::NONE,
-        i32::MAX,
-        Some(&fds),
-        gio::Cancellable::NONE,
     );
-    drop(fds);
-    let (reply, _) = reply.unwrap();
-    let (response, _): (u32, HashMap<String, Variant>) = reply.get().unwrap();
+    let (response, _): (u32, Props) = reply.unwrap().body().deserialize().unwrap();
     let mut secret = Vec::new();
     std::fs::File::from(read).read_to_end(&mut secret).unwrap();
     (response, secret)
@@ -252,16 +239,13 @@ struct LeakCounts {
     dismissed_prompts: usize,
 }
 
-fn locked_service_call(
-    method: &str,
-    counts: &Mutex<LeakCounts>,
-) -> Result<Option<Variant>, (String, String)> {
-    Ok(Some(match method {
+fn locked_service_call(method: &str, counts: &Mutex<LeakCounts>) -> Answer {
+    Ok(match method {
         "OpenSession" => {
             counts.lock().expect("counts lock").open_sessions += 1;
-            ("".to_variant(), path(OPENED)).to_variant()
+            Reply::with((value(""), path(OPENED)))
         }
-        "ReadAlias" => (path(LOGIN),).to_variant(),
+        "ReadAlias" => Reply::with((path(LOGIN),)),
         "Unlock" => {
             let mut state = counts.lock().expect("counts lock");
             if state.open_prompts >= 16 {
@@ -271,10 +255,10 @@ fn locked_service_call(
                 ));
             }
             state.open_prompts += 1;
-            (Vec::<ObjectPath>::new(), path(PROMPT_PATH)).to_variant()
+            Reply::with((Vec::<OwnedObjectPath>::new(), path(PROMPT_PATH)))
         }
-        _ => return Ok(None),
-    }))
+        _ => Reply::empty(),
+    })
 }
 
 fn locked_keyring(
@@ -301,7 +285,7 @@ fn locked_keyring(
                 state.open_sessions = state.open_sessions.saturating_sub(1);
                 state.closed_sessions += 1;
             }
-            Ok(None)
+            Ok(Reply::empty())
         })
         .object(PROMPT_PATH, PROMPT_XML, move |call| {
             match call.method.as_str() {
@@ -315,7 +299,7 @@ fn locked_keyring(
                 }
                 _ => {}
             }
-            Ok(None)
+            Ok(Reply::empty())
         })
         .start(portal.session.session_bus().address());
     (service, counts, started_rx)
@@ -338,7 +322,7 @@ fn canceling_a_locked_secret_request_dismisses_prompt_and_closes_session() {
             .recv_timeout(meridian_testing::PATIENCE)
             .expect("prompt started");
         portal
-            .call_at(&handle, "Request", "Close", None)
+            .call_at(&handle, "Request", "Close", ())
             .recv_timeout(meridian_testing::PATIENCE)
             .expect("Close answered")
             .expect("Close succeeds");

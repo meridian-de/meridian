@@ -1,4 +1,5 @@
 use meridian_dm::pin::{self, Pins};
+use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 
 use super::*;
 
@@ -115,21 +116,14 @@ printf '%s' "$new" > "$0.changed"
 printf '\npasswd: password updated\n'
 "#;
 
-fn user(
-    login: &str,
-    name: &str,
-    administrator: bool,
-    uid: u64,
-) -> Vec<(&'static str, glib::Variant)> {
-    use glib::prelude::*;
-
+fn user(login: &str, name: &str, administrator: bool, uid: u64) -> Vec<(&'static str, OwnedValue)> {
     vec![
-        ("UserName", login.to_variant()),
-        ("RealName", name.to_variant()),
-        ("AccountType", i32::from(administrator).to_variant()),
-        ("IconFile", String::new().to_variant()),
-        ("Uid", uid.to_variant()),
-        ("SystemAccount", false.to_variant()),
+        ("UserName", value(login)),
+        ("RealName", value(name)),
+        ("AccountType", value(i32::from(administrator))),
+        ("IconFile", value(String::new())),
+        ("Uid", value(uid)),
+        ("SystemAccount", value(false)),
     ]
 }
 
@@ -141,73 +135,69 @@ fn with_accounts_and_passwd(
     administrator: bool,
     passwd_script: &str,
 ) -> (Settings, Service, std::path::PathBuf) {
-    use glib::prelude::*;
-
     let session = Session::builder()
         .size(1600, 900)
         .system_bus()
         .accessible()
         .start();
-    let own = glib::user_name().to_string_lossy().into_owned();
+    let own = meridian_desktop::system::user_name();
     let other = |method: &str| {
         Err((
             "org.freedesktop.DBus.Error.UnknownMethod".to_owned(),
             format!("no method {method}"),
         ))
     };
-    let path = |path: &str| glib::variant::ObjectPath::try_from(path.to_owned()).unwrap();
+    let path = |path: &str| OwnedObjectPath::try_from(path.to_owned()).expect("a path");
     let found = own.clone();
     let accounts = Service::builder(ACCOUNTS)
         .object(ACCOUNTS_PATH, ACCOUNTS_XML, move |call| {
             match call.method.as_str() {
                 "FindUserByName" => {
-                    let (login,) = call.parameters.get::<(String,)>().unwrap();
+                    let login: String = call.args();
                     match login.as_str() {
-                        login if login == found => Ok(Some((path(OWN_PATH),).to_variant())),
-                        "grace" => Ok(Some((path(OTHER_PATH),).to_variant())),
+                        login if login == found => Ok(Reply::with((path(OWN_PATH),))),
+                        "grace" => Ok(Reply::with((path(OTHER_PATH),))),
                         _ => Err((
                             "org.freedesktop.Accounts.Error.Failed".to_owned(),
                             "no such user".to_owned(),
                         )),
                     }
                 }
-                "ListCachedUsers" => {
-                    Ok(Some((vec![path(OWN_PATH), path(OTHER_PATH)],).to_variant()))
-                }
-                "CreateUser" => Ok(Some((path(MADE_PATH),).to_variant())),
-                "DeleteUser" => Ok(None),
+                "ListCachedUsers" => Ok(Reply::with((vec![path(OWN_PATH), path(OTHER_PATH)],))),
+                "CreateUser" => Ok(Reply::with((path(MADE_PATH),))),
+                "DeleteUser" => Ok(Reply::empty()),
                 method => other(method),
             }
         })
         .object_with_properties(
             OWN_PATH,
             USER_XML,
-            &user(&own, "Ada Lovelace", administrator, 1000),
+            user(&own, "Ada Lovelace", administrator, 1000),
             |call, properties| {
                 if call.method == "SetRealName" {
-                    let (name,) = call.parameters.get::<(String,)>().unwrap();
-                    properties.set("RealName", name.to_variant());
+                    let name: String = call.args();
+                    properties.set("RealName", value(name));
                 }
-                Ok(None)
+                Ok(Reply::empty())
             },
         )
         .object_with_properties(
             OTHER_PATH,
             USER_XML,
-            &user("grace", "Grace Hopper", false, 1001),
+            user("grace", "Grace Hopper", false, 1001),
             |call, properties| {
                 if call.method == "SetAccountType" {
-                    let (kind,) = call.parameters.get::<(i32,)>().unwrap();
-                    properties.set("AccountType", kind.to_variant());
+                    let kind: i32 = call.args();
+                    properties.set("AccountType", value(kind));
                 }
-                Ok(None)
+                Ok(Reply::empty())
             },
         )
         .object_with_properties(
             MADE_PATH,
             USER_XML,
-            &user("made", "", false, 1002),
-            |_, _| Ok(None),
+            user("made", "", false, 1002),
+            |_, _| Ok(Reply::empty()),
         )
         .start(session.system_bus().address());
     let passwd = session.directory().join("passwd");
@@ -236,8 +226,7 @@ fn your_name_is_changed_through_the_account_service() {
     settings.keys(&["Return"]);
     wait_until("the name changed", || {
         heard(&accounts, "SetRealName").iter().any(|call| {
-            call.path == OWN_PATH
-                && call.parameters.get::<(String,)>() == Some(("Ada King".to_owned(),))
+            call.path == OWN_PATH && call.try_args::<String>().ok().as_deref() == Some("Ada King")
         })
     });
 }
@@ -320,7 +309,7 @@ fn an_administrator_makes_another_account_an_administrator_and_removes_it() {
     wait_until("Grace made an administrator", || {
         heard(&accounts, "SetAccountType")
             .iter()
-            .any(|call| call.path == OTHER_PATH && call.parameters.get::<(i32,)>() == Some((1,)))
+            .any(|call| call.path == OTHER_PATH && call.try_args::<i32>().ok() == Some(1))
     });
     let (x, y) = settings.place_within(&[GRACE], Role::Button, "Remove Account");
     settings.click_to_open(x, y);
@@ -328,7 +317,7 @@ fn an_administrator_makes_another_account_an_administrator_and_removes_it() {
     wait_until("Grace removed, her files kept", || {
         heard(&accounts, "DeleteUser")
             .iter()
-            .any(|call| call.parameters.get::<(i64, bool)>() == Some((1001, false)))
+            .any(|call| call.try_args::<(i64, bool)>().ok() == Some((1001, false)))
     });
 }
 
@@ -348,7 +337,7 @@ fn an_administrator_adds_an_account_with_its_password_hashed() {
     settings.keys(&["Return"]);
     wait_until("the account made", || {
         heard(&accounts, "CreateUser").iter().any(|call| {
-            call.parameters.get::<(String, String, i32)>()
+            call.try_args::<(String, String, i32)>().ok()
                 == Some(("katherine".to_owned(), "Katherine Johnson".to_owned(), 1))
         })
     });
@@ -356,11 +345,8 @@ fn an_administrator_adds_an_account_with_its_password_hashed() {
         heard(&accounts, "SetPassword").iter().any(|call| {
             call.path == MADE_PATH
                 && call
-                    .parameters
-                    .get::<(String, String)>()
-                    .is_some_and(|(hashed, _)| {
-                        hashed.starts_with('$') && !hashed.contains("secret")
-                    })
+                    .try_args::<(String, String)>()
+                    .is_ok_and(|(hashed, _)| hashed.starts_with('$') && !hashed.contains("secret"))
         })
     });
 }

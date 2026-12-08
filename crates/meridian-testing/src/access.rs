@@ -2,12 +2,16 @@
 //! over AT-SPI as such a technology reads it: for a test to find a view by
 //! what it is and is called, wherever the layout puts it.
 
-use gio::{DBusCallFlags, DBusConnection, DBusConnectionFlags, prelude::*};
-use glib::{Variant, variant::ObjectPath};
-
 use std::{
     thread,
     time::{Duration, Instant},
+};
+
+use meridian_loop::bus::PROPERTIES;
+use serde::{Serialize, de::DeserializeOwned};
+use zbus::{
+    blocking::{Connection, connection},
+    zvariant::{DynamicType, OwnedObjectPath, OwnedValue, Type, Value},
 };
 
 use crate::{Bus, PATIENCE, wait_until};
@@ -18,10 +22,9 @@ const REGISTRY: &str = "org.a11y.atspi.Registry";
 const ROOT: &str = "/org/a11y/atspi/accessible/root";
 const ACCESSIBLE: &str = "org.a11y.atspi.Accessible";
 const COMPONENT: &str = "org.a11y.atspi.Component";
-const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 /// `ATSPI_COORD_TYPE_WINDOW`: apps cannot know where their windows are.
 const IN_WINDOW: u32 = 1;
-const CALL_PATIENCE: i32 = 2000;
+const CALL_PATIENCE: Duration = Duration::from_secs(2);
 
 /// What a view is to assistive technology, as AT-SPI numbers its roles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,30 +77,21 @@ impl View {
 /// The accessibility bus of a session, with its apps told that someone is
 /// listening, as they send their trees only then.
 pub struct Access {
-    bus: DBusConnection,
+    bus: Connection,
 }
 
 impl Access {
     pub(crate) fn connect(session_bus: &Bus) -> Self {
-        let session = session_bus.connect();
+        let session = connect_with_timeout(session_bus.address());
         let mut address = None;
         wait_until("the accessibility bus", || {
-            address = call(&session, BUS, BUS_PATH, BUS, "GetAddress", None)
-                .and_then(|reply| reply.get::<(String,)>())
-                .map(|(address,)| address);
+            address = call::<String>(&session, BUS, BUS_PATH, BUS, "GetAddress", &());
             address.is_some()
         });
-        let enabled = ("org.a11y.Status", "IsEnabled", true.to_variant()).to_variant();
-        call(&session, BUS, BUS_PATH, PROPERTIES, "Set", Some(&enabled))
+        let enabled = ("org.a11y.Status", "IsEnabled", Value::from(true));
+        call::<()>(&session, BUS, BUS_PATH, PROPERTIES, "Set", &enabled)
             .expect("the accessibility bus turned on");
-        let bus = DBusConnection::for_address_sync(
-            &address.expect("waited for"),
-            DBusConnectionFlags::AUTHENTICATION_CLIENT
-                | DBusConnectionFlags::MESSAGE_BUS_CONNECTION,
-            None,
-            gio::Cancellable::NONE,
-        )
-        .expect("a connection to the accessibility bus");
+        let bus = connect_with_timeout(&address.expect("waited for"));
         Self { bus }
     }
 
@@ -198,17 +192,15 @@ impl Access {
 
     fn view_at(&self, bus_name: &str, path: &str) -> Option<View> {
         let name = self.name(bus_name, path)?;
-        let (role,) = call(&self.bus, bus_name, path, ACCESSIBLE, "GetRole", None)?.get()?;
-        let place = (IN_WINDOW,).to_variant();
-        let ((x, y, width, height),) = call(
+        let role: u32 = call(&self.bus, bus_name, path, ACCESSIBLE, "GetRole", &())?;
+        let (x, y, width, height): (i32, i32, i32, i32) = call(
             &self.bus,
             bus_name,
             path,
             COMPONENT,
             "GetExtents",
-            Some(&place),
-        )?
-        .get()?;
+            &(IN_WINDOW,),
+        )?;
         Some(View {
             role,
             name,
@@ -220,43 +212,46 @@ impl Access {
     }
 
     fn name(&self, bus_name: &str, path: &str) -> Option<String> {
-        let asked = (ACCESSIBLE, "Name").to_variant();
-        let (name,) = call(&self.bus, bus_name, path, PROPERTIES, "Get", Some(&asked))?
-            .get::<(Variant,)>()?;
-        name.get()
+        let name: OwnedValue = call(
+            &self.bus,
+            bus_name,
+            path,
+            PROPERTIES,
+            "Get",
+            &(ACCESSIBLE, "Name"),
+        )?;
+        String::try_from(name).ok()
     }
 
     fn children(&self, bus_name: &str, path: &str) -> Vec<(String, String)> {
-        call(&self.bus, bus_name, path, ACCESSIBLE, "GetChildren", None)
-            .and_then(|reply| reply.get::<(Vec<(String, ObjectPath)>,)>())
-            .map(|(children,)| {
-                children
-                    .into_iter()
-                    .map(|(name, path)| (name, path.as_str().to_owned()))
-                    .collect()
-            })
-            .unwrap_or_default()
+        let children: Vec<(String, OwnedObjectPath)> =
+            call(&self.bus, bus_name, path, ACCESSIBLE, "GetChildren", &()).unwrap_or_default();
+        children
+            .into_iter()
+            .map(|(name, path)| (name, path.as_str().to_owned()))
+            .collect()
     }
 }
 
-fn call(
-    bus: &DBusConnection,
+fn connect_with_timeout(address: &str) -> Connection {
+    connection::Builder::address(address)
+        .expect("a valid accessibility bus address")
+        .method_timeout(CALL_PATIENCE)
+        .build()
+        .expect("a connection to the accessibility bus")
+}
+
+fn call<R: DeserializeOwned + Type>(
+    bus: &Connection,
     name: &str,
     path: &str,
     interface: &str,
     method: &str,
-    parameters: Option<&Variant>,
-) -> Option<Variant> {
-    bus.call_sync(
-        Some(name),
-        path,
-        interface,
-        method,
-        parameters,
-        None,
-        DBusCallFlags::NONE,
-        CALL_PATIENCE,
-        gio::Cancellable::NONE,
-    )
-    .ok()
+    body: &(impl Serialize + DynamicType),
+) -> Option<R> {
+    bus.call_method(Some(name), path, Some(interface), method, body)
+        .ok()?
+        .body()
+        .deserialize()
+        .ok()
 }

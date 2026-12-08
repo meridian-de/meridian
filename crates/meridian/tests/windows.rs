@@ -950,7 +950,9 @@ fn shell_session() -> (tempfile::TempDir, Bus, meridian_testing::Service, Sessio
     let directory = tempfile::tempdir().expect("a temp dir");
     let bus = Bus::start(directory.path());
     let shell = meridian_testing::Service::builder("org.meridian.Shell")
-        .object("/org/meridian/Shell", SHELL_ACTIONS_XML, |_| Ok(None))
+        .object("/org/meridian/Shell", SHELL_ACTIONS_XML, |_| {
+            Ok(meridian_testing::Reply::empty())
+        })
         .start(&bus.address);
     let address = bus.address.clone();
     let session = Session::configured(|config| {
@@ -965,7 +967,15 @@ fn shell_actions(shell: &meridian_testing::Service) -> Vec<String> {
     shell
         .calls_to("Activate")
         .iter()
-        .filter_map(|call| call.parameters.child_value(0).get::<String>())
+        .filter_map(|call| {
+            call.try_args::<(
+                String,
+                Vec<zbus::zvariant::OwnedValue>,
+                std::collections::HashMap<String, zbus::zvariant::OwnedValue>,
+            )>()
+            .ok()
+            .map(|(action, _, _)| action)
+        })
         .collect()
 }
 

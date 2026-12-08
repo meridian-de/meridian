@@ -14,9 +14,8 @@ use std::{
     time::Duration,
 };
 
-use gio::{DBusCallFlags, prelude::*};
-use glib::Variant;
-use meridian_testing::{Call, Client, PATIENCE, Service, Session, wait_until};
+use meridian_testing::{Call, Client, PATIENCE, Reply, Service, Session, value, wait_until};
+use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 
 use crate::support::{Asker, PROMPTER};
 
@@ -62,11 +61,11 @@ fn start_polkitd(address: &str) -> Service {
                     )),
                     "RegisterAuthenticationAgent" => {
                         registered.clone_from(&call.sender);
-                        Ok(None)
+                        Ok(Reply::empty())
                     }
                     _ => {
                         *registered = None;
-                        Ok(None)
+                        Ok(Reply::empty())
                     }
                 }
             },
@@ -86,17 +85,17 @@ impl Setup {
             // As logind answers a unit of the user's systemd: "auto" is the
             // user's graphical session, and the agent is in no session itself.
             .object("/org/freedesktop/login1", MANAGER, |call| {
-                if call.parameters.get::<(String,)>() != Some(("auto".to_owned(),)) {
+                if call.try_args::<(String,)>().ok() != Some(("auto".to_owned(),)) {
                     return Err((
                         "org.freedesktop.login1.NoSuchSession".to_owned(),
                         "no such session".to_owned(),
                     ));
                 }
-                Ok(Some(
-                    (glib::variant::ObjectPath::try_from(SESSION_PATH).unwrap(),).to_variant(),
-                ))
+                Ok(Reply::with((
+                    OwnedObjectPath::try_from(SESSION_PATH).unwrap(),
+                )))
             })
-            .properties(SESSION_PATH, LOGIN_SESSION, &[("Id", "c7".to_variant())])
+            .properties(SESSION_PATH, LOGIN_SESSION, [("Id", value("c7"))])
             .start(&address);
         let polkitd = start_polkitd(&address);
         let agent = session.client(session.command(env!("CARGO_BIN_EXE_meridian-polkit-agent")));
@@ -121,64 +120,90 @@ impl Setup {
             .next()
     }
 
-    fn begin(&self, cookie: &str) -> mpsc::Receiver<Result<(), glib::Error>> {
+    fn begin(&self, cookie: &str) -> mpsc::Receiver<zbus::Result<()>> {
         self.begin_saying(cookie, "Acting needs you to prove who you are.")
     }
 
-    fn begin_saying(&self, cookie: &str, message: &str) -> mpsc::Receiver<Result<(), glib::Error>> {
+    fn begin_saying(&self, cookie: &str, message: &str) -> mpsc::Receiver<zbus::Result<()>> {
         let uid = rustix::process::getuid().as_raw();
         self.ask(
             "BeginAuthentication",
-            (
+            &(
                 "org.example.act",
                 message,
                 "",
-                std::collections::HashMap::<String, String>::new(),
+                std::collections::HashMap::<&str, &str>::new(),
                 cookie,
                 vec![(
                     "unix-user",
-                    std::collections::HashMap::from([("uid", uid.to_variant())]),
+                    std::collections::HashMap::from([("uid", value(uid))]),
                 )],
-            )
-                .to_variant(),
+            ),
         )
     }
 
     fn withdraw(&self, cookie: &str) {
-        self.ask("CancelAuthentication", (cookie,).to_variant())
+        self.ask("CancelAuthentication", &(cookie,))
             .recv_timeout(PATIENCE)
             .expect("an answer")
             .expect("the withdrawal taken");
     }
 
-    fn ask(&self, method: &str, parameters: Variant) -> mpsc::Receiver<Result<(), glib::Error>> {
-        self.ask_from(self.polkitd().connection().clone(), method, parameters)
+    fn ask<B: serde::Serialize + zbus::zvariant::DynamicType>(
+        &self,
+        method: &str,
+        parameters: &B,
+    ) -> mpsc::Receiver<zbus::Result<()>> {
+        self.ask_from(self.polkitd().connection(), method, parameters)
     }
 
-    fn ask_from(
+    fn ask_from<B: serde::Serialize + zbus::zvariant::DynamicType>(
         &self,
-        connection: gio::DBusConnection,
+        connection: &zbus::blocking::Connection,
         method: &str,
-        parameters: Variant,
-    ) -> mpsc::Receiver<Result<(), glib::Error>> {
+        parameters: &B,
+    ) -> mpsc::Receiver<zbus::Result<()>> {
         let registration = self.registration().expect("the agent registered");
-        let agent = registration.sender.expect("the agent's name");
-        let path: String = registration.parameters.child_value(2).get().unwrap();
-        let method = method.to_owned();
+        let agent = registration.sender.clone().expect("the agent's name");
+        let (_, _, path): (
+            (String, std::collections::HashMap<String, OwnedValue>),
+            String,
+            String,
+        ) = registration.args();
+        let message = zbus::Message::method_call(path.as_str(), method)
+            .expect("valid method call")
+            .destination(agent.as_str())
+            .expect("valid destination")
+            .interface(AGENT)
+            .expect("valid interface")
+            .build(parameters)
+            .expect("serializable call");
+        let serial = message.primary_header().serial_num();
+        let replies = zbus::blocking::MessageIterator::from(connection);
+        let sent = connection.send(&message);
         let (answer, answered) = mpsc::channel();
         thread::spawn(move || {
-            let reply = connection.call_sync(
-                Some(&agent),
-                &path,
-                AGENT,
-                &method,
-                Some(&parameters),
-                None,
-                DBusCallFlags::NONE,
-                i32::MAX,
-                gio::Cancellable::NONE,
-            );
-            let _ = answer.send(reply.map(|_| ()));
+            if let Err(error) = sent {
+                let _ = answer.send(Err(error));
+                return;
+            }
+            for incoming in replies {
+                let reply = match incoming {
+                    Ok(reply) if reply.header().reply_serial() == Some(serial) => reply,
+                    Ok(_) => continue,
+                    Err(error) => {
+                        let _ = answer.send(Err(error));
+                        return;
+                    }
+                };
+                let outcome = match reply.message_type() {
+                    zbus::message::Type::MethodReturn => Ok(()),
+                    zbus::message::Type::Error => Err(zbus::Error::from(reply)),
+                    _ => continue,
+                };
+                let _ = answer.send(outcome);
+                return;
+            }
         });
         answered
     }
@@ -206,26 +231,34 @@ impl Setup {
     }
 }
 
-fn refused_with(answer: &mpsc::Receiver<Result<(), glib::Error>>, name: &str) {
+fn refused_with(answer: &mpsc::Receiver<zbus::Result<()>>, name: &str) {
     let error = answer
         .recv_timeout(PATIENCE)
         .expect("an answer")
         .expect_err("a refusal");
-    assert_eq!(
-        gio::DBusError::remote_error(&error).as_deref(),
-        Some(name),
-        "{error}"
-    );
+    let remote = match &error {
+        zbus::Error::MethodError(error_name, _, _) => Some(error_name.as_str()),
+        _ => None,
+    };
+    assert_eq!(remote, Some(name), "{error}");
 }
 
 #[test]
 fn it_registers_for_its_login_session() {
     let setup = Setup::start();
     let registration = setup.registration().unwrap();
-    let (kind, details): (String, std::collections::HashMap<String, Variant>) =
-        registration.parameters.child_value(0).get().unwrap();
+    let ((kind, details), _, _): (
+        (String, std::collections::HashMap<String, OwnedValue>),
+        String,
+        String,
+    ) = registration.args();
     assert_eq!(kind, "unix-session");
-    assert_eq!(details["session-id"].get::<String>().as_deref(), Some("c7"));
+    assert_eq!(
+        String::try_from(details["session-id"].try_clone().unwrap())
+            .ok()
+            .as_deref(),
+        Some("c7")
+    );
 }
 
 #[test]
@@ -234,25 +267,24 @@ fn only_polkitd_is_answered() {
     let pretender = setup.session.system_bus().connect();
     let uid = rustix::process::getuid().as_raw();
     let asked = setup.ask_from(
-        pretender.clone(),
+        &pretender,
         "BeginAuthentication",
-        (
+        &(
             "org.example.act",
             "Type your password.",
             "",
-            std::collections::HashMap::<String, String>::new(),
+            std::collections::HashMap::<&str, &str>::new(),
             "pretended",
             vec![(
                 "unix-user",
-                std::collections::HashMap::from([("uid", uid.to_variant())]),
+                std::collections::HashMap::from([("uid", value(uid))]),
             )],
-        )
-            .to_variant(),
+        ),
     );
     refused_with(&asked, "org.freedesktop.DBus.Error.AccessDenied");
     let answer = setup.begin("one");
     setup.wait_dialog();
-    let withdrawn = setup.ask_from(pretender, "CancelAuthentication", ("one",).to_variant());
+    let withdrawn = setup.ask_from(&pretender, "CancelAuthentication", &("one",));
     refused_with(&withdrawn, "org.freedesktop.DBus.Error.AccessDenied");
     assert_eq!(setup.dialogs(), 1);
     setup.session.compositor().tap("Escape");
@@ -458,7 +490,7 @@ fn polkit_waits_while_a_prompt_is_up() {
     let mut asker = setup.asker();
     asker.begin();
     asker.wait_ready();
-    asker.perform("password", &[("message", "Unlock".to_variant())]);
+    asker.perform("password", &[("message", value("Unlock"))]);
     setup.wait_dialog();
     let answer = setup.begin("one");
     thread::sleep(Duration::from_millis(500));

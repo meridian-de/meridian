@@ -411,7 +411,9 @@ fn under_the_lock_only_the_media_keys_and_the_power_button_reach_the_shell() {
     let directory = tempfile::tempdir().unwrap();
     let bus = support::bus::Bus::start(directory.path());
     let shell = meridian_testing::Service::builder("org.meridian.Shell")
-        .object("/org/meridian/Shell", SHELL_XML, |_| Ok(None))
+        .object("/org/meridian/Shell", SHELL_XML, |_| {
+            Ok(meridian_testing::Reply::empty())
+        })
         .start(&bus.address);
     let address = bus.address.clone();
     let session = Session::configured(|config| {
@@ -423,7 +425,15 @@ fn under_the_lock_only_the_media_keys_and_the_power_button_reach_the_shell() {
         shell
             .calls_to("Activate")
             .iter()
-            .filter_map(|call| call.parameters.child_value(0).get::<String>())
+            .filter_map(|call| {
+                call.try_args::<(
+                    String,
+                    Vec<zbus::zvariant::OwnedValue>,
+                    std::collections::HashMap<String, zbus::zvariant::OwnedValue>,
+                )>()
+                .ok()
+                .map(|(action, _, _)| action)
+            })
             .collect()
     };
     let locker = Locker::lock(session.connect(), AMBER);

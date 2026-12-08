@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use glib::prelude::ToVariant;
+use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 
 use super::*;
 
@@ -58,8 +58,8 @@ fn systemd(session: &Session) -> Service {
         .object("/org/freedesktop/systemd1", SYSTEMD_XML, move |call| {
             use std::sync::atomic::Ordering;
             let job = || {
-                let job = glib::variant::ObjectPath::try_from("/job/1").expect("a path");
-                Some((job,).to_variant())
+                let job = OwnedObjectPath::try_from("/job/1").expect("a path");
+                Reply::with((job,))
             };
             Ok(match call.method.as_str() {
                 "GetUnitFileState" => {
@@ -68,39 +68,39 @@ fn systemd(session: &Session) -> Service {
                     } else {
                         "disabled"
                     };
-                    Some((state,).to_variant())
+                    Reply::with((state,))
                 }
                 "LoadUnit" => {
-                    let path = glib::variant::ObjectPath::try_from(UNIT_PATH).expect("a path");
-                    Some((path,).to_variant())
+                    let path = OwnedObjectPath::try_from(UNIT_PATH).expect("a path");
+                    Reply::with((path,))
                 }
                 "EnableUnitFiles" => {
                     on.store(true, Ordering::SeqCst);
-                    None
+                    Reply::empty()
                 }
                 "DisableUnitFiles" => {
                     on.store(false, Ordering::SeqCst);
-                    None
+                    Reply::empty()
                 }
                 "StartUnit" => {
                     if let Some(props) = unit_props.get() {
-                        props.set("ActiveState", "active".to_variant());
+                        props.set("ActiveState", value("active"));
                     }
                     job()
                 }
                 "StopUnit" => {
                     if let Some(props) = unit_props.get() {
-                        props.set("ActiveState", "inactive".to_variant());
+                        props.set("ActiveState", value("inactive"));
                     }
                     job()
                 }
-                _ => None,
+                _ => Reply::empty(),
             })
         })
         .properties(
             UNIT_PATH,
             SYSTEMD_UNIT_XML,
-            &[("ActiveState", "inactive".to_variant())],
+            [("ActiveState", value("inactive"))],
         )
         .start(session.session_bus().address());
     let _ = unit.set(service.properties(UNIT_PATH).clone());
@@ -232,13 +232,18 @@ fn what_a_pc_is_shown_at_is_kept_in_its_file() {
 fn asked_of_the_shell(press: impl FnOnce(&Settings)) -> (String, Vec<String>) {
     let (settings, _systemd) = open();
     let shell = Service::builder("org.meridian.Shell")
-        .object("/org/meridian/Shell", ACTIONS_XML, |_| Ok(None))
+        .object("/org/meridian/Shell", ACTIONS_XML, |_| Ok(Reply::empty()))
         .start(settings.session.session_bus().address());
     press(&settings);
     wait_until("the shell asked", || !shell.calls_to("Activate").is_empty());
-    let (action, said, _): (String, Vec<glib::Variant>, HashMap<String, glib::Variant>) =
-        shell.calls_to("Activate")[0].parameters.get().unwrap();
-    (action, said.iter().filter_map(glib::Variant::get).collect())
+    let (action, said, _): (String, Vec<OwnedValue>, HashMap<String, OwnedValue>) =
+        shell.calls_to("Activate")[0].args();
+    (
+        action,
+        said.into_iter()
+            .filter_map(|item| String::try_from(item).ok())
+            .collect(),
+    )
 }
 
 #[test]
