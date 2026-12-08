@@ -15,7 +15,7 @@ pub trait WidgetMotion: Widget {
     #[must_use]
     fn animate(self, spring: Spring) -> Self {
         self.with_view(move |mut view| {
-            view.look.spring = Some(spring);
+            view.look_mut().spring = Some(spring);
             view
         })
     }
@@ -27,7 +27,7 @@ pub trait WidgetMotion: Widget {
     #[must_use]
     fn transition(self, spring: Spring, transition: impl Hash) -> Self {
         self.with_view(move |mut view| {
-            view.look.transition = Some((spring, Key::of(transition)));
+            view.look_mut().transition = Some((spring, Key::of(transition)));
             view
         })
     }
@@ -37,7 +37,7 @@ pub trait WidgetMotion: Widget {
     #[must_use]
     fn color_transition(self, spring: Spring) -> Self {
         self.with_view(move |mut view| {
-            view.look.recolor = Some(spring);
+            view.look_mut().recolor = Some(spring);
             view
         })
     }
@@ -48,7 +48,7 @@ pub trait WidgetMotion: Widget {
     #[must_use]
     fn refused(self, refusals: u32) -> Self {
         self.with_view(move |mut view| {
-            view.look.refusals = refusals;
+            view.look_mut().refusals = refusals;
             view
         })
     }
@@ -59,7 +59,7 @@ pub trait WidgetMotion: Widget {
     #[must_use]
     fn attention(self, count: u32) -> Self {
         self.with_view(move |mut view| {
-            view.look.attention = count;
+            view.look_mut().attention = count;
             view
         })
     }
@@ -84,7 +84,7 @@ pub trait WidgetMotion: Widget {
     #[must_use]
     fn bounce_toward(self, by: (f32, f32), period: f32, leaps: u32) -> Self {
         self.with_view(move |mut view| {
-            view.look.leap = Some(Leap { by, period, leaps });
+            view.look_mut().leap = Some(Leap { by, period, leaps });
             view
         })
     }
@@ -96,7 +96,7 @@ pub trait WidgetMotion: Widget {
     #[must_use]
     fn waving(self, swing: f32, sines: [Sine; 3]) -> Self {
         self.with_view(move |mut view| {
-            view.look.wave = Some(Wave { swing, sines });
+            view.look_mut().wave = Some(Wave { swing, sines });
             view
         })
     }
@@ -107,8 +107,9 @@ pub trait WidgetMotion: Widget {
     #[must_use]
     fn pulses(self, pulsing: bool) -> Self {
         self.with_view(move |mut view| {
-            view.look.pulse = pulsing;
-            view.look.pulse_phase = None;
+            let look = view.look_mut();
+            look.pulse = pulsing;
+            look.pulse_phase = None;
             view
         })
     }
@@ -119,8 +120,9 @@ pub trait WidgetMotion: Widget {
     #[must_use]
     fn pulses_phased(self, pulsing: bool, phase: f32) -> Self {
         self.with_view(move |mut view| {
-            view.look.pulse = pulsing;
-            view.look.pulse_phase = pulsing.then_some(phase);
+            let look = view.look_mut();
+            look.pulse = pulsing;
+            look.pulse_phase = pulsing.then_some(phase);
             view
         })
     }
@@ -135,8 +137,9 @@ pub trait WidgetMotion: Widget {
         let x = x.into().0;
         let y = y.into().0;
         self.with_view(move |mut view| {
-            let scale = view.look.arrival.map_or(1.0, |(_, scale, _)| scale);
-            view.look.arrival = Some((Point { x, y }, scale, Key::of(arrival)));
+            let look = view.look_mut();
+            let scale = look.arrival.map_or(1.0, |(_, scale, _)| scale);
+            look.arrival = Some((Point { x, y }, scale, Key::of(arrival)));
             view
         })
     }
@@ -148,11 +151,11 @@ pub trait WidgetMotion: Widget {
     #[must_use]
     fn enter_scaled(self, scale: f32, arrival: impl Hash) -> Self {
         self.with_view(move |mut view| {
-            let from = view
-                .look
+            let look = view.look_mut();
+            let from = look
                 .arrival
                 .map_or_else(Point::default, |(from, _, _)| from);
-            view.look.arrival = Some((from, scale, Key::of(arrival)));
+            look.arrival = Some((from, scale, Key::of(arrival)));
             view
         })
     }
@@ -163,7 +166,7 @@ pub trait WidgetMotion: Widget {
     #[must_use]
     fn press_scale(self) -> Self {
         self.with_view(move |mut view| {
-            view.look.sinks = true;
+            view.look_mut().sinks = true;
             view
         })
     }
@@ -178,7 +181,7 @@ pub trait WidgetMotion: Widget {
     #[must_use]
     fn collapse_transition(self) -> Self {
         self.with_view(move |mut view| {
-            view.look.folds = true;
+            view.look_mut().folds = true;
             view
         })
     }
@@ -189,7 +192,7 @@ pub trait WidgetMotion: Widget {
     #[must_use]
     fn fade_transition(self, spring: Spring) -> Self {
         self.with_view(move |mut view| {
-            view.look.fade = Some(FadeTransition {
+            view.look_mut().fade = Some(FadeTransition {
                 spring,
                 scale: None,
                 offset: Point::default(),
@@ -205,7 +208,7 @@ pub trait WidgetMotion: Widget {
     #[must_use]
     fn fade_scaled(self, spring: Spring, scale: f32) -> Self {
         self.with_view(move |mut view| {
-            view.look.fade = Some(FadeTransition {
+            view.look_mut().fade = Some(FadeTransition {
                 spring,
                 scale: Some(scale),
                 offset: Point::default(),
@@ -230,7 +233,7 @@ pub trait WidgetMotion: Widget {
             y: y.into().0,
         };
         self.with_view(move |mut view| {
-            view.look.fade = Some(FadeTransition {
+            view.look_mut().fade = Some(FadeTransition {
                 spring,
                 scale: None,
                 offset,
@@ -246,7 +249,7 @@ pub trait WidgetMotion: Widget {
     #[must_use]
     fn fade_on_load(self, spring: Spring) -> Self {
         self.with_view(move |mut view| {
-            view.look.fade_on_load = Some(spring);
+            view.look_mut().fade_on_load = Some(spring);
             view
         })
     }
@@ -256,7 +259,7 @@ pub trait WidgetMotion: Widget {
     #[must_use]
     fn offset_velocity(self, vx: f32, vy: f32) -> Self {
         self.with_view(move |mut view| {
-            view.look.offset_velocity = Some(Point { x: vx, y: vy });
+            view.look_mut().offset_velocity = Some(Point { x: vx, y: vy });
             view
         })
     }

@@ -726,7 +726,7 @@ fn track_and_knob<M: 'static>(
         .held_scale(HELD_KNOB)
         .animate(Spring::QUICK)
         .align(Align::Fraction(value), Align::Center);
-    knob.look.held_instant = true;
+    knob.look_mut().held_instant = true;
     let slid = Rc::new(slid);
     let set = Rc::clone(&slid);
     let slider = crate::overlay![track, knob]
@@ -763,7 +763,7 @@ fn fill_to<M>(share: f32, paint: Paint, (track, knob): (f32, f32)) -> [View<M>; 
         .align(Align::Start, Align::Fill)
         .background(paint)
         .animate(Spring::QUICK);
-    fill.look.held_instant = true;
+    fill.look_mut().held_instant = true;
     let along = crate::overlay![fill].margin(Insets {
         left: ends,
         right: ends,

@@ -459,7 +459,7 @@ impl<M: Clone + 'static> SettingsDialog<M> {
 }
 
 fn view_matches<M>(view: &View<M>, needle: &str) -> bool {
-    use crate::view::{Boxed, Columns, Grid, Kind, Stack};
+    use crate::view::{Boxed, Kind};
     if view
         .handlers
         .get()
@@ -480,12 +480,19 @@ fn view_matches<M>(view: &View<M>, needle: &str) -> bool {
         Kind::Boxed(Boxed { children, .. })
         | Kind::Overlay(children)
         | Kind::Centred(children)
-        | Kind::Form(_, children)
-        | Kind::Grid(Grid { children, .. })
-        | Kind::Columns(Columns { children, .. })
-        | Kind::Stack(Stack { children, .. }) => {
-            children.iter().any(|child| view_matches(child, needle))
-        }
+        | Kind::Form(_, children) => children.iter().any(|child| view_matches(child, needle)),
+        Kind::Grid(grid) => grid
+            .children
+            .iter()
+            .any(|child| view_matches(child, needle)),
+        Kind::Columns(columns) => columns
+            .children
+            .iter()
+            .any(|child| view_matches(child, needle)),
+        Kind::Stack(stack) => stack
+            .children
+            .iter()
+            .any(|child| view_matches(child, needle)),
         Kind::Scroll(scroll) => {
             view_matches(&scroll.content, needle)
                 || scroll

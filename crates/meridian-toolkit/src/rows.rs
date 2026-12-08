@@ -352,7 +352,9 @@ fn compact_inline<M>(mut view: View<M>) -> View<M> {
     let [w, h] = view.layout.least;
     if (28.0..=44.0).contains(&w) && (28.0..=44.0).contains(&h) && (w - h).abs() <= 4.0 {
         view.layout.least = [SUFFIX, SUFFIX];
-        view.look.radii = view.look.radii.map(|r| r.min(crate::button::SMALL_RADIUS));
+        if let Some(look) = view.look.get_mut() {
+            look.radii = look.radii.map(|r| r.min(crate::button::SMALL_RADIUS));
+        }
     }
     view.align(Align::Center, Align::Center)
 }
@@ -1527,7 +1529,7 @@ impl<M> From<ExpanderRow<M>> for View<M> {
         let initial = default_expanded && enabled;
         if enabled {
             let mut chevron = disclosure_chevron(initial);
-            chevron.look.owned_turn = Some((initial, 90.0));
+            chevron.look_mut().owned_turn = Some((initial, 90.0));
             suffixes.push(chevron);
         }
         let mut header: View<M> = list_row(title)

@@ -34,8 +34,8 @@ use crate::{
     shortcuts::{ShortcutSection, shortcuts_dialog_sink},
     surface::{WindowOptions, WindowState},
     view::{
-        Align, Axis, Boxed, Columns, Drag, Finger, Grid, Insets, Keystroke, Kind, Modifiers,
-        Placed, Side, Sink, Stack, View, Widget, empty, label, scroll,
+        Align, Axis, Boxed, Drag, Finger, Insets, Keystroke, Kind, Modifiers, Placed, Side, Sink,
+        View, Widget, empty, label, scroll,
     },
     window_buttons::window_buttons_sink,
 };
@@ -878,11 +878,11 @@ fn first_label<M>(view: &View<M>) -> Option<String> {
         Kind::Label(text) if !text.text.is_empty() => Some(text.text.clone()),
         Kind::Boxed(Boxed { children, .. })
         | Kind::Overlay(children)
-        | Kind::Stack(Stack { children, .. })
         | Kind::Centred(children)
-        | Kind::Grid(Grid { children, .. })
-        | Kind::Columns(Columns { children, .. })
         | Kind::Form(_, children) => children.iter().find_map(first_label),
+        Kind::Stack(stack) => stack.children.iter().find_map(first_label),
+        Kind::Grid(grid) => grid.children.iter().find_map(first_label),
+        Kind::Columns(columns) => columns.children.iter().find_map(first_label),
         _ => None,
     }
 }

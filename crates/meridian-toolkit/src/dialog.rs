@@ -152,7 +152,7 @@ fn wrap_scrim<M: Clone>(mut sheet: View<M>, with_scrim: bool, dismiss: Option<Si
     }
     let key = sheet.key.take();
     let mut wrapped: View<M> = crate::overlay![scrim_sink(dismiss), sheet].into();
-    wrapped.look.fade = Some(crate::view::FadeTransition {
+    wrapped.look_mut().fade = Some(crate::view::FadeTransition {
         spring: Spring::SWIFT,
         scale: None,
         offset: meridian_canvas::Point::default(),
@@ -251,7 +251,7 @@ impl<M: Clone> From<Lightbox<M>> for View<M> {
         }
         let mut wrapped = lightbox.shell;
         wrapped.kind = Kind::Overlay(layers);
-        wrapped.look.fade = Some(crate::view::FadeTransition {
+        wrapped.look_mut().fade = Some(crate::view::FadeTransition {
             spring: Spring::SWIFT,
             scale: None,
             offset: meridian_canvas::Point::default(),

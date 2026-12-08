@@ -509,7 +509,7 @@ impl<M: 'static> Surface<M> {
     fn in_style(&mut self, style: &Style) {
         self.root.in_style(style);
         if let Role::Window(_) = self.role {
-            let look = &mut self.root.look;
+            let look = self.root.look_mut();
             if look.fill.is_none() && look.glass.is_none() {
                 look.fill = Some(style.dialog.background.into());
             }

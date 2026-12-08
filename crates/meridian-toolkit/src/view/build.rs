@@ -7,8 +7,8 @@ use meridian_text::Font;
 
 use super::{
     Axis, Boxed, Columns, Entry, FormPart, Grid, HandlerBox, Icon, IntoView, Kept, Key, Kind,
-    Label, Layout, LazyGrid, LazyList, Length, Look, Path, Pictured, Segment, Stack, Trace, View,
-    Widget, WidgetLayout, Wrap,
+    Label, Layout, LazyGrid, LazyList, Length, LookBox, Path, Pictured, Segment, Stack, Trace,
+    View, Widget, WidgetLayout, Wrap,
 };
 use crate::{
     entry::Secret,
@@ -24,7 +24,7 @@ fn view<M>(kind: Kind<M>) -> View<M> {
         styling: Vec::new(),
         kind,
         layout: Layout::default(),
-        look: Look::default(),
+        look: LookBox::default(),
         handlers: HandlerBox::default(),
         popover: None,
         popover_options: None,
@@ -95,7 +95,7 @@ pub fn overlay<M>(children: impl IntoIterator<Item = impl IntoView<M>>) -> widge
 /// A line of `text` in the default font.
 #[track_caller]
 pub fn label<M>(text: impl Into<String>) -> widgets::Label<M> {
-    widgets::Label(view(Kind::Label(Label {
+    widgets::Label(view(Kind::Label(Box::new(Label {
         text: text.into(),
         font: Font::BODY,
         color: None,
@@ -110,13 +110,13 @@ pub fn label<M>(text: impl Into<String>) -> widgets::Label<M> {
         links: Vec::new(),
         spans: Vec::new(),
         selectable: false,
-    })))
+    }))))
 }
 
 /// A text field holding `text`, edited by keys and the pointer.
 #[track_caller]
 pub fn entry<M>(text: &str) -> widgets::Entry<M> {
-    widgets::Entry::new(view(Kind::Entry(Entry {
+    widgets::Entry::new(view(Kind::Entry(Box::new(Entry {
         text: Secret::from(text),
         secret: false,
         revealed: false,
@@ -137,14 +137,14 @@ pub fn entry<M>(text: &str) -> widgets::Entry<M> {
         highlights: Vec::new(),
         active_highlight: None,
         spans: Vec::new(),
-    })))
+    }))))
 }
 
 /// A text field holding the secret `text`, a password: it shows a dot for
 /// each character, and what it holds is wiped as it goes.
 #[track_caller]
 pub fn password_entry<M>(text: &Secret) -> widgets::Entry<M> {
-    widgets::Entry::new(view(Kind::Entry(Entry {
+    widgets::Entry::new(view(Kind::Entry(Box::new(Entry {
         text: text.clone(),
         secret: true,
         revealed: false,
@@ -165,17 +165,17 @@ pub fn password_entry<M>(text: &Secret) -> widgets::Entry<M> {
         highlights: Vec::new(),
         active_highlight: None,
         spans: Vec::new(),
-    })))
+    }))))
 }
 
 /// `children` in a grid, each in the cell it is put in.
 #[track_caller]
 pub fn grid<M>(children: impl IntoIterator<Item = impl IntoView<M>>) -> widgets::Grid<M> {
-    widgets::Grid(view(Kind::Grid(Grid {
+    widgets::Grid(view(Kind::Grid(Box::new(Grid {
         spacing: [0.0; 2],
         homogeneous: [false; 2],
         children: children.into_iter().map(Into::into).collect(),
-    })))
+    }))))
 }
 
 /// `children` in `count` columns all as wide, each in turn under the
@@ -185,11 +185,11 @@ pub fn columns<M>(
     count: usize,
     children: impl IntoIterator<Item = impl IntoView<M>>,
 ) -> widgets::Columns<M> {
-    widgets::Columns(view(Kind::Columns(Columns {
+    widgets::Columns(view(Kind::Columns(Box::new(Columns {
         count: count.max(1),
         spacing: [0.0; 2],
         children: children.into_iter().map(Into::into).collect(),
-    })))
+    }))))
 }
 
 /// `children` flowed across lines, wrapping to the next line when out of
@@ -197,11 +197,11 @@ pub fn columns<M>(
 /// is set. [`crate::wrap_box!`] takes widgets of any kinds.
 #[track_caller]
 pub fn wrap_box<M>(children: impl IntoIterator<Item = impl IntoView<M>>) -> widgets::WrapBox<M> {
-    widgets::WrapBox(view(Kind::Wrap(Wrap {
+    widgets::WrapBox(view(Kind::Wrap(Box::new(Wrap {
         spacing: [0.0; 2],
         item_width: None,
         children: children.into_iter().map(Into::into).collect(),
-    })))
+    }))))
 }
 
 /// The view `build` makes of `of`, made again only when `of` is no
@@ -228,7 +228,7 @@ pub fn stack<M>(
     shown: impl Hash,
     children: impl IntoIterator<Item = impl IntoView<M>>,
 ) -> widgets::Stack<M> {
-    widgets::Stack(view(Kind::Stack(Stack {
+    widgets::Stack(view(Kind::Stack(Box::new(Stack {
         shown: Key::of(shown),
         narrow: None,
         fits: false,
@@ -237,7 +237,7 @@ pub fn stack<M>(
         crossfade: None,
         slide: None,
         children: children.into_iter().map(Into::into).collect(),
-    })))
+    }))))
 }
 
 #[track_caller]
@@ -245,7 +245,7 @@ pub(crate) fn owned_stack<M>(
     shown: impl Hash,
     children: impl IntoIterator<Item = impl IntoView<M>>,
 ) -> widgets::Stack<M> {
-    widgets::Stack(view(Kind::Stack(Stack {
+    widgets::Stack(view(Kind::Stack(Box::new(Stack {
         shown: Key::of(shown),
         narrow: None,
         fits: false,
@@ -254,7 +254,7 @@ pub(crate) fn owned_stack<M>(
         crossfade: None,
         slide: None,
         children: children.into_iter().map(Into::into).collect(),
-    })))
+    }))))
 }
 
 #[track_caller]
@@ -262,7 +262,7 @@ pub(crate) fn owned_tabs_stack<M>(
     shown: impl Hash,
     children: impl IntoIterator<Item = impl IntoView<M>>,
 ) -> widgets::Stack<M> {
-    widgets::Stack(view(Kind::Stack(Stack {
+    widgets::Stack(view(Kind::Stack(Box::new(Stack {
         shown: Key::of(shown),
         narrow: None,
         fits: false,
@@ -271,14 +271,14 @@ pub(crate) fn owned_tabs_stack<M>(
         crossfade: None,
         slide: None,
         children: children.into_iter().map(Into::into).collect(),
-    })))
+    }))))
 }
 
 /// The first of `children` that fits across the room it is given, else
 /// the last: the same content told more briefly as the room runs short.
 #[track_caller]
 pub fn first_fitting<M>(children: impl IntoIterator<Item = impl IntoView<M>>) -> View<M> {
-    view(Kind::Stack(Stack {
+    view(Kind::Stack(Box::new(Stack {
         shown: Key::of(0_usize),
         narrow: None,
         fits: true,
@@ -291,7 +291,7 @@ pub fn first_fitting<M>(children: impl IntoIterator<Item = impl IntoView<M>>) ->
             .enumerate()
             .map(|(at, child)| child.into().key(at))
             .collect(),
-    }))
+    })))
 }
 
 /// `narrow` while the surface it shows on is narrower than `below`, else
@@ -303,7 +303,7 @@ pub fn responsive<M>(
     wide: impl IntoView<M>,
 ) -> View<M> {
     let below = below.into().0;
-    view(Kind::Stack(Stack {
+    view(Kind::Stack(Box::new(Stack {
         shown: Key::of(WIDE),
         narrow: Some(below),
         fits: false,
@@ -312,7 +312,7 @@ pub fn responsive<M>(
         crossfade: None,
         slide: None,
         children: vec![narrow.into().key(NARROW), wide.into().key(WIDE)],
-    }))
+    })))
 }
 
 pub(crate) const NARROW: &str = "narrow";
@@ -376,7 +376,7 @@ pub fn lazy_grid<M, W: IntoView<M>>(
     cell: (f32, f32),
     build: impl Fn(usize) -> W + 'static,
 ) -> widgets::LazyGrid<M> {
-    widgets::LazyGrid(view(Kind::LazyGrid(LazyGrid {
+    widgets::LazyGrid(view(Kind::LazyGrid(Box::new(LazyGrid {
         columns: columns.max(1),
         fit: None,
         kept_width: false,
@@ -386,7 +386,7 @@ pub fn lazy_grid<M, W: IntoView<M>>(
         spacing: [0.0; 2],
         build: Rc::new(move |at| build(at).into()),
         raised: None,
-    })))
+    }))))
 }
 
 /// `count` variable-height rows built lazily by `build` only while in sight of
@@ -397,13 +397,13 @@ pub fn lazy_list<M, W: IntoView<M>>(
     estimated_height: f32,
     build: impl Fn(usize) -> W + 'static,
 ) -> widgets::LazyList<M> {
-    widgets::LazyList(view(Kind::LazyList(LazyList {
+    widgets::LazyList(view(Kind::LazyList(Box::new(LazyList {
         count,
         estimated: estimated_height.max(1.0),
         spacing: 0.0,
         scroll_to: None,
         build: Rc::new(move |at| build(at).into()),
-    })))
+    }))))
 }
 
 /// The icon theme's icon `name`, `size` logical pixels square.
@@ -422,7 +422,7 @@ pub fn themed_icon<M>(
     size: impl Into<Length>,
 ) -> widgets::Icon<M> {
     let size = size.into().0;
-    widgets::Icon(view(Kind::Icon(Icon {
+    widgets::Icon(view(Kind::Icon(Box::new(Icon {
         // A name no icon theme has would be refused with the client.
         names: names
             .into_iter()
@@ -431,7 +431,7 @@ pub fn themed_icon<M>(
             .collect(),
         size,
         color: None,
-    })))
+    }))))
 }
 
 /// `icon`, as a desktop entry names an app's, as a view `size` pixels
@@ -594,7 +594,7 @@ pub fn spinner<M>() -> View<M> {
 /// no room of its own.
 #[track_caller]
 pub fn path<M>(segments: Vec<Segment>, trace: Trace) -> View<M> {
-    view(Kind::Path(Path { segments, trace }))
+    view(Kind::Path(Box::new(Path { segments, trace })))
 }
 
 /// `content` in a line at most `widest` across: when it is wider, cut to

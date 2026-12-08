@@ -95,7 +95,7 @@ impl<M> Node<M> {
             site: view.site,
             shown,
             layout: view.layout,
-            look: view.look,
+            look: view.look.into_look(),
             shapes,
             handlers: view.handlers,
             children: Vec::with_capacity(children.len()),
@@ -309,7 +309,8 @@ impl<M> Node<M> {
         self.site = view.site;
         let (kind, as_it_was) = self.unkept(view.kind);
         let (shown, children) = split(kind);
-        let (mut changed, look_changed) = self.reshape(view.layout, view.look, view.alternate);
+        let (mut changed, look_changed) =
+            self.reshape(view.layout, view.look.into_look(), view.alternate);
         match self.look.owned_turn {
             Some((initial, _)) => {
                 self.owned_open.get_or_insert(initial);
@@ -864,10 +865,10 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
             },
             stack.children,
         ),
-        Kind::Icon(icon) => (Shown::Icon(icon), Vec::new()),
+        Kind::Icon(icon) => (Shown::Icon(*icon), Vec::new()),
         Kind::Picture(path) => (Shown::Picture(path), Vec::new()),
         Kind::Spinner => (Shown::Spinner, Vec::new()),
-        Kind::Path(path) => (Shown::Path(path), Vec::new()),
+        Kind::Path(path) => (Shown::Path(*path), Vec::new()),
         Kind::Marquee(content, widest) => (Shown::Marquee(widest), vec![*content]),
         Kind::Scroll(scroll) => {
             let mut children = vec![*scroll.content];
@@ -937,7 +938,7 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
         Kind::Label(label) => (
             Shown::Label(Box::new(Text {
                 font: label.font.clone(),
-                label,
+                label: *label,
                 whole: None,
                 fitted: None,
                 selection: None,

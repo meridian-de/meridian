@@ -574,55 +574,85 @@ pub(crate) struct FadeTransition {
     pub(crate) children_only: bool,
 }
 
+impl Look {
+    const DEFAULT: Self = Self {
+        foreground: None,
+        fill: None,
+        hovered: None,
+        hovered_foreground: None,
+        pressed: None,
+        focused: None,
+        focus_within: false,
+        ringless: false,
+        touched_only: false,
+        hover_scope: false,
+        reveal_on_hover: false,
+        radii: [0.0; 4],
+        corner_scale: None,
+        border: None,
+        opacity: 1.0,
+        glass: None,
+        box_shadow: None,
+        drop_shadows: Vec::new(),
+        clip: false,
+        filter: None,
+        pressed_filter: None,
+        sinks: false,
+        sticky: false,
+        offset: Point { x: 0.0, y: 0.0 },
+        offset_velocity: None,
+        drawn_at: None,
+        scale: 1.0,
+        turn: 0.0,
+        owned_turn: None,
+        held_scale: None,
+        spring: None,
+        held_instant: false,
+        transition: None,
+        recolor: None,
+        refusals: 0,
+        leap: None,
+        wave: None,
+        pulse: false,
+        pulse_phase: None,
+        attention: 0,
+        folds: false,
+        fade: None,
+        fade_on_load: None,
+        arrival: None,
+        held: None,
+    };
+}
+
 impl Default for Look {
     fn default() -> Self {
-        Self {
-            foreground: None,
-            fill: None,
-            hovered: None,
-            hovered_foreground: None,
-            pressed: None,
-            focused: None,
-            focus_within: false,
-            ringless: false,
-            touched_only: false,
-            hover_scope: false,
-            reveal_on_hover: false,
-            radii: [0.0; 4],
-            corner_scale: None,
-            border: None,
-            opacity: 1.0,
-            glass: None,
-            box_shadow: None,
-            drop_shadows: Vec::new(),
-            clip: false,
-            filter: None,
-            pressed_filter: None,
-            sinks: false,
-            sticky: false,
-            offset: Point::default(),
-            offset_velocity: None,
-            drawn_at: None,
-            scale: 1.0,
-            turn: 0.0,
-            owned_turn: None,
-            held_scale: None,
-            spring: None,
-            held_instant: false,
-            transition: None,
-            recolor: None,
-            refusals: 0,
-            leap: None,
-            wave: None,
-            pulse: false,
-            pulse_phase: None,
-            attention: 0,
-            folds: false,
-            fade: None,
-            fade_on_load: None,
-            arrival: None,
-            held: None,
-        }
+        Self::DEFAULT
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct LookBox(Option<Box<Look>>);
+
+impl LookBox {
+    pub(crate) fn get_mut(&mut self) -> Option<&mut Look> {
+        self.0.as_deref_mut()
+    }
+
+    pub(crate) fn get_or_insert(&mut self) -> &mut Look {
+        self.0.get_or_insert_with(Box::default)
+    }
+
+    pub(crate) fn into_look(self) -> Look {
+        self.0.map_or_else(Look::default, |look| *look)
+    }
+}
+
+impl std::ops::Deref for LookBox {
+    type Target = Look;
+
+    fn deref(&self) -> &Look {
+        static DEFAULT: Look = Look::DEFAULT;
+        self.0.as_deref().unwrap_or(&DEFAULT)
     }
 }
 
@@ -848,23 +878,39 @@ pub(crate) enum Kind<M> {
     Form(FormPart, Vec<View<M>>),
     Overlay(Vec<View<M>>),
     Centred(Vec<View<M>>),
-    Grid(Grid<M>),
-    Columns(Columns<M>),
-    Wrap(Wrap<M>),
-    Stack(Stack<M>),
+    Grid(Box<Grid<M>>),
+    Columns(Box<Columns<M>>),
+    Wrap(Box<Wrap<M>>),
+    Stack(Box<Stack<M>>),
     Scroll(Box<Scroll<M>>),
-    LazyGrid(LazyGrid<M>),
-    LazyList(LazyList<M>),
-    Label(Label),
-    Icon(Icon),
+    LazyGrid(Box<LazyGrid<M>>),
+    LazyList(Box<LazyList<M>>),
+    Label(Box<Label>),
+    Icon(Box<Icon>),
     Picture(Pictured),
     Spinner,
-    Path(Path),
+    Path(Box<Path>),
     Marquee(Box<View<M>>, f32),
-    Entry(Entry),
+    Entry(Box<Entry>),
     Empty,
     Kept(Box<dyn Making<M>>),
     Styled(MadeInStyle<M>),
+}
+
+impl<M> Kind<M> {
+    fn children_mut(&mut self) -> Option<&mut [View<M>]> {
+        match self {
+            Self::Boxed(Boxed { children, .. })
+            | Self::Overlay(children)
+            | Self::Centred(children)
+            | Self::Form(_, children) => Some(children),
+            Self::Grid(grid) => Some(&mut grid.children),
+            Self::Columns(columns) => Some(&mut columns.children),
+            Self::Wrap(wrap) => Some(&mut wrap.children),
+            Self::Stack(stack) => Some(&mut stack.children),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -1067,30 +1113,31 @@ impl<M: 'static> View<M> {
             self.kind = Kind::Overlay(vec![make(style)]);
         }
         for styling in std::mem::take(&mut self.styling) {
-            styling(&mut self.layout, &mut self.look, style);
+            styling(&mut self.layout, self.look.get_or_insert(), style);
         }
-        self.look.in_style(style);
+        if let Some(look) = self.look.get_mut() {
+            look.in_style(style);
+        }
         if let Some(alternate) = &mut self.alternate {
             for styling in std::mem::take(&mut alternate.styling) {
                 styling(&mut alternate.layout, &mut alternate.look, style);
             }
             alternate.look.in_style(style);
         }
+        self.in_style_kind(style);
+        self.in_style_handlers(style);
+    }
+
+    fn in_style_kind(&mut self, style: &Style) {
         let style = *style;
+        if let Some(children) = self.kind.children_mut() {
+            for child in children {
+                child.in_style(&style);
+            }
+            return;
+        }
         let paint = |paint: &mut Option<Paint>| *paint = paint.map(|paint| paint.in_style(&style));
         match &mut self.kind {
-            Kind::Boxed(Boxed { children, .. })
-            | Kind::Overlay(children)
-            | Kind::Centred(children)
-            | Kind::Form(_, children)
-            | Kind::Grid(Grid { children, .. })
-            | Kind::Columns(Columns { children, .. })
-            | Kind::Wrap(Wrap { children, .. })
-            | Kind::Stack(Stack { children, .. }) => {
-                for child in children {
-                    child.in_style(&style);
-                }
-            }
             Kind::Scroll(scroll) => {
                 scroll.bar_ends.resolve(&style);
                 scroll.content.in_style(&style);
@@ -1148,9 +1195,16 @@ impl<M: 'static> View<M> {
                 };
             }
             Kind::Picture(_) | Kind::Spinner | Kind::Empty => {}
+            Kind::Boxed(_)
+            | Kind::Overlay(_)
+            | Kind::Centred(_)
+            | Kind::Form(_, _)
+            | Kind::Grid(_)
+            | Kind::Columns(_)
+            | Kind::Wrap(_)
+            | Kind::Stack(_) => unreachable!("container children handled above"),
             Kind::Styled(_) => unreachable!("a view made in the style is made first"),
         }
-        self.in_style_handlers(&style);
     }
 
     fn in_style_handlers(&mut self, style: &Style) {
@@ -1849,7 +1903,7 @@ pub struct View<M> {
     pub(crate) styling: Vec<Styling>,
     pub(crate) kind: Kind<M>,
     pub(crate) layout: Layout,
-    pub(crate) look: Look,
+    pub(crate) look: LookBox,
     pub(crate) handlers: HandlerBox<M>,
     pub(crate) popover: Option<Popover<M>>,
     pub(crate) popover_options: Option<Box<PopoverOptions<M>>>,
@@ -1859,6 +1913,10 @@ pub struct View<M> {
 pub(crate) type Styling = Box<dyn FnOnce(&mut Layout, &mut Look, &Style)>;
 
 impl<M> View<M> {
+    pub(crate) fn look_mut(&mut self) -> &mut Look {
+        self.look.get_or_insert()
+    }
+
     pub(crate) fn handlers_mut(&mut self) -> &mut Handlers<M> {
         self.handlers.get_or_insert()
     }
@@ -1874,7 +1932,7 @@ impl<M> View<M> {
     /// waits on, so that what is said of it later still wins.
     fn looks(mut self, set: impl FnOnce(&mut Look) + 'static) -> Self {
         if self.styling.is_empty() {
-            set(&mut self.look);
+            set(self.look_mut());
         } else {
             self.styling.push(Box::new(move |_, look, _| set(look)));
         }
@@ -2037,13 +2095,13 @@ impl<M> View<M> {
 
     #[must_use]
     pub(crate) fn hover_scope(mut self) -> Self {
-        self.look.hover_scope = true;
+        self.look_mut().hover_scope = true;
         self
     }
 
     #[must_use]
     pub(crate) fn reveal_on_hover(mut self) -> Self {
-        self.look.reveal_on_hover = true;
+        self.look_mut().reveal_on_hover = true;
         self
     }
 
@@ -2162,7 +2220,7 @@ impl<M> View<M> {
 
     #[must_use]
     pub(crate) fn held_scale(mut self, scale: f32) -> Self {
-        self.look.held_scale = Some(scale);
+        self.look_mut().held_scale = Some(scale);
         self
     }
 
@@ -2440,5 +2498,34 @@ impl<M> View<M> {
             label.lines = Some(most.max(1));
         }
         self
+    }
+}
+
+#[cfg(all(test, target_pointer_width = "64"))]
+mod tests {
+    use std::mem::size_of;
+
+    use super::*;
+
+    #[test]
+    fn view_and_kind_sizes_stay_compact() {
+        let view_size = size_of::<View<()>>();
+        let kind_size = size_of::<Kind<()>>();
+        let look_box_size = size_of::<LookBox>();
+        assert!(
+            kind_size <= 40,
+            "Kind<()> grew to {kind_size} bytes (expected <= 40)"
+        );
+        assert_eq!(
+            look_box_size, 8,
+            "LookBox grew to {look_box_size} bytes (expected 8)"
+        );
+        assert!(
+            view_size <= 320,
+            "View<()> grew to {view_size} bytes (expected <= 320; Layout={}, Kind={}, LookBox={})",
+            size_of::<Layout>(),
+            kind_size,
+            look_box_size,
+        );
     }
 }

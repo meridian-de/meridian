@@ -425,7 +425,7 @@ pub trait WidgetInput: Widget {
         let x = x.into().0;
         let y = y.into().0;
         self.with_view(move |mut view| {
-            view.look.held = Some(Point { x, y });
+            view.look_mut().held = Some(Point { x, y });
             view
         })
     }

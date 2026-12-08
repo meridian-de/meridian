@@ -92,22 +92,22 @@ fn kind<M: 'static, N: 'static>(kind: Kind<M>, told: &Told<M, N>) -> Kind<N> {
         Kind::Overlay(children) => Kind::Overlay(views(children, told)),
         Kind::Centred(children) => Kind::Centred(views(children, told)),
         Kind::Form(part, children) => Kind::Form(part, views(children, told)),
-        Kind::Grid(grid) => Kind::Grid(Grid {
+        Kind::Grid(grid) => Kind::Grid(Box::new(Grid {
             spacing: grid.spacing,
             homogeneous: grid.homogeneous,
             children: views(grid.children, told),
-        }),
-        Kind::Columns(columns) => Kind::Columns(Columns {
+        })),
+        Kind::Columns(columns) => Kind::Columns(Box::new(Columns {
             count: columns.count,
             spacing: columns.spacing,
             children: views(columns.children, told),
-        }),
-        Kind::Wrap(wrap) => Kind::Wrap(Wrap {
+        })),
+        Kind::Wrap(wrap) => Kind::Wrap(Box::new(Wrap {
             spacing: wrap.spacing,
             item_width: wrap.item_width,
             children: views(wrap.children, told),
-        }),
-        Kind::Stack(stack) => Kind::Stack(Stack {
+        })),
+        Kind::Stack(stack) => Kind::Stack(Box::new(Stack {
             shown: stack.shown,
             narrow: stack.narrow,
             fits: stack.fits,
@@ -116,7 +116,7 @@ fn kind<M: 'static, N: 'static>(kind: Kind<M>, told: &Told<M, N>) -> Kind<N> {
             crossfade: stack.crossfade,
             slide: stack.slide,
             children: views(stack.children, told),
-        }),
+        })),
         Kind::Scroll(scroll) => Kind::Scroll(Box::new(Scroll {
             axis: scroll.axis,
             content: Box::new(scroll.content.mapped(told)),
@@ -133,7 +133,7 @@ fn kind<M: 'static, N: 'static>(kind: Kind<M>, told: &Told<M, N>) -> Kind<N> {
         })),
         Kind::LazyGrid(grid) => {
             let (build, told) = (grid.build, Rc::clone(told));
-            Kind::LazyGrid(LazyGrid {
+            Kind::LazyGrid(Box::new(LazyGrid {
                 columns: grid.columns,
                 fit: grid.fit,
                 kept_width: grid.kept_width,
@@ -143,17 +143,17 @@ fn kind<M: 'static, N: 'static>(kind: Kind<M>, told: &Told<M, N>) -> Kind<N> {
                 spacing: grid.spacing,
                 build: Rc::new(move |at| build(at).mapped(&told)),
                 raised: grid.raised,
-            })
+            }))
         }
         Kind::LazyList(list) => {
             let (build, told) = (list.build, Rc::clone(told));
-            Kind::LazyList(LazyList {
+            Kind::LazyList(Box::new(LazyList {
                 count: list.count,
                 estimated: list.estimated,
                 spacing: list.spacing,
                 scroll_to: list.scroll_to,
                 build: Rc::new(move |at| build(at).mapped(&told)),
-            })
+            }))
         }
         Kind::Label(label) => Kind::Label(label),
         Kind::Icon(icon) => Kind::Icon(icon),

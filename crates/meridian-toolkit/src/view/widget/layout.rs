@@ -460,7 +460,7 @@ pub trait WidgetLayout: Widget {
     #[must_use]
     fn sticky(self) -> Self {
         self.with_view(move |mut view| {
-            view.look.sticky = true;
+            view.look_mut().sticky = true;
             view
         })
     }

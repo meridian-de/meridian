@@ -78,7 +78,7 @@ pub(crate) fn with_alternate<W: Widget>(widget: W, when: When, shape: View<W::Me
         view.alternate = Some(Box::new(Alternate {
             when,
             layout: shape.layout,
-            look: shape.look,
+            look: shape.look.into_look(),
             styling: shape.styling,
         }));
         view

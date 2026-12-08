@@ -67,7 +67,7 @@ pub trait WidgetLook: Widget {
     #[must_use]
     fn focus_within(self) -> Self {
         self.with_view(move |mut view| {
-            view.look.focus_within = true;
+            view.look_mut().focus_within = true;
             view
         })
     }
@@ -93,7 +93,7 @@ pub trait WidgetLook: Widget {
     fn radius(self, radius: impl Into<Length>) -> Self {
         let radius = radius.into().0;
         self.with_view(move |mut view| {
-            view.look.radii = [radius; 4];
+            view.look_mut().radii = [radius; 4];
             view
         })
     }
@@ -126,7 +126,7 @@ pub trait WidgetLook: Widget {
     #[must_use]
     fn radii(self, radii: [f32; 4]) -> Self {
         self.with_view(move |mut view| {
-            view.look.radii = radii;
+            view.look_mut().radii = radii;
             view
         })
     }
@@ -144,7 +144,7 @@ pub trait WidgetLook: Widget {
     #[must_use]
     fn opacity(self, opacity: f32) -> Self {
         self.with_view(move |mut view| {
-            view.look.opacity = opacity;
+            view.look_mut().opacity = opacity;
             view
         })
     }
@@ -165,7 +165,7 @@ pub trait WidgetLook: Widget {
     #[must_use]
     fn drop_shadow(self, shadow: DropShadow) -> Self {
         self.with_view(move |mut view| {
-            view.look.drop_shadows.push(shadow);
+            view.look_mut().drop_shadows.push(shadow);
             view
         })
     }
@@ -174,7 +174,7 @@ pub trait WidgetLook: Widget {
     #[must_use]
     fn clip(self) -> Self {
         self.with_view(move |mut view| {
-            view.look.clip = true;
+            view.look_mut().clip = true;
             view
         })
     }
@@ -186,7 +186,7 @@ pub trait WidgetLook: Widget {
         let x = x.into().0;
         let y = y.into().0;
         self.with_view(move |mut view| {
-            view.look.offset = Point { x, y };
+            view.look_mut().offset = Point { x, y };
             view
         })
     }
@@ -199,7 +199,7 @@ pub trait WidgetLook: Widget {
         let x = x.into().0;
         let y = y.into().0;
         self.with_view(move |mut view| {
-            view.look.drawn_at = Some(Point { x, y });
+            view.look_mut().drawn_at = Some(Point { x, y });
             view
         })
     }
@@ -208,7 +208,7 @@ pub trait WidgetLook: Widget {
     #[must_use]
     fn scale(self, scale: f32) -> Self {
         self.with_view(move |mut view| {
-            view.look.scale = scale;
+            view.look_mut().scale = scale;
             view
         })
     }
@@ -218,7 +218,7 @@ pub trait WidgetLook: Widget {
     #[must_use]
     fn turn(self, degrees: f32) -> Self {
         self.with_view(move |mut view| {
-            view.look.turn = degrees;
+            view.look_mut().turn = degrees;
             view
         })
     }
@@ -227,7 +227,7 @@ pub trait WidgetLook: Widget {
     #[must_use]
     fn filter(self, filter: Filter) -> Self {
         self.with_view(move |mut view| {
-            view.look.filter = Some(filter);
+            view.look_mut().filter = Some(filter);
             view
         })
     }
@@ -237,7 +237,7 @@ pub trait WidgetLook: Widget {
     #[must_use]
     fn pressed_filter(self, filter: Filter) -> Self {
         self.with_view(move |mut view| {
-            view.look.pressed_filter = Some(filter);
+            view.look_mut().pressed_filter = Some(filter);
             view
         })
     }
