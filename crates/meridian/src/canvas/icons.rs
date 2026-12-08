@@ -12,7 +12,7 @@ use std::{
     },
 };
 
-use meridian_canvas::{Decoder, Edit, Icon, NodeData, NodeId, Text, Tree};
+use meridian_canvas::{Decoder, Edit, NodeData, NodeId, Text, Tree};
 use wayland_server::{Client, Resource, protocol::wl_surface::WlSurface};
 
 use super::{Content, Edits, Shared, Step, icon_pixels, kept};
@@ -77,45 +77,57 @@ enum Needs {
     Font(u32),
 }
 
-#[expect(clippy::too_many_lines, reason = "inspects canvas icon state")]
-fn asking(states: &SurfaceData, likeliest: Option<f64>) -> Option<Asking> {
-    let canvas = kept(states).borrow();
-    if canvas
-        .as_ref()
-        .is_some_and(|canvas| matches!(canvas.model.content(), Content::Shown(_)))
-    {
-        return None;
-    }
-    let scale = fractional::preferred(states).or(likeliest)?;
-    let wanted = |icon: &Icon| {
-        let size = (
-            f64::from(icon.rect.width) * scale,
-            f64::from(icon.rect.height) * scale,
-        );
-        (icon.names.clone(), icon_pixels(Size::from(size), scale))
-    };
-    let needs = |data: &NodeData| match data {
-        NodeData::Icon(icon) => Some(Needs::Icon(wanted(icon))),
+struct PendingNeeds {
+    made: HashMap<NodeId, Option<Needs>>,
+    fresh: bool,
+    ended: bool,
+    root_set: bool,
+    root: Option<NodeId>,
+    size: Option<(u32, u32)>,
+    resources: Option<Arc<Shared>>,
+}
+
+fn node_needs(data: &NodeData, scale: f64) -> Option<Needs> {
+    match data {
+        NodeData::Icon(icon) => {
+            let size = (
+                f64::from(icon.rect.width) * scale,
+                f64::from(icon.rect.height) * scale,
+            );
+            Some(Needs::Icon((
+                icon.names.clone(),
+                icon_pixels(Size::from(size), scale),
+            )))
+        }
         NodeData::Text(Text { font, .. }) => Some(Needs::Font(font.0)),
         _ => None,
+    }
+}
+
+fn scan_pending_edits(steps: &[Step], scale: f64, resources: Option<Arc<Shared>>) -> PendingNeeds {
+    let mut pending = PendingNeeds {
+        made: HashMap::new(),
+        fresh: false,
+        ended: false,
+        root_set: false,
+        root: None,
+        size: None,
+        resources,
     };
-    // Each node the commit makes or changes: what it needs, or none for
-    // one that needs nothing now.
-    let mut made: HashMap<NodeId, Option<Needs>> = HashMap::new();
-    let (mut fresh, mut ended) = (false, false);
-    let (mut root, mut size) = (None, None);
-    let mut resources = canvas.as_ref().map(|canvas| Arc::clone(&canvas.resources));
-    for step in &states.cached_state.get::<Edits>().pending().0 {
+    for step in steps {
         match step {
             Step::Start {
                 resources: started, ..
             } => {
-                (fresh, ended) = (true, false);
-                made.clear();
-                (root, size) = (Some(None), Some((0, 0)));
-                resources = Some(Arc::clone(started));
+                pending.fresh = true;
+                pending.ended = false;
+                pending.made.clear();
+                pending.root_set = true;
+                pending.root = None;
+                pending.size = Some((0, 0));
+                pending.resources = Some(Arc::clone(started));
             }
-            Step::End => ended = true,
+            Step::End => pending.ended = true,
             Step::Round(_)
             | Step::Gauge(_)
             | Step::Tint(_)
@@ -125,13 +137,16 @@ fn asking(states: &SurfaceData, likeliest: Option<f64>) -> Option<Asking> {
                 // One that cannot be read ends the client as it is applied.
                 for edit in Decoder::new(bytes).map_while(Result::ok) {
                     match edit {
-                        Edit::Root(id) => root = Some(id),
-                        Edit::Size { width, height } => size = Some((width, height)),
+                        Edit::Root(id) => {
+                            pending.root_set = true;
+                            pending.root = id;
+                        }
+                        Edit::Size { width, height } => pending.size = Some((width, height)),
                         Edit::Node { id, node } => {
-                            made.insert(id, needs(&node));
+                            pending.made.insert(id, node_needs(&node, scale));
                         }
                         Edit::Destroy(id) => {
-                            made.insert(id, None);
+                            pending.made.insert(id, None);
                         }
                         Edit::Children { .. } | Edit::Animate(_) => {}
                     }
@@ -139,43 +154,74 @@ fn asking(states: &SurfaceData, likeliest: Option<f64>) -> Option<Asking> {
             }
         }
     }
+    pending
+}
+
+fn collect_shown(
+    tree: Option<&Tree<Drawn>>,
+    made: &HashMap<NodeId, Option<Needs>>,
+    scale: f64,
+) -> Shown {
+    let mut all: HashMap<NodeId, Needs> = tree
+        .map(|tree: &Tree<Drawn>| {
+            tree.nodes()
+                .filter_map(|(id, node)| Some((id, node_needs(&node.data, scale)?)))
+                .collect()
+        })
+        .unwrap_or_default();
+    for (id, needed) in made {
+        match needed {
+            Some(needed) => all.insert(*id, needed.clone()),
+            None => all.remove(id),
+        };
+    }
+    let mut shown = Shown {
+        icons: Vec::new(),
+        fonts: Vec::new(),
+    };
+    for needed in all.into_values() {
+        match needed {
+            Needs::Icon(icon) => shown.icons.push(icon),
+            Needs::Font(font) if !shown.fonts.contains(&font) => shown.fonts.push(font),
+            Needs::Font(_) => {}
+        }
+    }
+    shown
+}
+
+fn asking(states: &SurfaceData, likeliest: Option<f64>) -> Option<Asking> {
+    let canvas = kept(states).borrow();
+    if canvas
+        .as_ref()
+        .is_some_and(|canvas| matches!(canvas.model.content(), Content::Shown(_)))
+    {
+        return None;
+    }
+    let scale = fractional::preferred(states).or(likeliest)?;
+    let initial = canvas.as_ref().map(|canvas| Arc::clone(&canvas.resources));
+    let pending = scan_pending_edits(
+        &states.cached_state.get::<Edits>().pending().0,
+        scale,
+        initial,
+    );
     let tree = match canvas.as_ref() {
-        _ if fresh => None,
+        _ if pending.fresh => None,
         Some(canvas) => Some(&canvas.model.tree),
         None => return None,
     };
-    let root = root.unwrap_or_else(|| tree.and_then(Tree::root));
-    let (width, height) = size.unwrap_or_else(|| tree.map_or((0, 0), Tree::size));
-    let showing = !ended && root.is_some() && width > 0 && height > 0;
-    let shown = showing.then(|| {
-        let mut all: HashMap<NodeId, Needs> = tree
-            .map(|tree: &Tree<Drawn>| {
-                tree.nodes()
-                    .filter_map(|(id, node)| Some((id, needs(&node.data)?)))
-                    .collect()
-            })
-            .unwrap_or_default();
-        for (id, needed) in &made {
-            match needed {
-                Some(needed) => all.insert(*id, needed.clone()),
-                None => all.remove(id),
-            };
-        }
-        let mut shown = Shown {
-            icons: Vec::new(),
-            fonts: Vec::new(),
-        };
-        for needed in all.into_values() {
-            match needed {
-                Needs::Icon(icon) => shown.icons.push(icon),
-                Needs::Font(font) if !shown.fonts.contains(&font) => shown.fonts.push(font),
-                Needs::Font(_) => {}
-            }
-        }
-        shown
-    });
+    let root = if pending.root_set {
+        pending.root
+    } else {
+        tree.and_then(Tree::root)
+    };
+    let (width, height) = pending
+        .size
+        .unwrap_or_else(|| tree.map_or((0, 0), Tree::size));
+    let showing = !pending.ended && root.is_some() && width > 0 && height > 0;
+    let shown = showing.then(|| collect_shown(tree, &pending.made, scale));
     Some(Asking {
-        made: made
+        made: pending
+            .made
             .into_values()
             .filter_map(|needed| match needed {
                 Some(Needs::Icon(icon)) => Some(icon),
@@ -183,7 +229,7 @@ fn asking(states: &SurfaceData, likeliest: Option<f64>) -> Option<Asking> {
             })
             .collect(),
         shown,
-        resources: resources?,
+        resources: pending.resources?,
     })
 }
 

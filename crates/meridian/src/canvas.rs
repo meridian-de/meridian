@@ -516,10 +516,6 @@ fn pending(surface: &WlSurface, change: impl FnOnce(&mut Edits)) {
 struct Checked;
 
 impl Requests<MeridianCanvasManagerV1> for Manager {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "handles canvas manager protocol requests"
-    )]
     fn request(
         &self,
         state: &mut State,
@@ -531,34 +527,7 @@ impl Requests<MeridianCanvasManagerV1> for Manager {
     ) {
         match request {
             meridian_canvas_manager_v1::Request::GetCanvas { id, surface } => {
-                let object = data_init.init(id, Object(surface.downgrade()));
-                if !attach(&surface, &object) {
-                    resource.post_error(
-                        meridian_canvas_manager_v1::Error::CanvasExists,
-                        "the surface already has a canvas",
-                    );
-                    return;
-                }
-                let first = with_states(&surface, |states| {
-                    states.data_map.insert_if_missing(|| Checked)
-                });
-                if first {
-                    add_pre_commit_hook(&surface, refuse_buffers);
-                    add_pre_commit_hook(&surface, icons::ask_for_icons_and_fonts);
-                    add_pre_commit_hook(&surface, wait_for_slots);
-                    add_destruction_hook(&surface, let_go_of_canvas);
-                    add_destruction_hook(&surface, end_slot_waits);
-                }
-                pending(&surface, |edits| {
-                    edits.0.push(Step::Start {
-                        object,
-                        resources: Arc::clone(&self.0),
-                    });
-                });
-                state.shell.canvases.retain(Resource::is_alive);
-                if !state.shell.canvases.contains(&surface) {
-                    state.shell.canvases.push(surface);
-                }
+                self.get_canvas(state, resource, id, surface, data_init);
             }
             meridian_canvas_manager_v1::Request::CreateFont {
                 id,
@@ -567,33 +536,13 @@ impl Requests<MeridianCanvasManagerV1> for Manager {
                 index,
                 coords,
             } => {
-                let object = data_init.init(
-                    id,
-                    FontObject {
-                        handle,
-                        resources: Arc::clone(&self.0),
-                    },
+                self.create_font(
+                    state,
+                    resource,
+                    (id, handle),
+                    (path, index, coords),
+                    data_init,
                 );
-                let (pairs, []) = coords.as_chunks::<2>() else {
-                    resource.post_error(
-                        meridian_canvas_manager_v1::Error::InvalidCoords,
-                        format!("{} bytes of coordinates", coords.len()),
-                    );
-                    return;
-                };
-                if self.0.get().borrow().has_font(handle) {
-                    resource.post_error(
-                        meridian_canvas_manager_v1::Error::HandleInUse,
-                        format!("font {handle} exists"),
-                    );
-                    return;
-                }
-                let asked = Asked {
-                    path: PathBuf::from(path),
-                    index,
-                    coords: pairs.iter().map(|&pair| i16::from_ne_bytes(pair)).collect(),
-                };
-                self.open_font(state, &object, handle, asked);
             }
             meridian_canvas_manager_v1::Request::CreateImage { id, handle, buffer } => {
                 self.create_image(
@@ -629,21 +578,9 @@ impl Requests<MeridianCanvasManagerV1> for Manager {
                 output,
                 paint_cursors,
             } => {
-                if self.0.get().borrow().image_handle_used(handle) {
-                    resource.post_error(
-                        meridian_canvas_manager_v1::Error::HandleInUse,
-                        format!("image {handle} exists"),
-                    );
-                    return;
+                if let Some(object) = self.init_image_object(resource, id, handle, data_init) {
+                    self.picture_output(state, object, handle, &output, paint_cursors != 0);
                 }
-                let object = data_init.init(
-                    id,
-                    ImageObject {
-                        handle,
-                        resources: Arc::clone(&self.0),
-                    },
-                );
-                self.picture_output(state, object, handle, &output, paint_cursors != 0);
             }
             meridian_canvas_manager_v1::Request::ImportTimeline { id, fd } => {
                 let timeline = state
@@ -654,21 +591,12 @@ impl Requests<MeridianCanvasManagerV1> for Manager {
                 data_init.init(id, TimelineObject(timeline));
             }
             meridian_canvas_manager_v1::Request::CreateImageSlot { id, handle } => {
-                if self.0.get().borrow().image_handle_used(handle) {
-                    resource.post_error(
-                        meridian_canvas_manager_v1::Error::HandleInUse,
-                        format!("image {handle} exists"),
-                    );
-                    return;
+                if self
+                    .init_image_object(resource, id, handle, data_init)
+                    .is_some()
+                {
+                    self.0.get().borrow_mut().create_image_slot(handle);
                 }
-                data_init.init(
-                    id,
-                    ImageObject {
-                        handle,
-                        resources: Arc::clone(&self.0),
-                    },
-                );
-                self.0.get().borrow_mut().create_image_slot(handle);
             }
             _ => {}
         }
@@ -676,6 +604,103 @@ impl Requests<MeridianCanvasManagerV1> for Manager {
 }
 
 impl Manager {
+    fn get_canvas(
+        &self,
+        state: &mut State,
+        resource: &MeridianCanvasManagerV1,
+        id: New<MeridianCanvasV1>,
+        surface: WlSurface,
+        data_init: &mut DataInit<'_, State>,
+    ) {
+        let object = data_init.init(id, Object(surface.downgrade()));
+        if !attach(&surface, &object) {
+            resource.post_error(
+                meridian_canvas_manager_v1::Error::CanvasExists,
+                "the surface already has a canvas",
+            );
+            return;
+        }
+        let first = with_states(&surface, |states| {
+            states.data_map.insert_if_missing(|| Checked)
+        });
+        if first {
+            add_pre_commit_hook(&surface, refuse_buffers);
+            add_pre_commit_hook(&surface, icons::ask_for_icons_and_fonts);
+            add_pre_commit_hook(&surface, wait_for_slots);
+            add_destruction_hook(&surface, let_go_of_canvas);
+            add_destruction_hook(&surface, end_slot_waits);
+        }
+        pending(&surface, |edits| {
+            edits.0.push(Step::Start {
+                object,
+                resources: Arc::clone(&self.0),
+            });
+        });
+        state.shell.canvases.retain(Resource::is_alive);
+        if !state.shell.canvases.contains(&surface) {
+            state.shell.canvases.push(surface);
+        }
+    }
+
+    fn create_font(
+        &self,
+        state: &mut State,
+        resource: &MeridianCanvasManagerV1,
+        (id, handle): (New<MeridianCanvasFontV1>, u32),
+        (path, index, coords): (String, u32, Vec<u8>),
+        data_init: &mut DataInit<'_, State>,
+    ) {
+        let object = data_init.init(
+            id,
+            FontObject {
+                handle,
+                resources: Arc::clone(&self.0),
+            },
+        );
+        let (pairs, []) = coords.as_chunks::<2>() else {
+            resource.post_error(
+                meridian_canvas_manager_v1::Error::InvalidCoords,
+                format!("{} bytes of coordinates", coords.len()),
+            );
+            return;
+        };
+        if self.0.get().borrow().has_font(handle) {
+            resource.post_error(
+                meridian_canvas_manager_v1::Error::HandleInUse,
+                format!("font {handle} exists"),
+            );
+            return;
+        }
+        let asked = Asked {
+            path: PathBuf::from(path),
+            index,
+            coords: pairs.iter().map(|&pair| i16::from_ne_bytes(pair)).collect(),
+        };
+        self.open_font(state, &object, handle, asked);
+    }
+
+    fn init_image_object(
+        &self,
+        resource: &MeridianCanvasManagerV1,
+        id: New<MeridianCanvasImageV1>,
+        handle: u32,
+        data_init: &mut DataInit<'_, State>,
+    ) -> Option<MeridianCanvasImageV1> {
+        if self.0.get().borrow().image_handle_used(handle) {
+            resource.post_error(
+                meridian_canvas_manager_v1::Error::HandleInUse,
+                format!("image {handle} exists"),
+            );
+            return None;
+        }
+        Some(data_init.init(
+            id,
+            ImageObject {
+                handle,
+                resources: Arc::clone(&self.0),
+            },
+        ))
+    }
     fn create_image(
         &self,
         state: &mut State,
@@ -863,7 +888,6 @@ fn refuse_buffers(_state: &mut State, surface: &WlSurface) {
 struct Object(Weak<WlSurface>);
 
 impl Requests<MeridianCanvasV1> for Object {
-    #[expect(clippy::too_many_lines, reason = "handles canvas protocol requests")]
     fn request(
         &self,
         state: &mut State,
@@ -887,23 +911,14 @@ impl Requests<MeridianCanvasV1> for Object {
                 y,
                 scale,
             } => {
-                let copy = data_init.init(id, CopyObject);
-                if scale == 0 {
-                    resource.post_error(meridian_canvas_v1::Error::InvalidScale, "a scale of 0");
-                    return;
-                }
-                let size = crate::shm::buffer_of(&buffer)
-                    .map(crate::shm::ShmBuffer::size)
-                    .or_else(|| crate::dmabuf::dmabuf_of(&buffer).map(crate::dmabuf::Dmabuf::size));
-                let Some(size) = size.filter(|size| size.w > 0 && size.h > 0) else {
-                    resource.post_error(
-                        meridian_canvas_v1::Error::InvalidBuffer,
-                        "the buffer is neither in shared memory nor on the GPU",
-                    );
-                    return;
-                };
-                let size = Size::<i32, Physical>::from((size.w, size.h));
-                state.copy_canvas(&surface, &copy, &buffer, Point::from((x, y)), scale, size);
+                copy_surface(
+                    state,
+                    resource,
+                    &surface,
+                    (id, &buffer),
+                    (x, y, scale),
+                    data_init,
+                );
             }
             meridian_canvas_v1::Request::Edit { edits } => {
                 let mut too_large = false;
@@ -932,8 +947,7 @@ impl Requests<MeridianCanvasV1> for Object {
                 width,
                 height,
             } => {
-                let rect = (width > 0.0 && height > 0.0)
-                    .then(|| Rectangle::new((x, y).into(), (width, height).into()));
+                let rect = positive_rect(x, y, width, height);
                 pending(&surface, |pending| pending.0.push(Step::Gauge(rect)));
             }
             meridian_canvas_v1::Request::Tint {
@@ -942,8 +956,7 @@ impl Requests<MeridianCanvasV1> for Object {
                 width,
                 height,
             } => {
-                let rect = (width > 0.0 && height > 0.0)
-                    .then(|| Rectangle::new((x, y).into(), (width, height).into()));
+                let rect = positive_rect(x, y, width, height);
                 pending(&surface, |pending| pending.0.push(Step::Tint(rect)));
             }
             meridian_canvas_v1::Request::DamageImage {
@@ -970,31 +983,9 @@ impl Requests<MeridianCanvasV1> for Object {
                 release_point_hi,
                 release_point_lo,
             } => {
-                let point_of = |timeline: Option<MeridianCanvasTimelineV1>, hi: u32, lo: u32| {
-                    let timeline = timeline
-                        .and_then(|t| t.data::<TimelineObject>().and_then(|obj| obj.0.clone()))?;
-                    Some(SyncPoint::new(
-                        timeline,
-                        (u64::from(hi) << 32) | u64::from(lo),
-                    ))
-                };
-                let acquire = point_of(acquire_timeline, acquire_point_hi, acquire_point_lo);
-                let mut release = point_of(release_timeline, release_point_hi, release_point_lo);
-                if let (Some(acq), Some(rel)) = (&acquire, &release)
-                    && acq.conflicts_with(rel)
-                {
-                    tracing::warn!("canvas slot release point is not later than acquire point");
-                    release = None;
-                }
-                let release = release.map(Release::new);
-                pending(&surface, |pending| {
-                    pending.0.push(Step::Present {
-                        slot,
-                        source,
-                        acquire,
-                        release,
-                    });
-                });
+                let acquire = sync_point(acquire_timeline, acquire_point_hi, acquire_point_lo);
+                let release = sync_point(release_timeline, release_point_hi, release_point_lo);
+                present_image(&surface, slot, source, acquire, release);
             }
             _ => {}
         }
@@ -1005,6 +996,70 @@ impl Requests<MeridianCanvasV1> for Object {
             pending(&surface, |pending| pending.0.push(Step::End));
         }
     }
+}
+
+fn positive_rect(x: f64, y: f64, width: f64, height: f64) -> Option<Rectangle<f64, Logical>> {
+    (width > 0.0 && height > 0.0).then(|| Rectangle::new((x, y).into(), (width, height).into()))
+}
+
+fn copy_surface(
+    state: &mut State,
+    resource: &MeridianCanvasV1,
+    surface: &WlSurface,
+    (id, buffer): (New<MeridianCanvasCopyV1>, &WlBuffer),
+    (x, y, scale): (i32, i32, u32),
+    data_init: &mut DataInit<'_, State>,
+) {
+    let copy = data_init.init(id, CopyObject);
+    if scale == 0 {
+        resource.post_error(meridian_canvas_v1::Error::InvalidScale, "a scale of 0");
+        return;
+    }
+    let size = crate::shm::buffer_of(buffer)
+        .map(crate::shm::ShmBuffer::size)
+        .or_else(|| crate::dmabuf::dmabuf_of(buffer).map(crate::dmabuf::Dmabuf::size));
+    let Some(size) = size.filter(|size| size.w > 0 && size.h > 0) else {
+        resource.post_error(
+            meridian_canvas_v1::Error::InvalidBuffer,
+            "the buffer is neither in shared memory nor on the GPU",
+        );
+        return;
+    };
+    let size = Size::<i32, Physical>::from((size.w, size.h));
+    state.copy_canvas(surface, &copy, buffer, Point::from((x, y)), scale, size);
+}
+
+fn sync_point(timeline: Option<MeridianCanvasTimelineV1>, hi: u32, lo: u32) -> Option<SyncPoint> {
+    let timeline =
+        timeline.and_then(|t| t.data::<TimelineObject>().and_then(|obj| obj.0.clone()))?;
+    Some(SyncPoint::new(
+        timeline,
+        (u64::from(hi) << 32) | u64::from(lo),
+    ))
+}
+
+fn present_image(
+    surface: &WlSurface,
+    slot: u32,
+    source: u32,
+    acquire: Option<SyncPoint>,
+    mut release: Option<SyncPoint>,
+) {
+    if let (Some(acq), Some(rel)) = (&acquire, &release)
+        && acq.conflicts_with(rel)
+    {
+        tracing::warn!("canvas slot release point is not later than acquire point");
+        release = None;
+    }
+    let release = release.map(Release::new);
+    pending(surface, |pending| {
+        pending.0.push(Step::Present {
+            slot,
+            source,
+            acquire,
+            release,
+        });
+    });
 }
 
 #[derive(Debug)]

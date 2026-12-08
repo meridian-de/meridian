@@ -754,11 +754,100 @@ impl ClientData for ClientState {
     }
 }
 
+type WallpaperSender = channel::Sender<(String, Option<Arc<Picture>>)>;
+
+fn attach_wallpaper_channel(
+    handle: &LoopHandle<'static, State>,
+) -> anyhow::Result<WallpaperSender> {
+    let (pictures, loaded) = channel::channel();
+    handle
+        .insert_source(loaded, |event, (), state: &mut State| {
+            if let channel::Event::Msg((uri, picture)) = event
+                && state.shell.picture_uri.as_ref() == Some(&uri)
+            {
+                state.shell.show_wallpaper(Some(uri), picture);
+                state.theme_fade_wallpaper_shown();
+            }
+        })
+        .map_err(|error| anyhow::anyhow!("listening for wallpapers: {error}"))?;
+    Ok(pictures)
+}
+
+fn register_core_globals(dh: &DisplayHandle) {
+    crate::selection::create_globals(dh);
+    crate::canvas::create_global(dh);
+    hdr::create_global(dh);
+    crate::color::management::create_global(dh);
+    crate::seat::cursor_shape::create_global(dh);
+    crate::seat::create_global(dh);
+    crate::seat::constraints::create_global(dh);
+    crate::seat::relative_pointer::create_global(dh);
+    crate::seat::timestamps::create_global(dh);
+    crate::seat::warp::create_global(dh);
+    text_input::create_globals(dh);
+    crate::seat::shortcuts_inhibit::create_global(dh);
+    crate::stream_workspaces::create_global(dh);
+    crate::toplevel_tag::create_global(dh);
+    crate::seat::gestures::create_global(dh);
+    crate::pacing::fifo::create_global(dh);
+    crate::alpha_modifier::create_global(dh);
+    crate::color::representation::create_global(dh);
+    crate::bell::create_global(dh);
+    crate::background_effect::create_global(dh);
+    crate::pacing::commit_timing::create_global(dh);
+    crate::content_type::create_global(dh);
+    crate::seat::tablet::create_global(dh);
+    crate::security::create_global(dh);
+    crate::activation::create_global(dh);
+    crate::foreign::create_globals(dh);
+    crate::lock::create_global(dh);
+    crate::layers::create_global(dh);
+    crate::compositor::create_globals(dh);
+    crate::xdg::create_globals(dh);
+    crate::outputs::create_global(dh);
+    crate::xwayland::shell::create_global(dh);
+}
+
+fn build_backend(
+    config: &Config,
+    handle: &LoopHandle<'static, State>,
+    dh: &DisplayHandle,
+) -> anyhow::Result<Backend> {
+    let pacing_log = || config.pacing_log.as_deref().and_then(FlipLog::open);
+    Ok(match config.backend {
+        BackendKind::Headless { .. } => Backend::Headless(Box::new(Headless::new(pacing_log())?)),
+        BackendKind::Nested { .. } => Backend::Nested(Box::new(Nested::new(handle)?)),
+        BackendKind::Tty => Backend::Tty(Box::new(Tty::new(handle, dh, pacing_log())?)),
+    })
+}
+
+fn start_priority(config: &Config) -> Option<Priority> {
+    config.cgroups.clone().map(|places| {
+        let bus = session::bus_address(&config.environment, session::BusType::Session);
+        let system = session::bus_address(&config.environment, session::BusType::System);
+        Priority::start(places, bus, system)
+    })
+}
+
+fn start_spawner(config: &Config) -> Option<Spawner> {
+    config
+        .spawner_fd
+        .and_then(|fd| {
+            Spawner::from_inherited_fd(fd)
+                .inspect_err(|error| tracing::warn!("no inherited spawner: {error}"))
+                .ok()
+        })
+        .or_else(|| {
+            config.spawner.as_deref().and_then(|program| {
+                Spawner::start(program)
+                    .inspect_err(|error| tracing::warn!("no spawner: {error}"))
+                    .ok()
+            })
+        })
+}
+
 impl State {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "every protocol global is created here, one after another"
-    )]
+    #[expect(clippy::too_many_lines, reason = "initializes every field of State")]
     pub fn new(
         config: &Config,
         event_loop: &mut EventLoop<'static, State>,
@@ -770,65 +859,30 @@ impl State {
 
         let socket_name = serve(display, &handle, listen)?;
         let seat = new_seat(&config.desktop.input)?;
-        let (pictures, loaded) = channel::channel();
-        handle
-            .insert_source(loaded, |event, (), state: &mut State| {
-                if let channel::Event::Msg((uri, picture)) = event
-                    && state.shell.picture_uri.as_ref() == Some(&uri)
-                {
-                    state.shell.show_wallpaper(Some(uri), picture);
-                    state.theme_fade_wallpaper_shown();
-                }
-            })
-            .map_err(|error| anyhow::anyhow!("listening for wallpapers: {error}"))?;
+        let pictures = attach_wallpaper_channel(&handle)?;
 
-        crate::selection::create_globals(&dh);
-        crate::canvas::create_global(&dh);
-        hdr::create_global(&dh);
-        crate::color::management::create_global(&dh);
-        crate::seat::cursor_shape::create_global(&dh);
-        crate::seat::create_global(&dh);
-        crate::seat::constraints::create_global(&dh);
-        crate::seat::relative_pointer::create_global(&dh);
-        crate::seat::timestamps::create_global(&dh);
-        crate::seat::warp::create_global(&dh);
-        text_input::create_globals(&dh);
-        crate::seat::shortcuts_inhibit::create_global(&dh);
-        crate::stream_workspaces::create_global(&dh);
-        crate::toplevel_tag::create_global(&dh);
-        crate::seat::gestures::create_global(&dh);
-        crate::pacing::fifo::create_global(&dh);
-        crate::alpha_modifier::create_global(&dh);
-        crate::color::representation::create_global(&dh);
-        crate::bell::create_global(&dh);
-        crate::background_effect::create_global(&dh);
-        crate::pacing::commit_timing::create_global(&dh);
-        crate::content_type::create_global(&dh);
-        crate::seat::tablet::create_global(&dh);
-        crate::security::create_global(&dh);
-        crate::activation::create_global(&dh);
-        crate::foreign::create_globals(&dh);
-        crate::lock::create_global(&dh);
-        crate::layers::create_global(&dh);
-        crate::compositor::create_globals(&dh);
-        crate::xdg::create_globals(&dh);
-        crate::outputs::create_global(&dh);
-        crate::xwayland::shell::create_global(&dh);
-        let pacing_log = || config.pacing_log.as_deref().and_then(FlipLog::open);
-        let backend = match config.backend {
-            BackendKind::Headless { .. } => {
-                Backend::Headless(Box::new(Headless::new(pacing_log())?))
-            }
-            BackendKind::Nested { .. } => Backend::Nested(Box::new(Nested::new(&handle)?)),
-            BackendKind::Tty => Backend::Tty(Box::new(Tty::new(&handle, &dh, pacing_log())?)),
-        };
+        register_core_globals(&dh);
+        let backend = build_backend(config, &handle, &dh)?;
         crate::buffers::create_globals(&dh, backend.gpu(), backend.syncobj_device());
         let (decoded, icons) = ping::make_ping()?;
         let icon_wake: meridian_renderer::icon::Wake = Arc::new(move || decoded.ping());
+        let shell = Shell {
+            screen_time: ScreenTime::load(config.screen_time.clone()),
+            window_sizes: WindowSizes::load(config.window_sizes.clone()),
+            ..Shell::new(config.desktop.clone())
+        };
+        let fonts = crate::fonts::Fonts::new(
+            &handle,
+            &crate::fonts::session_directories(&config.environment),
+        )
+        .map_err(|error| anyhow::anyhow!("listening for fonts read: {error}"))?;
+        let priority = start_priority(config);
+        let shortcut_inhibitors = crate::seat::shortcuts_inhibit::ShortcutInhibitors::new(&handle);
+        let shm_reader = crate::shm::Reader::start(&handle);
         let mut state = Self {
             backend,
             gpu_recovery: Recovery::default(),
-            icon_wake: Arc::clone(&icon_wake),
+            icon_wake,
             selections: crate::selection::Selections::default(),
             toplevels: Toplevels::new(&dh),
             dock: Dock::new(&dh),
@@ -847,7 +901,7 @@ impl State {
             hdr: Hdr::default(),
             color_followers: crate::color::management::Followers::default(),
             captures: Captures::new(&dh),
-            shortcut_inhibitors: crate::seat::shortcuts_inhibit::ShortcutInhibitors::new(&handle),
+            shortcut_inhibitors,
             frame_takers: Vec::new(),
             stream_session: None,
             pointer_held_told: false,
@@ -857,7 +911,7 @@ impl State {
             display: dh,
             stopped: Cell::new(false),
             startup_status: Cell::new(0),
-            loop_handle: handle.clone(),
+            loop_handle: handle,
             started: Instant::now(),
             clients: Arc::default(),
             last_frame: Instant::now(),
@@ -872,11 +926,7 @@ impl State {
             pointer_told: Point::default(),
             fifo_surfaces: 0,
             early_frame: false,
-            shell: Shell {
-                screen_time: ScreenTime::load(config.screen_time.clone()),
-                window_sizes: WindowSizes::load(config.window_sizes.clone()),
-                ..Shell::new(config.desktop.clone())
-            },
+            shell,
             pressed_button: None,
             last_titlebar_click: None,
             hot_corner: HotCorner::default(),
@@ -887,11 +937,7 @@ impl State {
             carried: None,
             socket_name,
             environment: config.environment.clone(),
-            fonts: crate::fonts::Fonts::new(
-                &handle,
-                &crate::fonts::session_directories(&config.environment),
-            )
-            .map_err(|error| anyhow::anyhow!("listening for fonts read: {error}"))?,
+            fonts,
             own_wallpaper: config.wallpaper.clone(),
             own_keyboard_layout: config.keyboard_layout.clone(),
             shortcuts: config.shortcuts,
@@ -927,50 +973,57 @@ impl State {
             devices: Vec::new(),
             pen: Pen::default(),
             spawner: None,
-            priority: config.cgroups.clone().map(|places| {
-                let bus = session::bus_address(&config.environment, session::BusType::Session);
-                let system = session::bus_address(&config.environment, session::BusType::System);
-                Priority::start(places, bus, system)
-            }),
+            priority,
             pictures,
             wallpaper_asked: wallpaper::Asked::default(),
             wallpaper_copies: config.wallpaper_copies.clone(),
-            shm_reader: crate::shm::Reader::start(&handle),
+            shm_reader,
             dmabuf_imports: crate::dmabuf::Preimported::default(),
         };
+        state.finish_startup(config, icons)?;
+        Ok(state)
+    }
+
+    fn finish_startup(&mut self, config: &Config, icons: ping::PingSource) -> anyhow::Result<()> {
         // Before the time limit realtime priority comes with, which what the
         // spawner starts is to be without.
-        state.spawner = config
-            .spawner_fd
-            .and_then(|fd| {
-                Spawner::from_inherited_fd(fd)
-                    .inspect_err(|error| tracing::warn!("no inherited spawner: {error}"))
-                    .ok()
-            })
-            .or_else(|| {
-                config.spawner.as_deref().and_then(|program| {
-                    Spawner::start(program)
-                        .inspect_err(|error| tracing::warn!("no spawner: {error}"))
-                        .ok()
-                })
-            });
+        self.spawner = start_spawner(config);
         spawner::raise_open_files();
         let system_bus = session::bus_address(&config.environment, session::BusType::System);
         if config.power_key {
-            state.power_key =
-                crate::power_key::PowerKey::start(&state.loop_handle, system_bus.clone());
+            self.power_key =
+                crate::power_key::PowerKey::start(&self.loop_handle, system_bus.clone());
         }
         if config.realtime {
             // Priority 2 preempts streaming (1) while remaining below audio (20).
             meridian_realtime::start(system_bus.as_deref(), 2);
         }
 
-        if state.backend.logs_pacing() {
-            state.backend.gpu_mut().renderer.time_passes(true);
+        if self.backend.logs_pacing() {
+            self.backend.gpu_mut().renderer.time_passes(true);
         }
-        state.load_wallpaper();
-        state
-            .loop_handle
+        self.load_wallpaper();
+        self.attach_icon_watcher(icons)?;
+        crate::frames::create_global(&self.display);
+        crate::tearing::create_global(&self.display);
+        crate::toplevel_drag::create_global(&self.display);
+        crate::virtual_pointer::create_global(&self.display);
+        crate::seat::virtual_keyboard::create_global(&self.display);
+        self.start_outputs_and_watchers(config, system_bus)?;
+        self.install_periodic_timers()?;
+        self.watch_memory_pressure();
+        if config.fade_in {
+            self.draw_curtain();
+        }
+        // Under a curtain it is heard as that lifts.
+        if self.sounds && self.shell.curtain.is_none() {
+            drop(crate::sounds::play(&self.environment, "desktop-login"));
+        }
+        Ok(())
+    }
+
+    fn attach_icon_watcher(&mut self, icons: ping::PingSource) -> anyhow::Result<()> {
+        self.loop_handle
             .insert_source(icons, |(), (), state| {
                 let started = Instant::now();
                 let gpu = state.backend.gpu_mut();
@@ -987,42 +1040,49 @@ impl State {
                 state.queue_frame();
             })
             .map_err(|error| anyhow::anyhow!("watching icons decoded: {}", error.error))?;
-        state
-            .backend
+        let icon_wake = Arc::clone(&self.icon_wake);
+        self.backend
             .gpu_mut()
             .assets
             .theme_icons
             .wake_with(icon_wake);
-        crate::frames::create_global(&state.display);
-        crate::tearing::create_global(&state.display);
-        crate::toplevel_drag::create_global(&state.display);
-        crate::virtual_pointer::create_global(&state.display);
-        crate::seat::virtual_keyboard::create_global(&state.display);
+        Ok(())
+    }
+
+    fn start_outputs_and_watchers(
+        &mut self,
+        config: &Config,
+        system_bus: Option<String>,
+    ) -> anyhow::Result<()> {
         match config.backend {
             BackendKind::Headless { outputs } | BackendKind::Nested { outputs } => {
                 for _ in 0..outputs {
-                    state.add_output(config.output_size, None, None)?;
+                    self.add_output(config.output_size, None, None)?;
                 }
             }
-            BackendKind::Tty => state.tty_scan(),
+            BackendKind::Tty => self.tty_scan(),
         }
-        state.restore_layout();
+        self.restore_layout();
 
         if config.settings != SettingsSource::Fixed {
-            state.follow_settings(config.settings.clone())?;
+            self.follow_settings(config.settings.clone())?;
         }
         // After the settings, which tell whether automatic brightness and the
         // rotation lock are on, so sensors are not claimed only to be released.
         if (config.accelerometer || system_bus.is_some())
             && let Some(asked) = crate::sensors::watch(
-                &state.loop_handle,
+                &self.loop_handle,
                 system_bus,
                 session::bus_address(&config.environment, session::BusType::Session),
             )
         {
-            state.follow_sensors(asked);
+            self.follow_sensors(asked);
         }
-        handle
+        Ok(())
+    }
+
+    fn install_periodic_timers(&self) -> anyhow::Result<()> {
+        self.loop_handle
             .insert_source(
                 Timer::from_duration(screen_time::SAVE_EVERY),
                 |_, (), state| {
@@ -1031,21 +1091,13 @@ impl State {
                 },
             )
             .map_err(|error| anyhow::anyhow!("starting the screen time clock: {error}"))?;
-        handle
+        self.loop_handle
             .insert_source(Timer::immediate(), |_, (), state| {
                 state.follow_night_light();
                 TimeoutAction::ToDuration(night_light::EVERY)
             })
             .map_err(|error| anyhow::anyhow!("starting night light: {error}"))?;
-        state.watch_memory_pressure();
-        if config.fade_in {
-            state.draw_curtain();
-        }
-        // Under a curtain it is heard as that lifts.
-        if state.sounds && state.shell.curtain.is_none() {
-            drop(crate::sounds::play(&state.environment, "desktop-login"));
-        }
-        Ok(state)
+        Ok(())
     }
 
     pub fn add_client(&mut self, stream: UnixStream) {

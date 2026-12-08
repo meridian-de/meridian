@@ -158,10 +158,6 @@ impl State {
         }
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "a frame's steps, before and after drawing, one after another"
-    )]
     pub(crate) fn frame(&mut self) {
         if self.backend.gpu().renderer.device_lost() && !self.recover_gpu() {
             self.next_frame = None;
@@ -172,6 +168,57 @@ impl State {
             first: self.frame_asked.take(),
             due: self.next_frame.take(),
         };
+        let now = self.prepare_frame();
+        let timing = self.release_timed_updates(now).wake;
+        let pointer_moved = self.shell.pointer != self.pointer_drawn;
+        let cursor_only = self.cursor_only_expected();
+        self.take_while_still();
+        let (later, again): (Vec<Output>, Vec<Option<Instant>>) = self
+            .backend
+            .left_for_later(
+                now,
+                self.shell.performance.draws(now),
+                asked.first.is_some(),
+                cursor_only,
+            )
+            .into_iter()
+            .unzip();
+        self.flush_resize_configures(&later);
+        if self.backend.showing() {
+            self.tell_taken(&later);
+            self.flush();
+        }
+        let changed = self.render_frame(now, asked, pointer_moved, &later);
+        // Not asked for: the frame is for what the displays left still owe.
+        if let Some(due) = again.into_iter().flatten().min() {
+            self.wake_frame_at(due);
+        }
+        let taking = self.finish_frame_outputs(now, &changed, &later);
+        if self.release_due_updates(&taking) {
+            self.queue_frame();
+        }
+        self.set_timed_wake(timing);
+        // Before the toplevels, so a dock has the picture of a window
+        // minimized before its handle says so.
+        self.publish_dock();
+        self.publish_toplevels();
+        self.publish_workspaces();
+        self.tell_changes();
+        self.eis_windows_changed();
+        self.resolve_waits();
+        if self.keeps_moving() {
+            self.queue_frame();
+        }
+        if let Some(show) = self.shell.next_show_at(now) {
+            self.frame_at(show);
+        }
+        if let Some(idle) = self.next_idle() {
+            self.wake_frame_at(idle);
+        }
+        self.rest_still_pointer(now);
+    }
+
+    fn prepare_frame(&mut self) -> Instant {
         self.carry_window();
         self.repick();
         self.shell.find_covering();
@@ -206,25 +253,16 @@ impl State {
                 windows,
                 clients: clients.load(Ordering::Relaxed),
             });
-        let timing = self.release_timed_updates(now).wake;
-        let pointer_moved = self.shell.pointer != self.pointer_drawn;
-        let cursor_only = self.cursor_only_expected();
-        self.take_while_still();
-        let (later, again): (Vec<Output>, Vec<Option<Instant>>) = self
-            .backend
-            .left_for_later(
-                now,
-                self.shell.performance.draws(now),
-                asked.first.is_some(),
-                cursor_only,
-            )
-            .into_iter()
-            .unzip();
-        self.flush_resize_configures(&later);
-        if self.backend.showing() {
-            self.tell_taken(&later);
-            self.flush();
-        }
+        now
+    }
+
+    fn render_frame(
+        &mut self,
+        now: Instant,
+        asked: Asked,
+        pointer_moved: bool,
+        later: &[Output],
+    ) -> Vec<Output> {
         let started = Instant::now();
         self.backend.gpu_mut().cleanup();
         self.take_pending_reshapes();
@@ -237,7 +275,7 @@ impl State {
         let resampled = self.resample_drag(now);
         let changed = self
             .backend
-            .render(&mut self.shell, now, asked, pointing, &later);
+            .render(&mut self.shell, now, asked, pointing, later);
         self.put_back_drag(resampled);
         if let Err(error) = self.backend.gpu_mut().renderer.flush()
             && !error.is_device_lost()
@@ -256,16 +294,21 @@ impl State {
         if let Some(held) = self.backend.take_held() {
             self.frame_at(held);
         }
-        // Not asked for: the frame is for what the displays left still owe.
-        if let Some(due) = again.into_iter().flatten().min() {
-            self.wake_frame_at(due);
-        }
+        changed
+    }
+
+    fn finish_frame_outputs(
+        &mut self,
+        now: Instant,
+        changed: &[Output],
+        later: &[Output],
+    ) -> Vec<Output> {
         let slid = self.shell.workspaces.finish_slides(now);
         if slid {
             self.tidy_workspaces();
         }
         self.captures_changed();
-        self.outputs_drawn(&changed);
+        self.outputs_drawn(changed);
         self.lock_drawn();
         self.tell_idle();
         self.shell.finish_animations(now);
@@ -301,28 +344,7 @@ impl State {
             self.wake_frame_at(next);
         }
         self.tell_buffer_preferences();
-        if self.release_due_updates(&taking) {
-            self.queue_frame();
-        }
-        self.set_timed_wake(timing);
-        // Before the toplevels, so a dock has the picture of a window
-        // minimized before its handle says so.
-        self.publish_dock();
-        self.publish_toplevels();
-        self.publish_workspaces();
-        self.tell_changes();
-        self.eis_windows_changed();
-        self.resolve_waits();
-        if self.keeps_moving() {
-            self.queue_frame();
-        }
-        if let Some(show) = self.shell.next_show_at(now) {
-            self.frame_at(show);
-        }
-        if let Some(idle) = self.next_idle() {
-            self.wake_frame_at(idle);
-        }
-        self.rest_still_pointer(now);
+        taking
     }
 
     pub(crate) fn frame_early(&mut self, input: bool) {

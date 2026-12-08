@@ -60,9 +60,14 @@ impl State {
         self.waits.idle.push((now, until, reply));
     }
 
-    #[expect(clippy::too_many_lines, reason = "one arm for each request")]
     pub(crate) fn handle_request(&mut self, request: Request, reply: Reply) {
-        let window_missing = |id: WindowId| Response::error(format!("no window with id {id}"));
+        let request = match self.window_request(request) {
+            Ok(response) => {
+                reply.send(response);
+                return;
+            }
+            Err(request) => request,
+        };
         let response = match request {
             Request::Windows(matching) => Response::Windows(self.windows_info(matching.as_ref())),
             Request::Outputs => Response::Outputs(self.outputs_info()),
@@ -72,6 +77,52 @@ impl State {
                 self.stop();
                 Response::Done
             }
+            Request::Style(ask) => return self.ask_style(ask, reply),
+            Request::Overview(switch) => self.overview_request(switch),
+            Request::OverviewSearch(signal) => self.overview_search_signal(signal),
+            Request::Workspaces(number) => {
+                self.go_to_workspace(None, number.map(WorkspaceTarget::Number))
+            }
+            Request::WorkspaceList => Response::WorkspaceList(self.workspace_list()),
+            Request::GoToWorkspace { output, target } => {
+                self.go_to_workspace(output.as_deref(), Some(target))
+            }
+            Request::Layers => Response::Layers(self.layers_info()),
+            Request::DockReach(reach) => self.dock_reach_request(reach),
+            Request::Home => {
+                self.go_home();
+                Response::Done
+            }
+            Request::KeyboardLayouts(switch) => self.keyboard_layouts_request(switch),
+            Request::Pointer(action) => {
+                self.inject_pointer(action);
+                Response::Done
+            }
+            Request::Pen(action) => self.inject_pen(action),
+            Request::Touch(action) => self.inject_touch(action, Duration::ZERO),
+            Request::LateTouch(action, ago) => self.inject_touch(action, ago),
+            Request::Priority => self.priority_request(),
+            Request::Performance => self.performance_request(),
+            Request::GpuMemory => self.gpu_memory_request(),
+            Request::Gpu => Response::Gpu(self.backend.gpu().renderer.device().name()),
+            Request::StopStream => self.stop_stream_request(),
+            Request::Key { keysym, action } => self.inject_key(&keysym, action),
+            Request::Type(text) => self.type_request(&text),
+            Request::Screenshot(shot) => return self.screenshot(shot, reply),
+            Request::WaitWindow { pattern, timeout } => {
+                return self.wait_window(pattern, timeout, reply);
+            }
+            Request::PickColor => return self.pick(Pick::Color, reply),
+            Request::PickWindow => return self.pick(Pick::Window, reply),
+            Request::WaitIdle { timeout } => return self.wait_idle(timeout, reply),
+            request => self.desktop_request(request),
+        };
+        reply.send(response);
+    }
+
+    fn window_request(&mut self, request: Request) -> Result<Response, Request> {
+        let missing = |id: WindowId| Response::error(format!("no window with id {id}"));
+        let id = match &request {
             Request::Window(id)
             | Request::Focus(id)
             | Request::Close(id)
@@ -82,13 +133,15 @@ impl State {
             | Request::Sticky(id, _)
             | Request::Move { window: id, .. }
             | Request::Resize { window: id, .. }
-            | Request::MoveToWorkspace { window: id, .. }
-                if self.shell.window(id).is_none() =>
-            {
-                window_missing(id)
-            }
+            | Request::MoveToWorkspace { window: id, .. } => *id,
+            _ => return Err(request),
+        };
+        if self.shell.window(id).is_none() {
+            return Ok(missing(id));
+        }
+        Ok(match request {
             Request::Window(id) => self.shell.window(id).map_or_else(
-                || window_missing(id),
+                || missing(id),
                 |window| Response::Window(self.window_info(window)),
             ),
             Request::Focus(id) => {
@@ -124,50 +177,11 @@ impl State {
                 self.resize(window, (width, height).into());
                 Response::Done
             }
-            Request::Style(ask) => return self.ask_style(ask, reply),
-            Request::Overview(switch) => self.overview_request(switch),
-            Request::OverviewSearch(signal) => self.overview_search_signal(signal),
-            Request::Workspaces(number) => {
-                self.go_to_workspace(None, number.map(WorkspaceTarget::Number))
-            }
-            Request::WorkspaceList => Response::WorkspaceList(self.workspace_list()),
-            Request::GoToWorkspace { output, target } => {
-                self.go_to_workspace(output.as_deref(), Some(target))
-            }
-            Request::Layers => Response::Layers(self.layers_info()),
-            Request::DockReach(reach) => self.dock_reach_request(reach),
-            Request::Home => {
-                self.go_home();
-                Response::Done
-            }
-            Request::KeyboardLayouts(switch) => self.keyboard_layouts_request(switch),
             Request::MoveToWorkspace { window, workspace } => {
                 self.move_to_workspace_request(window, workspace)
             }
-            Request::Pointer(action) => {
-                self.inject_pointer(action);
-                Response::Done
-            }
-            Request::Pen(action) => self.inject_pen(action),
-            Request::Touch(action) => self.inject_touch(action, Duration::ZERO),
-            Request::LateTouch(action, ago) => self.inject_touch(action, ago),
-            Request::Priority => self.priority_request(),
-            Request::Performance => self.performance_request(),
-            Request::GpuMemory => self.gpu_memory_request(),
-            Request::Gpu => Response::Gpu(self.backend.gpu().renderer.device().name()),
-            Request::StopStream => self.stop_stream_request(),
-            Request::Key { keysym, action } => self.inject_key(&keysym, action),
-            Request::Type(text) => self.type_request(&text),
-            Request::Screenshot(shot) => return self.screenshot(shot, reply),
-            Request::WaitWindow { pattern, timeout } => {
-                return self.wait_window(pattern, timeout, reply);
-            }
-            Request::PickColor => return self.pick(Pick::Color, reply),
-            Request::PickWindow => return self.pick(Pick::Window, reply),
-            Request::WaitIdle { timeout } => return self.wait_idle(timeout, reply),
-            request => self.desktop_request(request),
-        };
-        reply.send(response);
+            other => return Err(other),
+        })
     }
 
     fn type_request(&mut self, text: &str) -> Response {

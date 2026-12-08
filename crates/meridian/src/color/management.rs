@@ -578,14 +578,187 @@ struct Params {
     max_fall: Option<u32>,
 }
 
+impl Params {
+    fn set_tf_named(
+        &mut self,
+        resource: &WpImageDescriptionCreatorParamsV1,
+        tf: WEnum<wp_color_manager_v1::TransferFunction>,
+    ) {
+        if already_set(resource, self.transfer.is_some()) {
+            return;
+        }
+        let found = transfer_functions(resource.version())
+            .into_iter()
+            .find(|&(named, _)| tf == WEnum::Value(named));
+        match found {
+            Some((_, transfer)) => self.transfer = Some(transfer),
+            None => resource.post_error(
+                wp_image_description_creator_params_v1::Error::InvalidTf,
+                "that transfer function is not supported",
+            ),
+        }
+    }
+
+    fn set_tf_power(&mut self, resource: &WpImageDescriptionCreatorParamsV1, eexp: u32) {
+        if already_set(resource, self.transfer.is_some()) {
+            return;
+        }
+        if (10_000..=100_000).contains(&eexp) {
+            self.transfer = Some(TransferFunction::Power(f64::from(eexp) / 10_000.0));
+        } else {
+            resource.post_error(
+                wp_image_description_creator_params_v1::Error::InvalidTf,
+                "the exponent is outside 1 to 10",
+            );
+        }
+    }
+
+    fn set_primaries_named(
+        &mut self,
+        resource: &WpImageDescriptionCreatorParamsV1,
+        primaries: WEnum<wp_color_manager_v1::Primaries>,
+    ) {
+        if already_set(resource, self.primaries.is_some()) {
+            return;
+        }
+        let found = NamedPrimaries::ALL
+            .into_iter()
+            .find(|&named| primaries == WEnum::Value(named_primaries(named)));
+        match found {
+            Some(named) => self.primaries = Some((named.primaries(), Some(named))),
+            None => resource.post_error(
+                wp_image_description_creator_params_v1::Error::InvalidPrimariesNamed,
+                "those primaries are not supported",
+            ),
+        }
+    }
+
+    fn set_primaries(
+        &mut self,
+        resource: &WpImageDescriptionCreatorParamsV1,
+        red: (i32, i32),
+        green: (i32, i32),
+        blue: (i32, i32),
+        white: (i32, i32),
+    ) {
+        if already_set(resource, self.primaries.is_some()) {
+            return;
+        }
+        let primaries = Primaries {
+            red: chromaticity(red.0, red.1),
+            green: chromaticity(green.0, green.1),
+            blue: chromaticity(blue.0, blue.1),
+            white: chromaticity(white.0, white.1),
+        };
+        self.primaries = Some((primaries, None));
+    }
+
+    fn set_luminances(
+        &mut self,
+        resource: &WpImageDescriptionCreatorParamsV1,
+        min_lum: u32,
+        max_lum: u32,
+        reference_lum: u32,
+    ) {
+        if already_set(resource, self.luminances.is_some()) {
+            return;
+        }
+        let min = f64::from(min_lum) / 10_000.0;
+        let (max, reference) = (f64::from(max_lum), f64::from(reference_lum));
+        if max <= min || reference <= min {
+            resource.post_error(
+                wp_image_description_creator_params_v1::Error::InvalidLuminance,
+                "the luminances are out of order",
+            );
+            return;
+        }
+        self.luminances = Some(Luminances::new(min, max, reference));
+    }
+
+    fn set_mastering_luminance(
+        &mut self,
+        resource: &WpImageDescriptionCreatorParamsV1,
+        min_lum: u32,
+        max_lum: u32,
+    ) {
+        if already_set(resource, self.mastering_luminance.is_some()) {
+            return;
+        }
+        let (min, max) = (f64::from(min_lum) / 10_000.0, f64::from(max_lum));
+        if max <= min {
+            resource.post_error(
+                wp_image_description_creator_params_v1::Error::InvalidLuminance,
+                "the luminances are out of order",
+            );
+            return;
+        }
+        self.mastering_luminance = Some((min, max));
+    }
+
+    fn create(
+        &self,
+        resource: &WpImageDescriptionCreatorParamsV1,
+        image_description: New<WpImageDescriptionV1>,
+        data_init: &mut DataInit<'_, State>,
+    ) {
+        use wp_image_description_creator_params_v1::Error;
+        let (Some(transfer), Some((primaries, named))) = (self.transfer, self.primaries) else {
+            resource.post_error(
+                Error::IncompleteSet,
+                "a transfer function and primaries are needed",
+            );
+            return;
+        };
+        if !light_levels_fit(self, resource.version()) {
+            resource.post_error(Error::InvalidLuminance, "the light levels are out of order");
+            return;
+        }
+        let mut luminances = self
+            .luminances
+            .unwrap_or_else(|| transfer.default_luminances());
+        // PQ is absolute: its range is ten thousand above its minimum.
+        if transfer == TransferFunction::St2084Pq {
+            luminances.max = luminances.min + 10_000.0;
+        }
+        let description = data_init.init(
+            image_description,
+            Record {
+                description: Some(Description {
+                    transfer,
+                    primaries,
+                    named,
+                    luminances,
+                    peak: self
+                        .max_cll
+                        .filter(|&cll| cll > 0)
+                        .map(f64::from)
+                        .or(self.mastering_luminance.map(|(_, max)| max)),
+                }),
+                informative: false,
+            },
+        );
+        ready(&description, NEXT_IDENTITY.fetch_add(1, Ordering::Relaxed));
+    }
+}
+
+fn already_set(resource: &WpImageDescriptionCreatorParamsV1, set: bool) -> bool {
+    if set {
+        resource.post_error(
+            wp_image_description_creator_params_v1::Error::AlreadySet,
+            "that is set already",
+        );
+    }
+    set
+}
+
+fn chromaticity(x: i32, y: i32) -> (f64, f64) {
+    (f64::from(x) / 1_000_000.0, f64::from(y) / 1_000_000.0)
+}
+
 #[derive(Debug)]
 struct Creator(Mutex<Params>);
 
 impl Requests<WpImageDescriptionCreatorParamsV1> for Creator {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one arm per request of the protocol's parameters object"
-    )]
     fn request(
         &self,
         _state: &mut State,
@@ -595,57 +768,16 @@ impl Requests<WpImageDescriptionCreatorParamsV1> for Creator {
         _display: &DisplayHandle,
         data_init: &mut DataInit<'_, State>,
     ) {
-        use wp_image_description_creator_params_v1::{Error, Request};
+        use wp_image_description_creator_params_v1::Request;
         let mut params = self
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let already = |set: bool| {
-            if set {
-                resource.post_error(Error::AlreadySet, "that is set already");
-            }
-            set
-        };
-        let chromaticity =
-            |x: i32, y: i32| (f64::from(x) / 1_000_000.0, f64::from(y) / 1_000_000.0);
         match request {
-            Request::SetTfNamed { tf } => {
-                if already(params.transfer.is_some()) {
-                    return;
-                }
-                let found = transfer_functions(resource.version())
-                    .into_iter()
-                    .find(|&(named, _)| tf == WEnum::Value(named));
-                match found {
-                    Some((_, transfer)) => params.transfer = Some(transfer),
-                    None => resource
-                        .post_error(Error::InvalidTf, "that transfer function is not supported"),
-                }
-            }
-            Request::SetTfPower { eexp } => {
-                if already(params.transfer.is_some()) {
-                    return;
-                }
-                if (10_000..=100_000).contains(&eexp) {
-                    params.transfer = Some(TransferFunction::Power(f64::from(eexp) / 10_000.0));
-                } else {
-                    resource.post_error(Error::InvalidTf, "the exponent is outside 1 to 10");
-                }
-            }
+            Request::SetTfNamed { tf } => params.set_tf_named(resource, tf),
+            Request::SetTfPower { eexp } => params.set_tf_power(resource, eexp),
             Request::SetPrimariesNamed { primaries } => {
-                if already(params.primaries.is_some()) {
-                    return;
-                }
-                let found = NamedPrimaries::ALL
-                    .into_iter()
-                    .find(|&named| primaries == WEnum::Value(named_primaries(named)));
-                match found {
-                    Some(named) => params.primaries = Some((named.primaries(), Some(named))),
-                    None => resource.post_error(
-                        Error::InvalidPrimariesNamed,
-                        "those primaries are not supported",
-                    ),
-                }
+                params.set_primaries_named(resource, primaries);
             }
             Request::SetPrimaries {
                 r_x,
@@ -656,100 +788,32 @@ impl Requests<WpImageDescriptionCreatorParamsV1> for Creator {
                 b_y,
                 w_x,
                 w_y,
-            } => {
-                if already(params.primaries.is_some()) {
-                    return;
-                }
-                let primaries = Primaries {
-                    red: chromaticity(r_x, r_y),
-                    green: chromaticity(g_x, g_y),
-                    blue: chromaticity(b_x, b_y),
-                    white: chromaticity(w_x, w_y),
-                };
-                params.primaries = Some((primaries, None));
-            }
+            } => params.set_primaries(resource, (r_x, r_y), (g_x, g_y), (b_x, b_y), (w_x, w_y)),
             Request::SetLuminances {
                 min_lum,
                 max_lum,
                 reference_lum,
-            } => {
-                if already(params.luminances.is_some()) {
-                    return;
-                }
-                let min = f64::from(min_lum) / 10_000.0;
-                let (max, reference) = (f64::from(max_lum), f64::from(reference_lum));
-                if max <= min || reference <= min {
-                    resource.post_error(Error::InvalidLuminance, "the luminances are out of order");
-                    return;
-                }
-                params.luminances = Some(Luminances::new(min, max, reference));
-            }
+            } => params.set_luminances(resource, min_lum, max_lum, reference_lum),
             Request::SetMasteringDisplayPrimaries { .. } => {
-                if !already(params.mastering_primaries) {
+                if !already_set(resource, params.mastering_primaries) {
                     params.mastering_primaries = true;
                 }
             }
             Request::SetMasteringLuminance { min_lum, max_lum } => {
-                if already(params.mastering_luminance.is_some()) {
-                    return;
-                }
-                let (min, max) = (f64::from(min_lum) / 10_000.0, f64::from(max_lum));
-                if max <= min {
-                    resource.post_error(Error::InvalidLuminance, "the luminances are out of order");
-                    return;
-                }
-                params.mastering_luminance = Some((min, max));
+                params.set_mastering_luminance(resource, min_lum, max_lum);
             }
             Request::SetMaxCll { max_cll } => {
-                if !already(params.max_cll.is_some()) {
+                if !already_set(resource, params.max_cll.is_some()) {
                     params.max_cll = Some(max_cll);
                 }
             }
             Request::SetMaxFall { max_fall } => {
-                if !already(params.max_fall.is_some()) {
+                if !already_set(resource, params.max_fall.is_some()) {
                     params.max_fall = Some(max_fall);
                 }
             }
             Request::Create { image_description } => {
-                let (Some(transfer), Some((primaries, named))) =
-                    (params.transfer, params.primaries)
-                else {
-                    resource.post_error(
-                        Error::IncompleteSet,
-                        "a transfer function and primaries are needed",
-                    );
-                    return;
-                };
-                if !light_levels_fit(&params, resource.version()) {
-                    resource
-                        .post_error(Error::InvalidLuminance, "the light levels are out of order");
-                    return;
-                }
-                let mut luminances = params
-                    .luminances
-                    .unwrap_or_else(|| transfer.default_luminances());
-                // PQ is absolute: its range is ten thousand above its minimum.
-                if transfer == TransferFunction::St2084Pq {
-                    luminances.max = luminances.min + 10_000.0;
-                }
-                let description = data_init.init(
-                    image_description,
-                    Record {
-                        description: Some(Description {
-                            transfer,
-                            primaries,
-                            named,
-                            luminances,
-                            peak: params
-                                .max_cll
-                                .filter(|&cll| cll > 0)
-                                .map(f64::from)
-                                .or(params.mastering_luminance.map(|(_, max)| max)),
-                        }),
-                        informative: false,
-                    },
-                );
-                ready(&description, NEXT_IDENTITY.fetch_add(1, Ordering::Relaxed));
+                params.create(resource, image_description, data_init);
             }
             _ => {}
         }

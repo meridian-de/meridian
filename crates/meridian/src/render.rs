@@ -43,7 +43,7 @@ use crate::{
     settings::{BACKDROP, Look, WindowBorder},
     shell::output_area,
     snap_layouts::{self, SnapLayouts},
-    state::{Closing, DragIcon, Shell},
+    state::{Closing, DragIcon, Leaving, Shell},
     switcher::{self, Switcher},
     theme_fade::{self, ThemeFade},
     tiling::Snapping,
@@ -172,10 +172,6 @@ impl Default for CardIds {
 
 /// What an output shows, the cursor too when `cursor`.
 #[expect(
-    clippy::too_many_lines,
-    reason = "the layers of an output, bottom to top, in the order they stack"
-)]
-#[expect(
     clippy::too_many_arguments,
     reason = "the renderer, the output, what it shows and what it is drawn in"
 )]
@@ -194,7 +190,6 @@ pub fn output_elements(
         .iter()
         .map(|window| window.dimmed.value(now) as f32)
         .collect();
-    let windows_ids: Vec<WindowId> = shell.windows.iter().map(|window| window.id).collect();
     let place = Place::of(output);
     assets.glyphs.prepare(shell.desktop.look.hinting);
     assets.theme_icons.prepare(&shell.desktop.look.icon_theme);
@@ -236,176 +231,36 @@ pub fn output_elements(
             cursor,
         };
     }
-    if let Some(icon) = &shell.drag_icon {
-        painter.drag_icon(icon, shell.drag_finger.map_or(shell.pointer, |(_, at)| at));
-    }
-    for placed in shell.method_popups() {
-        painter.method_popup(&placed.popup.surface, placed.place.loc);
-    }
-    if shell.overview.is_none() {
-        for menu in shell.x11_menus.iter().rev() {
-            if let Some(surface) = menu.wl_surface() {
-                painter.method_popup(&surface, menu.last_configure().loc);
-            }
-        }
-    }
-    // A window's menu goes right over it, under what is over the window.
-    let leaving = &shell.leaving;
-    let leaving_over = |painter: &mut Painter, window: Option<WindowId>| {
-        let kept_out = |over: Option<WindowId>| {
-            painter
-                .blackout
-                .is_some_and(|out| over.is_some_and(|over| out.contains(&over)))
-        };
-        if kept_out(window) {
-            return;
-        }
-        for leaving in leaving
-            .iter()
-            .rev()
-            .filter(|leaving| leaving.over == window)
-        {
-            let pose = leaving.motion.pose(painter.now, leaving.snapshot.pose());
-            let element = leaving.snapshot.element(painter.place, pose);
-            painter.picture(element);
-        }
-    };
-    leaving_over(&mut painter, None);
-    for switcher in [&shell.switcher, &shell.switcher_leaving] {
-        painter.switcher(output, switcher.as_ref(), shell.desktop.glass);
-    }
-    for layouts in [&shell.snap_layouts, &shell.snap_layouts_leaving] {
-        painter.snap_layouts(output, layouts.as_ref(), shell.desktop.glass);
-    }
-    if shell.desktop_shows(output) {
-        painter.desktop_menus(output, shell);
-    }
-    painter.rotate_button(output, shell);
-    painter.layers(output, shell.layers_above(output), shell);
-    // Under the scratchpad's glass, out of reach while it is called up.
-    let before = painter.elements.len();
-    painter.layers(output, shell.layers_under_scratchpad(output), shell);
-    let mut under_glass: Vec<OutputElement> = painter.elements.drain(before..).collect();
+    let mut under_glass = painter.paint_overlays(output, shell);
     let bounds = shell
         .outputs
         .iter()
         .map(output_area)
         .reduce(Rectangle::merge)
         .unwrap_or_default();
-    let (gone, windows, workspaces) = (&shell.closing, &mut shell.windows, &shell.workspaces);
-    let snapping = shell.snapping.as_ref();
-    let overview = shell.overview.as_ref();
-    let selected = overview.and_then(|overview| {
-        let id = overview.selected()?;
-        let window = windows.iter().find(|window| window.id == id)?;
-        let pose = overview.pose(id, now, window.pose(now))?;
-        Some((id, pose, f64::from(window.frame().size.w)))
-    });
-    let streams = &shell.streams;
-    let is_stream = |id: WindowId| {
-        windows_ids.contains(&id)
-            && windows
-                .iter()
-                .find(|window| window.id == id)
-                .is_some_and(|window| streams.of_surface(window.wl_surface()).is_some())
-    };
-    if let (Some(overview), Some((id, pose, _))) = (overview, selected)
-        && !is_stream(id)
-    {
-        painter.overview_title(overview, pose);
-    }
-    // Topmost first, so each goes right after the window it stays under.
-    let closings_under = |painter: &mut Painter, above: Option<WindowId>| {
-        let stays = |closing: &&Closing| match closing.under {
-            Some(id) if windows_ids.contains(&id) => Some(id) == above,
-            _ => above.is_none(),
-        };
-        let blackout = painter.blackout.is_some();
-        let shown = |closing: &&Closing| !blackout || !closing.kept_out;
-        for closing in gone.iter().rev().filter(stays).filter(shown) {
-            let pose = closing.motion.pose(painter.now, closing.snapshot.pose());
-            let element = closing.snapshot.element(painter.place, pose);
-            painter.picture(element);
-        }
-    };
-    closings_under(&mut painter, None);
-    // Minimizing, windows go over the ones left shown, which the focus
-    // passing to them raised; a window dragged in the overview, or going
-    // into a workspace's picture, goes over them all, and the one selected
-    // there over the rest, its highlight right under it.
-    let above = |id| overview.is_some_and(|overview| overview.above(id, now));
-    let lifted = |id| selected.is_some_and(|(selected, _, _)| selected == id);
-    // The scratchpad's windows go over the rest, glass between.
-    let scratch = |window: &Window| window.workspace == SCRATCHPAD;
-    let mut scratchpad = workspaces
-        .scratchpad_shown(&output.name(), now)
-        .map(|alpha| (&shell.scratchpad.pane, alpha));
-    let glass = shell.desktop.glass;
-    let mut order: Vec<_> = windows.iter_mut().zip(dimmed).rev().collect();
-    order.sort_by_key(|(window, _)| {
-        (
-            !above(window.id),
-            !lifted(window.id),
-            !scratch(window),
-            !window.minimized,
-        )
-    });
-    for (window, dimmed) in order {
-        if !scratch(window)
-            && let Some(pane) = scratchpad.take()
-        {
-            painter.glass_across(output, pane, glass);
-            painter.elements.append(&mut under_glass);
-        }
-        leaving_over(&mut painter, Some(window.id));
-        let spread = overview.and_then(|open| open.pose(window.id, now, window.pose(now)));
-        let offset = workspaces.window_offset(window, output, now);
-        let stream = streams.of_surface(window.wl_surface());
-        if let (Some(pose), Some(overview)) = (spread, overview) {
-            let selected = selected.filter(|_| lifted(window.id) && stream.is_none());
-            if pose.frame.overlaps(output_area(output).to_f64()) {
-                if let Some(stream) = stream {
-                    let shown = workspaces.is_active(window.workspace);
-                    painter.spread_stream(stream, window, pose, overview, shown);
-                }
-                painter.spread_window(window, pose, dimmed, overview, selected);
-                painter.rounded = None;
-            }
-        } else if let Some(offset) = offset.filter(|_| window.drawn()) {
-            let opacity = workspaces.window_opacity(window, now);
-            if let Some(stream) = stream {
-                let mut pose = window.pose(now);
-                pose.frame.loc.x += offset;
-                let accent = painter.accent();
-                painter.stream_lost(stream, (pose.frame, 0.0, 1.0), accent, opacity);
-            }
-            painter.window_on_workspace(window, dimmed, output, offset, opacity);
-        }
-        if let Some(snapping) = snapping.filter(|snapping| snapping.window == window.id) {
-            painter.snap_preview(snapping, glass);
-        }
-        closings_under(&mut painter, Some(window.id));
-    }
-    if let Some(pane) = scratchpad {
-        painter.glass_across(output, pane, glass);
-        painter.elements.append(&mut under_glass);
-    }
-    if let Some(overview) = overview {
-        if let Some((workspace, card, shown)) = overview.asking(output, now)
-            && let Some(stream) = streams.of_workspace(workspace)
-            && let Some(question) = &stream.question
-        {
-            let alpha = shown * overview.content(now) as f32;
-            painter.stream_question(stream, (question, question.places(card)), alpha);
-        }
-        let ringed = [
-            workspaces.row(&output.name()).map(Row::active),
-            overview.drop_target(shell.pointer, now),
-        ];
-        painter.overview_backdrop(output, overview, shell, bounds, &ringed);
-    }
+    painter.paint_windows(
+        output,
+        SceneWindows {
+            windows: &mut shell.windows,
+            leaving: &shell.leaving,
+            closing: &shell.closing,
+            workspaces: &shell.workspaces,
+            streams: &shell.streams,
+            snapping: shell.snapping.as_ref(),
+            overview: shell.overview.as_ref(),
+            scratchpad_pane: &shell.scratchpad.pane,
+            glass: shell.desktop.glass,
+        },
+        dimmed,
+        &mut under_glass,
+    );
+    painter.paint_overview_backdrop(output, shell, bounds);
     // In the overview they are in the cards, which shrink with them.
-    if overview.is_none_or(|overview| overview.cards(output, now).is_empty()) {
+    if shell
+        .overview
+        .as_ref()
+        .is_none_or(|overview| overview.cards(output, now).is_empty())
+    {
         painter.layers(output, &BELOW, shell);
     }
     let wallpaper = painter.elements.len();
@@ -415,6 +270,228 @@ pub fn output_elements(
         cursor,
         wallpaper,
     }
+}
+
+impl Painter<'_> {
+    fn leaving_over(&mut self, leaving: &[Leaving], window: Option<WindowId>) {
+        let kept_out = self
+            .blackout
+            .is_some_and(|out| window.is_some_and(|over| out.contains(&over)));
+        if kept_out {
+            return;
+        }
+        for leaving in leaving
+            .iter()
+            .rev()
+            .filter(|leaving| leaving.over == window)
+        {
+            let pose = leaving.motion.pose(self.now, leaving.snapshot.pose());
+            let element = leaving.snapshot.element(self.place, pose);
+            self.picture(element);
+        }
+    }
+
+    fn closings_under(
+        &mut self,
+        gone: &[Closing],
+        windows_ids: &[WindowId],
+        above: Option<WindowId>,
+    ) {
+        let stays = |closing: &&Closing| match closing.under {
+            Some(id) if windows_ids.contains(&id) => Some(id) == above,
+            _ => above.is_none(),
+        };
+        let blackout = self.blackout.is_some();
+        let shown = |closing: &&Closing| !blackout || !closing.kept_out;
+        for closing in gone.iter().rev().filter(stays).filter(shown) {
+            let pose = closing.motion.pose(self.now, closing.snapshot.pose());
+            let element = closing.snapshot.element(self.place, pose);
+            self.picture(element);
+        }
+    }
+
+    fn paint_overlays(&mut self, output: &Output, shell: &Shell) -> Vec<OutputElement> {
+        if let Some(icon) = &shell.drag_icon {
+            self.drag_icon(icon, shell.drag_finger.map_or(shell.pointer, |(_, at)| at));
+        }
+        for placed in shell.method_popups() {
+            self.method_popup(&placed.popup.surface, placed.place.loc);
+        }
+        if shell.overview.is_none() {
+            for menu in shell.x11_menus.iter().rev() {
+                if let Some(surface) = menu.wl_surface() {
+                    self.method_popup(&surface, menu.last_configure().loc);
+                }
+            }
+        }
+        // A window's menu goes right over it, under what is over the window.
+        self.leaving_over(&shell.leaving, None);
+        for switcher in [&shell.switcher, &shell.switcher_leaving] {
+            self.switcher(output, switcher.as_ref(), shell.desktop.glass);
+        }
+        for layouts in [&shell.snap_layouts, &shell.snap_layouts_leaving] {
+            self.snap_layouts(output, layouts.as_ref(), shell.desktop.glass);
+        }
+        if shell.desktop_shows(output) {
+            self.desktop_menus(output, shell);
+        }
+        self.rotate_button(output, shell);
+        self.layers(output, shell.layers_above(output), shell);
+        // Under the scratchpad's glass, out of reach while it is called up.
+        let before = self.elements.len();
+        self.layers(output, shell.layers_under_scratchpad(output), shell);
+        self.elements.drain(before..).collect()
+    }
+
+    fn paint_windows(
+        &mut self,
+        output: &Output,
+        scene: SceneWindows<'_>,
+        dimmed: Vec<f32>,
+        under_glass: &mut Vec<OutputElement>,
+    ) {
+        let now = self.now;
+        let SceneWindows {
+            windows,
+            leaving,
+            closing: gone,
+            workspaces,
+            streams,
+            snapping,
+            overview,
+            scratchpad_pane,
+            glass,
+        } = scene;
+        let windows_ids: Vec<WindowId> = windows.iter().map(|window| window.id).collect();
+        let selected = selected_in_overview(overview, windows, now);
+        if let (Some(overview), Some((id, pose, _))) = (overview, selected)
+            && windows
+                .iter()
+                .find(|window| window.id == id)
+                .is_none_or(|window| streams.of_surface(window.wl_surface()).is_none())
+        {
+            self.overview_title(overview, pose);
+        }
+        // Topmost first, so each goes right after the window it stays under.
+        self.closings_under(gone, &windows_ids, None);
+        // The scratchpad's windows go over the rest, glass between.
+        let mut scratchpad = workspaces
+            .scratchpad_shown(&output.name(), now)
+            .map(|alpha| (scratchpad_pane, alpha));
+        let lifted = |id| selected.is_some_and(|(selected, _, _)| selected == id);
+        for (window, dimmed) in order_windows(windows, dimmed, overview, selected, now) {
+            if window.workspace != SCRATCHPAD
+                && let Some(pane) = scratchpad.take()
+            {
+                self.glass_across(output, pane, glass);
+                self.elements.append(under_glass);
+            }
+            self.leaving_over(leaving, Some(window.id));
+            let spread = overview.and_then(|open| open.pose(window.id, now, window.pose(now)));
+            let offset = workspaces.window_offset(window, output, now);
+            let stream = streams.of_surface(window.wl_surface());
+            if let (Some(pose), Some(overview)) = (spread, overview) {
+                let selected = selected.filter(|_| lifted(window.id) && stream.is_none());
+                if pose.frame.overlaps(output_area(output).to_f64()) {
+                    if let Some(stream) = stream {
+                        let shown = workspaces.is_active(window.workspace);
+                        self.spread_stream(stream, window, pose, overview, shown);
+                    }
+                    self.spread_window(window, pose, dimmed, overview, selected);
+                    self.rounded = None;
+                }
+            } else if let Some(offset) = offset.filter(|_| window.drawn()) {
+                let opacity = workspaces.window_opacity(window, now);
+                if let Some(stream) = stream {
+                    let mut pose = window.pose(now);
+                    pose.frame.loc.x += offset;
+                    let accent = self.accent();
+                    self.stream_lost(stream, (pose.frame, 0.0, 1.0), accent, opacity);
+                }
+                self.window_on_workspace(window, dimmed, output, offset, opacity);
+            }
+            if let Some(snapping) = snapping.filter(|snapping| snapping.window == window.id) {
+                self.snap_preview(snapping, glass);
+            }
+            self.closings_under(gone, &windows_ids, Some(window.id));
+        }
+        if let Some(pane) = scratchpad {
+            self.glass_across(output, pane, glass);
+            self.elements.append(under_glass);
+        }
+    }
+
+    fn paint_overview_backdrop(
+        &mut self,
+        output: &Output,
+        shell: &Shell,
+        bounds: Rectangle<i32, Logical>,
+    ) {
+        let Some(overview) = shell.overview.as_ref() else {
+            return;
+        };
+        if let Some((workspace, card, shown)) = overview.asking(output, self.now)
+            && let Some(stream) = shell.streams.of_workspace(workspace)
+            && let Some(question) = &stream.question
+        {
+            let alpha = shown * overview.content(self.now) as f32;
+            self.stream_question(stream, (question, question.places(card)), alpha);
+        }
+        let ringed = [
+            shell.workspaces.row(&output.name()).map(Row::active),
+            overview.drop_target(shell.pointer, self.now),
+        ];
+        self.overview_backdrop(output, overview, shell, bounds, &ringed);
+    }
+}
+
+struct SceneWindows<'a> {
+    windows: &'a mut [Window],
+    leaving: &'a [Leaving],
+    closing: &'a [Closing],
+    workspaces: &'a crate::workspaces::Workspaces,
+    streams: &'a crate::stream_workspaces::Streams,
+    snapping: Option<&'a Snapping>,
+    overview: Option<&'a Overview>,
+    scratchpad_pane: &'a Id,
+    glass: bool,
+}
+
+fn selected_in_overview(
+    overview: Option<&Overview>,
+    windows: &[Window],
+    now: Instant,
+) -> Option<(WindowId, Pose, f64)> {
+    let overview = overview?;
+    let id = overview.selected()?;
+    let window = windows.iter().find(|window| window.id == id)?;
+    let pose = overview.pose(id, now, window.pose(now))?;
+    Some((id, pose, f64::from(window.frame().size.w)))
+}
+
+fn order_windows<'a>(
+    windows: &'a mut [Window],
+    dimmed: Vec<f32>,
+    overview: Option<&Overview>,
+    selected: Option<(WindowId, Pose, f64)>,
+    now: Instant,
+) -> Vec<(&'a mut Window, f32)> {
+    // Minimizing, windows go over the ones left shown, which the focus
+    // passing to them raised; a window dragged in the overview, or going
+    // into a workspace's picture, goes over them all, and the one selected
+    // there over the rest, its highlight right under it.
+    let above = |id| overview.is_some_and(|overview| overview.above(id, now));
+    let lifted = |id| selected.is_some_and(|(selected, _, _)| selected == id);
+    let mut order: Vec<_> = windows.iter_mut().zip(dimmed).rev().collect();
+    order.sort_by_key(|(window, _)| {
+        (
+            !above(window.id),
+            !lifted(window.id),
+            window.workspace != SCRATCHPAD,
+            !window.minimized,
+        )
+    });
+    order
 }
 
 /// The pointer's image as `output_elements` paints it over `output` at
