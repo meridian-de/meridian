@@ -2,6 +2,7 @@
 //! asked for wrongly, and placed as asked, drawn in buffers of any size.
 
 use std::{
+    collections::HashMap,
     ffi::CString,
     io::Write,
     os::{
@@ -28,7 +29,9 @@ use wayland_client::{
     },
 };
 use wayland_protocols::xdg::shell::client::{
-    xdg_popup::XdgPopup, xdg_positioner::XdgPositioner, xdg_surface::XdgSurface,
+    xdg_popup::{self, XdgPopup},
+    xdg_positioner::XdgPositioner,
+    xdg_surface::{self, XdgSurface},
     xdg_wm_base::XdgWmBase,
 };
 use wayland_protocols_wlr::layer_shell::v1::client::{
@@ -237,6 +240,12 @@ impl Default for Asked {
     }
 }
 
+/// A popup opened from a layer surface or from another popup on it.
+pub struct LayerPopup {
+    xdg: XdgSurface,
+    popup: XdgPopup,
+}
+
 /// A layer surface placed as asked, drawn at a size of its own.
 pub struct Placed {
     client: Client,
@@ -318,6 +327,71 @@ impl Placed {
         self.surface.commit();
         self.client.roundtrip();
     }
+
+    pub fn popup(&mut self, size: (i32, i32)) -> LayerPopup {
+        self.open_popup(None, size)
+    }
+
+    pub fn child_popup(&mut self, parent: &LayerPopup, size: (i32, i32)) -> LayerPopup {
+        self.open_popup(Some(&parent.xdg), size)
+    }
+
+    fn open_popup(&mut self, parent: Option<&XdgSurface>, size: (i32, i32)) -> LayerPopup {
+        let surface = self
+            .client
+            .compositor
+            .create_surface(&self.client.handle, ());
+        let xdg = self
+            .client
+            .wm_base
+            .get_xdg_surface(&surface, &self.client.handle, ());
+        let positioner = self
+            .client
+            .wm_base
+            .create_positioner(&self.client.handle, ());
+        positioner.set_size(size.0, size.1);
+        positioner.set_anchor_rect(0, 0, 10, 10);
+        let popup = xdg.get_popup(parent, &positioner, &self.client.handle, ());
+        positioner.destroy();
+        if parent.is_none() {
+            self.object.get_popup(&popup);
+        }
+        surface.commit();
+        while !self.client.told.xdg_configured.contains_key(&xdg.id()) {
+            self.client.roundtrip();
+        }
+        let serial = self
+            .client
+            .told
+            .xdg_configured
+            .remove(&xdg.id())
+            .expect("a popup configure");
+        xdg.ack_configure(serial);
+        let buffer = self.client.buffer(size);
+        surface.attach(Some(&buffer), 0, 0);
+        surface.commit();
+        self.client.roundtrip();
+        LayerPopup { xdg, popup }
+    }
+
+    pub fn unmap(&mut self) {
+        self.surface.attach(None, 0, 0);
+        self.surface.commit();
+        self.client.roundtrip();
+    }
+
+    pub fn destroy_layer(&mut self) {
+        self.object.destroy();
+        self.client.roundtrip();
+    }
+
+    pub fn roundtrip(&mut self) {
+        self.client.roundtrip();
+    }
+
+    pub fn popup_done(&self, popup: &LayerPopup) -> bool {
+        self.client.told.popups_done.contains(&popup.popup.id())
+    }
 }
 
 struct Client {
@@ -333,6 +407,8 @@ struct Client {
 #[derive(Default)]
 struct Told {
     configured: Option<(u32, (u32, u32))>,
+    xdg_configured: HashMap<ObjectId, u32>,
+    popups_done: Vec<ObjectId>,
 }
 
 impl Client {
@@ -410,6 +486,36 @@ impl Dispatch<ZwlrLayerSurfaceV1, ()> for Told {
     }
 }
 
+impl Dispatch<XdgSurface, ()> for Told {
+    fn event(
+        told: &mut Self,
+        surface: &XdgSurface,
+        event: xdg_surface::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let xdg_surface::Event::Configure { serial } = event {
+            told.xdg_configured.insert(surface.id(), serial);
+        }
+    }
+}
+
+impl Dispatch<XdgPopup, ()> for Told {
+    fn event(
+        told: &mut Self,
+        popup: &XdgPopup,
+        event: xdg_popup::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if matches!(event, xdg_popup::Event::PopupDone) {
+            told.popups_done.push(popup.id());
+        }
+    }
+}
+
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Told {
     fn event(
         _: &mut Self,
@@ -438,7 +544,5 @@ ignore_events!(
     WlBuffer,
     ZwlrLayerShellV1,
     XdgWmBase,
-    XdgSurface,
-    XdgPositioner,
-    XdgPopup
+    XdgPositioner
 );

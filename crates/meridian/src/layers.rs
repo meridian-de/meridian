@@ -379,9 +379,16 @@ impl State {
     }
 
     pub(crate) fn unplace_layers(&mut self, output: &Output) {
-        let mut map = map_of(output);
-        for layer in map.layers().cloned().collect::<Vec<_>>() {
-            map.unmap(&layer, output);
+        let layers: Vec<_> = {
+            let mut map = map_of(output);
+            let layers: Vec<_> = map.layers().cloned().collect();
+            for layer in &layers {
+                map.unmap(layer, output);
+            }
+            layers
+        };
+        for layer in layers {
+            self.dismiss_popups_of(layer.wl_surface());
             if layer.on_primary() {
                 self.shell.unplaced_layers.push(layer);
             } else {
@@ -412,6 +419,9 @@ impl State {
                 leaving
             };
             if !leaving.is_empty() {
+                for layer in &leaving {
+                    self.dismiss_popups_of(layer.wl_surface());
+                }
                 moving.extend(leaving);
                 self.layers_changed(&output);
             }

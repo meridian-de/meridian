@@ -996,3 +996,52 @@ fn a_layer_surface_drawing_nothing_stays_where_it_was_placed() {
         .expect("the holder listed");
     assert_eq!((holder.x, holder.y), (0, 0));
 }
+
+fn mapped_top_layer(session: &Session, namespace: &str) -> Placed {
+    let mut placed = Placed::new(
+        session.connect(),
+        namespace,
+        Layer::Top,
+        Asked {
+            size: (120, 40),
+            anchor: Anchor::Top,
+            ..Asked::default()
+        },
+    );
+    placed.draw((120, 40));
+    placed
+}
+
+#[test]
+fn destroying_a_layer_surface_dismisses_its_popups() {
+    let session = Session::start();
+    let mut layer = mapped_top_layer(&session, "panel");
+    let menu = layer.popup((80, 60));
+    let submenu = layer.child_popup(&menu, (60, 40));
+    layer.destroy_layer();
+    assert!(layer.popup_done(&menu));
+    assert!(layer.popup_done(&submenu));
+}
+
+#[test]
+fn unmapping_a_layer_surface_dismisses_its_popups() {
+    let session = Session::start();
+    let mut layer = mapped_top_layer(&session, "panel");
+    let menu = layer.popup((80, 60));
+    let submenu = layer.child_popup(&menu, (60, 40));
+    layer.unmap();
+    assert!(layer.popup_done(&menu));
+    assert!(layer.popup_done(&submenu));
+}
+
+#[test]
+fn unplugging_a_layer_surfaces_output_dismisses_its_popups() {
+    let session = Session::start();
+    let mut layer = mapped_top_layer(&session, "panel");
+    let menu = layer.popup((80, 60));
+    let submenu = layer.child_popup(&menu, (60, 40));
+    session.request(Request::Unplug("HEADLESS-1".to_owned()));
+    layer.roundtrip();
+    assert!(layer.popup_done(&menu));
+    assert!(layer.popup_done(&submenu));
+}

@@ -18,7 +18,7 @@ use crate::{
     layers::{layer_location, usable_area},
     outputs::Output,
     scene,
-    seat::events::InputTime,
+    seat::{events::InputTime, menus::Menus},
     serial::Serial,
     shell::output_area,
     state::State,
@@ -224,6 +224,14 @@ impl State {
         }
         self.play_menus_closing(popup.wl_surface());
         popup.dismiss();
+    }
+
+    pub(crate) fn dismiss_popups_of(&mut self, parent: &WlSurface) {
+        self.play_menus_closing(parent);
+        super::popup::dismiss_popups_of(parent);
+        if self.seat.menus.as_ref().is_some_and(Menus::ended) {
+            self.release_menus(InputTime::now());
+        }
     }
 
     pub(super) fn play_menus_closing(&mut self, parent: &WlSurface) {

@@ -306,41 +306,43 @@ fn object_of(surface: &WlSurface) -> Option<ZwlrLayerSurfaceV1> {
     })
 }
 
-fn check_commit(_state: &mut State, surface: &WlSurface) {
+fn invalid_asked(pending: &Asked) -> Option<(zwlr_layer_surface_v1::Error, &'static str)> {
     use zwlr_layer_surface_v1::Error;
-    with_states(surface, |states| {
+    if pending.size.w == 0 && !pending.anchor.contains(Anchor::Left | Anchor::Right) {
+        Some((Error::InvalidSize, "a width of 0 without both side anchors"))
+    } else if pending.size.h == 0 && !pending.anchor.contains(Anchor::Top | Anchor::Bottom) {
+        Some((
+            Error::InvalidSize,
+            "a height of 0 without top and bottom anchors",
+        ))
+    } else if pending
+        .exclusive_edge
+        .is_some_and(|edge| !pending.anchor.contains(edge))
+    {
+        Some((
+            Error::InvalidExclusiveEdge,
+            "an exclusive edge not anchored to",
+        ))
+    } else {
+        None
+    }
+}
+
+fn check_commit(state: &mut State, surface: &WlSurface) {
+    use zwlr_layer_surface_v1::Error;
+    let unmapped = with_states(surface, |states| {
         let Some(role) = states.data_map.get::<Role>() else {
-            return;
+            return false;
         };
         let mut role = role.0.lock().expect("a layer surface's role");
         let Ok(object) = role.object.upgrade() else {
-            return;
+            return false;
         };
         let mut asked = states.cached_state.get::<Asked>();
         let pending = asked.pending();
-        let refusal = if pending.size.w == 0
-            && !pending.anchor.contains(Anchor::Left | Anchor::Right)
-        {
-            Some((Error::InvalidSize, "a width of 0 without both side anchors"))
-        } else if pending.size.h == 0 && !pending.anchor.contains(Anchor::Top | Anchor::Bottom) {
-            Some((
-                Error::InvalidSize,
-                "a height of 0 without top and bottom anchors",
-            ))
-        } else if pending
-            .exclusive_edge
-            .is_some_and(|edge| !pending.anchor.contains(edge))
-        {
-            Some((
-                Error::InvalidExclusiveEdge,
-                "an exclusive edge not anchored to",
-            ))
-        } else {
-            None
-        };
-        if let Some((error, message)) = refusal {
+        if let Some((error, message)) = invalid_asked(pending) {
             object.post_error(error, message);
-            return;
+            return false;
         }
         let mapped = crate::compositor::attaches(states).unwrap_or(role.mapped);
         if mapped && !role.acked {
@@ -348,9 +350,10 @@ fn check_commit(_state: &mut State, surface: &WlSurface) {
                 Error::InvalidSurfaceState,
                 "a buffer before a configure was acked",
             );
-            return;
+            return false;
         }
-        if role.mapped && !mapped {
+        let unmapped = role.mapped && !mapped;
+        if unmapped {
             // A late ack of what was sent before stays valid.
             let (made_on, sent) = (role.made_on, std::mem::take(&mut role.sent));
             *role = Configures::new(&object, made_on);
@@ -361,7 +364,11 @@ fn check_commit(_state: &mut State, surface: &WlSurface) {
             };
         }
         role.mapped = mapped;
+        unmapped
     });
+    if unmapped {
+        state.dismiss_popups_of(surface);
+    }
 }
 
 #[derive(Debug)]
@@ -620,6 +627,7 @@ impl Requests<ZwlrLayerSurfaceV1> for Object {
     }
 
     fn destroyed(&self, state: &mut State, _client: ClientId, resource: &ZwlrLayerSurfaceV1) {
+        state.dismiss_popups_of(&self.surface);
         state.layer_surface_destroyed(|layer| layer.is(resource));
     }
 }
