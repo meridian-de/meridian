@@ -291,13 +291,18 @@ impl State {
         if !self.shell.desktop.live_previews {
             return false;
         }
+        let kept_out = self.shell.kept_out();
         let mut live = false;
         let mut icons = std::mem::take(&mut self.dock.icons);
         for window_icon in &mut icons {
             let Some(window) = self.shell.window(window_icon.window) else {
                 continue;
             };
-            if window_icon.resource.version() < 3 || !window.mapped || !window.minimized {
+            if window_icon.resource.version() < 3
+                || !window.mapped
+                || !window.minimized
+                || kept_out.contains(&window.id)
+            {
                 continue;
             }
             // Live, so that it keeps drawing, though the picture as it was

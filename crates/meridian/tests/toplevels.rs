@@ -7,7 +7,7 @@ use std::{
 
 use meridian::{
     control::{Rect, Request, Switch, WindowInfo},
-    settings::{Animations, MinimizeEffect},
+    settings::{Animations, MinimizeEffect, WindowRule},
 };
 use meridian_canvas::{Contrast, Edit, Glass, NodeData, NodeId, Rectangle};
 use wayland_client::Proxy;
@@ -530,6 +530,51 @@ fn a_window_playing_while_minimized_plays_on_in_the_dock() {
     buffers.sort_unstable();
     buffers.dedup();
     assert!(buffers.len() <= 3, "drawn into {} buffers", buffers.len());
+}
+
+#[test]
+fn a_minimized_window_kept_out_of_captures_stops_sending_live_previews() {
+    let session = Session::configured(|config| config.desktop.live_previews = true);
+    let dock = Dock::new(session.connect());
+    let _client = session.open(Solid::new("secret", 0x3060C0).playing());
+    let window = session.wait_window("secret");
+    dock.heard()
+        .wait_for("secret", told("secret", ACTIVATED, 1));
+    session.minimize(window.id, Switch::On);
+    dock.heard().wait_for("a preview", preview_of("secret"));
+    dock.heard().wait_for(
+        "an initial live preview",
+        |told| matches!(told, Told::Live { app_id, .. } if app_id == "secret"),
+    );
+
+    session.change_settings(|desktop| {
+        desktop.window_rules = vec![WindowRule {
+            app_id: "secret".to_owned(),
+            hidden_from_captures: true,
+            ..WindowRule::default()
+        }];
+    });
+    thread::sleep(Duration::from_millis(100));
+
+    let mark = dock.heard().mark();
+    session.request(Request::Resize {
+        window: window.id,
+        width: 520,
+        height: 280,
+    });
+    wait_until(
+        || session.window(window.id).width == 520,
+        "the minimized window committed at its new size",
+    );
+    thread::sleep(Duration::from_millis(300));
+    let leaked = dock.heard().heard()[mark..]
+        .iter()
+        .filter(|told| matches!(told, Told::Live { app_id, .. } if app_id == "secret"))
+        .count();
+    assert_eq!(
+        leaked, 0,
+        "capture-excluded minimized window sent {leaked} live dock previews"
+    );
 }
 
 #[test]
