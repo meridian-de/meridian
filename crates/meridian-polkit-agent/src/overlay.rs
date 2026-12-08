@@ -6,10 +6,10 @@ use meridian_i18n::tr;
 use std::{cell::Cell, hash::Hash, rc::Rc};
 
 use meridian_toolkit::{
-    Align, Anchor, Component, Context, Font, Insets, KeyboardInteractivity, Keysym, Label, Layer,
-    LayerOptions, Secret, Sender, Spring, Surface, View, Widget, WidgetAccess, WidgetInput,
-    WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion, entry_row, icon, label, layer, overlay,
-    password_entry, row, suffix,
+    Align, Anchor, Component, Context, Entry, Font, Insets, KeyboardInteractivity, Keysym, Label,
+    Layer, LayerOptions, Secret, Sender, Spring, Surface, View, Widget, WidgetAccess, WidgetInput,
+    WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion, entry, entry_row, icon, label, layer,
+    overlay, password_entry, row, suffix,
 };
 
 /// Total card width including padding; long text wraps inside this width.
@@ -270,17 +270,41 @@ pub struct PasswordRow<'a> {
     pub autofocus: bool,
 }
 
-/// The row `password` describes, telling `to` what is typed in it.
-pub fn password_row(to: To, password: &PasswordRow<'_>) -> View<Message> {
-    let field = password.field;
-    let mut entry = password_entry(password.text)
-        .show_password(password.revealed)
+/// A plain text field in a row, for prompts that echo what is typed.
+pub struct TextRow<'a> {
+    pub field: Field,
+    pub title: String,
+    pub text: &'a str,
+    pub sensitive: bool,
+    pub autofocus: bool,
+}
+
+fn wire_entry(input: Entry<Message>, to: To, field: Field, autofocus: bool) -> Entry<Message> {
+    let input = input
         .on_password_input(move |text| to.said(Said::Typed(field, text)))
         .on_submit(to.said(Said::Entered(field)))
         .on_focus(move |focused| to.said(Said::Focused(field, focused)));
-    if password.autofocus {
-        entry = entry.autofocus();
-    }
+    if autofocus { input.autofocus() } else { input }
+}
+
+/// The row `input` describes, showing what is typed without masking.
+pub fn text_row(to: To, input: &TextRow<'_>) -> View<Message> {
+    let field = wire_entry(entry(input.text), to, input.field, input.autofocus);
+    entry_row(input.title.clone(), field)
+        .enabled(input.sensitive)
+        .key(input.field)
+        .into()
+}
+
+/// The row `password` describes, telling `to` what is typed in it.
+pub fn password_row(to: To, password: &PasswordRow<'_>) -> View<Message> {
+    let field = password.field;
+    let input = wire_entry(
+        password_entry(password.text).show_password(password.revealed),
+        to,
+        field,
+        password.autofocus,
+    );
     let caps_lock = (password.caps_lock && password.focused)
         .then(|| suffix(icon("caps-lock-symbolic", 16.0).opacity(CAPS_LOCK)).key("caps lock"));
     // It takes no focus, so that the typing stays with the field.
@@ -298,7 +322,7 @@ pub fn password_row(to: To, password: &PasswordRow<'_>) -> View<Message> {
     .focusable(false)
     .on_press(to.said(Said::Revealed(field)))
     .key("peek");
-    entry_row(password.title.clone(), entry)
+    entry_row(password.title.clone(), input)
         .suffixes(caps_lock.into_iter().chain([peek]))
         .enabled(password.sensitive)
         .key(field)

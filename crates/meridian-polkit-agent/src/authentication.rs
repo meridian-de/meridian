@@ -18,8 +18,8 @@ use meridian_toolkit::{
 use crate::{
     helper::{Helper, Said},
     overlay::{
-        self, Asking, Button, Card, Field, LIST_RADIUS, Message, PasswordRow, SPACING, To, button,
-        buttons, heading, password_row, text, title,
+        self, Asking, Button, Card, Field, LIST_RADIUS, Message, PasswordRow, SPACING, TextRow, To,
+        button, buttons, heading, password_row, text, text_row, title,
     },
 };
 
@@ -94,6 +94,7 @@ pub struct Authentication {
 struct Form {
     chosen: usize,
     prompt: Option<String>,
+    echo: bool,
     password: Secret,
     status: Option<(String, bool)>,
     focused: bool,
@@ -173,6 +174,8 @@ impl Authentication {
         let shown = {
             let mut form = self.form.borrow_mut();
             form.password = Secret::default();
+            form.echo = false;
+            form.revealed = false;
             form.shown.take()
         };
         if let Some(shown) = shown {
@@ -212,9 +215,13 @@ impl Authentication {
 
     fn told(self: &Rc<Self>, said: Said) {
         match said {
-            Said::Prompt { text, .. } => {
+            Said::Prompt { text, echo } => {
                 self.asked.set(true);
-                self.form.borrow_mut().prompt = Some(row_title(&text));
+                let mut form = self.form.borrow_mut();
+                form.prompt = Some(row_title(&text));
+                form.echo = echo;
+                form.revealed = false;
+                form.password = Secret::default();
             }
             Said::Error(text) => self.form.borrow_mut().status = Some((text, true)),
             Said::Info(text) => self.form.borrow_mut().status = Some((text, false)),
@@ -254,6 +261,8 @@ impl Authentication {
         }
         // Insensitive while PAM checks the password.
         form.prompt = None;
+        form.echo = false;
+        form.revealed = false;
         form.status = None;
         helper.answer(form.password.as_str());
         form.password = Secret::default();
@@ -269,6 +278,8 @@ impl Authentication {
             }
             form.chosen = chosen;
             form.prompt = None;
+            form.echo = false;
+            form.revealed = false;
             form.status = None;
             form.password = Secret::default();
         }
@@ -309,19 +320,7 @@ impl Card for Authentication {
                 .into(),
             );
         }
-        rows.push(password_row(
-            to,
-            &PasswordRow {
-                field: Field::Password,
-                title: form.prompt.clone().unwrap_or_else(|| tr!("password")),
-                text: &form.password,
-                focused: form.focused,
-                revealed: form.revealed,
-                caps_lock,
-                sensitive: prompted,
-                autofocus: true,
-            },
-        ));
+        rows.push(prompt_row(&form, to, caps_lock));
         card.push(
             card_list(rows)
                 .on_glass()
@@ -388,7 +387,9 @@ impl Card for Authentication {
             overlay::Said::Focused(_, focused) => self.form.borrow_mut().focused = focused,
             overlay::Said::Revealed(_) => {
                 let mut form = self.form.borrow_mut();
-                form.revealed = !form.revealed;
+                if !form.echo {
+                    form.revealed = !form.revealed;
+                }
             }
             overlay::Said::Picked(chosen) => self.choose(chosen),
             overlay::Said::Pressed(Button::Cancel | Button::Other) | overlay::Said::Escape => {
@@ -397,6 +398,37 @@ impl Card for Authentication {
             overlay::Said::Flipped => {}
         }
         self.asking.changed();
+    }
+}
+
+fn prompt_row(form: &Form, to: To, caps_lock: bool) -> View<Message> {
+    let prompt_title = form.prompt.clone().unwrap_or_else(|| tr!("password"));
+    let sensitive = form.prompt.is_some();
+    if form.echo {
+        text_row(
+            to,
+            &TextRow {
+                field: Field::Password,
+                title: prompt_title,
+                text: form.password.as_str(),
+                sensitive,
+                autofocus: true,
+            },
+        )
+    } else {
+        password_row(
+            to,
+            &PasswordRow {
+                field: Field::Password,
+                title: prompt_title,
+                text: &form.password,
+                focused: form.focused,
+                revealed: form.revealed,
+                caps_lock,
+                sensitive,
+                autofocus: true,
+            },
+        )
     }
 }
 
@@ -454,9 +486,93 @@ fn detail_rows(action: &str, details: &HashMap<String, String>) -> Vec<(String, 
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
+    use std::{
+        cell::{Cell, RefCell},
+        collections::HashMap,
+        rc::Rc,
+    };
 
-    use super::{detail_rows, row_title};
+    use meridian_i18n::tr;
+
+    use super::{Authentication, detail_rows, row_title};
+    use crate::{
+        helper::Said,
+        overlay::{self, Asking, Card},
+    };
+
+    fn test_authentication(asking: Asking) -> Rc<Authentication> {
+        Rc::new(Authentication {
+            message: "Authenticate to continue.".to_owned(),
+            details: Vec::new(),
+            cookie: "cookie".to_owned(),
+            users: vec![1000],
+            names: vec!["Ada".to_owned()],
+            invocation: RefCell::new(None),
+            on_done: Box::new(|| {}),
+            asking,
+            begun: Cell::new(true),
+            helper: RefCell::default(),
+            asked: Cell::default(),
+            form: RefCell::default(),
+        })
+    }
+
+    #[test]
+    fn pam_prompt_echo_controls_field_masking_and_resets_across_prompts() {
+        let mut asking_slot = None;
+        let mut driver = meridian_toolkit::testing::Driver::new(|sender| {
+            let (overlay, asking) = overlay::Overlay::new(sender);
+            asking_slot = Some(asking);
+            overlay
+        });
+        let asking = asking_slot.expect("overlay asking handle");
+        let auth = test_authentication(asking.clone());
+        let shown = asking.show(Rc::clone(&auth) as Rc<dyn Card>);
+        auth.form.borrow_mut().shown = Some(shown);
+
+        auth.told(Said::Prompt {
+            text: "One-time code: ".into(),
+            echo: true,
+        });
+        driver.settle();
+        driver.type_into("One-time code", "123456");
+        assert_eq!(driver.value_of("One-time code").as_deref(), Some("123456"));
+        assert!(!driver.shows(&tr!("show-text")));
+
+        auth.told(Said::Prompt {
+            text: "Password: ".into(),
+            echo: false,
+        });
+        driver.settle();
+        assert!(auth.form.borrow().password.as_str().is_empty());
+        assert!(!auth.form.borrow().revealed);
+        driver.type_into("Password", "s3cr3t");
+        assert_eq!(driver.value_of("Password"), None);
+        assert!(driver.shows(&tr!("show-text")));
+
+        driver.press(&tr!("show-text"));
+        assert!(auth.form.borrow().revealed);
+
+        auth.told(Said::Prompt {
+            text: "PIN: ".into(),
+            echo: false,
+        });
+        driver.settle();
+        assert!(auth.form.borrow().password.as_str().is_empty());
+        assert!(!auth.form.borrow().revealed);
+        driver.type_into("PIN", "9999");
+        assert_eq!(driver.value_of("PIN"), None);
+
+        auth.told(Said::Prompt {
+            text: "Challenge: ".into(),
+            echo: true,
+        });
+        driver.settle();
+        assert!(auth.form.borrow().password.as_str().is_empty());
+        driver.type_into("Challenge", "response");
+        assert_eq!(driver.value_of("Challenge").as_deref(), Some("response"));
+        assert!(!driver.shows(&tr!("show-text")));
+    }
 
     #[test]
     fn prompts_lose_their_terminal_punctuation() {
