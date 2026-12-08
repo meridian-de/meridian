@@ -254,10 +254,17 @@ fn plan<'a>(
 ) -> Option<(Vec<&'a str>, f64)> {
     let level = rules.clamped(level);
     let displays = match target {
-        _ if rules.same => names.to_vec(),
+        Target::Named(name) => {
+            let found = *names.iter().find(|known| **known == name)?;
+            if rules.same {
+                names.to_vec()
+            } else {
+                vec![found]
+            }
+        }
         Target::All => names.to_vec(),
+        Target::Main if rules.same => names.to_vec(),
         Target::Main => names.first().copied().into_iter().collect(),
-        Target::Named(name) => vec![*names.iter().find(|known| **known == name)?],
     };
     Some((displays, level))
 }
@@ -1044,6 +1051,7 @@ mod tests {
                 Some((DISPLAYS.to_vec(), 0.7))
             );
         }
+        assert_eq!(plan(&DISPLAYS, Target::Named("DP-9"), 0.7, rules), None);
     }
 
     #[test]

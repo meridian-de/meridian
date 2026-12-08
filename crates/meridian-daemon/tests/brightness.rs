@@ -531,3 +531,38 @@ fn a_display_a_stream_shows_is_the_only_one_and_lit_by_the_device_streaming() {
     drop(streamed);
     wait_until("the built-in display back", || only("eDP-1", 0.4));
 }
+
+#[test]
+fn setting_an_unknown_display_fails_even_with_same_brightness() {
+    let daemon = Daemon::start();
+    let logind = daemon.logind();
+    daemon.change_displays(|displays| {
+        displays.same_brightness = true;
+        displays.brightness_off = vec!["eDP-1".to_owned()];
+    });
+    wait_until("same_brightness config seen", || {
+        daemon.property("Available").get() == Some(false)
+    });
+    daemon.change_displays(|displays| displays.brightness_off.clear());
+    wait_until("built-in display restored", || {
+        daemon.property("Available").get() == Some(true)
+    });
+
+    let error = daemon
+        .connection
+        .call_sync(
+            Some(NAME),
+            PATH,
+            INTERFACE,
+            "SetDisplayBrightness",
+            Some(&("DP-9", 0.8_f64).to_variant()),
+            None,
+            DBusCallFlags::NONE,
+            -1,
+            gio::Cancellable::NONE,
+        )
+        .expect_err("unknown display must fail");
+    assert!(error.message().contains("no display DP-9"), "{error}");
+    assert!(logind.calls_to("SetBrightness").is_empty());
+    assert_eq!(daemon.property("Brightness").get(), Some(0.4));
+}
