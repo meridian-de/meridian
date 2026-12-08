@@ -466,6 +466,32 @@ impl<N: Coordinate, Kind> Rectangle<N, Kind> {
         )
     }
 
+    /// Removes every area covered by `others` from `left`, reusing `next`
+    /// only when an item in `others` actually overlaps `left`.
+    pub(crate) fn subtract_rects_into(
+        left: &mut Vec<Self>,
+        next: &mut Vec<Self>,
+        others: impl IntoIterator<Item = Self>,
+    ) {
+        for other in others {
+            if left.is_empty() {
+                break;
+            }
+            if other.is_empty() || !left.iter().any(|rect| rect.overlaps(other)) {
+                continue;
+            }
+            next.clear();
+            next.reserve(left.len());
+            for &rect in left.iter() {
+                match rect.intersection(other) {
+                    None => next.push(rect),
+                    Some(cut) => next.extend(rect.around(cut)),
+                }
+            }
+            std::mem::swap(left, next);
+        }
+    }
+
     /// What of `rects` none of `others` covers, as rectangles that do not
     /// overlap one another unless `rects` did.
     pub fn subtract_rects_many(
@@ -473,19 +499,8 @@ impl<N: Coordinate, Kind> Rectangle<N, Kind> {
         others: impl IntoIterator<Item = Self>,
     ) -> Vec<Self> {
         let mut left: Vec<Self> = rects.into_iter().collect();
-        for other in others {
-            if left.is_empty() {
-                break;
-            }
-            let mut next = Vec::with_capacity(left.len());
-            for rect in left {
-                match rect.intersection(other) {
-                    None => next.push(rect),
-                    Some(cut) => next.extend(rect.around(cut)),
-                }
-            }
-            left = next;
-        }
+        let mut next = Vec::new();
+        Self::subtract_rects_into(&mut left, &mut next, others);
         left
     }
 
@@ -1303,5 +1318,60 @@ mod tests {
             assert_eq!(transform.flipped(), transform.wire() >= 4);
         }
         assert_eq!(Transform::Flipped270.degrees(), 270);
+    }
+
+    #[test]
+    fn subtract_rects_into_skips_disjoint_and_touching_without_allocating() {
+        let mut left = vec![rect(10, 10, 20, 20)];
+        let ptr = left.as_ptr();
+        let cap = left.capacity();
+        let mut next = Vec::new();
+        Rectangle::subtract_rects_into(
+            &mut left,
+            &mut next,
+            [
+                rect(0, 0, 10, 10),
+                rect(30, 10, 10, 20),
+                rect(10, 30, 20, 10),
+                rect(50, 50, 10, 10),
+                rect(15, 15, 0, 10),
+            ],
+        );
+        assert_eq!(left, [rect(10, 10, 20, 20)]);
+        assert_eq!(left.as_ptr(), ptr);
+        assert_eq!(left.capacity(), cap);
+        assert_eq!(next.capacity(), 0);
+    }
+
+    #[test]
+    fn subtract_rects_many_handles_partial_full_and_multiple_overlaps() {
+        let base = rect(0, 0, 40, 40);
+        let partial = Rectangle::subtract_rects_many([base], [rect(10, 10, 20, 20)]);
+        let partial_area: i32 = partial.iter().map(|r| r.size.w * r.size.h).sum();
+        assert_eq!(partial_area, 40 * 40 - 20 * 20);
+        assert!(partial.iter().all(|r| !r.overlaps(rect(10, 10, 20, 20))));
+
+        let covered =
+            Rectangle::subtract_rects_many([base], [rect(0, 0, 40, 40), rect(10, 10, 10, 10)]);
+        assert!(covered.is_empty());
+
+        let multi = Rectangle::subtract_rects_many(
+            [base],
+            [
+                rect(0, 0, 20, 25),
+                rect(15, 15, 25, 25),
+                rect(100, 0, 10, 10),
+            ],
+        );
+        for (idx, a) in multi.iter().enumerate() {
+            for b in &multi[idx + 1..] {
+                assert!(!a.overlaps(*b), "{a:?} and {b:?} overlap");
+            }
+            assert!(!a.overlaps(rect(0, 0, 20, 25)));
+            assert!(!a.overlaps(rect(15, 15, 25, 25)));
+        }
+        let expected_area = 40 * 40 - 20 * 25 - 25 * 25 + 5 * 10;
+        let multi_area: i32 = multi.iter().map(|r| r.size.w * r.size.h).sum();
+        assert_eq!(multi_area, expected_area);
     }
 }
