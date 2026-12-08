@@ -120,25 +120,22 @@ impl Mixer {
             {
                 return;
             }
-            let mut mixed = vec![0.0f32; packet];
-            for queue in &mut self.queues {
-                let taken = queue.len().min(packet);
-                for (sum, sample) in mixed.iter_mut().zip(queue.drain(..taken)) {
-                    *sum += sample;
-                }
-            }
-            self.encode(&mixed);
+            self.mix_one_packet();
         }
     }
 
     fn finish(&mut self) {
-        let packet = PACKET_SAMPLES * CHANNELS;
-        if self.queues.iter().all(VecDeque::is_empty) {
-            return;
+        while self.queues.iter().any(|queue| !queue.is_empty()) {
+            self.mix_one_packet();
         }
+    }
+
+    fn mix_one_packet(&mut self) {
+        let packet = PACKET_SAMPLES * CHANNELS;
         let mut mixed = vec![0.0f32; packet];
         for queue in &mut self.queues {
-            for (sum, sample) in mixed.iter_mut().zip(queue.drain(..)) {
+            let taken = queue.len().min(packet);
+            for (sum, sample) in mixed.iter_mut().zip(queue.drain(..taken)) {
                 *sum += sample;
             }
         }
@@ -251,4 +248,67 @@ fn stream(
         &mut [format],
     )?;
     Ok((stream, listener))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finish_drains_all_queued_tail_packets_without_truncating() {
+        let packet_samples = PACKET_SAMPLES * CHANNELS;
+        let (tx, rx) = mpsc::channel();
+        let encoder = opus::Encoder::new(RATE, opus::Channels::Stereo, opus::Application::Audio)
+            .expect("opus encoder");
+        let mut mixer = Mixer {
+            queues: vec![VecDeque::new(); 2],
+            encoder,
+            packets: tx,
+            next_at: Some(Duration::from_secs(1)),
+        };
+
+        // 70 ms on source 0 (< MAX_AHEAD = 100 ms) and 10 ms on source 1:
+        // heard() holds until both sources have a full packet or MAX_AHEAD is reached.
+        let tail_samples = packet_samples * 3 + PACKET_SAMPLES;
+        let tone = (0..tail_samples).map(|i| {
+            let frame = (i / CHANNELS) as f32;
+            (frame * 2.0 * std::f32::consts::PI * 440.0 / RATE as f32).sin() * 0.4
+        });
+        mixer.heard(0, tone);
+        mixer.heard(1, std::iter::repeat_n(0.1f32, PACKET_SAMPLES));
+        assert_eq!(rx.try_iter().count(), 0);
+
+        mixer.finish();
+        let packets: Vec<Packet> = rx.try_iter().collect();
+        assert_eq!(
+            packets.len(),
+            4,
+            "70 ms of queued audio must drain into 4 x 20 ms packets"
+        );
+        for (index, packet) in packets.iter().enumerate() {
+            assert_eq!(
+                packet.at,
+                Duration::from_secs(1) + Duration::from_millis(20 * index as u64)
+            );
+            assert!(!packet.data.is_empty());
+        }
+        assert!(mixer.queues.iter().all(VecDeque::is_empty));
+
+        let mut decoder = opus::Decoder::new(RATE, opus::Channels::Stereo).expect("opus decoder");
+        let mut pcm = vec![0.0f32; packet_samples];
+        for (index, packet) in packets.iter().enumerate() {
+            let frames = decoder
+                .decode_float(&packet.data, &mut pcm, false)
+                .expect("decode packet");
+            assert_eq!(frames, PACKET_SAMPLES);
+            let peak = pcm.iter().map(|sample| sample.abs()).fold(0.0f32, f32::max);
+            assert!(
+                peak > 0.05,
+                "trailing packet {index} must carry audible signal, peak was {peak}"
+            );
+        }
+
+        mixer.finish();
+        assert_eq!(rx.try_iter().count(), 0);
+    }
 }
