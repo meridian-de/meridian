@@ -597,7 +597,9 @@ struct Runtime<C: Component> {
     display: Display,
     session: Session,
     session_choices: Cell<meridian_style::Choices>,
+    applied_choices: Cell<meridian_style::Choices>,
     style: Cell<Style>,
+    motion_pace: Cell<f64>,
     /// Whether the session's choices changed since the style was made.
     restyled: Cell<bool>,
     scheduled: Cell<bool>,
@@ -1042,10 +1044,13 @@ impl<C: Component + 'static> Running<C> {
                 }
             });
             let session_choices = session.choices();
+            let applied_choices = component.choices(session_choices);
             Runtime {
                 display: display.clone(),
                 session_choices: Cell::new(session_choices),
-                style: Cell::new(Style::new(component.choices(session_choices))),
+                applied_choices: Cell::new(applied_choices),
+                style: Cell::new(Style::new(applied_choices)),
+                motion_pace: Cell::new(1.0),
                 // The session's fonts are taken as it first draws.
                 restyled: Cell::new(true),
                 session,

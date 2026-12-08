@@ -63,21 +63,37 @@ pub(super) fn schedule<C: Component + 'static>(running: &Rc<Runtime<C>>) {
     });
 }
 
+fn motion_pace(rendering: &meridian_style::Rendering) -> f64 {
+    if !rendering.animations || rendering.reduced_motion {
+        f64::INFINITY
+    } else {
+        rendering.speed
+    }
+}
+
 impl<C: Component + 'static> Runtime<C> {
     fn follow_choices(&self, state: &mut State<C>, refresh_session: bool) {
         if refresh_session {
             self.session_choices.set(self.session.choices());
         }
         let choices = state.component.choices(self.session_choices.get());
-        let style = Style::new(choices);
-        let changed = self.style.replace(style) != style;
-        if changed {
-            state.described = false;
-        }
-        if changed || refresh_session {
+        let style_changed = if choices == self.applied_choices.get() {
+            false
+        } else {
+            self.applied_choices.set(choices);
+            let style = Style::new(choices);
+            let changed = self.style.replace(style) != style;
+            if changed {
+                state.described = false;
+            }
+            changed
+        };
+        if style_changed || refresh_session {
+            let rendering = self.session.rendering();
+            self.motion_pace.set(motion_pace(&rendering));
             self.display.follow_rendering(
-                &self.session.rendering(),
-                style.glass(meridian_style::Tier::Card).fill,
+                &rendering,
+                self.style.get().glass(meridian_style::Tier::Card).fill,
                 &choices,
             );
         }
@@ -167,12 +183,10 @@ impl<C: Component + 'static> Runtime<C> {
         let mut more = false;
         let mut felt = Vec::new();
         let mut used_by_touch = None;
-        let rendering = self.session.rendering();
-        let motion_pace = if !rendering.animations || rendering.reduced_motion {
-            f64::INFINITY
-        } else {
-            rendering.speed
-        };
+        if self.restyled.get() {
+            self.motion_pace.set(motion_pace(&self.session.rendering()));
+        }
+        let motion_pace = self.motion_pace.get();
         for shown in &mut state.shown {
             shown.drawn.set_pace(motion_pace);
             let mut heard = Heard {
@@ -812,5 +826,101 @@ mod tests {
         assert_eq!((pixels.width, pixels.height), (10, 10));
         let at = (5 * pixels.stride + 5 * 4) as usize;
         assert_eq!(&pixels.bytes[at..at + 4], &[0x00, 0x00, 0xFF, 0xFF]);
+    }
+
+    #[test]
+    fn motion_pace_reflects_animations_reduced_motion_and_speed() {
+        use meridian_style::Rendering;
+
+        let base = Rendering {
+            hinting: String::new(),
+            icon_theme: String::new(),
+            animations: true,
+            speed: 1.5,
+            reduced_motion: false,
+        };
+        assert!((super::motion_pace(&base) - 1.5).abs() < f64::EPSILON);
+        assert!(
+            super::motion_pace(&Rendering {
+                animations: false,
+                ..base.clone()
+            })
+            .is_infinite()
+        );
+        assert!(
+            super::motion_pace(&Rendering {
+                reduced_motion: true,
+                ..base
+            })
+            .is_infinite()
+        );
+    }
+
+    #[cfg(feature = "own-drawing")]
+    #[test]
+    fn follow_choices_reuses_cached_style_when_unchanged_and_updates_when_flipped() {
+        use meridian_style::{Choices, Scheme, Style};
+
+        struct ChoiceSwitch {
+            dark: bool,
+        }
+
+        impl crate::Component for ChoiceSwitch {
+            type Message = ();
+
+            fn choices(&self, mut session: Choices) -> Choices {
+                session.scheme = if self.dark {
+                    Scheme::Dark
+                } else {
+                    Scheme::Light
+                };
+                session
+            }
+
+            fn update(&mut self, (): Self::Message) {}
+
+            fn view(&self, _: &crate::Context) -> Vec<crate::Surface<Self::Message>> {
+                Vec::new()
+            }
+        }
+
+        let event_loop = meridian_loop::Loop::new().expect("event loop");
+        let (client, server) = std::os::unix::net::UnixStream::pair().expect("socket pair");
+        let server_thread = std::thread::spawn(move || run_idle_own_drawing_server(server));
+        let display = crate::Display::from_socket(client).expect("own-drawing display");
+
+        let app = crate::Running::new(&display, |_| ChoiceSwitch { dark: false });
+        assert_eq!(app.0.applied_choices.get().scheme, Scheme::Light);
+        assert_eq!(app.0.style.get().scheme, Scheme::Light);
+
+        {
+            let mut state = app.0.state.borrow_mut();
+            let sentinel = Style::new(Choices {
+                scheme: Scheme::Dark,
+                ..app.0.applied_choices.get()
+            });
+            app.0.style.set(sentinel);
+            state.described = true;
+            app.0.follow_choices(&mut state, false);
+            assert_eq!(
+                app.0.style.get(),
+                sentinel,
+                "follow_choices must skip Style::new when choices match applied_choices"
+            );
+            assert!(state.described);
+
+            app.0.style.set(Style::new(app.0.applied_choices.get()));
+            state.component.dark = true;
+            state.described = true;
+            app.0.follow_choices(&mut state, false);
+            assert_eq!(app.0.applied_choices.get().scheme, Scheme::Dark);
+            assert_eq!(app.0.style.get().scheme, Scheme::Dark);
+            assert!(!state.described);
+        }
+
+        drop(app);
+        drop(display);
+        server_thread.join().expect("server thread");
+        drop(event_loop);
     }
 }
