@@ -130,6 +130,11 @@ impl Started {
     }
 }
 
+pub struct Exported {
+    _registration: Registration,
+    _watch_owner: Option<meridian_loop::Task>,
+}
+
 pub struct Session {
     pub path: String,
     /// Controls input as well, and only casts if sources were selected.
@@ -139,7 +144,7 @@ pub struct Session {
     pub starting: std::cell::Cell<bool>,
     pub started: RefCell<Option<Started>>,
     cancel_start: RefCell<Option<oneshot::Sender<()>>>,
-    _registration: Registration,
+    _registration: Exported,
 }
 
 impl Session {
@@ -161,16 +166,27 @@ impl Session {
 }
 
 /// Puts a session up at `path`, the path the frontend chose for it, with
-/// `closed` run once the frontend closes it.
+/// `closed` run once the frontend closes it or leaves the bus.
 pub fn export(
     bus: &Bus,
     path: &str,
+    owner: Option<String>,
     closed: impl Fn(&str) + 'static,
-) -> Result<Registration, Refusal> {
-    bus.register(path, (NAME, INTERFACE), portal::version(1), move |call| {
+) -> Result<Exported, Refusal> {
+    let closed: Rc<dyn Fn(&str)> = Rc::new(closed);
+    let on_close = Rc::clone(&closed);
+    let registration = bus.register(path, (NAME, INTERFACE), portal::version(1), move |call| {
         let path = call.path();
         call.reply(Ok(Return::empty()));
-        closed(&path);
+        on_close(&path);
+    })?;
+    let watch_owner = owner.map(|sender| {
+        let path = path.to_owned();
+        meridian_loop::bus::when_gone(bus.connection(), sender, move || closed(&path))
+    });
+    Ok(Exported {
+        _registration: registration,
+        _watch_owner: watch_owner,
     })
 }
 
@@ -222,14 +238,14 @@ impl Sessions {
     }
 
     /// Puts a session up at `path`.
-    pub fn create(&self, path: &str, remote: bool) -> Result<(), Refusal> {
+    pub fn create(&self, path: &str, remote: bool, owner: Option<String>) -> Result<(), Refusal> {
         if self.held.borrow().contains_key(path) {
             return Err(portal::invalid(format!(
                 "there is already a session at {path}"
             )));
         }
         let weak = self.weak.clone();
-        let registration = export(&self.bus, path, move |path| {
+        let registration = export(&self.bus, path, owner, move |path| {
             if let Some(sessions) = weak.upgrade() {
                 sessions.close(path, false);
             }

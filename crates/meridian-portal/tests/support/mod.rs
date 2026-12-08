@@ -127,6 +127,20 @@ impl Portal {
         answered
     }
 
+    /// Closes the simulated `org.freedesktop.portal.Desktop` connection and
+    /// reconnects on a fresh unique bus name.
+    pub fn reconnect_desktop(&mut self) {
+        self.connection
+            .close_sync(gio::Cancellable::NONE)
+            .expect("frontend connection closes");
+        let fresh = self.session.session_bus().connect();
+        wait_until("the previous frontend name clears", || {
+            !self.session.session_bus().has_owner(&fresh, DESKTOP)
+        });
+        claim_desktop(&fresh);
+        self.connection = fresh;
+    }
+
     /// Calls `method` of the portal's `interface`, which answers with a
     /// file descriptor, and hands that over.
     pub fn call_for_fd(

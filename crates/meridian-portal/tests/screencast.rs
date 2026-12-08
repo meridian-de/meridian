@@ -822,3 +822,20 @@ fn closing_a_session_cancels_an_in_flight_start() {
         cast.portal.dialogs("Screen Sharing") == 0
     });
 }
+
+#[test]
+fn disconnecting_caller_closes_screencast_session() {
+    let mut cast = Cast::start();
+    let serial = cast.share(&[]).1[0].serial;
+    assert!(cast.on_graph(serial));
+
+    cast.portal.reconnect_desktop();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while cast.on_graph(serial) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(
+        !cast.on_graph(serial),
+        "PipeWire stream stayed active after caller disconnected"
+    );
+}

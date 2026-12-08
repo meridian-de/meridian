@@ -117,7 +117,7 @@ struct AppSession {
     bound: Arc<Mutex<Vec<String>>>,
     presses: mpsc::UnboundedSender<(String, bool, u32)>,
     cancel_bind: RefCell<Vec<oneshot::Sender<()>>>,
-    _registration: Registration,
+    _registration: session::Exported,
     _listening: meridian_loop::Task,
 }
 
@@ -213,7 +213,7 @@ impl Shortcuts {
         let answered = match method.as_str() {
             "CreateSession" => call
                 .args::<(OwnedObjectPath, OwnedObjectPath, String, Properties)>()
-                .and_then(|(_, path, app_id, _)| self.create(path.as_str(), app_id))
+                .and_then(|(_, path, app_id, _)| self.create(path.as_str(), app_id, call.sender()))
                 .map(|()| portal::response(Response::Success, portal::Results::new())),
             "BindShortcuts" => {
                 type Arguments = (
@@ -268,14 +268,14 @@ impl Shortcuts {
             .is_some_and(|held| Rc::ptr_eq(held, session))
     }
 
-    fn create(&self, path: &str, app_id: String) -> Result<(), Refusal> {
+    fn create(&self, path: &str, app_id: String, owner: Option<String>) -> Result<(), Refusal> {
         if self.sessions.borrow().contains_key(path) {
             return Err(portal::invalid(format!(
                 "there is already a session at {path}"
             )));
         }
         let weak = self.weak.clone();
-        let registration = session::export(&self.bus, path, move |path| {
+        let registration = session::export(&self.bus, path, owner, move |path| {
             if let Some(shortcuts) = weak.upgrade() {
                 if let Some(session) = shortcuts.sessions.borrow_mut().remove(path) {
                     session.cancel_pending_binds();

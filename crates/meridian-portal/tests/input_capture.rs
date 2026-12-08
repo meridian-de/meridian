@@ -393,3 +393,37 @@ fn overlapping_set_pointer_barriers_keep_each_calls_failed_barriers() {
         );
     }
 }
+
+#[test]
+fn disconnecting_caller_closes_input_capture_session() {
+    let mut capture = Capture::start();
+    let (session, code, _) = capture.create(&["Tab", "space"]);
+    assert_eq!(code, 0);
+
+    capture.portal.reconnect_desktop();
+    let session_missing = || {
+        let answer = capture.portal.call(
+            INTERFACE,
+            "GetZones",
+            (
+                ObjectPath::try_from(capture.path("request")).expect("request path"),
+                ObjectPath::try_from(session.as_str()).expect("session path"),
+                APP,
+                VariantDict::new(None),
+            )
+                .to_variant(),
+        );
+        answer
+            .recv_timeout(PATIENCE)
+            .expect("GetZones answer")
+            .is_err()
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while !session_missing() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(
+        session_missing(),
+        "input capture session stayed open after caller disconnected"
+    );
+}

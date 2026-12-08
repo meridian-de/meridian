@@ -174,7 +174,7 @@ struct CaptureSession {
     zone_set: Cell<u32>,
     barriers: BarrierState,
     connecting: RefCell<VecDeque<oneshot::Sender<Option<OwnedFd>>>>,
-    _registration: Registration,
+    _registration: session::Exported,
     _listening: meridian_loop::Task,
 }
 
@@ -279,6 +279,7 @@ impl Captures {
                     &app_id,
                     &parent_window,
                     asked,
+                    call.sender(),
                 )
                 .await;
             call.reply(answer);
@@ -361,6 +362,7 @@ impl Captures {
         app_id: &str,
         parent_window: &str,
         asked: u32,
+        owner: Option<String>,
     ) -> Result<Return, Refusal> {
         let none = || portal::Results::new();
         let Some(wayland) = self.wayland.clone() else {
@@ -391,7 +393,7 @@ impl Captures {
             )));
         }
         let weak = self.weak.clone();
-        let registration = session::export(&self.bus, path, move |path| {
+        let registration = session::export(&self.bus, path, owner, move |path| {
             if let Some(captures) = weak.upgrade() {
                 if let Some(session) = captures.sessions.borrow_mut().remove(path) {
                     session.barriers.cancel();

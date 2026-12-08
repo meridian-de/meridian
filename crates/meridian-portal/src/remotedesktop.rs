@@ -148,7 +148,7 @@ fn answer(recorder: &Rc<Recorder>, call: Call) {
     let answered = match method.as_str() {
         "CreateSession" => call
             .args::<(OwnedObjectPath, OwnedObjectPath, String, Properties)>()
-            .and_then(|(_, session, _, _)| recorder.sessions.create(&session, true))
+            .and_then(|(_, session, _, _)| recorder.sessions.create(&session, true, call.sender()))
             .map(|()| screencast::succeeded()),
         "SelectDevices" => call
             .args::<(OwnedObjectPath, OwnedObjectPath, String, Properties)>()

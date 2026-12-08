@@ -161,7 +161,7 @@ impl ScreenCast {
                     let answer = match asked {
                         Asked::CreateSession { session } => recorder
                             .sessions
-                            .create(&session, false)
+                            .create(&session, false, call.sender())
                             .map(|()| succeeded()),
                         Asked::SelectSources { session, options } => recorder
                             .select_sources(&session, &options)

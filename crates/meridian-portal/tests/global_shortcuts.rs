@@ -370,3 +370,40 @@ fn duplicate_shortcut_ids_are_deduplicated_on_bind() {
     assert_eq!(triggers(&described), pairs(&[("mute", "Ctrl+Alt+M")]));
     assert_eq!(shortcuts.kept(), ["<Control><Alt>m"]);
 }
+
+#[test]
+fn disconnecting_caller_closes_global_shortcuts_session() {
+    let mut shortcuts = Shortcuts::start();
+    let session = shortcuts.create(APP);
+    let (code, _) = shortcuts.bind(
+        &session,
+        &[("mute", "Mute", "CTRL+ALT+m")],
+        Some(&["Tab", "space"]),
+    );
+    assert_eq!(code, 0);
+
+    shortcuts.portal.reconnect_desktop();
+    let list_missing = || {
+        let answer = shortcuts.portal.call(
+            INTERFACE,
+            "ListShortcuts",
+            (
+                ObjectPath::try_from(shortcuts.path("request")).expect("request path"),
+                ObjectPath::try_from(session.as_str()).expect("session path"),
+            )
+                .to_variant(),
+        );
+        answer
+            .recv_timeout(meridian_testing::PATIENCE)
+            .expect("ListShortcuts answer")
+            .is_err()
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while !list_missing() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(
+        list_missing(),
+        "global shortcuts session stayed open after caller disconnected"
+    );
+}

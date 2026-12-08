@@ -72,7 +72,7 @@ pub struct Inhibit {
 }
 
 struct Monitor {
-    _registration: Registration,
+    _registration: session::Exported,
     _watch: meridian_loop::Task,
 }
 
@@ -186,7 +186,7 @@ impl State {
         }
         let session_path = session_handle.as_str().to_owned();
         let weak = Rc::downgrade(self);
-        let registration = match session::export(call.bus(), &session_path, move |path| {
+        let registration = match session::export(call.bus(), &session_path, None, move |path| {
             if let Some(state) = weak.upgrade() {
                 state.monitors.borrow_mut().remove(path);
             }
