@@ -233,96 +233,114 @@ pub struct Panel<'a> {
     pub room: Option<Rectangle<i32, Physical>>,
 }
 
+fn card_panel<'a>(
+    card: &mut Option<CardGlass>,
+    look: &crate::settings::Look,
+    id: &'a Id,
+    size: Size<f64, Logical>,
+    radius: i32,
+    room: Option<Rectangle<i32, Physical>>,
+) -> Panel<'a> {
+    let card = *card.get_or_insert_with(|| CardGlass::for_look(look));
+    Panel {
+        id,
+        glass: card.under(size.to_i32_round(), radius),
+        size,
+        room,
+    }
+}
+
 /// The panels Meridian draws on glass on `output`, while glass is on.
 pub fn panels<'a>(shell: &'a crate::state::Shell, output: &Output) -> Vec<Panel<'a>> {
     if !shell.desktop.glass {
         return Vec::new();
     }
     let look = &shell.desktop.look;
-    let card = CardGlass::for_look(look);
     let rounded = |radius: f64| look.rounded(radius).round() as i32;
-    let switchers = [&shell.switcher, &shell.switcher_leaving]
+    let mut card = None;
+    let mut panels = Vec::new();
+    for switcher in [&shell.switcher, &shell.switcher_leaving]
         .into_iter()
         .flatten()
         .filter(|switcher| &switcher.output == output)
-        .map(|switcher| Panel {
+    {
+        panels.push(Panel {
             id: &switcher.card.fill,
             glass: switcher.glass(look),
             size: switcher.panel.size,
             room: None,
         });
-    let layouts = [&shell.snap_layouts, &shell.snap_layouts_leaving]
+    }
+    for layouts in [&shell.snap_layouts, &shell.snap_layouts_leaving]
         .into_iter()
         .flatten()
         .filter(|layouts| &layouts.output == output)
-        .map(|layouts| Panel {
-            id: &layouts.card.fill,
-            glass: card.under(
-                layouts.panel.size.to_i32_round(),
-                rounded(crate::snap_layouts::PANEL_RADIUS),
-            ),
-            size: layouts.panel.size,
+    {
+        panels.push(card_panel(
+            &mut card,
+            look,
+            &layouts.card.fill,
+            layouts.panel.size,
+            rounded(crate::snap_layouts::PANEL_RADIUS),
+            None,
+        ));
+    }
+    let now = Instant::now();
+    if shell
+        .workspaces
+        .scratchpad_shown(&output.name(), now)
+        .is_some()
+    {
+        let size = crate::shell::output_area(output).size;
+        let card = *card.get_or_insert_with(|| CardGlass::for_look(look));
+        panels.push(Panel {
+            id: &shell.scratchpad.pane,
+            glass: card.across(size),
+            size: size.to_f64(),
             room: None,
         });
-    let scratchpad = shell
-        .workspaces
-        .scratchpad_shown(&output.name(), Instant::now())
-        .map(|_| {
-            let size = crate::shell::output_area(output).size;
-            Panel {
-                id: &shell.scratchpad.pane,
-                glass: card.across(size),
-                size: size.to_f64(),
-                room: None,
-            }
-        });
-    let now = Instant::now();
-    let snapping = shell
+    }
+    if let Some(snapping) = shell
         .snapping
         .as_ref()
         .filter(|snapping| &snapping.output == output)
-        .map(|snapping| {
-            let size = snapping.preview(now).size;
-            let place = Place {
-                origin: crate::shell::output_area(output).loc,
-                scale: Scale::from(output.current_scale()),
-                area: None,
-            };
-            Panel {
-                id: &snapping.id,
-                glass: card.under(
-                    size.to_i32_round(),
-                    rounded(f64::from(crate::window::CORNER_RADIUS)),
-                ),
-                size,
-                room: Some(place.physical_rect(snapping.room()).to_i32_up()),
-            }
-        });
-    let performance = shell.performance.panel.as_ref().map(|panel| {
-        let size = panel.card_size();
-        Panel {
-            id: &panel.ids.tint,
-            glass: card.under(size.to_i32_round(), rounded(crate::performance::RADIUS)),
+    {
+        let size = snapping.preview(now).size;
+        let place = Place {
+            origin: crate::shell::output_area(output).loc,
+            scale: Scale::from(output.current_scale()),
+            area: None,
+        };
+        panels.push(card_panel(
+            &mut card,
+            look,
+            &snapping.id,
             size,
-            room: None,
-        }
-    });
-    let rotate = shell.rotate_button.shown(output, now).map(|area| Panel {
-        id: &shell.rotate_button.ids.fill,
-        glass: card.under(
-            area.size.to_i32_round(),
+            rounded(f64::from(crate::window::CORNER_RADIUS)),
+            Some(place.physical_rect(snapping.room()).to_i32_up()),
+        ));
+    }
+    if let Some(panel) = &shell.performance.panel {
+        panels.push(card_panel(
+            &mut card,
+            look,
+            &panel.ids.tint,
+            panel.card_size(),
+            rounded(crate::performance::RADIUS),
+            None,
+        ));
+    }
+    if let Some(area) = shell.rotate_button.shown(output, now) {
+        panels.push(card_panel(
+            &mut card,
+            look,
+            &shell.rotate_button.ids.fill,
+            area.size,
             (crate::sensors::rotation::SIZE / 2.0) as i32,
-        ),
-        size: area.size,
-        room: None,
-    });
-    switchers
-        .chain(layouts)
-        .chain(scratchpad)
-        .chain(snapping)
-        .chain(performance)
-        .chain(rotate)
-        .collect()
+            None,
+        ));
+    }
+    panels
 }
 
 /// The glass of a surface that is gone, on a picture of it: a menu that

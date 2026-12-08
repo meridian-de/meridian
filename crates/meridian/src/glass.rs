@@ -4,6 +4,8 @@
 //! them blurred, over ext-background-effect, get plain panes of it. The
 //! renderer draws both.
 
+use std::cell::Cell;
+
 use meridian_style::{Choices, Scheme, Style, Tier};
 use wayland_server::{Resource, protocol::wl_surface::WlSurface};
 
@@ -44,28 +46,58 @@ pub struct CardGlass {
     pub backdrop: [f32; 4],
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct CardGlassKey {
+    dark: bool,
+    accent: u32,
+    glass_tint: u32,
+    surface_tint: u32,
+}
+
+thread_local! {
+    static CARD_GLASS_CACHE: Cell<Option<(CardGlassKey, CardGlass)>> = const { Cell::new(None) };
+}
+
 impl CardGlass {
     pub fn of(dark: bool) -> Self {
-        Self::in_style(&Style::new(Choices {
-            scheme: if dark { Scheme::Dark } else { Scheme::Light },
-            ..Choices::default()
-        }))
+        let defaults = Choices::default();
+        Self::cached(
+            dark,
+            defaults.accent,
+            defaults.glass_tint,
+            defaults.surface_tint,
+        )
     }
 
     /// As [`CardGlass::of`] the look's style, its tints mixed with the
     /// accent as far as the look has them.
     pub fn for_look(look: &crate::settings::Look) -> Self {
-        Self::in_style(&Style::new(Choices {
-            scheme: if look.dark {
-                Scheme::Dark
-            } else {
-                Scheme::Light
-            },
-            accent: look.accent,
-            glass_tint: look.glass_tint,
-            surface_tint: look.surface_tint,
-            ..Choices::default()
-        }))
+        Self::cached(look.dark, look.accent, look.glass_tint, look.surface_tint)
+    }
+
+    fn cached(dark: bool, accent: u32, glass_tint: f32, surface_tint: f32) -> Self {
+        let key = CardGlassKey {
+            dark,
+            accent,
+            glass_tint: glass_tint.to_bits(),
+            surface_tint: surface_tint.to_bits(),
+        };
+        CARD_GLASS_CACHE.with(|cache| {
+            if let Some((cached_key, card)) = cache.get()
+                && cached_key == key
+            {
+                return card;
+            }
+            let card = Self::in_style(&Style::new(Choices {
+                scheme: if dark { Scheme::Dark } else { Scheme::Light },
+                accent,
+                glass_tint,
+                surface_tint,
+                ..Choices::default()
+            }));
+            cache.set(Some((key, card)));
+            card
+        })
     }
 
     fn in_style(style: &Style) -> Self {
@@ -264,5 +296,43 @@ mod tests {
             plain.plain.map(f32::to_bits),
             tinted.plain.map(f32::to_bits)
         );
+    }
+
+    #[test]
+    fn card_glass_cache_reuses_hits_and_invalidates_per_look_field() {
+        let mut look = Look::default();
+        let light = CardGlass::for_look(&look);
+        assert_eq!(light, CardGlass::of(false));
+        assert_eq!(CardGlass::for_look(&look), light);
+
+        look.dark = true;
+        let dark = CardGlass::for_look(&look);
+        assert_eq!(dark, CardGlass::of(true));
+        assert_ne!(dark, light);
+        assert_eq!(CardGlass::for_look(&look), dark);
+
+        look.glass_tint = meridian_accent::glass_tint(1.0);
+        let glass_tinted = CardGlass::for_look(&look);
+        assert_ne!(
+            glass_tinted.tint.map(f32::to_bits),
+            dark.tint.map(f32::to_bits)
+        );
+        assert_eq!(CardGlass::for_look(&look), glass_tinted);
+
+        look.accent = 0x1f9e7a;
+        let reaccented = CardGlass::for_look(&look);
+        assert_ne!(
+            reaccented.tint.map(f32::to_bits),
+            glass_tinted.tint.map(f32::to_bits)
+        );
+        assert_eq!(CardGlass::for_look(&look), reaccented);
+
+        look.surface_tint = meridian_accent::surface_tint(1.0);
+        let surface_tinted = CardGlass::for_look(&look);
+        assert_ne!(
+            surface_tinted.plain.map(f32::to_bits),
+            reaccented.plain.map(f32::to_bits)
+        );
+        assert_eq!(CardGlass::for_look(&look), surface_tinted);
     }
 }
