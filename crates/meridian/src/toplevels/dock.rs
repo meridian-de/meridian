@@ -412,6 +412,14 @@ fn icon_of(window: &Window, programs: &HashMap<u32, Arc<Image>>) -> Icon {
 }
 
 fn send_image(image: &Image, send: impl FnOnce(std::os::fd::BorrowedFd<'_>, u32, u32, u32)) {
+    let expected = image
+        .width
+        .checked_mul(image.height)
+        .and_then(|pixels| pixels.checked_mul(4))
+        .and_then(|bytes| usize::try_from(bytes).ok());
+    if image.width == 0 || image.height == 0 || expected != Some(image.pixels.len()) {
+        return;
+    }
     match image_file(image) {
         Ok(fd) => send(fd.as_fd(), image.width, image.height, image.width * 4),
         Err(error) => tracing::warn!("could not hand a dock a picture: {error}"),
@@ -612,5 +620,51 @@ impl Requests<MeridianWindowIconV1> for IconData {
             .dock
             .icons
             .retain(|window_icon| window_icon.resource != *resource);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::send_image;
+    use crate::control::Image;
+
+    #[test]
+    fn zero_dimension_or_mismatched_image_is_not_sent() {
+        let invalid = [
+            Image {
+                width: 16,
+                height: 0,
+                pixels: Vec::new(),
+            },
+            Image {
+                width: 0,
+                height: 16,
+                pixels: Vec::new(),
+            },
+            Image {
+                width: 2,
+                height: 2,
+                pixels: vec![0; 4],
+            },
+        ];
+        for image in &invalid {
+            let mut sent = false;
+            send_image(image, |_, _, _, _| sent = true);
+            assert!(
+                !sent,
+                "invalid image {:?}x{} was sent",
+                image.width, image.height
+            );
+        }
+        let valid = Image {
+            width: 1,
+            height: 1,
+            pixels: vec![1, 2, 3, 4],
+        };
+        let mut received = None;
+        send_image(&valid, |_, width, height, stride| {
+            received = Some((width, height, stride));
+        });
+        assert_eq!(received, Some((1, 1, 4)));
     }
 }

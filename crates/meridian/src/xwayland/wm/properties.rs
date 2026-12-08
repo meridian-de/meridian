@@ -427,7 +427,9 @@ pub fn largest_icon(numbers: &[u32]) -> Option<Image> {
     }
     let (width, height, pixels) = icons
         .into_iter()
-        .filter(|&(width, height, _)| width > 0 && width <= LARGEST_ICON && height <= LARGEST_ICON)
+        .filter(|&(width, height, _)| {
+            width > 0 && height > 0 && width <= LARGEST_ICON && height <= LARGEST_ICON
+        })
         .max_by_key(|&(width, height, _)| width * height)?;
     let pixels = pixels
         .iter()
@@ -465,6 +467,15 @@ mod tests {
     fn the_whole_icons_before_one_cut_short_are_taken() {
         let numbers = [2, 1, 0xff00_0000, 0xff00_0000, 4, 4, 0, 0];
         let icon = largest_icon(&numbers).expect("an icon");
+        assert_eq!((icon.width, icon.height), (2, 1));
+    }
+
+    #[test]
+    fn zero_height_icon_is_ignored() {
+        assert!(largest_icon(&[16, 0]).is_none());
+        assert!(largest_icon(&[0, 16]).is_none());
+        let numbers = [16, 0, 2, 1, 0xff00_00ff, 0xff00_ff00];
+        let icon = largest_icon(&numbers).expect("a valid icon after zero-height");
         assert_eq!((icon.width, icon.height), (2, 1));
     }
 }
