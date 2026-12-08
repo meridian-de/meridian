@@ -8,19 +8,44 @@
 
 use std::{
     fs,
-    os::unix::fs::MetadataExt,
+    io::{self, Write},
+    os::{
+        fd::AsFd,
+        unix::{fs::MetadataExt, net::UnixStream},
+    },
     path::{Path, PathBuf},
     process::{Child, Stdio},
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::mpsc,
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
 use meridian_testing::{Session, Window};
 use openh264::{OpenH264API, decoder::Decoder, formats::YUVSource};
+use rustix::{
+    event::{PollFd, PollFlags, poll},
+    fs::{MemfdFlags, memfd_create},
+};
+use wayland_client::{
+    Connection, Dispatch, QueueHandle,
+    backend::WaylandError,
+    delegate_noop,
+    globals::{GlobalListContents, registry_queue_init},
+    protocol::{
+        wl_buffer::WlBuffer,
+        wl_callback::{self, WlCallback},
+        wl_compositor::WlCompositor,
+        wl_registry::WlRegistry,
+        wl_shm::{self, WlShm},
+        wl_shm_pool::WlShmPool,
+        wl_surface::WlSurface,
+    },
+};
+use wayland_protocols::xdg::shell::client::{
+    xdg_surface::{self, XdgSurface},
+    xdg_toplevel::XdgToplevel,
+    xdg_wm_base::{self, XdgWmBase},
+};
 
 const RED: u32 = 0xff0000;
 
@@ -334,9 +359,215 @@ fn write_tone(path: &Path) {
     writer.finalize().unwrap();
 }
 
+const CHANGE_SIDE: i32 = 64;
+
+struct ChangingClient {
+    surface: WlSurface,
+    buffers: [WlBuffer; 2],
+    next: usize,
+    mapped: bool,
+    ready: Option<mpsc::Sender<()>>,
+}
+
+impl ChangingClient {
+    fn commit_next(&mut self, qh: &QueueHandle<Self>) {
+        self.surface.attach(Some(&self.buffers[self.next]), 0, 0);
+        self.surface.damage_buffer(0, 0, CHANGE_SIDE, CHANGE_SIDE);
+        self.surface.frame(qh, ());
+        self.surface.commit();
+        self.next = 1 - self.next;
+    }
+}
+
+delegate_noop!(ChangingClient: ignore WlCompositor);
+delegate_noop!(ChangingClient: ignore WlShm);
+delegate_noop!(ChangingClient: ignore WlShmPool);
+delegate_noop!(ChangingClient: ignore WlBuffer);
+delegate_noop!(ChangingClient: ignore WlSurface);
+delegate_noop!(ChangingClient: ignore XdgToplevel);
+
+impl Dispatch<WlRegistry, GlobalListContents> for ChangingClient {
+    fn event(
+        _: &mut Self,
+        _: &WlRegistry,
+        _: wayland_client::protocol::wl_registry::Event,
+        _: &GlobalListContents,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<XdgWmBase, ()> for ChangingClient {
+    fn event(
+        _: &mut Self,
+        wm_base: &XdgWmBase,
+        event: xdg_wm_base::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let xdg_wm_base::Event::Ping { serial } = event {
+            wm_base.pong(serial);
+        }
+    }
+}
+
+impl Dispatch<XdgSurface, ()> for ChangingClient {
+    fn event(
+        state: &mut Self,
+        xdg_surface: &XdgSurface,
+        event: xdg_surface::Event,
+        (): &(),
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
+        if let xdg_surface::Event::Configure { serial } = event {
+            xdg_surface.ack_configure(serial);
+            if !state.mapped {
+                state.mapped = true;
+                state.commit_next(qh);
+            }
+        }
+    }
+}
+
+impl Dispatch<WlCallback, ()> for ChangingClient {
+    fn event(
+        state: &mut Self,
+        _: &WlCallback,
+        event: wl_callback::Event,
+        (): &(),
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
+        if matches!(event, wl_callback::Event::Done { .. }) {
+            if let Some(ready) = state.ready.take() {
+                let _ = ready.send(());
+            }
+            state.commit_next(qh);
+        }
+    }
+}
+
+fn create_changing_buffers(shm: &WlShm, qh: &QueueHandle<ChangingClient>) -> [WlBuffer; 2] {
+    let stride = CHANGE_SIDE * 4;
+    let frame_bytes_i32 = stride * CHANGE_SIDE;
+    let frame_bytes = usize::try_from(frame_bytes_i32).expect("positive frame bytes");
+    let fd = memfd_create("meridian-recorder-changing", MemfdFlags::CLOEXEC).expect("memfd");
+    let mut file = fs::File::from(fd);
+    let mut pixels = Vec::with_capacity(frame_bytes * 2);
+    for color in [0xFF20_2020u32, 0xFFD0_D0D0u32] {
+        for _ in 0..(CHANGE_SIDE * CHANGE_SIDE) {
+            pixels.extend_from_slice(&color.to_le_bytes());
+        }
+    }
+    file.write_all(&pixels).expect("write changing buffers");
+    let pool = shm.create_pool(file.as_fd(), frame_bytes_i32 * 2, qh, ());
+    let buffers = [
+        pool.create_buffer(
+            0,
+            CHANGE_SIDE,
+            CHANGE_SIDE,
+            stride,
+            wl_shm::Format::Xrgb8888,
+            qh,
+            (),
+        ),
+        pool.create_buffer(
+            frame_bytes_i32,
+            CHANGE_SIDE,
+            CHANGE_SIDE,
+            stride,
+            wl_shm::Format::Xrgb8888,
+            qh,
+            (),
+        ),
+    ];
+    pool.destroy();
+    buffers
+}
+
+fn poll_changing_client(
+    queue: &mut wayland_client::EventQueue<ChangingClient>,
+    client: &mut ChangingClient,
+    stop_rx: &UnixStream,
+) {
+    loop {
+        if queue.flush().is_err() {
+            break;
+        }
+        let Some(guard) = queue.prepare_read() else {
+            if queue.dispatch_pending(client).is_err() {
+                break;
+            }
+            continue;
+        };
+        let (wayland_ready, stopped) = {
+            let wayland_fd = guard.connection_fd();
+            let mut fds = [
+                PollFd::new(&wayland_fd, PollFlags::IN),
+                PollFd::new(stop_rx, PollFlags::IN),
+            ];
+            match poll(&mut fds, None) {
+                Ok(_) | Err(rustix::io::Errno::INTR) => {}
+                Err(_) => break,
+            }
+            (!fds[0].revents().is_empty(), !fds[1].revents().is_empty())
+        };
+        if stopped {
+            drop(guard);
+            break;
+        }
+        if wayland_ready {
+            match guard.read() {
+                Ok(_) => {}
+                Err(WaylandError::Io(err)) if err.kind() == io::ErrorKind::WouldBlock => {}
+                Err(_) => break,
+            }
+            if queue.dispatch_pending(client).is_err() {
+                break;
+            }
+        } else {
+            drop(guard);
+        }
+    }
+}
+
+fn run_changing_client(stream: UnixStream, stop_rx: &UnixStream, ready: mpsc::Sender<()>) {
+    let connection = Connection::from_socket(stream).expect("wayland connection");
+    let (globals, mut queue) = registry_queue_init::<ChangingClient>(&connection).expect("globals");
+    let qh = queue.handle();
+    let compositor: WlCompositor = globals.bind(&qh, 1..=6, ()).expect("wl_compositor");
+    let shm: WlShm = globals.bind(&qh, 1..=1, ()).expect("wl_shm");
+    let wm_base: XdgWmBase = globals.bind(&qh, 1..=6, ()).expect("xdg_wm_base");
+    let buffers = create_changing_buffers(&shm, &qh);
+
+    let surface = compositor.create_surface(&qh, ());
+    let xdg_surface = wm_base.get_xdg_surface(&surface, &qh, ());
+    let toplevel = xdg_surface.get_toplevel(&qh, ());
+    toplevel.set_title("changing".to_owned());
+    surface.commit();
+
+    let mut client = ChangingClient {
+        surface,
+        buffers,
+        next: 0,
+        mapped: false,
+        ready: Some(ready),
+    };
+    poll_changing_client(&mut queue, &mut client, stop_rx);
+    toplevel.destroy();
+    xdg_surface.destroy();
+    for buffer in client.buffers {
+        buffer.destroy();
+    }
+    client.surface.destroy();
+}
+
 struct Changing {
     session: Session,
-    painting: Arc<AtomicBool>,
+    stop: Option<UnixStream>,
     painter: Option<JoinHandle<()>>,
 }
 
@@ -353,20 +584,17 @@ impl Changing {
         let set = session.run(randr);
         assert!(set.status.success(), "{set:?}");
         session.compositor().settle();
-        let window = Window::open(session.compositor(), "changing");
-        let painting = Arc::new(AtomicBool::new(true));
-        let still = Arc::clone(&painting);
-        let painter = thread::spawn(move || {
-            let mut shade = 0;
-            while still.load(Ordering::Relaxed) {
-                window.paint(0x010101 * (shade % 200));
-                shade += 1;
-                thread::sleep(Duration::from_millis(1));
-            }
-        });
+        let stream = session.compositor().connect();
+        let (stop_rx, stop_tx) = UnixStream::pair().expect("stop socket pair");
+        let (ready_tx, ready_rx) = mpsc::channel();
+        let painter = thread::spawn(move || run_changing_client(stream, &stop_rx, ready_tx));
+        session.compositor().wait_window("changing");
+        ready_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("changing surface started frame-paced refreshes");
         Self {
             session,
-            painting,
+            stop: Some(stop_tx),
             painter: Some(painter),
         }
     }
@@ -384,7 +612,7 @@ impl Changing {
 
 impl Drop for Changing {
     fn drop(&mut self) {
-        self.painting.store(false, Ordering::Relaxed);
+        drop(self.stop.take());
         if let Some(painter) = self.painter.take() {
             let _ = painter.join();
         }
