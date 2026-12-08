@@ -4,7 +4,7 @@ use std::{rc::Rc, time::Instant};
 
 use meridian_canvas::NodeId;
 
-use super::{Frame, Held, Hit, LONG_PRESS, along, edge_depth};
+use super::{Frame, Held, Hit, LONG_PRESS, along, band::edge_depth};
 use crate::{
     surface::Bounds,
     tree::{Node, Place, Scrolled, Shown},
