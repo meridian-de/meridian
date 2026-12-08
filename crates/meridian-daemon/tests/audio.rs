@@ -1328,3 +1328,60 @@ fn the_input_level_follows_what_the_microphone_hears() {
         heard.get() > 0.7
     });
 }
+
+fn assert_invalid_args(session: &Session, method: &str, args: &Variant) {
+    let Err(error) = session.try_call(method, args) else {
+        panic!("{method}({args}) must fail with InvalidArgs");
+    };
+    assert!(
+        error.message().contains("InvalidArgs"),
+        "{method}({args}) error: {error}"
+    );
+}
+
+#[test]
+fn non_finite_audio_values_are_rejected_without_changing_state() {
+    let mut session = Session::with_sound();
+    wait_until("an input", || session.get("HasInput") == true.to_variant());
+    session.play("FiniteCheck");
+    let mut id = 0;
+    wait_until("the stream playing", || {
+        streams(&session)
+            .into_iter()
+            .find(|stream| stream.1 == "FiniteCheck")
+            .is_some_and(|stream| {
+                id = stream.0;
+                true
+            })
+    });
+    session.call("SetVolume", &(0.6_f64,).to_variant());
+    session.call("SetMuted", &(true,).to_variant());
+    session.call("SetBalance", &(0.25_f64,).to_variant());
+    session.call("SetInputVolume", &(0.7_f64,).to_variant());
+    session.call("SetStreamVolume", &(id, 0.5_f64).to_variant());
+    let state_intact = || {
+        close(session.volume(), 0.6)
+            && session.get("Muted") == true.to_variant()
+            && session
+                .get("Balance")
+                .get::<f64>()
+                .is_some_and(|balance| close(balance, 0.25))
+            && session
+                .get("InputVolume")
+                .get::<f64>()
+                .is_some_and(|volume| close(volume, 0.7))
+            && streams(&session)
+                .iter()
+                .any(|stream| stream.0 == id && close(stream.4, 0.5))
+    };
+    wait_until("initial state applied", state_intact);
+
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        for method in ["SetVolume", "SetBalance", "SetInputVolume"] {
+            assert_invalid_args(&session, method, &(bad,).to_variant());
+        }
+        assert_invalid_args(&session, "SetStreamVolume", &(id, bad).to_variant());
+    }
+
+    assert!(state_intact());
+}

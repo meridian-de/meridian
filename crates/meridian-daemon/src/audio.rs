@@ -103,10 +103,17 @@ fn sender(header: &Header<'_>) -> fdo::Result<String> {
         .ok_or_else(|| fdo::Error::InvalidArgs("a caller with no name".to_owned()))
 }
 
+fn finite(value: f64) -> fdo::Result<f64> {
+    value
+        .is_finite()
+        .then_some(value)
+        .ok_or_else(|| fdo::Error::InvalidArgs(format!("{value} is not finite")))
+}
+
 #[zbus::interface(name = "org.meridian.Audio")]
 impl Served {
     async fn set_volume(&self, volume: f64) -> fdo::Result<()> {
-        self.set(Set::Volume(volume)).await
+        self.set(Set::Volume(finite(volume)?)).await
     }
 
     async fn set_muted(&self, muted: bool) -> fdo::Result<()> {
@@ -118,7 +125,7 @@ impl Served {
     }
 
     async fn set_balance(&self, balance: f64) -> fdo::Result<()> {
-        self.set(Set::Balance(balance)).await
+        self.set(Set::Balance(finite(balance)?)).await
     }
 
     async fn set_output_profile(&self, index: i32) -> fdo::Result<()> {
@@ -138,11 +145,11 @@ impl Served {
     }
 
     async fn set_input_volume(&self, volume: f64) -> fdo::Result<()> {
-        self.set(Set::InputVolume(volume)).await
+        self.set(Set::InputVolume(finite(volume)?)).await
     }
 
     async fn set_stream_volume(&self, id: u32, volume: f64) -> fdo::Result<()> {
-        self.set(Set::StreamVolume(id, volume)).await
+        self.set(Set::StreamVolume(id, finite(volume)?)).await
     }
 
     async fn set_stream_muted(&self, id: u32, muted: bool) -> fdo::Result<()> {
