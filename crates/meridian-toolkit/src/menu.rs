@@ -425,6 +425,7 @@ fn submenu_trigger_row<M: Clone + 'static>(
 #[track_caller]
 fn title_row_switch<M: 'static>(title: String, parent_page: usize) -> View<M> {
     let key = ("title", title.clone());
+    let name = title.clone();
     let mut row = item_control(
         crate::overlay![
             icon("go-previous-symbolic", CHECK)
@@ -442,6 +443,8 @@ fn title_row_switch<M: 'static>(title: String, parent_page: usize) -> View<M> {
         ]
         .into(),
     )
+    .accessible_name(name)
+    .accessible_description(crate::i18n::tr!("back"))
     .role(Role::MenuItem)
     .key(key);
     let handlers = row.handlers_mut();
@@ -823,6 +826,7 @@ fn item_row<M: Clone + 'static>(item: MenuItem<M>, indented: bool, swatched: boo
 #[track_caller]
 fn title_row<M: Clone + 'static>(title: String, back: M) -> View<M> {
     let key = ("title", title.clone());
+    let name = title.clone();
     let mut row = item_control(
         crate::overlay![
             icon("go-previous-symbolic", CHECK)
@@ -841,6 +845,8 @@ fn title_row<M: Clone + 'static>(title: String, back: M) -> View<M> {
         .into(),
     )
     .on_press(back)
+    .accessible_name(name)
+    .accessible_description(crate::i18n::tr!("back"))
     .role(Role::MenuItem)
     .key(key);
     row.handlers_mut().keeps_popover = true;
@@ -1426,5 +1432,60 @@ mod tests {
             "nested submenu inside submenu() under touch density must use inline page switching"
         );
         assert!(trigger.popover.is_none());
+    }
+
+    #[test]
+    fn submenu_back_rows_expose_accessible_names() {
+        use crate::access::{self, Role};
+
+        let sub_root = drawn(
+            submenu("More", 0, [vec![MenuItem::new("Item", 1)]]),
+            240.0,
+            200.0,
+        );
+        let sub_tree = access::tree(&sub_root, (Role::Window, ""), None, &[]);
+        let sub_names: Vec<Option<&str>> = sub_tree
+            .nodes
+            .iter()
+            .filter(|(_, node)| node.role() == accesskit::Role::MenuItem)
+            .map(|(_, node)| node.label())
+            .collect();
+        assert_eq!(
+            sub_names,
+            [Some("More"), Some("Item")],
+            "submenu title_row must expose accessible_name"
+        );
+
+        let mut typesetter = meridian_text::Typesetter::default();
+        let mut ids = crate::draw::Ids::default();
+        let mut inline_root = crate::tree::Node::new(menu([vec![MenuItem::inline_submenu(
+            "More",
+            [vec![MenuItem::new("Deep", 2)]],
+        )]]));
+        layout_unseen(&mut inline_root, &mut typesetter, &mut ids);
+        let mut focus = crate::focus::Focus::default();
+        focus.keyboard(true);
+        focus.mark(&mut inline_root);
+        let _ = tap_key(
+            &mut focus,
+            &mut inline_root,
+            xkbcommon::xkb::Keysym::Right,
+            &mut typesetter,
+        );
+        let (switch_id, page) = focus.pressed.switches.remove(0);
+        assert!(inline_root.switch_stack(switch_id, page));
+        layout_unseen(&mut inline_root, &mut typesetter, &mut ids);
+        let inline_tree = access::tree(&inline_root, (Role::Window, ""), None, &[]);
+        let inline_names: Vec<Option<&str>> = inline_tree
+            .nodes
+            .iter()
+            .filter(|(_, node)| node.role() == accesskit::Role::MenuItem)
+            .map(|(_, node)| node.label())
+            .collect();
+        assert_eq!(
+            inline_names,
+            [Some("More"), Some("Deep")],
+            "inline submenu title_row_switch must expose accessible_name"
+        );
     }
 }

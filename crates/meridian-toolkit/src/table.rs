@@ -459,7 +459,9 @@ fn tree_cell<M: 'static>(content: View<M>, info: TreeRow<M>) -> View<M> {
             .color_transition(Spring::QUICK)
             .press_scale()
             .align(Align::Center, Align::Center)
-            .role(Role::Button);
+            .role(Role::Button)
+            .accessible_name(if open { tr!("collapse") } else { tr!("expand") })
+            .expanded(open);
             match info.on_toggle {
                 Some(message) => button.on_press(message).into(),
                 None => button.into(),
@@ -1062,5 +1064,43 @@ mod tests {
             assert!((header_x - cell_x).abs() < 0.01);
             assert!((header_col.place.width - cell_col.place.width).abs() < 0.01);
         }
+    }
+
+    #[test]
+    fn tree_table_chevrons_expose_accessible_name_and_expanded_state() {
+        use crate::access::{self, Role};
+
+        let view = table([TableColumn::new("Name")], 2, |row, _| {
+            crate::view::label(format!("Row {row}")).into()
+        })
+        .tree(|row| TreeRow {
+            depth: 0,
+            expanded: Some(row == 1),
+            on_toggle: Some(row),
+        });
+        let root = drawn(view, 320.0, 200.0);
+        let tree = access::tree(&root, (Role::Window, ""), None, &[]);
+        let chevrons: Vec<_> = tree
+            .nodes
+            .iter()
+            .filter(|(_, node)| node.role() == accesskit::Role::Button)
+            .map(|(_, node)| node)
+            .collect();
+        assert_eq!(chevrons.len(), 2, "two tree disclosure chevrons");
+        assert!(
+            chevrons[0].label().is_some_and(|s| !s.is_empty()),
+            "collapsed chevron must expose an accessible name"
+        );
+        assert!(
+            chevrons[1].label().is_some_and(|s| !s.is_empty()),
+            "expanded chevron must expose an accessible name"
+        );
+        assert_ne!(
+            chevrons[0].label(),
+            chevrons[1].label(),
+            "collapsed and expanded chevrons should use distinct names"
+        );
+        assert_eq!(chevrons[0].is_expanded(), Some(false));
+        assert_eq!(chevrons[1].is_expanded(), Some(true));
     }
 }

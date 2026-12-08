@@ -39,3 +39,5 @@ replay = Replay
 mute = Mute
 unmute = Unmute
 seek = Seek
+expand = Expand
+collapse = Collapse

@@ -140,11 +140,23 @@ pub struct LevelBar<M> {
 #[track_caller]
 pub fn level_bar<M>(level: f32, top: f32) -> LevelBar<M> {
     let round = meridian_style::control_radius(LEVEL);
+    let max = if top.is_finite() && top > 0.0 {
+        top
+    } else {
+        1.0
+    };
+    let value = if level.is_finite() {
+        level.clamp(0.0, max)
+    } else {
+        0.0
+    };
     LevelBar {
         bar: overlay(Vec::<View<M>>::new())
             .min_size(0.0, LEVEL)
             .radius(round)
             .background(Paint::Foreground(LEVEL_TRACK))
+            .role(Role::ProgressIndicator)
+            .accessible_progress(f64::from(value), (0.0, f64::from(max)))
             .into(),
         level,
         top,
@@ -1998,5 +2010,44 @@ mod tests {
         let row_b_after = &root.children[0].children[0];
         assert_eq!(crate::input::id_of(row_b_after), Some(id_before));
         assert!(row_b_after.touched.focused, "row b keeps focus state");
+    }
+
+    #[test]
+    fn level_bar_exposes_progress_indicator_role_and_value() {
+        use crate::access::{self, Role};
+
+        let dark = style(true);
+        let root = crate::draw::drawn(
+            View::from(super::level_bar::<()>(0.75, 1.5)).styled_in(&dark),
+            200.0,
+            20.0,
+        );
+        let tree = access::tree(&root, (Role::Window, ""), None, &[]);
+        let bars: Vec<_> = tree
+            .nodes
+            .iter()
+            .filter(|(_, node)| node.role() == accesskit::Role::ProgressIndicator)
+            .map(|(_, node)| node)
+            .collect();
+        assert_eq!(bars.len(), 1, "LevelBar must expose ProgressIndicator role");
+        assert_eq!(bars[0].numeric_value(), Some(0.75));
+        assert_eq!(bars[0].min_numeric_value(), Some(0.0));
+        assert_eq!(bars[0].max_numeric_value(), Some(1.5));
+
+        let nan_root = crate::draw::drawn(
+            View::from(super::level_bar::<()>(f32::NAN, 1.0)).styled_in(&dark),
+            200.0,
+            20.0,
+        );
+        let nan_tree = access::tree(&nan_root, (Role::Window, ""), None, &[]);
+        let nan_bar = nan_tree
+            .nodes
+            .iter()
+            .find_map(|(_, node)| {
+                (node.role() == accesskit::Role::ProgressIndicator).then_some(node)
+            })
+            .expect("LevelBar ProgressIndicator");
+        assert_eq!(nan_bar.numeric_value(), Some(0.0));
+        assert_eq!(nan_bar.max_numeric_value(), Some(1.0));
     }
 }

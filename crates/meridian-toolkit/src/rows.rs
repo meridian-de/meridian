@@ -576,6 +576,7 @@ fn choice_menu<M: 'static>(
         .pressed_background(paint::LIST_ROW_PRESSED)
         .color_transition(Spring::QUICK)
         .on_press(picked(at))
+        .accessible_name(choice.clone())
         .role(Role::MenuItemRadio)
         .toggled(at == chosen);
         // The keys go on from the one chosen, as the menu opens.
@@ -820,6 +821,7 @@ pub fn popover_card<M>(list: impl IntoView<M>) -> View<M> {
 #[track_caller]
 pub fn popover_menu<M: 'static>(items: impl IntoIterator<Item = (String, M)>) -> View<M> {
     let list = column(items.into_iter().map(|(text, pressed)| {
+        let name = text.clone();
         View::from(
             crate::overlay![
                 label(text)
@@ -838,6 +840,7 @@ pub fn popover_menu<M: 'static>(items: impl IntoIterator<Item = (String, M)>) ->
         .pressed_background(paint::LIST_ROW_PRESSED)
         .color_transition(Spring::QUICK)
         .on_press(pressed)
+        .accessible_name(name)
         .role(Role::MenuItem)
     }))
     .arrow_navigation()
@@ -933,6 +936,7 @@ pub fn search_combo_row<M: 'static>(
                 .pressed_background(paint::LIST_ROW_PRESSED)
                 .color_transition(Spring::QUICK)
                 .on_press(picked(at))
+                .accessible_name(choice.name.clone())
                 .role(Role::MenuItemRadio)
                 .toggled(Some(at) == chosen)
                 .key(("choice", at)),
@@ -1478,14 +1482,16 @@ impl<M> From<ExpanderRow<M>> for View<M> {
             if enabled {
                 suffixes.push(disclosure_chevron(expanded));
             }
-            let header = list_row(title)
+            let mut header = list_row(title)
                 .subtitle(subtitle)
                 .prefixes(prefixes)
                 .suffixes(suffixes)
                 .in_form()
                 .on_press_maybe(enabled.then_some(toggled))
-                .expanded(expanded)
                 .key("header");
+            if enabled {
+                header = header.expanded(expanded);
+            }
             let mut parts: Vec<View<M>> = vec![header.into()];
             if expanded {
                 let mut body = Vec::with_capacity(rows.len() * 2);
@@ -2059,7 +2065,13 @@ impl<M> From<ProgressRow<M>> for View<M> {
         ]
         .spacing(ROW_SPACING);
         let bar: View<M> = if warn_at.is_some() || danger_at.is_some() {
-            let mut bar = crate::controls::level_bar(fraction, 1.0);
+            let clamped = if fraction.is_finite() {
+                fraction.clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let mut bar = crate::controls::level_bar(fraction, 1.0)
+                .accessible_progress(f64::from(clamped) * 100.0, (0.0, 100.0));
             if let Some(threshold) = warn_at {
                 bar = bar.warn_at(threshold);
             }
@@ -2706,5 +2718,137 @@ mod tests {
             assert!((thumb.place.width - active.place.width).abs() < 0.01);
             assert!((thumb.place.height - active.place.height).abs() < 0.01);
         }
+    }
+
+    #[test]
+    fn row_menus_expose_accessible_item_names() {
+        use meridian_style::{Choices, Style};
+
+        use crate::access::{self, Role};
+
+        let style = Style::new(Choices::default());
+
+        let pop_root = drawn(
+            super::popover_menu([("Rename".to_owned(), 1), ("Forget".to_owned(), 2)])
+                .styled_in(&style),
+            240.0,
+            200.0,
+        );
+        let pop_tree = access::tree(&pop_root, (Role::Window, ""), None, &[]);
+        let pop_names: Vec<Option<&str>> = pop_tree
+            .nodes
+            .iter()
+            .filter(|(_, node)| node.role() == accesskit::Role::MenuItem)
+            .map(|(_, node)| node.label())
+            .collect();
+        assert_eq!(
+            pop_names,
+            [Some("Rename"), Some("Forget")],
+            "popover_menu items must carry accessible_name"
+        );
+
+        let choice_root = drawn(
+            super::choice_menu(&["Small".to_owned(), "Large".to_owned()], 1, |i| i)
+                .styled_in(&style),
+            240.0,
+            200.0,
+        );
+        let choice_tree = access::tree(&choice_root, (Role::Window, ""), None, &[]);
+        let choice_names: Vec<Option<&str>> = choice_tree
+            .nodes
+            .iter()
+            .filter(|(_, node)| node.role() == accesskit::Role::MenuItemRadio)
+            .map(|(_, node)| node.label())
+            .collect();
+        assert_eq!(
+            choice_names,
+            [Some("Small"), Some("Large")],
+            "choice_menu items must carry accessible_name"
+        );
+
+        let choices = [
+            super::Choice {
+                icon: None,
+                name: "Editor".to_owned(),
+            },
+            super::Choice {
+                icon: None,
+                name: "Viewer".to_owned(),
+            },
+        ];
+        let combo = super::search_combo_row("App", &choices, Some(0), "", |_| 0, |i| i + 1);
+        let combo_popup = combo.menu.expect("search combo popup").styled_in(&style);
+        let combo_root = drawn(combo_popup, 300.0, 240.0);
+        let combo_tree = access::tree(&combo_root, (Role::Window, ""), None, &[]);
+        let combo_names: Vec<Option<&str>> = combo_tree
+            .nodes
+            .iter()
+            .filter(|(_, node)| node.role() == accesskit::Role::MenuItemRadio)
+            .map(|(_, node)| node.label())
+            .collect();
+        assert_eq!(
+            combo_names,
+            [Some("Editor"), Some("Viewer")],
+            "search_combo_row items must carry accessible_name"
+        );
+    }
+
+    #[test]
+    fn progress_row_and_disabled_expander_expose_accessible_state() {
+        use meridian_style::{Choices, Style};
+
+        use crate::access::{self, Role};
+
+        let style = Style::new(Choices::default());
+
+        let progress_view: crate::View<()> = super::progress_row("Disk", 0.75).warn_at(0.7).into();
+        let progress_root = drawn(progress_view.styled_in(&style), 320.0, 80.0);
+        let progress_tree = access::tree(&progress_root, (Role::Window, ""), None, &[]);
+        let indicators: Vec<_> = progress_tree
+            .nodes
+            .iter()
+            .filter(|(_, node)| node.role() == accesskit::Role::ProgressIndicator)
+            .map(|(_, node)| node)
+            .collect();
+        assert_eq!(
+            indicators.len(),
+            1,
+            "ProgressRow with warn_at must preserve ProgressIndicator role"
+        );
+        assert_eq!(indicators[0].numeric_value(), Some(75.0));
+        assert_eq!(indicators[0].min_numeric_value(), Some(0.0));
+        assert_eq!(indicators[0].max_numeric_value(), Some(100.0));
+
+        let disabled_expander: crate::View<i32> =
+            super::expander_row("Advanced", [super::list_row("Inner")])
+                .expanded(false, 0)
+                .enable_switch(false, 1)
+                .into();
+        let disabled_root = drawn(disabled_expander.styled_in(&style), 320.0, 120.0);
+        let disabled_tree = access::tree(&disabled_root, (Role::Window, ""), None, &[]);
+        assert!(
+            disabled_tree
+                .nodes
+                .iter()
+                .all(|(_, node)| node.is_expanded().is_none()
+                    && !node.supports_action(accesskit::Action::Expand)
+                    && !node.supports_action(accesskit::Action::Collapse)),
+            "controlled ExpanderRow with enable_switch(false) must not expose expanded state"
+        );
+
+        let enabled_expander: crate::View<i32> =
+            super::expander_row("Advanced", [super::list_row("Inner")])
+                .expanded(false, 0)
+                .enable_switch(true, 1)
+                .into();
+        let enabled_root = drawn(enabled_expander.styled_in(&style), 320.0, 120.0);
+        let enabled_tree = access::tree(&enabled_root, (Role::Window, ""), None, &[]);
+        assert!(
+            enabled_tree
+                .nodes
+                .iter()
+                .any(|(_, node)| node.is_expanded() == Some(false)),
+            "controlled ExpanderRow with enable_switch(true) keeps expanded state"
+        );
     }
 }
