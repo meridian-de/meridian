@@ -8,6 +8,7 @@
 //! has run, what is open in it and what draws it.
 
 use std::{
+    cell::Cell,
     collections::VecDeque,
     fmt::Write,
     time::{Duration, Instant},
@@ -42,6 +43,13 @@ pub const PADDING: f64 = 16.0;
 pub const MARGIN: f64 = 16.0;
 pub const RADIUS: f64 = 36.0;
 
+#[derive(Debug, Clone, Copy)]
+struct CachedDraws {
+    valid_from: Instant,
+    valid_until: Option<Instant>,
+    draws: Draws,
+}
+
 #[derive(Debug, Default)]
 pub struct Performance {
     pub shown: bool,
@@ -51,6 +59,10 @@ pub struct Performance {
     pub panel: Option<Panel>,
     written: Option<Instant>,
     mostly: Option<Duration>,
+    max_took: Option<Duration>,
+    scratch: Vec<Duration>,
+    cached_draws: Cell<Option<CachedDraws>>,
+    non_monotonic_drawn: bool,
 }
 
 /// How long the frames that changed the picture over the last second took
@@ -181,13 +193,23 @@ impl Performance {
     }
 
     fn recompute_mostly(&mut self) {
-        let mut took: Vec<Duration> = self.frames.iter().map(Frame::took).collect();
-        let left_out = took.len() / MOSTLY_OUT_OF;
-        let span =
-            (left_out > 0).then(|| *took.select_nth_unstable_by(left_out, |a, b| b.cmp(a)).1);
+        self.cached_draws.set(None);
+        self.scratch.clear();
+        self.scratch.extend(self.frames.iter().map(Frame::took));
+        self.max_took = self.scratch.iter().copied().max();
+        let left_out = self.scratch.len() / MOSTLY_OUT_OF;
+        let span = (left_out > 0).then(|| {
+            *self
+                .scratch
+                .select_nth_unstable_by(left_out, |a, b| b.cmp(a))
+                .1
+        });
         let recent = (self.frames.len() >= MOSTLY_OUT_OF).then(|| {
             let skip = self.frames.len() - MOSTLY_OUT_OF;
-            let mut tail: Vec<Duration> = self.frames.iter().skip(skip).map(Frame::took).collect();
+            let mut tail = [Duration::ZERO; MOSTLY_OUT_OF];
+            for (slot, frame) in tail.iter_mut().zip(self.frames.iter().skip(skip)) {
+                *slot = frame.took();
+            }
             *tail.select_nth_unstable_by(1, |a, b| b.cmp(a)).1
         });
         self.mostly = span.zip(recent).map(|(a, b)| a.max(b));
@@ -203,6 +225,9 @@ impl Performance {
             .input
             .take()
             .filter(|&input| ended.saturating_duration_since(input) <= UNANSWERED);
+        if self.frames.back().is_some_and(|last| ended < last.drawn) {
+            self.non_monotonic_drawn = true;
+        }
         self.frames.push_back(Frame {
             drawn: ended,
             drawing: ended.saturating_duration_since(started),
@@ -249,33 +274,56 @@ impl Performance {
     }
 
     pub fn draws(&self, now: Instant) -> Draws {
-        let lately = || {
-            self.frames
-                .iter()
-                .filter(move |frame| now.saturating_duration_since(frame.drawn) <= SPAN)
-        };
-        let longest = lately().map(Frame::took).max();
-        let completed = || lately().filter(|frame| frame.ticket.is_none() || frame.gpu.is_some());
-        let completed_count = completed().count();
-        let run = (completed_count >= RUN_FRAMES).then(|| {
-            completed()
-                .skip(completed_count - RUN_FRAMES)
-                .map(Frame::took)
-                .min()
-                .unwrap_or_default()
-        });
-        Draws {
+        if let Some(cached) = self.cached_draws.get()
+            && now >= cached.valid_from
+            && cached.valid_until.is_none_or(|until| now <= until)
+        {
+            return cached.draws;
+        }
+        let mut longest: Option<Duration> = None;
+        let mut drawing: Option<Duration> = None;
+        let mut run_min: Option<Duration> = None;
+        let mut completed_seen = 0usize;
+        let mut oldest_in_span: Option<Instant> = None;
+        for frame in self.frames.iter().rev() {
+            let expired = now.saturating_duration_since(frame.drawn) > SPAN;
+            if expired && !self.non_monotonic_drawn {
+                break;
+            }
+            if expired {
+                continue;
+            }
+            let took = frame.took();
+            longest = Some(longest.map_or(took, |best| best.max(took)));
+            drawing = Some(drawing.map_or(frame.drawing, |best| best.max(frame.drawing)));
+            oldest_in_span =
+                Some(oldest_in_span.map_or(frame.drawn, |oldest| oldest.min(frame.drawn)));
+            if completed_seen < RUN_FRAMES && (frame.ticket.is_none() || frame.gpu.is_some()) {
+                run_min = Some(run_min.map_or(took, |best| best.min(took)));
+                completed_seen += 1;
+            }
+        }
+        let draws = Draws {
             longest,
             mostly: self
                 .mostly
                 .zip(longest)
                 .map(|(mostly, longest)| mostly.min(longest)),
-            run,
-            before: self
-                .mostly
-                .or_else(|| self.frames.iter().map(Frame::took).max()),
-            drawing: lately().map(|frame| frame.drawing).max(),
-        }
+            run: if completed_seen >= RUN_FRAMES {
+                run_min
+            } else {
+                None
+            },
+            before: self.mostly.or(self.max_took),
+            drawing,
+        };
+        let valid_until = oldest_in_span.and_then(|oldest| oldest.checked_add(SPAN));
+        self.cached_draws.set(Some(CachedDraws {
+            valid_from: now,
+            valid_until,
+            draws,
+        }));
+        draws
     }
 
     /// Writes the numbers down again, now and then, while shown, dark on a
@@ -649,5 +697,140 @@ mod tests {
         // Once that frame completes lightly, `run` drops.
         performance.gpu_run(4, MS);
         assert_eq!(performance.draws(start + 45 * MS).run, Some(3 * MS));
+    }
+
+    #[test]
+    fn draws_cache_hits_within_span_and_invalidates_on_expiry_and_mutations() {
+        let start = Instant::now();
+        let mut performance = Performance::default();
+        let first_end = start + 5 * MS;
+        performance.drawn(start, first_end, true, None);
+        performance.drawn(start + 20 * MS, start + 22 * MS, true, Some(1));
+
+        let initial = performance.draws(start + 100 * MS);
+        assert_eq!(
+            (
+                initial.longest,
+                initial.drawing,
+                initial.before,
+                initial.run
+            ),
+            (Some(5 * MS), Some(5 * MS), Some(5 * MS), None)
+        );
+        let cached = performance
+            .cached_draws
+            .get()
+            .expect("draws populates cache");
+        assert_eq!(cached.valid_until, Some(first_end + SPAN));
+
+        assert_eq!(performance.draws(first_end + SPAN), initial);
+        assert_eq!(
+            performance
+                .cached_draws
+                .get()
+                .expect("cache retained on hit")
+                .valid_from,
+            start + 100 * MS
+        );
+
+        let after_expiry = performance.draws(first_end + SPAN + Duration::from_nanos(1));
+        assert_eq!(
+            (
+                after_expiry.longest,
+                after_expiry.drawing,
+                after_expiry.before
+            ),
+            (Some(2 * MS), Some(2 * MS), Some(5 * MS))
+        );
+
+        let earlier = performance.draws(start + 50 * MS);
+        assert_eq!(earlier, initial);
+
+        performance.gpu_run(1, 6 * MS);
+        assert!(performance.cached_draws.get().is_none());
+        let after_gpu = performance.draws(start + 50 * MS);
+        assert_eq!(
+            (after_gpu.longest, after_gpu.drawing, after_gpu.before),
+            (Some(8 * MS), Some(5 * MS), Some(8 * MS))
+        );
+
+        performance.drawn(start + 60 * MS, start + 70 * MS, true, None);
+        assert!(performance.cached_draws.get().is_none());
+        let after_drawn = performance.draws(start + 70 * MS);
+        assert_eq!(
+            (after_drawn.longest, after_drawn.drawing, after_drawn.before),
+            (Some(10 * MS), Some(10 * MS), Some(10 * MS))
+        );
+
+        let idle = performance.draws(start + 5000 * MS);
+        assert_eq!(
+            (
+                idle.longest,
+                idle.drawing,
+                idle.run,
+                idle.mostly,
+                idle.before
+            ),
+            (None, None, None, None, Some(10 * MS))
+        );
+        assert_eq!(
+            performance
+                .cached_draws
+                .get()
+                .expect("idle draws cached")
+                .valid_until,
+            None
+        );
+        assert_eq!(performance.draws(start + 9000 * MS), idle);
+    }
+
+    #[test]
+    fn draws_single_pass_handles_pending_tickets_and_run_window_edges() {
+        let start = Instant::now();
+        let mut performance = Performance::default();
+
+        performance.drawn(start, start + 10 * MS, true, None);
+        performance.drawn(start + 15 * MS, start + 17 * MS, true, Some(1));
+        performance.drawn(start + 30 * MS, start + 36 * MS, true, Some(2));
+        performance.gpu_run(2, 2 * MS);
+        performance.drawn(start + 45 * MS, start + 57 * MS, true, Some(3));
+
+        let two_done = performance.draws(start + 60 * MS);
+        assert_eq!(two_done.run, None);
+        assert_eq!(two_done.longest, Some(12 * MS));
+        assert_eq!(two_done.drawing, Some(12 * MS));
+
+        performance.drawn(start + 65 * MS, start + 70 * MS, true, Some(4));
+        performance.gpu_run(4, 4 * MS);
+        let three_done = performance.draws(start + 80 * MS);
+        assert_eq!(three_done.run, Some(8 * MS));
+
+        performance.drawn(start + 85 * MS, start + 90 * MS, true, Some(5));
+        let with_trailing_pending = performance.draws(start + 95 * MS);
+        assert_eq!(with_trailing_pending.run, Some(8 * MS));
+
+        performance.drawn(start + 100 * MS, start + 103 * MS, true, None);
+        let four_done = performance.draws(start + 110 * MS);
+        assert_eq!(four_done.run, Some(3 * MS));
+
+        // Dropping the oldest completed frame below RUN_FRAMES clears `run`.
+        let mut three_only = Performance::default();
+        let oldest_end = start + 4 * MS;
+        three_only.drawn(start, oldest_end, true, None);
+        three_only.drawn(start + 20 * MS, start + 26 * MS, true, None);
+        three_only.drawn(start + 40 * MS, start + 45 * MS, true, None);
+        assert_eq!(three_only.draws(oldest_end + SPAN).run, Some(4 * MS));
+        assert_eq!(
+            three_only
+                .draws(oldest_end + SPAN + Duration::from_nanos(1))
+                .run,
+            None
+        );
+
+        // Non-monotonic `ended` timestamps still retain in-span frames at boundary probes.
+        let mut out_of_order = Performance::default();
+        out_of_order.drawn(start, start + 20 * MS, true, None);
+        out_of_order.drawn(start + 11 * MS, start + 16 * MS, true, None);
+        assert_eq!(out_of_order.draws(start + 1017 * MS).longest, Some(20 * MS));
     }
 }
