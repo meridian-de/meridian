@@ -334,22 +334,23 @@ fn power(word: &str) -> Result<bool, ParseError> {
 
 fn plug_mode(word: &str) -> Result<PlugMode, ParseError> {
     let parsed = word.split_once('x').and_then(|(width, rest)| {
-        let (height, hertz) = rest.split_once('@')?;
-        let hertz: f64 = hertz.parse().ok()?;
-        Some((
-            width.parse().ok()?,
-            height.parse().ok()?,
-            (hertz * 1000.0).round() as i32,
-        ))
+        let (height, rate) = rest.split_once('@')?;
+        let hertz: f64 = rate.parse().ok()?;
+        if !hertz.is_finite() || hertz <= 0.0 {
+            return None;
+        }
+        let rounded = (hertz * 1000.0).round();
+        if !(1.0..=f64::from(i32::MAX)).contains(&rounded) {
+            return None;
+        }
+        Some((width.parse().ok()?, height.parse().ok()?, rounded as i32))
     });
     match parsed {
-        Some((width, height, millihertz)) if width > 0 && height > 0 && millihertz > 0 => {
-            Ok(PlugMode {
-                width,
-                height,
-                millihertz,
-            })
-        }
+        Some((width, height, millihertz)) if width > 0 && height > 0 => Ok(PlugMode {
+            width,
+            height,
+            millihertz,
+        }),
         _ => Err(format!("{word} is no mode, as 1440x900@90").into()),
     }
 }
@@ -817,6 +818,25 @@ mod tests {
             mistake("test plug VIRTUAL-1 0x900@90"),
             "0x900@90 is no mode, as 1440x900@90"
         );
+    }
+
+    #[test]
+    fn plug_mode_rejects_non_finite_and_out_of_range_refresh_rates() {
+        for bad in [
+            "1280x720@inf",
+            "1280x720@-inf",
+            "1280x720@NaN",
+            "1280x720@-60",
+            "1280x720@0",
+            "1280x720@0.0001",
+            "1280x720@1e12",
+            "1280x720@1e308",
+        ] {
+            assert_eq!(
+                mistake(&format!("test plug VIRTUAL-1 {bad}")),
+                format!("{bad} is no mode, as 1440x900@90")
+            );
+        }
     }
 
     #[test]

@@ -125,7 +125,7 @@ fn parse_settings(words: &[String], names: &[String]) -> Result<Vec<Request>, Fa
                 let scale = value
                     .parse::<f64>()
                     .ok()
-                    .filter(|scale| *scale > 0.0)
+                    .filter(|scale| scale.is_finite() && *scale > 0.0)
                     .ok_or_else(|| Failure::usage(format!("not a scale: {value}")))?;
                 request.scale = Some(scale);
             }
@@ -357,11 +357,22 @@ fn print_heads(outputs: &mut Outputs, only: Option<&str>, modes: bool) -> Result
     Ok(())
 }
 
+fn parse_millihertz(text: &str) -> Option<i32> {
+    let hertz: f64 = text.parse().ok()?;
+    if !hertz.is_finite() || hertz <= 0.0 {
+        return None;
+    }
+    let rounded = (hertz * 1000.0).round();
+    (1.0..=f64::from(i32::MAX))
+        .contains(&rounded)
+        .then_some(rounded as i32)
+}
+
 fn set_mode(setup: &mut Setup, text: &str) -> bool {
-    let (size, hertz) = match text.split_once('@') {
-        Some((size, hertz)) => match hertz.parse::<f64>() {
-            Ok(hertz) => (size, Some(hertz)),
-            Err(_) => return false,
+    let (size, millihertz) = match text.split_once('@') {
+        Some((size, hertz)) => match parse_millihertz(hertz) {
+            Some(millihertz) => (size, Some(millihertz)),
+            None => return false,
         },
         None => (text, None),
     };
@@ -372,24 +383,19 @@ fn set_mode(setup: &mut Setup, text: &str) -> bool {
     else {
         return false;
     };
-    let Some(hertz) = hertz else {
+    let Some(wanted) = millihertz else {
         setup.set_size(width, height);
         return true;
     };
-    let wanted = hertz * 1000.0;
     let nearest = setup
         .head
         .refreshes_at(width, height)
         .into_iter()
-        .min_by(|a, b| {
-            (f64::from(*a) - wanted)
-                .abs()
-                .total_cmp(&(f64::from(*b) - wanted).abs())
-        });
+        .min_by_key(|&refresh| refresh.abs_diff(wanted));
     setup.width = width;
     setup.height = height;
     // A size the display does not list is asked for as it is.
-    setup.refresh = nearest.unwrap_or(wanted.round() as i32);
+    setup.refresh = nearest.unwrap_or(wanted);
     true
 }
 
@@ -508,4 +514,46 @@ fn change(
         eprintln!("the displays are set up, but there are no settings to keep them in");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_settings_rejects_non_finite_and_non_positive_scale() {
+        let names = vec!["DP-1".to_owned()];
+        for bad in ["inf", "-inf", "NaN", "0", "-1.5"] {
+            let words = vec!["DP-1".to_owned(), "scale".to_owned(), bad.to_owned()];
+            assert!(
+                parse_settings(&words, &names).is_err(),
+                "scale {bad} must fail"
+            );
+        }
+        let words = vec!["DP-1".to_owned(), "scale".to_owned(), "1.5".to_owned()];
+        let parsed = parse_settings(&words, &names).expect("valid scale parses");
+        assert_eq!(parsed[0].scale, Some(1.5));
+    }
+
+    #[test]
+    fn set_mode_rejects_invalid_and_out_of_range_refresh_rates() {
+        let mut setup = Setup::of(&Head::default());
+        for bad in [
+            "1280x720@NaN",
+            "1280x720@inf",
+            "1280x720@-inf",
+            "1280x720@-60",
+            "1280x720@0",
+            "1280x720@0.0001",
+            "1280x720@1e12",
+            "1280x720@1e308",
+        ] {
+            assert!(!set_mode(&mut setup, bad), "mode {bad} must be rejected");
+        }
+        assert!(set_mode(&mut setup, "1280x720@60"));
+        assert_eq!(
+            (setup.width, setup.height, setup.refresh),
+            (1280, 720, 60_000)
+        );
+    }
 }
