@@ -738,23 +738,11 @@ impl<M> Entry<M> {
     /// Highlights every case-insensitive occurrence of `query` in the field's
     /// text, emphasizing match `active`.
     pub fn find(mut self, query: &str, active: Option<usize>) -> Self {
-        let mut ranges = Vec::new();
-        if !query.is_empty()
-            && let crate::view::Kind::Entry(entry) = &self.view.kind
-        {
-            let text = entry.text.as_str();
-            let hay = text.to_lowercase();
-            let needle = query.to_lowercase();
-            if hay.len() == text.len() {
-                let mut from = 0;
-                while let Some(pos) = hay[from..].find(&needle) {
-                    let start = from + pos;
-                    let end = start + needle.len();
-                    ranges.push(start..end);
-                    from = end;
-                }
-            }
-        }
+        let ranges = if let crate::view::Kind::Entry(entry) = &self.view.kind {
+            find_case_insensitive(entry.text.as_str(), query)
+        } else {
+            Vec::new()
+        };
         self.view = self.view.highlights(ranges, active);
         self
     }
@@ -873,4 +861,107 @@ macro_rules! wrap_box {
             views
         })
     };
+}
+
+fn find_case_insensitive(text: &str, query: &str) -> Vec<Range<usize>> {
+    let needle = query.to_lowercase();
+    if needle.is_empty() {
+        return Vec::new();
+    }
+    let mut folded = String::with_capacity(text.len());
+    let mut byte_map: Vec<(usize, usize, usize)> = Vec::with_capacity(text.len());
+    for (orig_start, ch) in text.char_indices() {
+        let orig_end = orig_start + ch.len_utf8();
+        for lower in ch.to_lowercase() {
+            folded.push(lower);
+        }
+        let fold_end = folded.len();
+        byte_map.resize(fold_end, (orig_start, orig_end, fold_end));
+    }
+    let mut ranges = Vec::new();
+    let mut from = 0;
+    while let Some(pos) = folded[from..].find(&needle) {
+        let start = from + pos;
+        let end = start + needle.len();
+        let orig_start = byte_map[start].0;
+        let orig_end = byte_map[end - 1].1;
+        ranges.push(orig_start..orig_end);
+        from = byte_map[end - 1].2;
+    }
+    ranges
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ops::Range;
+
+    use crate::{
+        draw::drawn,
+        tree::{Node, Shown},
+    };
+
+    fn entry_highlights<M>(node: &Node<M>) -> Option<Vec<Range<usize>>> {
+        if let Shown::Entry(field) = &node.shown {
+            return Some(field.highlights.clone());
+        }
+        node.children.iter().find_map(entry_highlights)
+    }
+
+    fn matched_slices<'a>(text: &'a str, ranges: &[Range<usize>]) -> Vec<&'a str> {
+        let mut slices = Vec::with_capacity(ranges.len());
+        let mut prev_end = 0;
+        for range in ranges {
+            assert!(
+                text.is_char_boundary(range.start) && text.is_char_boundary(range.end),
+                "highlight range {range:?} must sit on UTF-8 char boundaries in {text:?}"
+            );
+            assert!(
+                range.start >= prev_end && range.start < range.end,
+                "highlight range {range:?} must be non-empty and non-overlapping (prev_end={prev_end})"
+            );
+            prev_end = range.end;
+            slices.push(&text[range.clone()]);
+        }
+        slices
+    }
+
+    #[test]
+    #[expect(
+        clippy::unicode_not_nfc,
+        reason = "tests U+212A Kelvin sign case folding"
+    )]
+    fn entry_find_maps_unicode_case_folding_byte_lengths_accurately() {
+        let cases: &[(&str, &str, &[&str])] = &[
+            ("İstanbul", "bul", &["bul"]),
+            ("İstanbul", "İstan", &["İstan"]),
+            ("İstanbul", "i", &["İ"]),
+            ("İi", "i", &["İ", "i"]),
+            ("100K and Kelvin", "k", &["K", "K"]),
+            ("Kelvin", "kelvin", &["Kelvin"]),
+            ("Kelvin", "vin", &["vin"]),
+            ("GROẞE", "ße", &["ẞE"]),
+            ("İfooẞbar", "foo", &["foo"]),
+            ("İfooẞbar", "bar", &["bar"]),
+            ("İfooẞbar", "", &[]),
+        ];
+
+        for &(text, query, expected) in cases {
+            let root = drawn(crate::entry::<()>(text).find(query, Some(0)), 300.0, 60.0);
+            let ranges = entry_highlights(&root).expect("entry node");
+            let slices = matched_slices(text, &ranges);
+            assert_eq!(
+                slices, expected,
+                "Entry::find({text:?}, {query:?}) produced ranges {ranges:?}"
+            );
+        }
+
+        let area_text = "İfooẞbar";
+        let area_root = drawn(
+            crate::text_area::<()>(area_text).find("foo", Some(0)),
+            300.0,
+            120.0,
+        );
+        let area_ranges = entry_highlights(&area_root).expect("text area entry node");
+        assert_eq!(matched_slices(area_text, &area_ranges), ["foo"]);
+    }
 }
