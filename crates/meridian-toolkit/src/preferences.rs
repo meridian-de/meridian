@@ -595,12 +595,15 @@ impl<M: Clone + 'static> From<SettingsDialog<M>> for View<M> {
                     .expand();
                 let sub_view: View<M> = crate::column![sub_header, sub_body].key("subpage").into();
                 let turned_back = on_back.clone();
-                crate::carousel(Axis::Across, [main_view, sub_view])
-                    .page(1)
-                    .on_page_changed(move |_| turned_back.clone())
-                    .shortcut("Escape", on_back.clone())
-                    .shortcut("<Alt>Left", on_back)
-                    .into()
+                crate::carousel(
+                    Axis::Across,
+                    [main_view.enabled(false).hidden_from_access(), sub_view],
+                )
+                .page(1)
+                .on_page_changed(move |_| turned_back.clone())
+                .shortcut("Escape", on_back.clone())
+                .shortcut("<Alt>Left", on_back)
+                .into()
             }
             None => crate::carousel(Axis::Across, [main_view]).page(0).into(),
         };
@@ -1234,5 +1237,54 @@ mod tests {
                 "reordered sidebar row must glide on Spring::SWIFT Translation"
             );
         }
+    }
+
+    #[test]
+    fn settings_dialog_subpage_hides_main_page_from_focus_and_access() {
+        use meridian_style::{Choices, Style};
+
+        use crate::{
+            access::{self, Role},
+            button,
+            rows::list_row,
+        };
+
+        #[derive(Debug, Clone, PartialEq, Eq)]
+        enum Msg {
+            Main,
+            Sub,
+            Back,
+            Close,
+        }
+
+        let view: View<Msg> = settings_dialog("Preferences", Msg::Close)
+            .page(
+                "General",
+                [section("Advanced").rows([list_row("Main Row").on_press(Msg::Main)])],
+            )
+            .subpage("Proxy", Msg::Back, button("Sub Action").on_press(Msg::Sub))
+            .into();
+        let mut root = crate::draw::drawn(
+            view.styled_in(&Style::new(Choices::default())),
+            640.0,
+            480.0,
+        );
+        let update = access::tree(&root, (Role::Window, ""), None, &[]);
+        let labels: Vec<&str> = update.nodes.iter().filter_map(|(_, n)| n.label()).collect();
+        assert!(labels.contains(&"Sub Action"));
+        assert!(
+            !labels.contains(&"Main Row"),
+            "off-screen main settings page must be hidden from AccessKit: {labels:?}"
+        );
+
+        let told = crate::navigation::tab_and_activate(&mut root, 8);
+        assert!(
+            told.contains(&Msg::Sub),
+            "subpage action must remain focusable"
+        );
+        assert!(
+            !told.contains(&Msg::Main),
+            "off-screen main settings page must not be Tab-focusable: {told:?}"
+        );
     }
 }

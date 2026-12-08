@@ -1701,15 +1701,21 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             .enumerate()
             .rev()
             .map(|(at, page)| {
-                self.page_with_shortcuts(
-                    page,
-                    true,
-                    (at > 0).then(|| back(at)),
-                    BackShortcuts::Skip,
-                    true,
-                    false,
-                )
-                .key(("page", at))
+                let view = self
+                    .page_with_shortcuts(
+                        page,
+                        true,
+                        (at > 0).then(|| back(at)),
+                        BackShortcuts::Skip,
+                        true,
+                        false,
+                    )
+                    .key(("page", at));
+                if at < top {
+                    view.enabled(false).hidden_from_access()
+                } else {
+                    view
+                }
             })
             .collect();
         views.reverse();
@@ -4109,5 +4115,43 @@ mod tests {
         list_win.update(AppWindowMessage::Sized(650.0, 600.0));
         assert!(!list_win.info_docks());
         assert!(list_win.info_out);
+    }
+
+    #[test]
+    fn body_pages_hides_offscreen_lower_pages_from_focus_and_access() {
+        let _loop = meridian_loop::Loop::new().expect("loop");
+        let mut win = AppWindow::on_run(None, About::default(), &noop_run());
+        win.update(AppWindowMessage::Sized(400.0, 600.0));
+
+        let body = Body::pages(
+            [
+                Page::new(button("Root Action").on_press(1)).title("Home"),
+                Page::new(button("Detail Action").on_press(2)).title("Item"),
+            ],
+            |left| left + 100,
+        );
+        let surface = win.managed_window(
+            "pages",
+            WindowOptions::default(),
+            body,
+            noop_run(),
+            Rc::new(|| {}),
+            1.0,
+        );
+        let mut root = drawn(surface.into_root(), 400.0, 600.0);
+        let update = crate::access::tree(&root, (crate::access::Role::Window, ""), None, &[]);
+        let labels: Vec<&str> = update.nodes.iter().filter_map(|(_, n)| n.label()).collect();
+        assert!(labels.contains(&"Detail Action"));
+        assert!(
+            !labels.contains(&"Root Action"),
+            "off-screen lower page must be hidden from AccessKit: {labels:?}"
+        );
+
+        let told = crate::navigation::tab_and_activate(&mut root, 8);
+        assert!(told.contains(&2), "top page action must remain focusable");
+        assert!(
+            !told.contains(&1),
+            "off-screen lower page must not be Tab-focusable: {told:?}"
+        );
     }
 }

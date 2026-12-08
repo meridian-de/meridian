@@ -71,27 +71,34 @@ pub fn navigation<M: 'static>(
     back: impl Fn(usize) -> M + 'static,
 ) -> View<M> {
     let back: Rc<dyn Fn(usize) -> M> = Rc::new(back);
-    let stacked: Vec<View<M>> = stacked
+    let raw: Vec<View<M>> = stacked.into_iter().map(Into::into).collect();
+    let top = raw.len().saturating_sub(1);
+    let stacked: Vec<View<M>> = raw
         .into_iter()
         .enumerate()
         .map(|(at, page)| {
-            let page = page.into();
-            if at == 0 {
-                return page;
+            let page = if at == 0 {
+                page
+            } else {
+                let button = View::from(
+                    icon_button("go-previous-symbolic", tr!("back"))
+                        .on_press(back(at))
+                        .align(Align::Start, Align::Start)
+                        .margin(Insets::all(CORNER_ROOM)),
+                )
+                .styled_layout(|layout, _, style| {
+                    layout.margin =
+                        Insets::all(crate::app_window::window_inset(style.corner_scale));
+                });
+                crate::overlay![page, button].into()
+            };
+            if at < top {
+                page.enabled(false).hidden_from_access()
+            } else {
+                page
             }
-            let button = View::from(
-                icon_button("go-previous-symbolic", tr!("back"))
-                    .on_press(back(at))
-                    .align(Align::Start, Align::Start)
-                    .margin(Insets::all(CORNER_ROOM)),
-            )
-            .styled_layout(|layout, _, style| {
-                layout.margin = Insets::all(crate::app_window::window_inset(style.corner_scale));
-            });
-            crate::overlay![page, button].into()
         })
         .collect();
-    let top = stacked.len().saturating_sub(1);
     let turned = Rc::clone(&back);
     let shown = carousel(Axis::Across, stacked)
         .page(top)
@@ -1034,6 +1041,34 @@ fn steps<M: Clone + 'static>(
 }
 
 #[cfg(test)]
+pub(crate) fn tab_and_activate<M: Clone>(root: &mut crate::tree::Node<M>, steps: usize) -> Vec<M> {
+    let mut focus = crate::focus::Focus::default();
+    let mut typesetter = meridian_text::Typesetter::default();
+    let mut told = Vec::new();
+    focus.keyboard(true);
+    for _ in 0..steps {
+        for keysym in [crate::view::Keysym::Tab, crate::view::Keysym::Return] {
+            focus.key(
+                root,
+                &crate::view::Keystroke {
+                    keysym,
+                    plain: keysym,
+                    text: String::new(),
+                    modifiers: crate::view::Modifiers::default(),
+                    pressed: true,
+                    repeat: false,
+                    keycode: 0,
+                    latin_keysym: None,
+                },
+                &mut typesetter,
+                &mut told,
+            );
+        }
+    }
+    told
+}
+
+#[cfg(test)]
 mod tests {
     use meridian_style::{Choices, Style};
     use meridian_text::Typesetter;
@@ -1935,6 +1970,37 @@ mod tests {
         assert!(
             slot_face.look.opacity.abs() < f32::EPSILON,
             "dragged tab face should be hidden inside recessed slot"
+        );
+    }
+
+    #[test]
+    fn navigation_hides_offscreen_lower_pages_from_focus_and_access() {
+        use crate::{
+            access::{self, Role},
+            button,
+        };
+
+        let nav = super::navigation(
+            [
+                button("Lower Action").on_press(1),
+                button("Top Action").on_press(2),
+            ],
+            |left| left + 100,
+        );
+        let mut root = crate::draw::drawn(nav, 400.0, 300.0);
+        let update = access::tree(&root, (Role::Window, ""), None, &[]);
+        let labels: Vec<&str> = update.nodes.iter().filter_map(|(_, n)| n.label()).collect();
+        assert!(labels.contains(&"Top Action"));
+        assert!(
+            !labels.contains(&"Lower Action"),
+            "off-screen lower navigation page must be hidden from AccessKit: {labels:?}"
+        );
+
+        let told = super::tab_and_activate(&mut root, 6);
+        assert!(told.contains(&2), "top page action must remain focusable");
+        assert!(
+            !told.contains(&1),
+            "off-screen lower navigation page must not be Tab-focusable: {told:?}"
         );
     }
 }
