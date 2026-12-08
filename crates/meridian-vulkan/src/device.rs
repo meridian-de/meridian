@@ -840,6 +840,14 @@ impl Device {
         })
     }
 
+    pub(crate) fn device_local_bytes(&self) -> u64 {
+        let count = (self.memory.memory_heap_count as usize).min(self.memory.memory_heaps.len());
+        self.memory.memory_heaps[..count]
+            .iter()
+            .filter(|heap| heap.flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL))
+            .fold(0u64, |sum, heap| sum.saturating_add(heap.size))
+    }
+
     /// The properties of memory type `index`.
     pub fn memory_flags(&self, index: u32) -> vk::MemoryPropertyFlags {
         self.memory.memory_types[index as usize].property_flags

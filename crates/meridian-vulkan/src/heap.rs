@@ -22,6 +22,9 @@ use crate::{Device, VulkanError, image::SPARE_FOR};
 /// all of it at once, and room made ahead of need is cleared before it is
 /// needed, if it ever is (a 64 MB block took 27 ms on the tablet).
 const SMALLEST_BLOCK: u64 = 4 << 20;
+// Keep at most 1/128 of device-local memory in reserved spare blocks so
+// low-VRAM GPUs stay lean.
+const MAX_RESERVE_SHARE: u64 = 128;
 
 pub(crate) struct Heap {
     device: Arc<Device>,
@@ -32,6 +35,17 @@ pub(crate) struct Heap {
 struct Blocks {
     blocks: Vec<Block>,
     made: u64,
+    reserve: Option<(u32, u64)>,
+}
+
+impl Blocks {
+    fn shared_free_bytes(&self, kind: u32) -> u64 {
+        self.blocks
+            .iter()
+            .filter(|block| !block.dedicated && block.shared && block.kind == kind)
+            .map(|block| block.free.total())
+            .fold(0u64, u64::saturating_add)
+    }
 }
 
 struct Block {
@@ -97,24 +111,8 @@ impl Heap {
             Some(_) => size,
             None => size.max(SMALLEST_BLOCK),
         };
-        let mut info = vk::MemoryAllocateInfo::default()
-            .allocation_size(made)
-            .memory_type_index(kind);
-        let mut own =
-            dedicated.map(|image| vk::MemoryDedicatedAllocateInfo::default().image(image));
-        if let Some(own) = &mut own {
-            info = info.push_next(own);
-        }
-        // SAFETY: the info is valid for the call.
         let memory =
-            unsafe { self.device.device.allocate_memory(&info, None) }.map_err(|error| {
-                if error == vk::Result::ERROR_DEVICE_LOST {
-                    self.device.mark_lost();
-                    VulkanError::Call("allocating image memory", error)
-                } else {
-                    VulkanError::NoMemory("an image")
-                }
-            })?;
+            self.allocate_block_memory(made, kind, dedicated, "allocating image memory")?;
         blocks.made += 1;
         let mut block = Block {
             id: blocks.made,
@@ -130,6 +128,70 @@ impl Heap {
         let bound = self.bound(&block, 0, size);
         blocks.blocks.push(block);
         Ok(bound)
+    }
+
+    pub(crate) fn warm_shared_block(
+        &self,
+        memory_type_bits: u32,
+        target_bytes: u64,
+    ) -> Result<bool, VulkanError> {
+        self.device.ensure_alive("warming image memory")?;
+        let kind = self
+            .device
+            .memory_type(memory_type_bits, vk::MemoryPropertyFlags::DEVICE_LOCAL)
+            .ok_or(VulkanError::NoMemory("an image"))?;
+        let cap = self.device.device_local_bytes() / MAX_RESERVE_SHARE;
+        let effective = target_bytes.min(cap);
+        let mut blocks = self.blocks.lock().unwrap_or_else(PoisonError::into_inner);
+        if effective < SMALLEST_BLOCK {
+            blocks.reserve = None;
+            return Ok(false);
+        }
+        blocks.reserve = Some((kind, effective));
+        if blocks.shared_free_bytes(kind) >= effective {
+            return Ok(false);
+        }
+        let memory =
+            self.allocate_block_memory(SMALLEST_BLOCK, kind, None, "warming image memory")?;
+        blocks.made += 1;
+        let id = blocks.made;
+        blocks.blocks.push(Block {
+            id,
+            memory,
+            size: SMALLEST_BLOCK,
+            kind,
+            dedicated: false,
+            shared: true,
+            free: Ranges::new(SMALLEST_BLOCK),
+            emptied: Some(Instant::now()),
+        });
+        Ok(true)
+    }
+
+    fn allocate_block_memory(
+        &self,
+        size: u64,
+        kind: u32,
+        dedicated: Option<vk::Image>,
+        what: &'static str,
+    ) -> Result<vk::DeviceMemory, VulkanError> {
+        let mut info = vk::MemoryAllocateInfo::default()
+            .allocation_size(size)
+            .memory_type_index(kind);
+        let mut own =
+            dedicated.map(|image| vk::MemoryDedicatedAllocateInfo::default().image(image));
+        if let Some(own) = &mut own {
+            info = info.push_next(own);
+        }
+        // SAFETY: the info and any chained dedicated-allocation info live through the call.
+        unsafe { self.device.device.allocate_memory(&info, None) }.map_err(|error| {
+            if error == vk::Result::ERROR_DEVICE_LOST {
+                self.device.mark_lost();
+                VulkanError::Call(what, error)
+            } else {
+                VulkanError::NoMemory("an image")
+            }
+        })
     }
 
     fn bound(self: &Arc<Self>, block: &Block, offset: u64, size: u64) -> Bound {
@@ -149,26 +211,71 @@ impl Heap {
 
     pub(crate) fn until(&self) -> Option<Instant> {
         let blocks = self.blocks.lock().unwrap_or_else(PoisonError::into_inner);
+        let reserve = blocks
+            .reserve
+            .map(|(kind, bytes)| (kind, bytes, blocks.shared_free_bytes(kind)));
         blocks
             .blocks
             .iter()
-            .filter_map(|block| block.emptied)
+            .filter_map(|block| {
+                let emptied = block.emptied?;
+                if let Some((kind, bytes, free)) = reserve
+                    && !block.dedicated
+                    && block.shared
+                    && block.kind == kind
+                    && free.saturating_sub(block.size) < bytes
+                {
+                    return None;
+                }
+                Some(emptied)
+            })
             .min()
             .map(|emptied| emptied + SPARE_FOR)
     }
 
     pub(crate) fn let_go(&self, now: Instant) {
         let mut blocks = self.blocks.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut reserve = blocks
+            .reserve
+            .map(|(kind, bytes)| (kind, bytes, blocks.shared_free_bytes(kind)));
+        let mut expired: Vec<(usize, Instant)> = blocks
+            .blocks
+            .iter()
+            .enumerate()
+            .filter_map(|(at, block)| {
+                let emptied = block.emptied?;
+                (now.saturating_duration_since(emptied) >= SPARE_FOR).then_some((at, emptied))
+            })
+            .collect();
+        if expired.is_empty() {
+            return;
+        }
+        expired.sort_by_key(|&(_, emptied)| emptied);
+        let mut drop_flags = vec![false; blocks.blocks.len()];
+        for (at, _) in expired {
+            let block = &blocks.blocks[at];
+            if let Some((kind, bytes, free)) = &mut reserve
+                && !block.dedicated
+                && block.shared
+                && block.kind == *kind
+            {
+                if free.saturating_sub(block.size) < *bytes {
+                    continue;
+                }
+                *free = free.saturating_sub(block.size);
+            }
+            drop_flags[at] = true;
+        }
         let device = &self.device.device;
+        let mut index = 0;
         blocks.blocks.retain(|block| {
-            let over = block
-                .emptied
-                .is_some_and(|emptied| now.saturating_duration_since(emptied) >= SPARE_FOR);
-            if over {
+            let drop_it = drop_flags[index];
+            index += 1;
+            if drop_it {
                 // SAFETY: nothing is bound into it any more.
                 unsafe { device.free_memory(block.memory, None) };
             }
-            !over
+            !drop_it
         });
     }
 

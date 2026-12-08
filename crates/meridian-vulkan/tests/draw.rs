@@ -4,7 +4,11 @@
 //! or plane by plane.
 
 use crate::support;
-use std::{os::fd::AsFd, sync::Arc, time::Duration};
+use std::{
+    os::fd::AsFd,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use gbm::{BufferObject, BufferObjectFlags, Format as GbmFormat, Modifier};
 use meridian_vulkan::{
@@ -1600,4 +1604,82 @@ fn failed_renderer_wait_preserves_batched_open_recording_and_layouts() {
         pixels.chunks_exact(4).all(|p| p == [0, 255, 0, 255]),
         "batched draw in open recording was lost"
     );
+}
+
+#[test]
+fn warm_shared_block_steps_reuses_retains_reserve_and_frees_on_pressure() {
+    let gpu = gpu();
+    let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");
+    let block = 4 << 20;
+    let target = 2 * block;
+
+    assert!(renderer.warm_shared_block(target).expect("first block"));
+    assert_eq!(renderer.gpu_memory().1, block);
+    assert!(renderer.spares_until().is_none());
+
+    assert!(renderer.warm_shared_block(target).expect("second block"));
+    assert_eq!(renderer.gpu_memory().1, target);
+    assert!(!renderer.warm_shared_block(target).expect("at target"));
+    assert_eq!(renderer.gpu_memory().1, target);
+    assert!(renderer.spares_until().is_none());
+
+    let small = renderer
+        .create_texture(ABGR, (64, 64), "test-small")
+        .expect("small texture");
+    let (held, unused) = renderer.gpu_memory();
+    let held_bytes: u64 = held.iter().map(|entry| entry.bytes).sum();
+    assert!(
+        unused < target,
+        "small texture should bind inside warmed block"
+    );
+    assert_eq!(held_bytes + unused, target, "no extra block allocated");
+    drop(small);
+    assert_eq!(renderer.gpu_memory().1, target);
+    assert!(renderer.spares_until().is_none());
+
+    let mut textures = Vec::new();
+    for _ in 0..16 {
+        textures.push(
+            renderer
+                .create_texture(ABGR, (512, 512), "test-spill")
+                .expect("spill texture"),
+        );
+        let (held, unused) = renderer.gpu_memory();
+        let total = held.iter().map(|entry| entry.bytes).sum::<u64>() + unused;
+        if total > target {
+            break;
+        }
+    }
+    drop(textures);
+    assert!(
+        renderer.gpu_memory().1 > target,
+        "spilled allocation must create at least one excess block"
+    );
+    let until = renderer.spares_until().expect("excess block expires");
+    renderer.let_go_of_spares(until);
+    for _ in 0..4 {
+        if let Some(next) = renderer.spares_until() {
+            renderer.let_go_of_spares(next);
+        }
+    }
+    assert_eq!(renderer.gpu_memory().1, target);
+    assert!(renderer.spares_until().is_none());
+
+    renderer.let_go_of_spares(Instant::now() + Duration::from_hours(1));
+    assert_eq!(renderer.gpu_memory().1, target);
+
+    renderer.let_go_of_all_spares();
+    assert_eq!(renderer.gpu_memory().1, 0);
+
+    assert!(!renderer.warm_shared_block(0).expect("clear reserve"));
+    drop(
+        renderer
+            .create_texture(ABGR, (64, 64), "test-unreserved")
+            .expect("unreserved texture"),
+    );
+    let until = renderer
+        .spares_until()
+        .expect("unreserved empty block expires normally");
+    renderer.let_go_of_spares(until);
+    assert_eq!(renderer.gpu_memory().1, 0);
 }

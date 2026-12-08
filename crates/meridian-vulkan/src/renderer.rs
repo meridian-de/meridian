@@ -842,6 +842,7 @@ pub struct Renderer {
     released: Arc<Released>,
     staging: Arc<Spares<Mapped>>,
     heap: Arc<Heap>,
+    shared_image_memory_bits: Option<u32>,
     held: Arc<Held>,
     timeline: Arc<Timeline>,
     pub(crate) pipelines: Pipelines,
@@ -888,6 +889,7 @@ impl Renderer {
             timing_passes: false,
             passes: Vec::new(),
             heap: Arc::new(Heap::new(device)),
+            shared_image_memory_bits: None,
             held: Arc::default(),
             staging: Arc::default(),
             released: Arc::default(),
@@ -2045,6 +2047,53 @@ impl Renderer {
     pub fn let_go_of_all_spares(&self) {
         self.heap.let_go_of_empty();
         self.staging.let_go_of_all();
+    }
+
+    /// Allocates at most one spare shared image memory block toward
+    /// `target_bytes` (capped to a small fraction of device-local memory) so
+    /// later small-image allocations avoid main-thread allocation stalls.
+    /// Returns `true` when a block was allocated.
+    ///
+    /// # Errors
+    /// When the device is lost or has no matching device-local memory.
+    pub fn warm_shared_block(&mut self, target_bytes: u64) -> Result<bool, VulkanError> {
+        let bits = self.shared_image_memory_bits()?;
+        self.heap.warm_shared_block(bits, target_bytes)
+    }
+
+    fn shared_image_memory_bits(&mut self) -> Result<u32, VulkanError> {
+        if let Some(bits) = self.shared_image_memory_bits {
+            return Ok(bits);
+        }
+        self.device.ensure_alive("probing image memory")?;
+        let usage = vk::ImageUsageFlags::SAMPLED
+            | vk::ImageUsageFlags::COLOR_ATTACHMENT
+            | vk::ImageUsageFlags::TRANSFER_SRC
+            | vk::ImageUsageFlags::TRANSFER_DST;
+        let info = vk::ImageCreateInfo::default()
+            .image_type(vk::ImageType::TYPE_2D)
+            .format(vk::Format::R8G8B8A8_UNORM)
+            .extent(vk::Extent3D {
+                width: 1,
+                height: 1,
+                depth: 1,
+            })
+            .mip_levels(1)
+            .array_layers(1)
+            .samples(vk::SampleCountFlags::TYPE_1)
+            .tiling(vk::ImageTiling::OPTIMAL)
+            .usage(usage)
+            .initial_layout(vk::ImageLayout::UNDEFINED);
+        let raw = &self.device.device;
+        // SAFETY: the info is valid for the call.
+        let image = unsafe { raw.create_image(&info, None) }
+            .called_on(&self.device, "probing image memory")?;
+        // SAFETY: the image was just created on this device.
+        let requirements = unsafe { raw.get_image_memory_requirements(image) };
+        // SAFETY: the image was never bound or used and is destroyed immediately.
+        unsafe { raw.destroy_image(image, None) };
+        self.shared_image_memory_bits = Some(requirements.memory_type_bits);
+        Ok(requirements.memory_type_bits)
     }
 
     /// Lets go of what ended runs used.
