@@ -1311,16 +1311,18 @@ impl<M: Clone + 'static> Chrome<'_, M> {
     }
 
     fn leading_buttons(back: Option<M>, extra: Vec<View<M>>) -> Vec<View<M>> {
-        match back {
-            Some(back) => vec![
+        let mut buttons = Vec::with_capacity(extra.len() + usize::from(back.is_some()));
+        if let Some(back) = back {
+            buttons.push(
                 icon_button("go-previous-symbolic", tr!("back"))
                     .on_toolbar()
                     .on_press(back)
                     .key("back")
                     .into(),
-            ],
-            None => extra,
+            );
         }
+        buttons.extend(extra);
+        buttons
     }
 
     #[track_caller]
@@ -4153,5 +4155,66 @@ mod tests {
             !told.contains(&1),
             "off-screen lower page must not be Tab-focusable: {told:?}"
         );
+    }
+
+    #[test]
+    fn page_leading_controls_are_preserved_after_back_button() {
+        let _loop = meridian_loop::Loop::new().expect("loop");
+        let mut win = AppWindow::on_run(None, About::default(), &noop_run());
+        win.update(AppWindowMessage::Sized(480.0, 600.0));
+        let labels_of = |root: &crate::tree::Node<i32>| -> Vec<String> {
+            crate::access::tree(root, (crate::access::Role::Window, ""), None, &[])
+                .nodes
+                .into_iter()
+                .filter_map(|(_, n)| n.label().map(str::to_owned))
+                .collect()
+        };
+        let back_label = tr!("back");
+
+        let page = Page::new(label("Body"))
+            .title("Item")
+            .back(1)
+            .leading(button("Filter").on_press(2))
+            .leading(button("Refresh").on_press(3));
+        let surface = win.managed_window(
+            "detail",
+            WindowOptions::default(),
+            Body::page(page),
+            noop_run(),
+            Rc::new(|| {}),
+            1.0,
+        );
+        let root = drawn(surface.into_root(), 480.0, 600.0);
+        let (leading, _, _) = find_key(&root, Key::of("leading")).expect("leading capsule");
+        let row = &leading.children[0];
+        assert_eq!(row.children.len(), 3, "back button plus both leading items");
+        assert!(row.children[0].key == Some(Key::of("back")));
+        assert!(row.children[0].place.x < row.children[1].place.x);
+        assert!(row.children[1].place.x < row.children[2].place.x);
+        let labels = labels_of(&root);
+        assert!(labels.contains(&back_label));
+        assert!(labels.iter().any(|l| l == "Filter"));
+        assert!(labels.iter().any(|l| l == "Refresh"));
+
+        let list_body = Body::list(
+            label("List"),
+            Some(
+                Page::new(label("Detail"))
+                    .title("Detail")
+                    .leading(button("Pin").on_press(2)),
+            ),
+            1,
+        );
+        let list_surface = win.managed_window(
+            "narrow-list",
+            WindowOptions::default(),
+            list_body,
+            noop_run(),
+            Rc::new(|| {}),
+            1.0,
+        );
+        let list_labels = labels_of(&drawn(list_surface.into_root(), 480.0, 600.0));
+        assert!(list_labels.contains(&back_label));
+        assert!(list_labels.iter().any(|l| l == "Pin"));
     }
 }
