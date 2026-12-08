@@ -518,9 +518,8 @@ pub struct Style {
 
 impl Style {
     pub fn new(choices: Choices) -> Self {
-        let scheme = choices.scheme;
+        let (scheme, accent) = (choices.scheme, choices.accent);
         let dark = scheme == Scheme::Dark;
-        let accent = choices.accent;
         // Grays by their Oklab lightness and chroma, in the accent's hue.
         let grey = |lightness: f32, chroma: f32| {
             rgb(meridian_accent::grey(accent, lightness, chroma), 1.0)
@@ -572,6 +571,7 @@ impl Style {
         // and how light in the dark one: the accent's a little darker, to
         // read on its own soft tint and on the sidebar.
         let (accent_ink, signal_ink) = ((0.45, 0.85), (0.5, 0.78));
+        let destructive = Signal::new(danger, WHITE, scheme, signal_ink);
         Self {
             scheme,
             glass: choices.glass && !choices.app,
@@ -607,10 +607,10 @@ impl Style {
                 foreground: meridian_accent::foreground_rgba(accent),
                 ..Signal::new(accent, WHITE, scheme, accent_ink)
             },
-            destructive: Signal::new(danger, WHITE, scheme, signal_ink),
+            destructive,
             success: Signal::new(green, WHITE, scheme, signal_ink),
             warning: Signal::new(yellow, black(0.8), scheme, signal_ink),
-            error: Signal::new(danger, WHITE, scheme, signal_ink),
+            error: destructive,
             readings: if dark {
                 Readings::DARK
             } else {

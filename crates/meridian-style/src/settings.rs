@@ -64,11 +64,26 @@ fn surface_tint(tint: bool, strength: f64) -> f32 {
 /// desktop.
 pub struct Session(Source);
 
+#[derive(Default)]
+struct Cached {
+    choices: Option<Choices>,
+    text: Option<(String, f64)>,
+    rendering: Option<Rendering>,
+}
+
+impl Cached {
+    fn clear(&mut self) {
+        self.choices = None;
+        self.text = None;
+        self.rendering = None;
+    }
+}
+
 enum Source {
     Settings {
         config: Store,
         following: RefCell<Vec<meridian_loop::Source>>,
-        cached_choices: Rc<Cell<Option<Choices>>>,
+        cached: Rc<RefCell<Cached>>,
     },
     Portal(Rc<Portal>),
 }
@@ -139,13 +154,56 @@ fn config_rendering(config: &Store) -> Rendering {
     }
 }
 
+fn read_cached<T: Clone>(
+    cache: &RefCell<Cached>,
+    watched: bool,
+    slot: impl Fn(&mut Cached) -> &mut Option<T>,
+    load: impl FnOnce() -> T,
+) -> T {
+    if watched && let Some(value) = slot(&mut cache.borrow_mut()).as_ref() {
+        return value.clone();
+    }
+    let loaded = load();
+    if watched {
+        *slot(&mut cache.borrow_mut()) = Some(loaded.clone());
+    }
+    loaded
+}
+
+fn cached_choices(config: &Store, watched: bool, cache: &RefCell<Cached>) -> Choices {
+    read_cached(
+        cache,
+        watched,
+        |cached| &mut cached.choices,
+        || choices(&config.get(), &config.get(), &config.get(), &config.get()),
+    )
+}
+
+fn cached_text(config: &Store, watched: bool, cache: &RefCell<Cached>) -> (String, f64) {
+    read_cached(
+        cache,
+        watched,
+        |cached| &mut cached.text,
+        || config_text(config),
+    )
+}
+
+fn cached_rendering(config: &Store, watched: bool, cache: &RefCell<Cached>) -> Rendering {
+    read_cached(
+        cache,
+        watched,
+        |cached| &mut cached.rendering,
+        || config_rendering(config),
+    )
+}
+
 impl Session {
     /// The session's own settings, from its settings files.
     pub fn open() -> Self {
         Self(Source::Settings {
             config: Store::desktop(),
             following: RefCell::default(),
-            cached_choices: Rc::new(Cell::new(None)),
+            cached: Rc::new(RefCell::new(Cached::default())),
         })
     }
 
@@ -181,19 +239,8 @@ impl Session {
             Source::Settings {
                 config,
                 following,
-                cached_choices,
-            } => {
-                if !following.borrow().is_empty()
-                    && let Some(cached) = cached_choices.get()
-                {
-                    return cached;
-                }
-                let loaded = choices(&config.get(), &config.get(), &config.get(), &config.get());
-                if !following.borrow().is_empty() {
-                    cached_choices.set(Some(loaded));
-                }
-                loaded
-            }
+                cached,
+            } => cached_choices(config, !following.borrow().is_empty(), cached),
             Source::Portal(portal) => portal.choices(),
         }
     }
@@ -202,8 +249,16 @@ impl Session {
     /// how much larger than chosen all text is.
     pub fn text(&self) -> (String, f64) {
         match &self.0 {
-            Source::Settings { config, .. } => config_text(config),
-            Source::Portal(portal) if !portal.ready.get() => config_text(&portal.fallback),
+            Source::Settings {
+                config,
+                following,
+                cached,
+            } => cached_text(config, !following.borrow().is_empty(), cached),
+            Source::Portal(portal) if !portal.ready.get() => cached_text(
+                &portal.fallback,
+                !portal.following.borrow().is_empty(),
+                &portal.cached,
+            ),
             Source::Portal(_) => {
                 let font = self.string(INTERFACE, "font-name").unwrap_or_default();
                 let scale = self
@@ -217,8 +272,16 @@ impl Session {
 
     pub fn rendering(&self) -> Rendering {
         match &self.0 {
-            Source::Settings { config, .. } => config_rendering(config),
-            Source::Portal(portal) if !portal.ready.get() => config_rendering(&portal.fallback),
+            Source::Settings {
+                config,
+                following,
+                cached,
+            } => cached_rendering(config, !following.borrow().is_empty(), cached),
+            Source::Portal(portal) if !portal.ready.get() => cached_rendering(
+                &portal.fallback,
+                !portal.following.borrow().is_empty(),
+                &portal.cached,
+            ),
             Source::Portal(portal) => Rendering {
                 hinting: self.string(INTERFACE, "font-hinting").unwrap_or_default(),
                 icon_theme: self.string(INTERFACE, "icon-theme").unwrap_or_default(),
@@ -257,15 +320,15 @@ impl Session {
             Source::Settings {
                 config,
                 following,
-                cached_choices,
+                cached,
             } => {
-                cached_choices.set(None);
-                let invalidate = Rc::clone(cached_choices);
+                cached.borrow_mut().clear();
+                let invalidate = Rc::clone(cached);
                 following.borrow_mut().extend(meridian_loop::follow(
                     config,
                     FOLLOWED_GROUPS,
                     move |_| {
-                        invalidate.set(None);
+                        invalidate.borrow_mut().clear();
                         changed();
                     },
                 ));
@@ -283,6 +346,7 @@ struct Portal {
     failed: Cell<bool>,
     fallback: Store,
     following: RefCell<Vec<meridian_loop::Source>>,
+    cached: RefCell<Cached>,
     values: RefCell<HashMap<(String, String), OwnedValue>>,
     told: RefCell<Vec<Box<dyn Fn()>>>,
     changes: RefCell<Option<meridian_loop::Task>>,
@@ -342,6 +406,7 @@ impl Portal {
             failed: Cell::new(false),
             fallback: desktop_settings(),
             following: RefCell::default(),
+            cached: RefCell::default(),
             values: RefCell::default(),
             told: RefCell::default(),
             changes: RefCell::default(),
@@ -355,6 +420,7 @@ impl Portal {
             failed: Cell::new(false),
             fallback: desktop_settings(),
             following: RefCell::default(),
+            cached: RefCell::default(),
             values: RefCell::new(flatten_namespaces(read)),
             told: RefCell::default(),
             changes: RefCell::default(),
@@ -373,6 +439,7 @@ impl Portal {
 
     fn mark_failed(self: &Rc<Self>) {
         self.failed.set(true);
+        self.cached.borrow_mut().clear();
         self.follow_fallback();
     }
 
@@ -383,12 +450,14 @@ impl Portal {
         {
             return;
         }
+        self.cached.borrow_mut().clear();
         let weak = Rc::downgrade(self);
         self.following.borrow_mut().extend(meridian_loop::follow(
             &self.fallback,
             FOLLOWED_GROUPS,
             move |_| {
                 if let Some(portal) = weak.upgrade() {
+                    portal.cached.borrow_mut().clear();
                     portal.notify();
                 }
             },
@@ -405,11 +474,10 @@ impl Portal {
 
     fn choices(&self) -> Choices {
         if !self.ready.get() {
-            return choices(
-                &self.fallback.get(),
-                &self.fallback.get(),
-                &self.fallback.get(),
-                &self.fallback.get(),
+            return cached_choices(
+                &self.fallback,
+                !self.following.borrow().is_empty(),
+                &self.cached,
             );
         }
         self.choices_with(&self.fallback)
@@ -594,6 +662,7 @@ async fn start_portal(weak: Weak<Portal>, followed: Connection, read_on: Connect
     portal.values.replace(flatten_namespaces(read));
     portal.ready.set(true);
     portal.following.borrow_mut().clear();
+    portal.cached.borrow_mut().clear();
     portal.notify();
     drop(portal);
     follow(weak, changes).await;
@@ -758,22 +827,40 @@ mod tests {
         assert!(chosen.surface_tint.abs() < f32::EPSILON && chosen.glass_tint > 0.0);
     }
 
+    fn wait_for_notification(
+        looping: &mut meridian_loop::Loop,
+        notified: &std::cell::Cell<usize>,
+        expected: usize,
+    ) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while notified.get() < expected && std::time::Instant::now() < deadline {
+            looping
+                .turn(Some(std::time::Duration::from_millis(20)))
+                .expect("loop turn");
+        }
+        assert!(
+            notified.get() >= expected,
+            "watcher must fire at least {expected} times"
+        );
+    }
+
     #[test]
     fn session_choices_caches_while_following_and_invalidates_on_change() {
-        use super::{Cell, Rc, RefCell, Session, Source};
         use meridian_config::{
             Store,
             groups::{Appearance, Style},
         };
 
+        use super::{Cached, Cell, Rc, RefCell, Session, Source};
+
         let mut looping = meridian_loop::Loop::new().expect("loop");
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir().expect("tempdir");
         let config = Store::at(dir.path());
-        let cached = Rc::new(Cell::new(None));
+        let cached = Rc::new(RefCell::new(Cached::default()));
         let session = Session(Source::Settings {
             config: config.clone(),
             following: RefCell::default(),
-            cached_choices: Rc::clone(&cached),
+            cached: Rc::clone(&cached),
         });
 
         let notified = Rc::new(Cell::new(0_usize));
@@ -782,27 +869,201 @@ mod tests {
 
         assert_eq!(session.choices().scheme, Scheme::Light);
         assert!(
-            cached.get().is_some(),
+            cached.borrow().choices.is_some(),
             "Session::choices must cache parsed TOML while file watcher is active"
         );
 
         config
             .update::<Appearance>(|appearance| appearance.style = Style::Dark)
-            .unwrap();
+            .expect("update appearance");
 
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-        while notified.get() == 0 && std::time::Instant::now() < deadline {
-            looping
-                .turn(Some(std::time::Duration::from_millis(20)))
-                .unwrap();
-        }
-        assert!(notified.get() > 0, "watcher must fire on Appearance update");
+        wait_for_notification(&mut looping, &notified, 1);
         assert!(
-            cached.get().is_none(),
+            cached.borrow().choices.is_none(),
             "watcher must invalidate cached choices before next read"
         );
         assert_eq!(session.choices().scheme, Scheme::Dark);
-        assert_eq!(cached.get().map(|c| c.scheme), Some(Scheme::Dark));
+        assert_eq!(
+            cached.borrow().choices.map(|c| c.scheme),
+            Some(Scheme::Dark)
+        );
+    }
+
+    #[test]
+    fn session_text_and_rendering_cache_while_following_and_invalidate_on_change() {
+        use meridian_config::{
+            Store,
+            groups::{Fonts, Motion, Themes},
+        };
+
+        use super::{Cached, Cell, Rc, RefCell, Session, Source};
+
+        let mut looping = meridian_loop::Loop::new().expect("loop");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let config = Store::at(dir.path());
+        let cached = Rc::new(RefCell::new(Cached::default()));
+        let session = Session(Source::Settings {
+            config: config.clone(),
+            following: RefCell::default(),
+            cached: Rc::clone(&cached),
+        });
+
+        let notified = Rc::new(Cell::new(0_usize));
+        let bump = Rc::clone(&notified);
+        session.connect_changed(move || bump.set(bump.get() + 1));
+
+        let _ = session.text();
+        let _ = session.rendering();
+        assert!(cached.borrow().text.is_some());
+        assert!(cached.borrow().rendering.is_some());
+
+        let before = notified.get();
+        config
+            .update::<Motion>(|motion| {
+                motion.speed = 2.0;
+                motion.reduced_motion = true;
+            })
+            .expect("update motion");
+        wait_for_notification(&mut looping, &notified, before + 1);
+        assert!(cached.borrow().text.is_none());
+        assert!(cached.borrow().rendering.is_none());
+        let rendering = session.rendering();
+        assert!((rendering.speed - 2.0).abs() < f64::EPSILON);
+        assert!(rendering.reduced_motion);
+        assert!(cached.borrow().rendering.is_some());
+
+        let before = notified.get();
+        config
+            .update::<Fonts>(|fonts| {
+                fonts.interface = "Inter 12".to_owned();
+                fonts.text_scaling = 1.25;
+            })
+            .expect("update fonts");
+        wait_for_notification(&mut looping, &notified, before + 1);
+        assert!(cached.borrow().text.is_none());
+        assert!(cached.borrow().rendering.is_none());
+        assert_eq!(session.text(), ("Inter 12".to_owned(), 1.25));
+        assert!(cached.borrow().text.is_some());
+
+        let before = notified.get();
+        config
+            .update::<Themes>(|themes| themes.icons = "TestIcons".to_owned())
+            .expect("update themes");
+        wait_for_notification(&mut looping, &notified, before + 1);
+        assert!(cached.borrow().rendering.is_none());
+        assert_eq!(session.rendering().icon_theme, "TestIcons");
+        assert!(cached.borrow().rendering.is_some());
+    }
+
+    #[test]
+    fn unwatched_session_does_not_cache_and_reads_fresh_updates() {
+        use meridian_config::{
+            Store,
+            groups::{Appearance, Fonts, Motion, Style},
+        };
+
+        use super::{Cached, Rc, RefCell, Session, Source};
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let config = Store::at(dir.path());
+        let cached = Rc::new(RefCell::new(Cached::default()));
+        let session = Session(Source::Settings {
+            config: config.clone(),
+            following: RefCell::default(),
+            cached: Rc::clone(&cached),
+        });
+
+        assert_eq!(session.choices().scheme, Scheme::Light);
+        let _ = session.text();
+        assert!(session.rendering().animations);
+        assert!(cached.borrow().choices.is_none());
+        assert!(cached.borrow().text.is_none());
+        assert!(cached.borrow().rendering.is_none());
+
+        config
+            .update::<Appearance>(|appearance| appearance.style = Style::Dark)
+            .expect("update appearance");
+        config
+            .update::<Fonts>(|fonts| {
+                fonts.interface = "Sans 13".to_owned();
+                fonts.text_scaling = 1.5;
+            })
+            .expect("update fonts");
+        config
+            .update::<Motion>(|motion| motion.animations = false)
+            .expect("update motion");
+
+        assert_eq!(session.choices().scheme, Scheme::Dark);
+        assert_eq!(session.text(), ("Sans 13".to_owned(), 1.5));
+        assert!(!session.rendering().animations);
+        assert!(cached.borrow().choices.is_none());
+        assert!(cached.borrow().text.is_none());
+        assert!(cached.borrow().rendering.is_none());
+    }
+
+    #[test]
+    fn portal_fallback_caches_while_following_and_invalidates_on_change() {
+        use meridian_config::{
+            Store,
+            groups::{Appearance, Fonts, Motion, Style},
+        };
+
+        use super::{Cell, Portal, Rc, RefCell, Session, Source};
+
+        let mut looping = meridian_loop::Loop::new().expect("loop");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let config = Store::at(dir.path());
+        let portal = Rc::new(Portal {
+            ready: Cell::new(false),
+            failed: Cell::new(false),
+            fallback: config.clone(),
+            following: RefCell::default(),
+            cached: RefCell::default(),
+            values: RefCell::default(),
+            told: RefCell::default(),
+            changes: RefCell::default(),
+        });
+        let session = Session(Source::Portal(Rc::clone(&portal)));
+
+        let _ = session.choices();
+        let _ = session.text();
+        let _ = session.rendering();
+        assert!(portal.cached.borrow().choices.is_none());
+        assert!(portal.cached.borrow().text.is_none());
+        assert!(portal.cached.borrow().rendering.is_none());
+
+        let notified = Rc::new(Cell::new(0_usize));
+        let bump = Rc::clone(&notified);
+        session.connect_changed(move || bump.set(bump.get() + 1));
+        portal.mark_failed();
+
+        assert_eq!(session.choices().scheme, Scheme::Light);
+        let _ = session.text();
+        assert!(!session.rendering().reduced_motion);
+        assert!(portal.cached.borrow().choices.is_some());
+        assert!(portal.cached.borrow().text.is_some());
+        assert!(portal.cached.borrow().rendering.is_some());
+
+        config
+            .update::<Appearance>(|appearance| appearance.style = Style::Dark)
+            .expect("update appearance");
+        config
+            .update::<Fonts>(|fonts| fonts.text_scaling = 1.25)
+            .expect("update fonts");
+        config
+            .update::<Motion>(|motion| motion.reduced_motion = true)
+            .expect("update motion");
+
+        wait_for_notification(&mut looping, &notified, 1);
+        assert!(portal.cached.borrow().choices.is_none());
+        assert!(portal.cached.borrow().text.is_none());
+        assert!(portal.cached.borrow().rendering.is_none());
+        assert_eq!(session.choices().scheme, Scheme::Dark);
+        assert!((session.text().1 - 1.25).abs() < f64::EPSILON);
+        assert!(session.rendering().reduced_motion);
+        assert!(portal.cached.borrow().choices.is_some());
+        assert!(portal.cached.borrow().text.is_some());
+        assert!(portal.cached.borrow().rendering.is_some());
     }
 
     #[test]
