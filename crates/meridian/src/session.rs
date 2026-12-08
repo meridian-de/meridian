@@ -116,11 +116,7 @@ impl DesktopSession {
     /// Tells D-Bus and systemd of names that changed, for what they start
     /// from now on.
     pub fn rename(&mut self, named: &[(&str, String)]) {
-        for (name, value) in named {
-            if let Some((_, set)) = self.exported.iter_mut().find(|(set, _)| set == name) {
-                set.clone_from(value);
-            }
-        }
+        self.record_renamed(named);
         let renamed: Vec<(String, String)> = named
             .iter()
             .map(|(name, value)| ((*name).to_owned(), value.clone()))
@@ -132,18 +128,31 @@ impl DesktopSession {
         });
     }
 
+    fn record_renamed(&mut self, named: &[(&str, String)]) {
+        for (name, value) in named {
+            if let Some((_, set)) = self.exported.iter_mut().find(|(set, _)| set == name) {
+                set.clone_from(value);
+            } else {
+                self.exported.push(((*name).to_owned(), value.clone()));
+            }
+        }
+    }
+
+    fn unset_names(&self) -> Vec<&str> {
+        self.exported
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .filter(|&name| name != DATA_DIRS)
+            .collect()
+    }
+
     /// Ends the graphical session for systemd, and takes the session's names
     /// back from it, whose services outlive the session.
     pub fn end(&self) {
         let Some(bus) = session_bus() else {
             return;
         };
-        let names: Vec<&str> = self
-            .exported
-            .iter()
-            .map(|(name, _)| name.as_str())
-            .filter(|&name| name != DATA_DIRS)
-            .collect();
+        let names = self.unset_names();
         call(&bus, SYSTEMD, "StopUnit", &(TARGET, "replace"));
         call(&bus, SYSTEMD, "UnsetEnvironment", &(names,));
         // Its data directories as they were, which the services that
@@ -532,5 +541,49 @@ fn launch(
             }
         }
         Err(error) => warn!("cannot autostart {}: {error}", path.display()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rename_tracks_added_variables_for_unset_without_duplicates() {
+        let mut session = DesktopSession {
+            exported: vec![
+                ("WAYLAND_DISPLAY".to_owned(), "wayland-1".to_owned()),
+                (DATA_DIRS.to_owned(), "/usr/share".to_owned()),
+            ],
+            accent_icons: AccentIcons::default(),
+        };
+
+        session.record_renamed(&[
+            ("XCURSOR_THEME", "cursor-a".to_owned()),
+            ("XCURSOR_SIZE", "24".to_owned()),
+        ]);
+        assert_eq!(
+            session.unset_names(),
+            vec!["WAYLAND_DISPLAY", "XCURSOR_THEME", "XCURSOR_SIZE"]
+        );
+
+        session.record_renamed(&[
+            ("XCURSOR_THEME", "cursor-b".to_owned()),
+            ("XCURSOR_SIZE", "32".to_owned()),
+        ]);
+        assert_eq!(
+            session.unset_names(),
+            vec!["WAYLAND_DISPLAY", "XCURSOR_THEME", "XCURSOR_SIZE"]
+        );
+        assert!(
+            session
+                .exported
+                .contains(&("XCURSOR_THEME".to_owned(), "cursor-b".to_owned()))
+        );
+        assert!(
+            session
+                .exported
+                .contains(&("XCURSOR_SIZE".to_owned(), "32".to_owned()))
+        );
     }
 }
