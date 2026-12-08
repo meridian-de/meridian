@@ -219,22 +219,16 @@ impl Swapchain {
         let Memory::Dumb(dumb) = &mut self.slots[index].memory else {
             return Err(KmsError::Missing("a buffer in memory"));
         };
+        if x >= self.size.0 || y >= self.size.1 || width == 0 {
+            return Ok(());
+        }
         let pitch = drm::buffer::Buffer::pitch(dumb) as usize;
         let mut mapping = self
             .device
             .card()
             .map_dumb_buffer(dumb)
             .map_err(|error| KmsError::Call("mapping a display buffer", error))?;
-        let columns = width.min(self.size.0.saturating_sub(x)) as usize;
-        let rows = (self.size.1.saturating_sub(y)) as usize;
-        for (line, row) in pixels
-            .chunks_exact(width as usize * 4)
-            .take(rows)
-            .enumerate()
-        {
-            let at = (y as usize + line) * pitch + x as usize * 4;
-            mapping[at..at + columns * 4].copy_from_slice(&row[..columns * 4]);
-        }
+        copy_rows(&mut mapping, self.size, pitch, (x, y), width, pixels);
         Ok(())
     }
 
@@ -395,6 +389,40 @@ impl Swapchain {
     }
 }
 
+fn copy_rows(
+    mapping: &mut [u8],
+    size: (u32, u32),
+    pitch: usize,
+    (x, y): (u32, u32),
+    width: u32,
+    pixels: &[u8],
+) {
+    let columns = width.min(size.0.saturating_sub(x)) as usize;
+    let rows = size.1.saturating_sub(y) as usize;
+    if width == 0 || columns == 0 || rows == 0 {
+        return;
+    }
+    let (Some(row_bytes), Some(copy_bytes), Some(x_bytes)) = (
+        (width as usize).checked_mul(4),
+        columns.checked_mul(4),
+        (x as usize).checked_mul(4),
+    ) else {
+        return;
+    };
+    for (line, row) in pixels.chunks_exact(row_bytes).take(rows).enumerate() {
+        let Some(dst) = (y as usize)
+            .checked_add(line)
+            .and_then(|dst_y| dst_y.checked_mul(pitch))
+            .and_then(|row_at| row_at.checked_add(x_bytes))
+            .and_then(|at| at.checked_add(copy_bytes).map(|end| at..end))
+            .and_then(|range| mapping.get_mut(range))
+        else {
+            break;
+        };
+        dst.copy_from_slice(&row[..copy_bytes]);
+    }
+}
+
 impl Drop for Swapchain {
     /// Takes the framebuffers away. Taking away the one shown turns its
     /// plane off, so a swapchain goes only once another's frame replaced
@@ -486,5 +514,46 @@ mod tests {
             !leaked,
             "partial Swapchain::new failure leaked slot 0 DRM framebuffer"
         );
+    }
+
+    #[test]
+    fn write_with_zero_width_returns_ok() {
+        let Some(device) = test_device() else {
+            return;
+        };
+        let mut swapchain = Swapchain::in_memory(&device, (64, 64)).expect("in-memory swapchain");
+        swapchain
+            .write(0, (0, 0), 0, &[])
+            .expect("zero-width write is a no-op");
+    }
+
+    #[test]
+    fn write_past_right_edge_returns_ok() {
+        let Some(device) = test_device() else {
+            return;
+        };
+        let mut swapchain = Swapchain::in_memory(&device, (64, 64)).expect("in-memory swapchain");
+        swapchain
+            .write(0, (10_000, 0), 4, &[0xAA; 16])
+            .expect("out-of-bounds x write is a no-op");
+    }
+
+    #[test]
+    fn copy_rows_handles_empty_out_of_bounds_and_clipped_writes() {
+        let mut mapping = vec![0u8; 4 * 16];
+        copy_rows(&mut mapping, (4, 4), 16, (0, 0), 0, &[]);
+        copy_rows(&mut mapping, (4, 4), 16, (100, 0), 2, &[0xFF; 8]);
+        copy_rows(&mut mapping, (4, 4), 16, (4, 3), 2, &[0xFF; 8]);
+        copy_rows(&mut mapping, (4, 4), 16, (0, 4), 2, &[0xFF; 8]);
+        assert!(mapping.iter().all(|&byte| byte == 0));
+
+        let pixels = [
+            1, 2, 3, 4, 5, 6, 7, 8, 9, 9, 9, 9, 11, 12, 13, 14, 15, 16, 17, 18, 9, 9, 9, 9,
+        ];
+        copy_rows(&mut mapping, (4, 4), 16, (2, 1), 3, &pixels);
+        assert_eq!(&mapping[16 + 8..16 + 16], &[1, 2, 3, 4, 5, 6, 7, 8]);
+        assert_eq!(&mapping[32 + 8..32 + 16], &[11, 12, 13, 14, 15, 16, 17, 18]);
+        assert_eq!(&mapping[0..16], &[0; 16]);
+        assert_eq!(&mapping[48..64], &[0; 16]);
     }
 }
