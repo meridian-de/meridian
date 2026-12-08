@@ -270,7 +270,6 @@ impl<M: 'static> Dispatch<M> {
             }
             Self::Run(run) => {
                 let run = Rc::clone(run);
-                view.layout.leaves_out = true;
                 view.run_mut().left_out = Some(Rc::new(move |left| {
                     run(AppWindowMessage::ActionsLeftOut(title.clone(), left));
                 }));

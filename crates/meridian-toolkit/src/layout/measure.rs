@@ -352,20 +352,8 @@ impl<M> Node<M> {
         if count == 0 {
             return (0.0, 0.0);
         }
-        let gaps = spacing * (count - 1) as f32;
         if axis == along {
-            let measures = self
-                .children
-                .iter_mut()
-                .filter(|child| counted(child))
-                .map(|child| child.measure(axis, for_size, typesetter));
-            if homogeneous {
-                let (least, natural) = measures.fold((0.0, 0.0), largest);
-                (least * count as f32 + gaps, natural * count as f32 + gaps)
-            } else {
-                let (least, natural) = measures.fold((0.0, 0.0), |(a, b), (c, d)| (a + c, b + d));
-                (least + gaps, natural + gaps)
-            }
+            self.measure_boxed_along(axis, (spacing, homogeneous), count, for_size, typesetter)
         } else {
             let sizes = match for_size {
                 Some(room) => self
@@ -388,6 +376,50 @@ impl<M> Node<M> {
                 .zip(sizes)
                 .map(|(child, size)| child.measure(axis, size, typesetter))
                 .fold((0.0, 0.0), largest)
+        }
+    }
+
+    fn measure_boxed_along(
+        &mut self,
+        axis: Axis,
+        (spacing, homogeneous): (f32, bool),
+        count: usize,
+        for_size: Option<f32>,
+        typesetter: &mut Typesetter,
+    ) -> (f32, f32) {
+        // Children with `gives_way` can drop during allocation, so an
+        // overflowing box keeps them in `natural` and omits them from `least`
+        // to let flex parents shrink it.
+        let leaves_out = self.layout.leaves_out;
+        let mut required = 0_usize;
+        let mut least = 0.0_f32;
+        let mut natural = 0.0_f32;
+        for child in self.children.iter_mut().filter(|child| !child.left_out) {
+            let (child_least, child_natural) = child.measure(axis, for_size, typesetter);
+            let stays = !leaves_out || child.layout.gives_way.is_none();
+            if stays {
+                required += 1;
+                least = if homogeneous {
+                    least.max(child_least)
+                } else {
+                    least + child_least
+                };
+            }
+            natural = if homogeneous {
+                natural.max(child_natural)
+            } else {
+                natural + child_natural
+            };
+        }
+        let least_gaps = spacing * required.saturating_sub(1) as f32;
+        let natural_gaps = spacing * (count - 1) as f32;
+        if homogeneous {
+            (
+                least * required as f32 + least_gaps,
+                natural * count as f32 + natural_gaps,
+            )
+        } else {
+            (least + least_gaps, natural + natural_gaps)
         }
     }
 
@@ -655,5 +687,161 @@ mod tests {
         let blocked = Node::<()>::new(crate::column![empty().expand()].no_expand().into());
         assert!(!blocked.expands(Axis::Across));
         assert!(!blocked.expands(Axis::Down));
+    }
+
+    fn assert_measure(got: (f32, f32), expected: (f32, f32)) {
+        assert!(
+            (got.0 - expected.0).abs() < f32::EPSILON && (got.1 - expected.1).abs() < f32::EPSILON,
+            "got {got:?}, expected {expected:?}"
+        );
+    }
+
+    #[test]
+    fn leave_out_overflow_omits_giving_way_from_least() {
+        use crate::{WidgetLayout, view::empty};
+
+        let mut typesetter = Typesetter::default();
+        let mut measure_row =
+            |view: crate::View<()>| Node::new(view).measure(Axis::Across, None, &mut typesetter);
+
+        assert_measure(
+            measure_row(
+                crate::row![
+                    empty().min_size(100.0, 10.0),
+                    empty().min_size(50.0, 10.0).overflow_priority(1),
+                    empty().min_size(60.0, 10.0).overflow_priority(0),
+                ]
+                .spacing(8.0)
+                .leave_out_overflow()
+                .into(),
+            ),
+            (100.0, 226.0),
+        );
+        assert_measure(
+            measure_row(
+                crate::row![
+                    empty().min_size(100.0, 10.0),
+                    empty().min_size(40.0, 10.0),
+                    empty().min_size(60.0, 10.0).overflow_priority(0),
+                ]
+                .spacing(8.0)
+                .leave_out_overflow()
+                .into(),
+            ),
+            (148.0, 216.0),
+        );
+        assert_measure(
+            measure_row(
+                crate::row![
+                    empty().min_size(50.0, 10.0).overflow_priority(1),
+                    empty().min_size(60.0, 10.0).overflow_priority(0),
+                ]
+                .spacing(8.0)
+                .leave_out_overflow()
+                .into(),
+            ),
+            (0.0, 118.0),
+        );
+        assert_measure(
+            measure_row(
+                crate::row![
+                    empty().min_size(100.0, 10.0),
+                    empty().min_size(50.0, 10.0).overflow_priority(0),
+                ]
+                .spacing(8.0)
+                .into(),
+            ),
+            (158.0, 158.0),
+        );
+    }
+
+    #[test]
+    fn leave_out_overflow_homogeneous_omits_giving_way_from_least() {
+        use crate::{WidgetLayout, view::empty};
+
+        let mut typesetter = Typesetter::default();
+        let mut measure_row =
+            |view: crate::View<()>| Node::new(view).measure(Axis::Across, None, &mut typesetter);
+
+        assert_measure(
+            measure_row(
+                crate::row![
+                    empty().min_size(40.0, 10.0),
+                    empty().min_size(60.0, 10.0),
+                    empty().min_size(80.0, 10.0).overflow_priority(0),
+                ]
+                .spacing(6.0)
+                .homogeneous()
+                .leave_out_overflow()
+                .into(),
+            ),
+            (126.0, 252.0),
+        );
+        assert_measure(
+            measure_row(
+                crate::row![
+                    empty().min_size(40.0, 10.0).overflow_priority(1),
+                    empty().min_size(80.0, 10.0).overflow_priority(0),
+                ]
+                .spacing(6.0)
+                .homogeneous()
+                .leave_out_overflow()
+                .into(),
+            ),
+            (0.0, 166.0),
+        );
+    }
+
+    #[test]
+    fn leave_out_overflow_expanding_row_shrinks_beside_sibling() {
+        use crate::{WidgetLayout, tree::Place, view::empty};
+
+        let inner = crate::row![
+            empty::<()>().min_size(100.0, 20.0).expand_width(),
+            empty().min_size(50.0, 20.0).overflow_priority(1),
+            empty().min_size(50.0, 20.0).overflow_priority(1),
+        ]
+        .spacing(2.0)
+        .leave_out_overflow()
+        .expand_width();
+        let mut outer = Node::new(crate::row![inner, empty().min_size(200.0, 20.0)].into());
+        let mut typesetter = Typesetter::default();
+        let mut layout_at = |width: f32| {
+            outer.allocate(
+                Place {
+                    x: 0.0,
+                    y: 0.0,
+                    width,
+                    height: 20.0,
+                },
+                &mut typesetter,
+            );
+            let shown: Vec<bool> = outer.children[0]
+                .children
+                .iter()
+                .map(|child| !child.left_out)
+                .collect();
+            (
+                outer.children[0].place.width,
+                outer.children[1].place.width,
+                shown,
+            )
+        };
+
+        let (pane, sibling, shown) = layout_at(450.0);
+        assert_measure((pane, sibling), (250.0, 200.0));
+        assert_eq!(shown, [true, true, true]);
+
+        let (pane, sibling, shown) = layout_at(360.0);
+        assert_measure((pane, sibling), (160.0, 200.0));
+        assert_eq!(shown, [true, true, false]);
+
+        let (pane, sibling, shown) = layout_at(320.0);
+        assert_measure((pane, sibling), (120.0, 200.0));
+        assert_eq!(shown, [true, false, false]);
+
+        let (pane, sibling, shown) = layout_at(450.0);
+        assert_measure((pane, sibling), (250.0, 200.0));
+        assert_eq!(shown, [true, true, true]);
     }
 }
