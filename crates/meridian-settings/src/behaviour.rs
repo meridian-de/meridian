@@ -179,121 +179,173 @@ impl Page for Behaviour {
         }
     }
 
-    #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
     fn view(&self, ui: &Ui) -> View<Shown> {
-        let windows = |field, key, title: String, subtitle: String| {
-            config::switch::<groups::Windows>(field, key, title, subtitle)
-        };
-        let device = |field, key, title: String, subtitle: String| {
-            config::switch::<groups::DeviceSettings>(field, key, title, subtitle)
-        };
         let mut groups = vec![
-            group(
-                tr!("windows"),
-                "",
-                [
-                    windows(
-                        |windows| &mut windows.cascade_windows,
-                        "cascade-windows",
-                        tr!("cascade-new-windows"),
-                        tr!("cascade-new-windows-subtitle"),
-                    ),
-                    windows(
-                        |windows| &mut windows.resize_with_right_button,
-                        "resize-with-right-button",
-                        tr!("resize-with-right-button"),
-                        tr!("resize-with-right-button-subtitle"),
-                    ),
-                    windows(
-                        |windows| &mut windows.edge_tiling,
-                        "edge-tiling",
-                        tr!("tile-at-screen-edges"),
-                        tr!("tile-at-screen-edges-subtitle"),
-                    ),
-                    gaps_row(ui),
-                    windows(
-                        |windows| &mut windows.snap_layouts,
-                        "snap-layouts",
-                        tr!("snap-layouts"),
-                        tr!("snap-layouts-subtitle"),
-                    ),
-                    windows(
-                        |windows| &mut windows.swallow_terminals,
-                        "swallow-terminals",
-                        tr!("open-in-the-terminals-place"),
-                        tr!("open-in-the-terminals-place-subtitle"),
-                    ),
-                ],
-            )
-            .key("windows"),
-            group(
-                tr!("overview"),
-                "",
-                [
-                    windows(
-                        |windows| &mut windows.hot_corner,
-                        "hot-corner",
-                        tr!("hot-corner"),
-                        tr!("hot-corner-subtitle"),
-                    ),
-                    windows(
-                        |windows| &mut windows.overview_hides_top_bar,
-                        "overview-hides-top-bar",
-                        tr!("hide-panel"),
-                        tr!("while-the-overview-is-open"),
-                    ),
-                    windows(
-                        |windows| &mut windows.overview_hides_dock,
-                        "overview-hides-dock",
-                        tr!("hide-dock"),
-                        tr!("while-the-overview-is-open"),
-                    ),
-                    device(
-                        |device| &mut device.bottom_edge_gestures,
-                        "bottom-edge-gestures",
-                        tr!("one-finger-from-the-bottom"),
-                        tr!("one-finger-from-the-bottom-subtitle"),
-                    ),
-                ],
-            )
-            .key("overview"),
-            group(
-                tr!("screenshots"),
-                "",
-                [
-                    folder_row(Folder::Screenshots, &tr!("save-to-the-pictures-folder")),
-                    config::choices::<groups::Screenshots, _>(
-                        |screenshots| &mut screenshots.compression,
-                        "screenshot-compression",
-                        tr!("compression"),
-                        tr!("fast-saves-at-once-in-larger"),
-                        vec![
-                            (groups::Compression::Fast, tr!("fast")),
-                            (groups::Compression::Small, tr!("small-files")),
-                        ],
-                    ),
-                ],
-            )
-            .key("screenshots"),
-            group(
-                tr!("screen-recordings"),
-                "",
-                [
-                    folder_row(Folder::Recordings, &tr!("save-to-the-videos-folder")),
-                    config::choices::<groups::Screenshots, _>(
-                        |screenshots| &mut screenshots.recording_quality,
-                        "recording-quality",
-                        tr!("quality"),
-                        tr!("high-keeps-fine-detail-in-larger"),
-                        vec![
-                            (groups::RecordingQuality::Standard, tr!("standard")),
-                            (groups::RecordingQuality::High, tr!("high")),
-                        ],
-                    ),
-                ],
-            )
-            .key("recordings"),
+            windows_section(ui),
+            overview_section(),
+            screenshots_section(),
+            recordings_section(),
+            self.performance_section(),
         ];
+        if self.desktop_icons_available {
+            groups.push(self.desktop_section());
+        }
+        groups.push(keyboard_section());
+        sections(groups).into()
+    }
+}
+
+fn windows_switch(
+    field: fn(&mut groups::Windows) -> &mut bool,
+    key: &'static str,
+    title: String,
+    subtitle: String,
+) -> View<Shown> {
+    config::switch::<groups::Windows>(field, key, title, subtitle)
+}
+
+fn device_switch(
+    field: fn(&mut groups::DeviceSettings) -> &mut bool,
+    key: &'static str,
+    title: String,
+    subtitle: String,
+) -> View<Shown> {
+    config::switch::<groups::DeviceSettings>(field, key, title, subtitle)
+}
+
+fn windows_section(ui: &Ui) -> View<Shown> {
+    group(
+        tr!("windows"),
+        "",
+        [
+            windows_switch(
+                |windows| &mut windows.cascade_windows,
+                "cascade-windows",
+                tr!("cascade-new-windows"),
+                tr!("cascade-new-windows-subtitle"),
+            ),
+            windows_switch(
+                |windows| &mut windows.resize_with_right_button,
+                "resize-with-right-button",
+                tr!("resize-with-right-button"),
+                tr!("resize-with-right-button-subtitle"),
+            ),
+            windows_switch(
+                |windows| &mut windows.edge_tiling,
+                "edge-tiling",
+                tr!("tile-at-screen-edges"),
+                tr!("tile-at-screen-edges-subtitle"),
+            ),
+            gaps_row(ui),
+            windows_switch(
+                |windows| &mut windows.snap_layouts,
+                "snap-layouts",
+                tr!("snap-layouts"),
+                tr!("snap-layouts-subtitle"),
+            ),
+            windows_switch(
+                |windows| &mut windows.swallow_terminals,
+                "swallow-terminals",
+                tr!("open-in-the-terminals-place"),
+                tr!("open-in-the-terminals-place-subtitle"),
+            ),
+        ],
+    )
+    .key("windows")
+}
+
+fn overview_section() -> View<Shown> {
+    group(
+        tr!("overview"),
+        "",
+        [
+            windows_switch(
+                |windows| &mut windows.hot_corner,
+                "hot-corner",
+                tr!("hot-corner"),
+                tr!("hot-corner-subtitle"),
+            ),
+            windows_switch(
+                |windows| &mut windows.overview_hides_top_bar,
+                "overview-hides-top-bar",
+                tr!("hide-panel"),
+                tr!("while-the-overview-is-open"),
+            ),
+            windows_switch(
+                |windows| &mut windows.overview_hides_dock,
+                "overview-hides-dock",
+                tr!("hide-dock"),
+                tr!("while-the-overview-is-open"),
+            ),
+            device_switch(
+                |device| &mut device.bottom_edge_gestures,
+                "bottom-edge-gestures",
+                tr!("one-finger-from-the-bottom"),
+                tr!("one-finger-from-the-bottom-subtitle"),
+            ),
+        ],
+    )
+    .key("overview")
+}
+
+fn screenshots_section() -> View<Shown> {
+    group(
+        tr!("screenshots"),
+        "",
+        [
+            folder_row(Folder::Screenshots, &tr!("save-to-the-pictures-folder")),
+            config::choices::<groups::Screenshots, _>(
+                |screenshots| &mut screenshots.compression,
+                "screenshot-compression",
+                tr!("compression"),
+                tr!("fast-saves-at-once-in-larger"),
+                vec![
+                    (groups::Compression::Fast, tr!("fast")),
+                    (groups::Compression::Small, tr!("small-files")),
+                ],
+            ),
+        ],
+    )
+    .key("screenshots")
+}
+
+fn recordings_section() -> View<Shown> {
+    group(
+        tr!("screen-recordings"),
+        "",
+        [
+            folder_row(Folder::Recordings, &tr!("save-to-the-videos-folder")),
+            config::choices::<groups::Screenshots, _>(
+                |screenshots| &mut screenshots.recording_quality,
+                "recording-quality",
+                tr!("quality"),
+                tr!("high-keeps-fine-detail-in-larger"),
+                vec![
+                    (groups::RecordingQuality::Standard, tr!("standard")),
+                    (groups::RecordingQuality::High, tr!("high")),
+                ],
+            ),
+        ],
+    )
+    .key("recordings")
+}
+
+fn keyboard_section() -> View<Shown> {
+    group(
+        tr!("keyboard"),
+        "",
+        [device_switch(
+            |device| &mut device.num_lock_at_start,
+            "num-lock-at-start",
+            tr!("num-lock-on-at-start"),
+            tr!("num-lock-on-at-start-subtitle"),
+        )],
+    )
+    .key("keyboard")
+}
+
+impl Behaviour {
+    fn performance_section(&self) -> View<Shown> {
         let speed = |field, key, title: String, subtitle: String| {
             config::switch::<groups::Performance>(field, key, title, subtitle)
         };
@@ -319,53 +371,38 @@ impl Page for Behaviour {
                 tr!("prioritize-vram-for-the-focused-app-subtitle"),
             ));
         }
-        groups.push(group(tr!("performance"), "", performance).key("performance"));
-        if self.desktop_icons_available {
-            let icons = self.desktop_icons_on;
-            let overview_icons = config::switch::<groups::Windows>(
-                |windows| &mut windows.overview_shows_desktop_icons,
-                "overview-shows-desktop-icons",
-                tr!("icons-in-the-overview"),
-                tr!("the-desktops-icons-stay-on-the-workspaces"),
-            );
-            let overview_icons = if icons {
-                overview_icons
-            } else {
-                overview_icons.enabled(false).opacity(DISABLED)
-            };
-            groups.push(
-                group(
-                    tr!("desktop"),
-                    "",
-                    [
-                        switch_row(
-                            tr!("icons-on-the-desktop"),
-                            icons,
-                            Shown::Behaviour(Message::DesktopIcons(!icons)),
-                        )
-                        .subtitle(tr!("the-files-of-the-desktop-folder-and"))
-                        .key("desktop-icons")
-                        .into(),
-                        overview_icons,
-                    ],
-                )
-                .key("desktop"),
-            );
-        }
-        groups.push(
-            group(
-                tr!("keyboard"),
-                "",
-                [device(
-                    |device| &mut device.num_lock_at_start,
-                    "num-lock-at-start",
-                    tr!("num-lock-on-at-start"),
-                    tr!("num-lock-on-at-start-subtitle"),
-                )],
-            )
-            .key("keyboard"),
+        group(tr!("performance"), "", performance).key("performance")
+    }
+
+    fn desktop_section(&self) -> View<Shown> {
+        let icons = self.desktop_icons_on;
+        let overview_icons = config::switch::<groups::Windows>(
+            |windows| &mut windows.overview_shows_desktop_icons,
+            "overview-shows-desktop-icons",
+            tr!("icons-in-the-overview"),
+            tr!("the-desktops-icons-stay-on-the-workspaces"),
         );
-        sections(groups).into()
+        let overview_icons = if icons {
+            overview_icons
+        } else {
+            overview_icons.enabled(false).opacity(DISABLED)
+        };
+        group(
+            tr!("desktop"),
+            "",
+            [
+                switch_row(
+                    tr!("icons-on-the-desktop"),
+                    icons,
+                    Shown::Behaviour(Message::DesktopIcons(!icons)),
+                )
+                .subtitle(tr!("the-files-of-the-desktop-folder-and"))
+                .key("desktop-icons")
+                .into(),
+                overview_icons,
+            ],
+        )
+        .key("desktop")
     }
 }
 

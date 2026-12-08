@@ -389,65 +389,103 @@ impl Details {
     }
 
     /// The dialog, once the details are read.
-    #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
     pub fn view(&self, ui: &Ui) -> Option<View<Shown>> {
         self.settings.as_ref()?;
-        let path = self.path.clone();
-        let told = |message: fn(String) -> Message| Shown::Details(message(path.clone()));
         if let Some((code, side)) = &self.shared {
-            let content = column![
-                image(code)
-                    .min_size(*side, *side)
-                    .align(Align::Center, Align::Center),
-                label(tr!("scan-with-a-phones-camera-to"))
-                    .opacity(meridian_toolkit::style::DIM)
-                    .centered(),
-            ]
-            .spacing(12.0)
-            .margin(Insets {
-                top: 12.0,
-                right: 24.0,
-                bottom: 24.0,
-                left: 24.0,
-            });
-            return Some(
-                dialog(self.ssid(), told(Message::CloseShare), content)
-                    .width(0.0)
-                    .into(),
-            );
+            return Some(self.share_dialog(code, *side));
         }
         let wifi = self.wifi();
         let mut groups: Vec<View<_>> = Vec::new();
-        if let Some(joined) = &self.joined {
-            let property = |title: String, value: String| {
-                (!value.is_empty()).then(|| property_row(title.clone(), value).key(title))
-            };
-            let mut rows: Vec<View<Shown>> = [
-                property(tr!("ip-address"), joined.addresses.join("\n")),
-                property(tr!("router"), joined.router.clone()),
-                property(tr!("dns"), joined.dns.join("\n")),
-                joined.speed.filter(|&speed| speed > 0).and_then(|speed| {
-                    property(tr!("speed"), tr!("speed-mb-s", speed = &speed.to_string()))
-                }),
-            ]
-            .into_iter()
-            .flatten()
-            .collect();
-            if let Some(point) = &joined.point {
-                rows.extend(
-                    [
-                        property(tr!("signal"), format!("{}%", point.strength)),
-                        property(tr!("band"), band(point.frequency)),
-                        property(tr!("security"), point.security.clone()),
-                    ]
-                    .into_iter()
-                    .flatten(),
-                );
-            }
-            if !rows.is_empty() {
-                groups.push(section("").rows(rows).key("joined").into());
-            }
+        if let Some(joined) = &self.joined
+            && let Some(section) = Self::joined_section(joined)
+        {
+            groups.push(section);
         }
+        groups.push(self.joining_section(wifi));
+        let key_management = self.value::<String>(SECURITY, "key-mgmt");
+        if wifi && matches!(key_management.as_deref(), Some("wpa-psk" | "sae")) {
+            groups.push(self.password_section());
+        }
+        let forget = if wifi {
+            tr!("forget-this-network")
+        } else {
+            tr!("remove-this-connection")
+        };
+        groups.push(
+            View::from(meridian_toolkit::button(forget).large().destructive())
+                .on_press(self.message(Message::Forget))
+                .align(Align::Center, Align::Center)
+                .key("forget"),
+        );
+        Some(
+            dialog(
+                self.title.clone(),
+                self.message(Message::Close),
+                sections(groups)
+                    .scrolled()
+                    .max_content_size(ui.dialog_room()),
+            )
+            .width(WIDTH)
+            .into(),
+        )
+    }
+
+    fn message(&self, message: fn(String) -> Message) -> Shown {
+        Shown::Details(message(self.path.clone()))
+    }
+
+    fn share_dialog(&self, code: &Image, side: f32) -> View<Shown> {
+        let content = column![
+            image(code)
+                .min_size(side, side)
+                .align(Align::Center, Align::Center),
+            label(tr!("scan-with-a-phones-camera-to"))
+                .opacity(meridian_toolkit::style::DIM)
+                .centered(),
+        ]
+        .spacing(12.0)
+        .margin(Insets {
+            top: 12.0,
+            right: 24.0,
+            bottom: 24.0,
+            left: 24.0,
+        });
+        dialog(self.ssid(), self.message(Message::CloseShare), content)
+            .width(0.0)
+            .into()
+    }
+
+    fn joined_section(joined: &Joined) -> Option<View<Shown>> {
+        let property = |title: String, value: String| {
+            (!value.is_empty()).then(|| property_row(title.clone(), value).key(title))
+        };
+        let mut rows: Vec<View<Shown>> = [
+            property(tr!("ip-address"), joined.addresses.join("\n")),
+            property(tr!("router"), joined.router.clone()),
+            property(tr!("dns"), joined.dns.join("\n")),
+            joined.speed.filter(|&speed| speed > 0).and_then(|speed| {
+                property(tr!("speed"), tr!("speed-mb-s", speed = &speed.to_string()))
+            }),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        if let Some(point) = &joined.point {
+            rows.extend(
+                [
+                    property(tr!("signal"), format!("{}%", point.strength)),
+                    property(tr!("band"), band(point.frequency)),
+                    property(tr!("security"), point.security.clone()),
+                ]
+                .into_iter()
+                .flatten(),
+            );
+        }
+        (!rows.is_empty()).then(|| section("").rows(rows).key("joined").into())
+    }
+
+    fn joining_section(&self, wifi: bool) -> View<Shown> {
+        let path = self.path.clone();
         let autoconnect = self
             .value::<bool>("connection", "autoconnect")
             .unwrap_or(true);
@@ -479,69 +517,45 @@ impl Details {
                 .iter()
                 .position(|choice| Some(*choice) == address.as_deref())
                 .unwrap_or(0);
-            let picked_path = path.clone();
             rows.push(
                 combo_row(
                     tr!("private-address"),
                     &[tr!("off"), tr!("fixed"), tr!("rotating")],
                     chosen,
-                    move |at| Shown::Details(Message::PrivateAddress(picked_path.clone(), at)),
+                    move |at| Shown::Details(Message::PrivateAddress(path.clone(), at)),
                 )
                 .subtitle(tr!("what-this-computer-is-known-as"))
                 .key("private-address")
                 .into(),
             );
         }
-        groups.push(section("").rows(rows).key("joining").into());
-        let key_management = self.value::<String>(SECURITY, "key-mgmt");
-        if wifi && matches!(key_management.as_deref(), Some("wpa-psk" | "sae")) {
-            let (shown, reveal) = match &self.password {
-                Password::Unasked => (String::new(), true),
-                Password::Shown(password) => (password.clone(), false),
-                Password::Kept => (tr!("not-available"), false),
-            };
-            let mut suffixes = Vec::new();
-            if reveal {
-                suffixes.push(
-                    flat_button(None, Some(tr!("show")), "", told(Message::Reveal)).key("reveal"),
-                );
-            }
-            groups.push(
-                section("")
-                    .rows([
-                        list_row(tr!("password"))
-                            .subtitle(shown)
-                            .suffixes(suffixes)
-                            .key("password")
-                            .into(),
-                        button_row(tr!("share-with-a-phone"), told(Message::Share)).key("share"),
-                    ])
-                    .key("password")
-                    .into(),
+        section("").rows(rows).key("joining").into()
+    }
+
+    fn password_section(&self) -> View<Shown> {
+        let (shown, reveal) = match &self.password {
+            Password::Unasked => (String::new(), true),
+            Password::Shown(password) => (password.clone(), false),
+            Password::Kept => (tr!("not-available"), false),
+        };
+        let mut suffixes = Vec::new();
+        if reveal {
+            suffixes.push(
+                flat_button(None, Some(tr!("show")), "", self.message(Message::Reveal))
+                    .key("reveal"),
             );
         }
-        let forget = if wifi {
-            tr!("forget-this-network")
-        } else {
-            tr!("remove-this-connection")
-        };
-        groups.push(
-            View::from(meridian_toolkit::button(forget).large().destructive())
-                .on_press(told(Message::Forget))
-                .align(Align::Center, Align::Center)
-                .key("forget"),
-        );
-        Some(
-            dialog(
-                self.title.clone(),
-                told(Message::Close),
-                sections(groups)
-                    .scrolled()
-                    .max_content_size(ui.dialog_room()),
-            )
-            .width(WIDTH)
-            .into(),
-        )
+        section("")
+            .rows([
+                list_row(tr!("password"))
+                    .subtitle(shown)
+                    .suffixes(suffixes)
+                    .key("password")
+                    .into(),
+                button_row(tr!("share-with-a-phone"), self.message(Message::Share)).key("share"),
+            ])
+            .key("password")
+            .into()
     }
 }
 

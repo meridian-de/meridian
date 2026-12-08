@@ -164,75 +164,93 @@ impl Page for Power {
         }
     }
 
-    #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
     fn view(&self, _: &Ui) -> View<Shown> {
         let mut groups = Vec::new();
         if !self.offered.is_empty() {
-            let rows = MODES
-                .iter()
-                .filter(|(mode, ..)| self.offered.iter().any(|offered| offered == mode))
-                .map(|&(mode, title, subtitle)| {
-                    list_row(tr!(title))
-                        .subtitle(tr!(subtitle))
-                        .prefix(radio(self.active.as_deref() == Some(mode)))
-                        .on_press(Shown::Power(Message::SetMode(mode)))
-                        .key(mode)
-                });
-            groups.push(section(tr!("power-mode")).rows(rows).key("mode"));
+            groups.push(self.power_mode_section());
         }
         if let Some(charge) = &self.battery {
             groups.push(
                 section(tr!("battery"))
                     .rows(self.battery_rows(charge))
-                    .key("battery"),
+                    .key("battery")
+                    .into(),
             );
-            groups.push(
-                section(tr!("low-battery"))
-                    .description(tr!("while-the-computer-runs-on-its"))
-                    .rows([
-                        config::number_choices::<groups::Power>(
-                            |power| &mut power.low_battery_level,
-                            "low-battery-level",
-                            tr!("low-at"),
-                            tr!("a-notification-warns-of-it"),
-                            &LOW_LEVELS,
-                            percentage,
-                        ),
-                        config::switch::<groups::Power>(
-                            |power| &mut power.low_battery_power_saver,
-                            "low-battery-power-saver",
-                            tr!("power-saver-when-low"),
-                            tr!("until-the-computer-is-plugged-in"),
-                        ),
-                        config::number_choices::<groups::Power>(
-                            |power| &mut power.critical_battery_level,
-                            "critical-battery-level",
-                            tr!("critical-at"),
-                            tr!("a-notification-warns-again"),
-                            &CRITICAL_LEVELS,
-                            percentage,
-                        ),
-                    ])
-                    .key("low"),
-            );
+            groups.push(Self::low_battery_section());
         }
+        groups.push(Self::screen_section());
+        groups.push(self.suspend_section());
+        groups.push(Self::button_or_wake_section());
+        sections(groups).into()
+    }
+}
+
+impl Power {
+    fn power_mode_section(&self) -> View<Shown> {
+        let rows = MODES
+            .iter()
+            .filter(|(mode, ..)| self.offered.iter().any(|offered| offered == mode))
+            .map(|&(mode, title, subtitle)| {
+                list_row(tr!(title))
+                    .subtitle(tr!(subtitle))
+                    .prefix(radio(self.active.as_deref() == Some(mode)))
+                    .on_press(Shown::Power(Message::SetMode(mode)))
+                    .key(mode)
+            });
+        section(tr!("power-mode")).rows(rows).key("mode").into()
+    }
+
+    fn low_battery_section() -> View<Shown> {
+        section(tr!("low-battery"))
+            .description(tr!("while-the-computer-runs-on-its"))
+            .rows([
+                config::number_choices::<groups::Power>(
+                    |power| &mut power.low_battery_level,
+                    "low-battery-level",
+                    tr!("low-at"),
+                    tr!("a-notification-warns-of-it"),
+                    &LOW_LEVELS,
+                    percentage,
+                ),
+                config::switch::<groups::Power>(
+                    |power| &mut power.low_battery_power_saver,
+                    "low-battery-power-saver",
+                    tr!("power-saver-when-low"),
+                    tr!("until-the-computer-is-plugged-in"),
+                ),
+                config::number_choices::<groups::Power>(
+                    |power| &mut power.critical_battery_level,
+                    "critical-battery-level",
+                    tr!("critical-at"),
+                    tr!("a-notification-warns-again"),
+                    &CRITICAL_LEVELS,
+                    percentage,
+                ),
+            ])
+            .key("low")
+            .into()
+    }
+
+    fn screen_section() -> View<Shown> {
         let blank_delays: &[u32] = if meridian_device::current().handheld() {
             &[15, 30, 60, 120, 300, 600, 1800, 0]
         } else {
             &[60, 120, 180, 240, 300, 480, 600, 720, 900, 0]
         };
-        groups.push(
-            section(tr!("screen"))
-                .rows([config::number_choices::<groups::Power>(
-                    |power| &mut power.blank_screen_delay,
-                    "idle-delay",
-                    tr!("blank-screen-delay"),
-                    tr!("how-long-without-input-before-the"),
-                    blank_delays,
-                    delay,
-                )])
-                .key("blank"),
-        );
+        section(tr!("screen"))
+            .rows([config::number_choices::<groups::Power>(
+                |power| &mut power.blank_screen_delay,
+                "idle-delay",
+                tr!("blank-screen-delay"),
+                tr!("how-long-without-input-before-the"),
+                blank_delays,
+                delay,
+            )])
+            .key("blank")
+            .into()
+    }
+
+    fn suspend_section(&self) -> View<Shown> {
         let delays = [300u32, 600, 900, 1200, 1800, 2700, 3600, 0];
         let mut rows = Vec::new();
         if self.battery.is_some() {
@@ -253,45 +271,41 @@ impl Page for Power {
             &delays,
             delay,
         ));
-        groups.push(
-            section(tr!("automatic-suspend"))
-                .description(tr!("how-long-without-input-before-the-2"))
-                .rows(rows)
-                .key("suspend"),
-        );
+        section(tr!("automatic-suspend"))
+            .description(tr!("how-long-without-input-before-the-2"))
+            .rows(rows)
+            .key("suspend")
+            .into()
+    }
+
+    fn button_or_wake_section() -> View<Shown> {
         // A tablet's button turns the screen off and on.
         if meridian_device::current().handheld() {
-            groups.push(
-                section("")
-                    .rows([config::switch::<groups::DeviceSettings>(
-                        |device| &mut device.double_tap_to_wake,
-                        "double-tap-to-wake",
-                        tr!("double-tap-to-wake"),
-                        tr!("two-quick-taps-on-the-dark"),
-                    )])
-                    .key("wake"),
-            );
+            section("")
+                .rows([config::switch::<groups::DeviceSettings>(
+                    |device| &mut device.double_tap_to_wake,
+                    "double-tap-to-wake",
+                    tr!("double-tap-to-wake"),
+                    tr!("two-quick-taps-on-the-dark"),
+                )])
+                .key("wake")
+                .into()
         } else {
-            groups.push(
-                section("")
-                    .rows([config::choices::<groups::Power, _>(
-                        |power| &mut power.power_button,
-                        "power-button",
-                        tr!("power-button"),
-                        "",
-                        vec![
-                            (groups::PowerButton::PowerOff, tr!("power-off")),
-                            (groups::PowerButton::Suspend, tr!("suspend")),
-                        ],
-                    )])
-                    .key("button"),
-            );
+            section("")
+                .rows([config::choices::<groups::Power, _>(
+                    |power| &mut power.power_button,
+                    "power-button",
+                    tr!("power-button"),
+                    "",
+                    vec![
+                        (groups::PowerButton::PowerOff, tr!("power-off")),
+                        (groups::PowerButton::Suspend, tr!("suspend")),
+                    ],
+                )])
+                .key("button")
+                .into()
         }
-        sections(groups).into()
     }
-}
-
-impl Power {
     fn request_mode(&mut self, mode: &'static str) {
         // Offered once the service is there.
         if self.active.as_deref() == Some(mode) || self.offered.is_empty() {

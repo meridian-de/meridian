@@ -330,15 +330,11 @@ impl Displays {
         self.arrangement.show(setups, primary);
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "a row for each of a display's settings"
-    )]
     fn head_group(&self, head: &Head, only_enabled: bool) -> View<Shown> {
         let name = head.name.clone();
-        let change = {
+        let change: Rc<dyn Fn(Change) -> Shown> = {
             let name = name.clone();
-            move |change: Change| told(Message::Change(name.clone(), change))
+            Rc::new(move |change: Change| told(Message::Change(name.clone(), change)))
         };
         // Turning off the last one would leave nothing to turn it on from.
         let mut enabled_row = switch_row(
@@ -350,68 +346,117 @@ impl Displays {
             enabled_row = enabled_row.subtitle(tr!("the-only-active-display-cannot"));
         }
         let mut rows: Vec<View<_>> = vec![enabled_row.enabled(!only_enabled).key("enabled").into()];
-        let combo = |id: &str,
-                     title: String,
-                     labels: &[String],
-                     chosen: Option<usize>,
-                     picked: Rc<dyn Fn(usize) -> Shown>| {
-            let id = format!("display:{name}:{id}");
-            combo_row(title, labels, chosen.unwrap_or(usize::MAX), move |at| {
-                picked(at)
-            })
-            .key(id)
-            .into()
+        rows.extend(Self::mode_rows(head, &name, &change));
+        rows.extend(self.vrr_rows(head, &change));
+        rows.extend(Self::hdr_rows(head, &name, &change));
+        if head.enabled {
+            rows.push(config::switch::<groups::Displays>(
+                |displays| &mut displays.overlay_planes,
+                "overlay-planes",
+                tr!("overlay-planes"),
+                tr!("videos-and-games-go-to-the"),
+            ));
+        }
+        if head.current.is_some() && head.enabled {
+            rows.extend(Self::scale_and_orientation_rows(head, &name, &change));
+        }
+        if head.enabled {
+            let on = !brightness_off(&head.name);
+            rows.push(
+                switch_row(
+                    tr!("brightness-control"),
+                    on,
+                    told(Message::Brightness(name, !on)),
+                )
+                .subtitle(tr!("sliders-and-keys-set-its-brightness"))
+                .key(("brightness-control", head.name.clone()))
+                .into(),
+            );
+        }
+        group(title_of(head), "", rows).key(("display", head.name.clone()))
+    }
+
+    fn display_combo(
+        name: &str,
+        id: &str,
+        title: String,
+        labels: &[String],
+        chosen: Option<usize>,
+        picked: Rc<dyn Fn(usize) -> Shown>,
+    ) -> View<Shown> {
+        let id = format!("display:{name}:{id}");
+        combo_row(title, labels, chosen.unwrap_or(usize::MAX), move |at| {
+            picked(at)
+        })
+        .key(id)
+        .into()
+    }
+
+    fn mode_rows(
+        head: &Head,
+        name: &str,
+        change: &Rc<dyn Fn(Change) -> Shown>,
+    ) -> Vec<View<Shown>> {
+        let Some(current) = head.current.filter(|_| head.enabled) else {
+            return Vec::new();
         };
-        let current = head.current.filter(|_| head.enabled);
-        if let Some(current) = current {
-            let mut sizes: Vec<(i32, i32)> = head
-                .modes
+        let mut sizes: Vec<(i32, i32)> = head
+            .modes
+            .iter()
+            .map(|mode| (mode.width, mode.height))
+            .collect();
+        if head.modes.len() <= 1 {
+            sizes.extend(VIRTUAL_SIZES);
+        }
+        sizes.sort_by_key(|&(width, height)| std::cmp::Reverse((width * height, width)));
+        sizes.dedup();
+        let labels: Vec<String> = sizes
+            .iter()
+            .map(|&(width, height)| size_label(width, height, head.transform))
+            .collect();
+        let chosen = sizes
+            .iter()
+            .position(|size| *size == (current.width, current.height));
+        let picked = Rc::clone(change);
+        let mut rows = vec![Self::display_combo(
+            name,
+            "resolution",
+            tr!("resolution"),
+            &labels,
+            chosen,
+            Rc::new(move |at| {
+                let (width, height) = sizes[at];
+                picked(Change::Size(width, height))
+            }),
+        )];
+        let refreshes = head.refreshes_at(current.width, current.height);
+        if refreshes.len() > 1 {
+            let labels: Vec<String> = refreshes
                 .iter()
-                .map(|mode| (mode.width, mode.height))
+                .map(|refresh| format!("{:.2} Hz", f64::from(*refresh) / 1000.0))
                 .collect();
-            if head.modes.len() <= 1 {
-                sizes.extend(VIRTUAL_SIZES);
-            }
-            sizes.sort_by_key(|&(width, height)| std::cmp::Reverse((width * height, width)));
-            sizes.dedup();
-            let labels: Vec<String> = sizes
+            let chosen = refreshes
                 .iter()
-                .map(|&(width, height)| size_label(width, height, head.transform))
-                .collect();
-            let chosen = sizes
-                .iter()
-                .position(|size| *size == (current.width, current.height));
-            let picked = change.clone();
-            rows.push(combo(
-                "resolution",
-                tr!("resolution"),
+                .position(|refresh| *refresh == current.refresh);
+            let picked = Rc::clone(change);
+            rows.push(Self::display_combo(
+                name,
+                "refresh",
+                tr!("refresh-rate"),
                 &labels,
                 chosen,
-                Rc::new(move |at| {
-                    let (width, height) = sizes[at];
-                    picked(Change::Size(width, height))
-                }),
+                Rc::new(move |at| picked(Change::Refresh(refreshes[at]))),
             ));
-            let refreshes = head.refreshes_at(current.width, current.height);
-            if refreshes.len() > 1 {
-                let labels: Vec<String> = refreshes
-                    .iter()
-                    .map(|refresh| format!("{:.2} Hz", f64::from(*refresh) / 1000.0))
-                    .collect();
-                let chosen = refreshes
-                    .iter()
-                    .position(|refresh| *refresh == current.refresh);
-                let picked = change.clone();
-                rows.push(combo(
-                    "refresh",
-                    tr!("refresh-rate"),
-                    &labels,
-                    chosen,
-                    Rc::new(move |at| picked(Change::Refresh(refreshes[at]))),
-                ));
-            }
         }
-        if head.enabled && self.can_vary_refresh.get(&head.name) == Some(&true) {
+        rows
+    }
+
+    fn vrr_rows(&self, head: &Head, change: &Rc<dyn Fn(Change) -> Shown>) -> Vec<View<Shown>> {
+        if !head.enabled {
+            return Vec::new();
+        }
+        let mut rows = Vec::new();
+        if self.can_vary_refresh.get(&head.name) == Some(&true) {
             rows.push(
                 switch_row(
                     tr!("variable-refresh-rate"),
@@ -423,7 +468,7 @@ impl Displays {
                 .into(),
             );
         }
-        if head.enabled && head.variable_refresh_rate {
+        if head.variable_refresh_rate {
             rows.push(config::choices::<groups::Displays, _>(
                 |displays| &mut displays.variable_refresh_rate,
                 "variable-refresh-rate-for",
@@ -441,7 +486,15 @@ impl Displays {
                 tr!("smoother-but-can-make-some-displays"),
             ));
         }
-        if head.enabled && (head.hdr_capable || head.hdr) {
+        rows
+    }
+
+    fn hdr_rows(head: &Head, name: &str, change: &Rc<dyn Fn(Change) -> Shown>) -> Vec<View<Shown>> {
+        if !head.enabled {
+            return Vec::new();
+        }
+        let mut rows = Vec::new();
+        if head.hdr_capable || head.hdr {
             rows.push(
                 switch_row(tr!("hdr"), head.hdr, change(Change::Hdr(!head.hdr)))
                     .subtitle(tr!("brighter-highlights-and-deeper-colors"))
@@ -449,7 +502,7 @@ impl Displays {
                     .into(),
             );
         }
-        if head.enabled && head.hdr {
+        if head.hdr {
             let range = groups::Displays::SDR_BRIGHTNESS;
             rows.push(
                 spin_row(
@@ -467,7 +520,7 @@ impl Displays {
                 .into(),
             );
             if let Some(peak) = head.hdr_peak {
-                let set = name.clone();
+                let set = name.to_owned();
                 rows.push(
                     spin_row(
                         tr!("peak-brightness"),
@@ -488,7 +541,7 @@ impl Displays {
                 );
             }
         }
-        if head.enabled && head.ten_bit_capable {
+        if head.ten_bit_capable {
             // HDR holds it to 10 bits.
             rows.push(
                 switch_row(
@@ -506,70 +559,57 @@ impl Displays {
                 .into(),
             );
         }
-        if head.enabled {
-            rows.push(config::switch::<groups::Displays>(
-                |displays| &mut displays.overlay_planes,
-                "overlay-planes",
-                tr!("overlay-planes"),
-                tr!("videos-and-games-go-to-the"),
-            ));
+        rows
+    }
+
+    fn scale_and_orientation_rows(
+        head: &Head,
+        name: &str,
+        change: &Rc<dyn Fn(Change) -> Shown>,
+    ) -> [View<Shown>; 2] {
+        let mut scales = SCALES.to_vec();
+        if !scales.iter().any(|scale| same_scale(*scale, head.scale)) {
+            let at = scales.partition_point(|scale| *scale <= head.scale);
+            scales.insert(at, head.scale);
         }
-        if current.is_some() {
-            let mut scales = SCALES.to_vec();
-            if !scales.iter().any(|scale| same_scale(*scale, head.scale)) {
-                let at = scales.partition_point(|scale| *scale <= head.scale);
-                scales.insert(at, head.scale);
-            }
-            let labels: Vec<String> = scales
-                .iter()
-                .map(|scale| format!("{}%", (scale * 100.0).round()))
-                .collect();
-            let chosen = scales
-                .iter()
-                .position(|scale| same_scale(*scale, head.scale));
-            let picked = change.clone();
-            rows.push(combo(
-                "scale",
-                tr!("scale"),
-                &labels,
-                chosen,
-                Rc::new(move |at| picked(Change::Scale(scales[at]))),
-            ));
-            let (mut transforms, mut labels): (Vec<u32>, Vec<String>) = orientations(head)
-                .iter()
-                .map(|(transform, label)| (*transform, tr!(*label)))
-                .unzip();
-            // Mirrored, which is only ever set elsewhere.
-            if head.transform >= 4 {
-                transforms.push(head.transform);
-                labels.push(tr!("flipped"));
-            }
-            let chosen = transforms
-                .iter()
-                .position(|transform| *transform == head.transform);
-            let picked = change.clone();
-            rows.push(combo(
-                "orientation",
-                tr!("orientation"),
-                &labels,
-                chosen,
-                Rc::new(move |at| picked(Change::Transform(transforms[at]))),
-            ));
+        let labels: Vec<String> = scales
+            .iter()
+            .map(|scale| format!("{}%", (scale * 100.0).round()))
+            .collect();
+        let chosen = scales
+            .iter()
+            .position(|scale| same_scale(*scale, head.scale));
+        let picked = Rc::clone(change);
+        let scale_row = Self::display_combo(
+            name,
+            "scale",
+            tr!("scale"),
+            &labels,
+            chosen,
+            Rc::new(move |at| picked(Change::Scale(scales[at]))),
+        );
+        let (mut transforms, mut labels): (Vec<u32>, Vec<String>) = orientations(head)
+            .iter()
+            .map(|(transform, label)| (*transform, tr!(*label)))
+            .unzip();
+        // Mirrored, which is only ever set elsewhere.
+        if head.transform >= 4 {
+            transforms.push(head.transform);
+            labels.push(tr!("flipped"));
         }
-        if head.enabled {
-            let on = !brightness_off(&head.name);
-            rows.push(
-                switch_row(
-                    tr!("brightness-control"),
-                    on,
-                    told(Message::Brightness(name.clone(), !on)),
-                )
-                .subtitle(tr!("sliders-and-keys-set-its-brightness"))
-                .key(("brightness-control", head.name.clone()))
-                .into(),
-            );
-        }
-        group(title_of(head), "", rows).key(("display", head.name.clone()))
+        let chosen = transforms
+            .iter()
+            .position(|transform| *transform == head.transform);
+        let picked = Rc::clone(change);
+        let orientation_row = Self::display_combo(
+            name,
+            "orientation",
+            tr!("orientation"),
+            &labels,
+            chosen,
+            Rc::new(move |at| picked(Change::Transform(transforms[at]))),
+        );
+        [scale_row, orientation_row]
     }
 
     fn set_brightness_off(head: &str, off: bool) {

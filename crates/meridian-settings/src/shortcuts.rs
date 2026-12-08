@@ -638,10 +638,76 @@ impl Shortcuts {
             )
             .into()
     }
+    fn start_editing(&mut self, index: Option<usize>) {
+        let shortcuts = Self::custom_shortcuts();
+        let editing = index.and_then(|index| shortcuts.get(index).map(|shown| (index, shown)));
+        self.editing = Some(match editing {
+            Some((index, shortcut)) => Editing {
+                index: Some(index),
+                name: shortcut.name.clone(),
+                command: shortcut.command.clone(),
+            },
+            None => Editing {
+                index: None,
+                name: String::new(),
+                command: String::new(),
+            },
+        });
+    }
+
+    fn save_editing(&mut self) {
+        let Some(editing) = self
+            .editing
+            .take_if(|editing| !editing.command.trim().is_empty())
+        else {
+            return;
+        };
+        let mut shortcuts = Self::custom_shortcuts();
+        let (name, command) = (
+            editing.name.trim().to_owned(),
+            editing.command.trim().to_owned(),
+        );
+        let added = if let Some(shortcut) = editing.index.and_then(|index| shortcuts.get_mut(index))
+        {
+            shortcut.name = name;
+            shortcut.command = command;
+            None
+        } else {
+            shortcuts.push(CustomShortcut {
+                name,
+                command,
+                accelerator: String::new(),
+            });
+            Some(shortcuts.len() - 1)
+        };
+        Self::set_custom_shortcuts(&shortcuts);
+        // A new one is no use until it has a shortcut.
+        if let Some(added) = added {
+            self.recording = Some(Recording {
+                target: Holder::Custom(added),
+                taken: None,
+            });
+        }
+    }
+
+    fn remove_custom(index: usize) {
+        let mut kept = Self::custom_shortcuts();
+        if index < kept.len() {
+            kept.remove(index);
+            Self::set_custom_shortcuts(&kept);
+        }
+    }
+
+    fn remove_app(index: usize) {
+        let mut kept = Self::app_shortcuts();
+        if index < kept.len() {
+            kept.remove(index);
+            Self::set_app_shortcuts(&kept);
+        }
+    }
 }
 
 impl Page for Shortcuts {
-    #[expect(clippy::too_many_lines, reason = "a case for each message")]
     fn update(&mut self, _: &Ui, message: &Shown) {
         let message = match message {
             Shown::Shortcuts(message) => message,
@@ -696,23 +762,7 @@ impl Page for Shortcuts {
                 }
             }
             Message::CloseRecording => self.recording = None,
-            &Message::Edit(index) => {
-                let shortcuts = Self::custom_shortcuts();
-                let editing =
-                    index.and_then(|index| shortcuts.get(index).map(|shown| (index, shown)));
-                self.editing = Some(match editing {
-                    Some((index, shortcut)) => Editing {
-                        index: Some(index),
-                        name: shortcut.name.clone(),
-                        command: shortcut.command.clone(),
-                    },
-                    None => Editing {
-                        index: None,
-                        name: String::new(),
-                        command: String::new(),
-                    },
-                });
-            }
+            &Message::Edit(index) => self.start_editing(index),
             Message::Name(text) => {
                 if let Some(editing) = &mut self.editing {
                     editing.name.clone_from(text);
@@ -723,56 +773,10 @@ impl Page for Shortcuts {
                     editing.command.clone_from(text);
                 }
             }
-            Message::Save => {
-                let Some(editing) = self
-                    .editing
-                    .take_if(|editing| !editing.command.trim().is_empty())
-                else {
-                    return;
-                };
-                let mut shortcuts = Self::custom_shortcuts();
-                let (name, command) = (
-                    editing.name.trim().to_owned(),
-                    editing.command.trim().to_owned(),
-                );
-                let added = if let Some(shortcut) =
-                    editing.index.and_then(|index| shortcuts.get_mut(index))
-                {
-                    shortcut.name = name;
-                    shortcut.command = command;
-                    None
-                } else {
-                    shortcuts.push(CustomShortcut {
-                        name,
-                        command,
-                        accelerator: String::new(),
-                    });
-                    Some(shortcuts.len() - 1)
-                };
-                Self::set_custom_shortcuts(&shortcuts);
-                // A new one is no use until it has a shortcut.
-                if let Some(added) = added {
-                    self.recording = Some(Recording {
-                        target: Holder::Custom(added),
-                        taken: None,
-                    });
-                }
-            }
+            Message::Save => self.save_editing(),
             Message::CloseEditing => self.editing = None,
-            &Message::RemoveCustom(index) => {
-                let mut kept = Self::custom_shortcuts();
-                if index < kept.len() {
-                    kept.remove(index);
-                    Self::set_custom_shortcuts(&kept);
-                }
-            }
-            &Message::RemoveApp(index) => {
-                let mut kept = Self::app_shortcuts();
-                if index < kept.len() {
-                    kept.remove(index);
-                    Self::set_app_shortcuts(&kept);
-                }
-            }
+            &Message::RemoveCustom(index) => Self::remove_custom(index),
+            &Message::RemoveApp(index) => Self::remove_app(index),
         }
     }
 

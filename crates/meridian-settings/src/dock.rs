@@ -75,27 +75,8 @@ impl Dock {
             });
         }))
     }
-}
 
-impl Page for Dock {
-    fn showing(&mut self, shown: bool) {
-        self.applets.showing(shown);
-    }
-
-    fn update(&mut self, ui: &Ui, message: &Shown) {
-        self.applets.update(ui, message);
-        match message {
-            Shown::Dock(message) => self.style.update(message),
-            Shown::Escape if self.style.choosing_color() => {
-                self.style.update(&edge_style::Message::Close);
-            }
-            _ => {}
-        }
-    }
-
-    #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
-    fn view(&self, ui: &Ui) -> View<Shown> {
-        let dock = config::get::<groups::Dock>();
+    fn dock_section(&self, ui: &Ui, dock: &groups::Dock) -> View<Shown> {
         let meaning = HIDING
             .iter()
             .find(|(value, _, _)| *value == dock.visibility)
@@ -187,15 +168,10 @@ impl Page for Dock {
                 tr!("minimized-windows-keep-drawing-in-the"),
             ),
         ]);
-        let mut groups =
-            vec![group(tr!("dock"), tr!("apps-are-pinned-and-unpinned-from"), rows).key("dock")];
-        groups.push(
-            section(tr!("applets"))
-                .description(tr!("everything-on-the-dock-in-order"))
-                .suffix(self.applets.reset_button())
-                .key("applets")
-                .into(),
-        );
+        group(tr!("dock"), tr!("apps-are-pinned-and-unpinned-from"), rows).key("dock")
+    }
+
+    fn applets_area(&self, ui: &Ui) -> View<Shown> {
         let titles = [tr!("start"), tr!("center"), tr!("end")];
         let lanes = Lane::ALL
             .into_iter()
@@ -208,55 +184,87 @@ impl Page for Dock {
                 View::from(lane_group).key(("lane", lane.index()))
             })
             .collect();
-        groups.push(Applets::area(lanes));
-        let has_folders = meridian_applets::dock_applets(&dock)
-            .iter()
-            .any(|applet| applet == "folders");
-        if has_folders {
-            let mut rows = vec![config::switch::<groups::Dock>(
-                |dock| &mut dock.show_downloads,
-                "show-downloads",
-                tr!("downloads"),
-                "",
-            )];
-            for uri in &dock.folders {
-                let folder = meridian_desktop::exec::path_of_uri(uri);
-                let gone = uri.clone();
-                rows.push(
-                    list_row(
-                        folder
-                            .as_deref()
-                            .and_then(std::path::Path::file_name)
-                            .map(|name| name.display().to_string())
-                            .unwrap_or_default(),
-                    )
-                    .subtitle(folder.map_or_else(|| uri.clone(), |path| path.display().to_string()))
-                    .suffix(row_button(
-                        "list-remove-symbolic",
-                        &tr!("remove"),
-                        config::changing::<groups::Dock>(move |dock| {
-                            dock.folders.retain(|kept| *kept != gone);
-                        }),
-                    ))
-                    .key(uri.clone())
-                    .into(),
-                );
-            }
-            groups.push(
-                section(tr!("folders"))
-                    .description(tr!("folders-dropped-on-the-dock-are"))
-                    .suffix(
-                        row_button(
-                            "list-add-symbolic",
-                            &tr!("add-folder-2"),
-                            self.choose_folder(),
-                        )
-                        .key("add-folder"),
-                    )
-                    .rows(rows)
-                    .key("folders")
-                    .into(),
+        Applets::area(lanes)
+    }
+
+    fn folders_section(&self, dock: &groups::Dock) -> View<Shown> {
+        let mut rows = vec![config::switch::<groups::Dock>(
+            |dock| &mut dock.show_downloads,
+            "show-downloads",
+            tr!("downloads"),
+            "",
+        )];
+        for uri in &dock.folders {
+            let folder = meridian_desktop::exec::path_of_uri(uri);
+            let gone = uri.clone();
+            rows.push(
+                list_row(
+                    folder
+                        .as_deref()
+                        .and_then(std::path::Path::file_name)
+                        .map(|name| name.display().to_string())
+                        .unwrap_or_default(),
+                )
+                .subtitle(folder.map_or_else(|| uri.clone(), |path| path.display().to_string()))
+                .suffix(row_button(
+                    "list-remove-symbolic",
+                    &tr!("remove"),
+                    config::changing::<groups::Dock>(move |dock| {
+                        dock.folders.retain(|kept| *kept != gone);
+                    }),
+                ))
+                .key(uri.clone())
+                .into(),
             );
+        }
+        section(tr!("folders"))
+            .description(tr!("folders-dropped-on-the-dock-are"))
+            .suffix(
+                row_button(
+                    "list-add-symbolic",
+                    &tr!("add-folder-2"),
+                    self.choose_folder(),
+                )
+                .key("add-folder"),
+            )
+            .rows(rows)
+            .key("folders")
+            .into()
+    }
+}
+
+impl Page for Dock {
+    fn showing(&mut self, shown: bool) {
+        self.applets.showing(shown);
+    }
+
+    fn update(&mut self, ui: &Ui, message: &Shown) {
+        self.applets.update(ui, message);
+        match message {
+            Shown::Dock(message) => self.style.update(message),
+            Shown::Escape if self.style.choosing_color() => {
+                self.style.update(&edge_style::Message::Close);
+            }
+            _ => {}
+        }
+    }
+
+    fn view(&self, ui: &Ui) -> View<Shown> {
+        let dock = config::get::<groups::Dock>();
+        let mut groups = vec![
+            self.dock_section(ui, &dock),
+            section(tr!("applets"))
+                .description(tr!("everything-on-the-dock-in-order"))
+                .suffix(self.applets.reset_button())
+                .key("applets")
+                .into(),
+            self.applets_area(ui),
+        ];
+        if meridian_applets::dock_applets(&dock)
+            .iter()
+            .any(|applet| applet == "folders")
+        {
+            groups.push(self.folders_section(&dock));
         }
         sections(groups).into()
     }

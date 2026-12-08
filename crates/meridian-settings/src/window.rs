@@ -895,23 +895,62 @@ fn found_row(page: &'static str, found: &meridian_pages::Row) -> View<Message> {
     .into()
 }
 
+impl Settings {
+    fn show_named(&mut self, name: &str) {
+        let name = FORMER_NAMES
+            .iter()
+            .find_map(|&(former, now)| (former == name).then_some(now))
+            .unwrap_or(name);
+        if let Some(at) = in_order().position(|entry| entry.name == name) {
+            self.show(at);
+        } else {
+            tracing::warn!("no page {name}");
+        }
+    }
+
+    fn push_toast(&mut self, toast: Rc<Toast>) {
+        if let Some((replaced, _)) = self.toast {
+            self.end_toast(replaced, false);
+        }
+        self.toasts += 1;
+        self.toast = Some((self.toasts, toast));
+    }
+
+    fn answer_question(&mut self, at: usize) {
+        let Some(asked) = self.asked.take() else {
+            return;
+        };
+        let typed = self.ui.drafts.remove(ASKED_FIELD).unwrap_or_default();
+        let secret = std::mem::take(&mut self.asked_secret);
+        // A password is taken as typed, spaces and all.
+        let text = if asked.secret {
+            secret.as_str()
+        } else {
+            typed.trim()
+        };
+        if let Some(reply) = asked.answers.get(at)
+            && !(reply.needing_text && text.trim().is_empty())
+        {
+            self.update((reply.told)(text));
+        } else {
+            self.asked_secret = secret;
+            self.asked = Some(asked);
+        }
+    }
+
+    fn forward_to_pages(&mut self, message: &Message) {
+        for page in self.pages.iter_mut().flatten() {
+            page.update(&self.ui, message);
+        }
+    }
+}
+
 impl App for Settings {
     type Message = Message;
 
-    #[expect(clippy::too_many_lines, reason = "a case for each message")]
     fn update(&mut self, message: Message) {
         match message {
-            Message::Show(name) => {
-                let name = FORMER_NAMES
-                    .iter()
-                    .find_map(|&(former, now)| (former == name).then_some(now))
-                    .unwrap_or(&name);
-                if let Some(at) = in_order().position(|entry| entry.name == name) {
-                    self.show(at);
-                } else {
-                    tracing::warn!("no page {name}");
-                }
-            }
+            Message::Show(name) => self.show_named(&name),
             Message::Search(text) => self.search = text,
             Message::StartSearch => self.start_search(),
             Message::TypedSearch(text) => {
@@ -930,7 +969,7 @@ impl App for Settings {
                 self.search_focused = false;
             }
             Message::Found(name, key) => {
-                self.update(Message::Show(name.to_owned()));
+                self.show_named(name);
                 self.sender.reveal(key);
             }
             Message::Close => {
@@ -939,9 +978,7 @@ impl App for Settings {
                 }
                 self.sender.close();
             }
-            Message::Sliding(key, value) => {
-                self.ui.sliding = value.map(|value| (key, value));
-            }
+            Message::Sliding(key, value) => self.ui.sliding = value.map(|value| (key, value)),
             Message::Expand(id, open) => {
                 if open {
                     self.ui.expanded.insert(id);
@@ -963,18 +1000,12 @@ impl App for Settings {
                     self.ui.editing = None;
                 }
             }
-            Message::Toast(text) => self.update(Message::ToastWith(Rc::new(Toast {
+            Message::Toast(text) => self.push_toast(Rc::new(Toast {
                 text,
                 action: None,
                 gone: None,
-            }))),
-            Message::ToastWith(toast) => {
-                if let Some((replaced, _)) = self.toast {
-                    self.end_toast(replaced, false);
-                }
-                self.toasts += 1;
-                self.toast = Some((self.toasts, toast));
-            }
+            })),
+            Message::ToastWith(toast) => self.push_toast(toast),
             Message::ToastGone(count) => self.end_toast(count, false),
             Message::ToastAction(count) => self.end_toast(count, true),
             Message::Undraft(id) => {
@@ -985,10 +1016,7 @@ impl App for Settings {
             Message::Motor(motor) => self.ui.motor = motor,
             Message::Modems(modems) => {
                 self.ui.modems = Rc::clone(&modems);
-                let message = Message::Modems(modems);
-                for page in self.pages.iter_mut().flatten() {
-                    page.update(&self.ui, &message);
-                }
+                self.forward_to_pages(&Message::Modems(modems));
             }
             Message::Ask(asked) => {
                 self.ui.drafts.remove(ASKED_FIELD);
@@ -996,38 +1024,14 @@ impl App for Settings {
                 self.asked = Some(asked);
             }
             Message::AskedSecret(text) => self.asked_secret = text,
-            Message::Answer(at) => {
-                let Some(asked) = self.asked.take() else {
-                    return;
-                };
-                let typed = self.ui.drafts.remove(ASKED_FIELD).unwrap_or_default();
-                let secret = std::mem::take(&mut self.asked_secret);
-                // A password is taken as typed, spaces and all.
-                let text = if asked.secret {
-                    secret.as_str()
-                } else {
-                    typed.trim()
-                };
-                if let Some(reply) = asked.answers.get(at)
-                    && !(reply.needing_text && text.trim().is_empty())
-                {
-                    self.update((reply.told)(text));
-                } else {
-                    self.asked_secret = secret;
-                    self.asked = Some(asked);
-                }
-            }
+            Message::Answer(at) => self.answer_question(at),
             Message::Escape if self.asked.is_some() => {
                 self.asked = None;
                 self.asked_secret = Secret::default();
             }
             Message::Open(id) => self.ui.open = Some(id),
             Message::Dismiss => self.ui.open = None,
-            message => {
-                for page in self.pages.iter_mut().flatten() {
-                    page.update(&self.ui, &message);
-                }
-            }
+            message => self.forward_to_pages(&message),
         }
     }
 

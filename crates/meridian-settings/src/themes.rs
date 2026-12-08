@@ -146,9 +146,26 @@ impl Page for Themes {
         }
     }
 
-    #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
     fn view(&self, _: &Ui) -> View<Shown> {
         let kept = config::get::<Kept>();
+        let (light, dark) = Self::kept();
+        let differ = light != dark;
+        let chosen = if self.dark.editing_dark(differ) == Some(true) {
+            dark
+        } else {
+            light
+        };
+        sections(vec![
+            self.themes_section(&kept),
+            self.cursor_section(differ, chosen),
+            self.cursor_size_section(&kept, differ),
+        ])
+        .into()
+    }
+}
+
+impl Themes {
+    fn themes_section(&self, kept: &Kept) -> View<Shown> {
         let found = self.found.as_deref();
         let row_of = |field: fn(&mut Kept) -> &mut String,
                       key: &'static str,
@@ -170,7 +187,7 @@ impl Page for Themes {
                 row.enabled(false).opacity(DISABLED)
             }
         };
-        let themes = section("")
+        section("")
             .rows([
                 row_of(
                     |themes| &mut themes.icons,
@@ -187,17 +204,14 @@ impl Page for Themes {
                     found.map(|found| &found.gtk),
                 ),
             ])
-            .key("themes");
-        let (light, dark) = Self::kept();
-        let differ = light != dark;
-        let chosen = if self.dark.editing_dark(differ) == Some(true) {
-            dark
-        } else {
-            light
-        };
+            .key("themes")
+            .into()
+    }
+
+    fn cursor_section(&self, differ: bool, chosen: String) -> View<Shown> {
         let tiles = Rc::clone(&self.tiles);
         let preview_fill = Paint::Foreground(0.06);
-        let grid = lazy_grid(1, tiles.len(), TILE, move |at| {
+        let grid = lazy_grid(1, tiles.len(), TILE, move |at| -> View<Shown> {
             let tile = &tiles[at];
             let pictures = row(tile
                 .pictures
@@ -220,7 +234,7 @@ impl Page for Themes {
             .tooltip(tile.theme.name.clone())
             .on_press(Shown::Themes(Message::Cursor(tile.theme.id.clone())))
             .key(tile.theme.id.clone());
-            let tile_view: View<_> = if tile.theme.id == chosen {
+            if tile.theme.id == chosen {
                 overlay![tile_view]
                     .radius(10.0)
                     .border(3.0, paint::ACCENT)
@@ -228,8 +242,7 @@ impl Page for Themes {
                     .into()
             } else {
                 tile_view.into()
-            };
-            tile_view
+            }
         })
         .fit_columns(2, 8)
         .spacing(TILE_SPACING)
@@ -246,7 +259,10 @@ impl Page for Themes {
             Some(styles) => cursor.suffix(styles),
             None => cursor,
         };
-        let cursor = cursor.content(grid.key("cursors")).key("cursor");
+        cursor.content(grid.key("cursors")).key("cursor").into()
+    }
+
+    fn cursor_size_section(&self, kept: &Kept, differ: bool) -> View<Shown> {
         let mut sizes: Vec<(u32, String)> = CURSOR_SIZES
             .into_iter()
             .zip([
@@ -275,7 +291,6 @@ impl Page for Themes {
                 sizes,
             ),
         ];
-        let sizes = section("").rows(size_rows).key("size");
-        sections(vec![themes, cursor, sizes]).into()
+        section("").rows(size_rows).key("size").into()
     }
 }

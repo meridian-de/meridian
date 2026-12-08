@@ -578,7 +578,6 @@ impl Applets {
         });
     }
 
-    #[expect(clippy::too_many_lines, reason = "a case for each message")]
     pub fn update(&mut self, ui: &Ui, message: &Shown) {
         let message = match message {
             Shown::Applets(owner, message) if *owner == self.owner => message,
@@ -628,67 +627,11 @@ impl Applets {
                 let groups = Lane::ALL.len();
                 self.change(ui, |placed| step(placed, groups, instance, *up));
             }
-            Message::ToLane(instance, lane) => self.change(ui, |placed| {
-                if let Some(at) = placed.iter().position(|(_, kept)| kept == instance) {
-                    let (_, moved) = placed.remove(at);
-                    let end = placed
-                        .iter()
-                        .rposition(|(group, _)| group <= lane)
-                        .map_or(0, |last| last + 1);
-                    placed.insert(end, (*lane, moved));
-                }
-            }),
+            Message::ToLane(instance, lane) => self.move_to_lane(ui, instance, *lane),
             Message::MoveOver(instance) => self.move_over(ui, instance),
-            Message::Revoke(id) => {
-                let name = self
-                    .found_as_enabled(id)
-                    .map_or_else(|| id.clone(), |found| found.manifest.name);
-                self.sender.send(Shown::Ask(Rc::new(Asked::new(
-                    tr!("revoke-applet", applet = &name),
-                    tr!("it-stops-running-and-is-taken"),
-                    vec![
-                        Reply::close(tr!("cancel")),
-                        Reply::new(
-                            tr!("revoke"),
-                            Answer::Destructive,
-                            self.told(Message::RevokeNow(id.clone())),
-                        ),
-                    ],
-                ))));
-            }
-            Message::RevokeNow(id) => {
-                meridian_applets::folders::delete(id);
-                let docked = config::get::<groups::Dock>();
-                let mut dock = docked.clone();
-                meridian_applets::take_off_everywhere(
-                    &mut config::get::<groups::Panel>(),
-                    &mut dock,
-                    id,
-                );
-                let revoked = id.clone();
-                config::change::<groups::Panel>(move |panel| {
-                    program::set_enabled(panel, &revoked, None);
-                    let mut dock = docked.clone();
-                    for instance in
-                        meridian_applets::take_off_everywhere(panel, &mut dock, &revoked)
-                    {
-                        applet_settings::forget(panel, &instance);
-                    }
-                });
-                config::change::<groups::Dock>(move |kept| kept.applets = dock.applets);
-            }
-            Message::Reset => self.sender.send(Shown::Ask(Rc::new(Asked::new(
-                tr!("reset-the-applets"),
-                tr!("the-default-applets-go-back-in"),
-                vec![
-                    Reply::close(tr!("cancel")),
-                    Reply::new(
-                        tr!("reset"),
-                        Answer::Destructive,
-                        self.told(Message::ResetNow),
-                    ),
-                ],
-            )))),
+            Message::Revoke(id) => self.confirm_revoke(id),
+            Message::RevokeNow(id) => Self::revoke_now(id),
+            Message::Reset => self.confirm_reset(),
             Message::ResetNow => {
                 self.reset(ui);
                 Self::disable_unplaced();
@@ -699,72 +642,142 @@ impl Applets {
                 self.keep_secret(instance, key, Some(secret.clone()));
             }
             Message::ClearSecret(instance, key) => self.keep_secret(instance, key, None),
-            Message::Set(instance, key, value) => {
-                let (set, key, value) = (instance.clone(), key.clone(), value.clone());
-                config::change::<groups::Panel>(move |panel| {
-                    applet_settings::set(panel, &set, &key, &value);
-                });
-                match &self.open {
-                    Some(Open::Color { instance, key }) => {
-                        self.sender.send(Shown::Undraft(color_draft(key)));
-                        self.open = Some(Open::Settings(instance.clone()));
-                    }
-                    Some(Open::Zones { instance, .. }) => {
-                        self.open = Some(Open::Settings(instance.clone()));
-                    }
-                    _ => {}
-                }
-            }
+            Message::Set(instance, key, value) => self.apply_setting(instance, key, value),
             Message::Color(instance, key) => {
                 self.open = Some(Open::Color {
                     instance: instance.clone(),
                     key: key.clone(),
                 });
             }
-            Message::Zones(instance, key) => {
-                self.open = Some(Open::Zones {
-                    instance: instance.clone(),
-                    key: key.clone(),
-                    search: String::new(),
-                });
-                if self.zones.is_none() {
-                    let (sender, owner) = (self.sender.clone(), self.owner);
-                    meridian_loop::spawn(async move {
-                        if let Some(zones) = time_zones().await {
-                            sender.send(Shown::Applets(owner, Message::Listed(zones)));
-                        }
-                    });
-                }
-            }
+            Message::Zones(instance, key) => self.open_zones(instance, key),
             Message::Listed(zones) => self.zones = Some(Rc::clone(zones)),
             Message::Search(text) => {
                 if let Some(Open::Zones { search, .. }) = &mut self.open {
                     search.clone_from(text);
                 }
             }
-            Message::Close => {
-                self.open = match self.open.take() {
-                    Some(Open::Color { instance, key }) => {
-                        self.sender.send(Shown::Undraft(color_draft(&key)));
-                        Some(Open::Settings(instance))
-                    }
-                    Some(Open::Zones { instance, .. }) => Some(Open::Settings(instance)),
-                    _ => None,
-                };
-            }
+            Message::Close => self.close_dialog(),
             Message::Display(at) => self.display = *at,
             Message::OwnLayout(own) => self.keep_own_layout(ui, *own),
-            Message::Reorder(event) => {
-                let groups = self.reorder_groups(ui);
-                if let Some(ReorderDrop {
-                    item: instance,
-                    target: ReorderTarget::Slot { group, index: at },
-                    ..
-                }) = self.reorder.update(event, &groups)
-                {
-                    self.move_to(ui, instance, group, at);
-                }
+            Message::Reorder(event) => self.apply_reorder(ui, event),
+        }
+    }
+
+    fn move_to_lane(&self, ui: &Ui, instance: &str, lane: usize) {
+        self.change(ui, |placed| {
+            if let Some(at) = placed.iter().position(|(_, kept)| kept == instance) {
+                let (_, moved) = placed.remove(at);
+                let end = placed
+                    .iter()
+                    .rposition(|(group, _)| *group <= lane)
+                    .map_or(0, |last| last + 1);
+                placed.insert(end, (lane, moved));
             }
+        });
+    }
+
+    fn confirm_revoke(&self, id: &str) {
+        let name = self
+            .found_as_enabled(id)
+            .map_or_else(|| id.to_owned(), |found| found.manifest.name);
+        self.sender.send(Shown::Ask(Rc::new(Asked::new(
+            tr!("revoke-applet", applet = &name),
+            tr!("it-stops-running-and-is-taken"),
+            vec![
+                Reply::close(tr!("cancel")),
+                Reply::new(
+                    tr!("revoke"),
+                    Answer::Destructive,
+                    self.told(Message::RevokeNow(id.to_owned())),
+                ),
+            ],
+        ))));
+    }
+
+    fn revoke_now(id: &str) {
+        meridian_applets::folders::delete(id);
+        let docked = config::get::<groups::Dock>();
+        let mut dock = docked.clone();
+        meridian_applets::take_off_everywhere(&mut config::get::<groups::Panel>(), &mut dock, id);
+        let revoked = id.to_owned();
+        config::change::<groups::Panel>(move |panel| {
+            program::set_enabled(panel, &revoked, None);
+            let mut dock = docked.clone();
+            for instance in meridian_applets::take_off_everywhere(panel, &mut dock, &revoked) {
+                applet_settings::forget(panel, &instance);
+            }
+        });
+        config::change::<groups::Dock>(move |kept| kept.applets = dock.applets);
+    }
+
+    fn confirm_reset(&self) {
+        self.sender.send(Shown::Ask(Rc::new(Asked::new(
+            tr!("reset-the-applets"),
+            tr!("the-default-applets-go-back-in"),
+            vec![
+                Reply::close(tr!("cancel")),
+                Reply::new(
+                    tr!("reset"),
+                    Answer::Destructive,
+                    self.told(Message::ResetNow),
+                ),
+            ],
+        ))));
+    }
+
+    fn apply_setting(&mut self, instance: &str, key: &str, value: &AppletValue) {
+        let (set, key, value) = (instance.to_owned(), key.to_owned(), value.clone());
+        config::change::<groups::Panel>(move |panel| {
+            applet_settings::set(panel, &set, &key, &value);
+        });
+        match &self.open {
+            Some(Open::Color { instance, key }) => {
+                self.sender.send(Shown::Undraft(color_draft(key)));
+                self.open = Some(Open::Settings(instance.clone()));
+            }
+            Some(Open::Zones { instance, .. }) => {
+                self.open = Some(Open::Settings(instance.clone()));
+            }
+            _ => {}
+        }
+    }
+
+    fn open_zones(&mut self, instance: &str, key: &str) {
+        self.open = Some(Open::Zones {
+            instance: instance.to_owned(),
+            key: key.to_owned(),
+            search: String::new(),
+        });
+        if self.zones.is_none() {
+            let (sender, owner) = (self.sender.clone(), self.owner);
+            meridian_loop::spawn(async move {
+                if let Some(zones) = time_zones().await {
+                    sender.send(Shown::Applets(owner, Message::Listed(zones)));
+                }
+            });
+        }
+    }
+
+    fn close_dialog(&mut self) {
+        self.open = match self.open.take() {
+            Some(Open::Color { instance, key }) => {
+                self.sender.send(Shown::Undraft(color_draft(&key)));
+                Some(Open::Settings(instance))
+            }
+            Some(Open::Zones { instance, .. }) => Some(Open::Settings(instance)),
+            _ => None,
+        };
+    }
+
+    fn apply_reorder(&mut self, ui: &Ui, event: &ReorderEvent<String>) {
+        let groups = self.reorder_groups(ui);
+        if let Some(ReorderDrop {
+            item: instance,
+            target: ReorderTarget::Slot { group, index: at },
+            ..
+        }) = self.reorder.update(event, &groups)
+        {
+            self.move_to(ui, instance, group, at);
         }
     }
 
@@ -1297,7 +1310,6 @@ impl Applets {
         )
     }
 
-    #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
     fn setting_row(
         &self,
         ui: &Ui,
@@ -1307,32 +1319,15 @@ impl Applets {
     ) -> View<Shown> {
         let owner = self.owner;
         let (instance, key) = (instance.to_owned(), setting.key.clone());
-        let set = {
+        let set: Rc<dyn Fn(AppletValue) -> Shown> = {
             let (instance, key) = (instance.clone(), key.clone());
-            move |value: AppletValue| {
+            Rc::new(move |value: AppletValue| {
                 Shown::Applets(owner, Message::Set(instance.clone(), key.clone(), value))
-            }
+            })
         };
-        let id = format!("applet:{instance}:{key}");
         let text = value.as_str().unwrap_or_default().to_owned();
         let row = match &setting.kind {
-            SettingKind::Text => {
-                let shown = ui.draft(&id).map_or_else(|| text.clone(), str::to_owned);
-                let applied = Shown::Both(Rc::from([
-                    set(AppletValue::Text(shown.clone())),
-                    Shown::Undraft(id.clone()),
-                ]));
-                let edited = id.clone();
-                let field = entry(&shown)
-                    .on_input(move |text| Shown::Draft(edited.clone(), text))
-                    .on_submit(applied.clone())
-                    .align(Align::Fill, Align::Center);
-                let apply = (shown != text)
-                    .then(|| row_button("object-select-symbolic", &tr!("apply"), applied));
-                entry_row(setting.name.clone(), field)
-                    .suffixes(apply)
-                    .into()
-            }
+            SettingKind::Text => text_setting_row(ui, &instance, &key, setting, &text, &set),
             SettingKind::Switch => {
                 let on = value.as_bool().unwrap_or(false);
                 switch_row(setting.name.clone(), on, set(AppletValue::Switch(!on))).into()
@@ -1343,119 +1338,188 @@ impl Applets {
                     setting.name.clone(),
                     f64::from(number),
                     Steps::new(f64::from(*least), f64::from(*most), 1.0),
-                    move |number| {
-                        let number = number.round() as i32;
-                        set(AppletValue::Number(number))
-                    },
+                    move |number| set(AppletValue::Number(number.round() as i32)),
                 ))
             }
             SettingKind::Choice(choices) => {
-                let names: Vec<String> = choices.iter().map(|(_, name)| name.clone()).collect();
-                let chosen = choices
-                    .iter()
-                    .position(|(choice, _)| *choice == text)
-                    .unwrap_or(0);
-                let values: Vec<String> =
-                    choices.iter().map(|(choice, _)| choice.clone()).collect();
-                combo_row(setting.name.clone(), &names, chosen, move |at| {
-                    set(AppletValue::Text(values[at].clone()))
-                })
-                .into()
+                choice_setting_row(setting, choices, &text, Rc::clone(&set))
             }
-            SettingKind::Color => {
-                let color = parse_hex(&text);
-                let swatch = empty()
-                    .min_size(24.0, 24.0)
-                    .radius(6.0)
-                    .background(color.map_or([0.0; 4], meridian_toolkit::color_of))
-                    .border(1.0, Paint::Foreground(0.15))
-                    .align(Align::Center, Align::Center);
-                list_row(setting.name.clone())
-                    .suffix(swatch)
-                    .on_press(self.told(Message::Color(instance.clone(), key.clone())))
-                    .into()
-            }
+            SettingKind::Color => self.color_setting_row(&instance, &key, setting, &text),
             SettingKind::File { folder, filters } => {
-                let (sender, title) = (self.sender.clone(), setting.name.clone());
-                let (folder, filters) = (*folder, filters.clone());
-                let clear = (!text.is_empty()).then(|| {
-                    row_button(
-                        "edit-clear-symbolic",
-                        &tr!("clear"),
-                        set(AppletValue::Text(String::new())),
-                    )
-                });
-                let pressed = Shown::Choose(Rc::new(move || {
-                    let (sender, title, set) = (sender.clone(), title.clone(), set.clone());
-                    let filters = filters.clone();
-                    meridian_loop::spawn(async move {
-                        let patterns: Vec<&str> = filters.iter().map(String::as_str).collect();
-                        let named = [(title.as_str(), patterns.as_slice())];
-                        let chosen = files::open(files::Asked {
-                            title: &title,
-                            folder,
-                            multiple: false,
-                            filters: if patterns.is_empty() { &[] } else { &named },
-                        })
-                        .await;
-                        match chosen {
-                            Ok(paths) => {
-                                if let Some(path) = paths.first() {
-                                    sender.send(set(AppletValue::Text(path.display().to_string())));
-                                }
-                            }
-                            Err(error) => tracing::warn!("no file chosen: {error}"),
-                        }
-                    });
-                }));
-                list_row(setting.name.clone())
-                    .subtitle(text)
-                    .suffixes(clear)
-                    .on_press(pressed)
-                    .into()
+                self.file_setting_row(setting, *folder, filters, text, set)
             }
-            SettingKind::Secret => {
-                let described = if text.is_empty() {
-                    tr!("not-set")
-                } else {
-                    tr!("kept-in-the-keyring")
-                };
-                let clear = (!text.is_empty()).then(|| {
-                    row_button(
-                        "edit-clear-symbolic",
-                        &tr!("clear"),
-                        self.told(Message::ClearSecret(instance.clone(), key.clone())),
-                    )
-                });
-                let asked = Message::AskSecret(instance.clone(), key.clone(), setting.name.clone());
-                list_row(setting.name.clone())
-                    .subtitle(described)
-                    .suffixes(clear)
-                    .on_press(self.told(asked))
-                    .into()
-            }
+            SettingKind::Secret => self.secret_setting_row(&instance, &key, setting, &text),
             SettingKind::TimeZone => {
-                let described = if text.is_empty() {
-                    tr!("the-local-time")
-                } else {
-                    describe_zone(&text)
-                };
-                let local = (!text.is_empty()).then(|| {
-                    row_button(
-                        "edit-undo-symbolic",
-                        &tr!("the-local-time"),
-                        set(AppletValue::Text(String::new())),
-                    )
-                });
-                list_row(setting.name.clone())
-                    .subtitle(described)
-                    .suffixes(local)
-                    .on_press(self.told(Message::Zones(instance.clone(), key.clone())))
-                    .into()
+                self.time_zone_setting_row(&instance, &key, setting, &text, &set)
             }
         };
         row.key(key)
     }
+
+    fn color_setting_row(
+        &self,
+        instance: &str,
+        key: &str,
+        setting: &Setting,
+        text: &str,
+    ) -> View<Shown> {
+        let color = parse_hex(text);
+        let swatch = empty()
+            .min_size(24.0, 24.0)
+            .radius(6.0)
+            .background(color.map_or([0.0; 4], meridian_toolkit::color_of))
+            .border(1.0, Paint::Foreground(0.15))
+            .align(Align::Center, Align::Center);
+        list_row(setting.name.clone())
+            .suffix(swatch)
+            .on_press(self.told(Message::Color(instance.to_owned(), key.to_owned())))
+            .into()
+    }
+
+    fn file_setting_row(
+        &self,
+        setting: &Setting,
+        folder: bool,
+        filters: &[String],
+        text: String,
+        set: Rc<dyn Fn(AppletValue) -> Shown>,
+    ) -> View<Shown> {
+        let (sender, title) = (self.sender.clone(), setting.name.clone());
+        let filters = filters.to_vec();
+        let clear = (!text.is_empty()).then(|| {
+            row_button(
+                "edit-clear-symbolic",
+                &tr!("clear"),
+                set(AppletValue::Text(String::new())),
+            )
+        });
+        let pressed = Shown::Choose(Rc::new(move || {
+            let (sender, title, set) = (sender.clone(), title.clone(), Rc::clone(&set));
+            let filters = filters.clone();
+            meridian_loop::spawn(async move {
+                let patterns: Vec<&str> = filters.iter().map(String::as_str).collect();
+                let named = [(title.as_str(), patterns.as_slice())];
+                let chosen = files::open(files::Asked {
+                    title: &title,
+                    folder,
+                    multiple: false,
+                    filters: if patterns.is_empty() { &[] } else { &named },
+                })
+                .await;
+                match chosen {
+                    Ok(paths) => {
+                        if let Some(path) = paths.first() {
+                            sender.send(set(AppletValue::Text(path.display().to_string())));
+                        }
+                    }
+                    Err(error) => tracing::warn!("no file chosen: {error}"),
+                }
+            });
+        }));
+        list_row(setting.name.clone())
+            .subtitle(text)
+            .suffixes(clear)
+            .on_press(pressed)
+            .into()
+    }
+
+    fn secret_setting_row(
+        &self,
+        instance: &str,
+        key: &str,
+        setting: &Setting,
+        text: &str,
+    ) -> View<Shown> {
+        let described = if text.is_empty() {
+            tr!("not-set")
+        } else {
+            tr!("kept-in-the-keyring")
+        };
+        let clear = (!text.is_empty()).then(|| {
+            row_button(
+                "edit-clear-symbolic",
+                &tr!("clear"),
+                self.told(Message::ClearSecret(instance.to_owned(), key.to_owned())),
+            )
+        });
+        let asked = Message::AskSecret(instance.to_owned(), key.to_owned(), setting.name.clone());
+        list_row(setting.name.clone())
+            .subtitle(described)
+            .suffixes(clear)
+            .on_press(self.told(asked))
+            .into()
+    }
+
+    fn time_zone_setting_row(
+        &self,
+        instance: &str,
+        key: &str,
+        setting: &Setting,
+        text: &str,
+        set: &Rc<dyn Fn(AppletValue) -> Shown>,
+    ) -> View<Shown> {
+        let described = if text.is_empty() {
+            tr!("the-local-time")
+        } else {
+            describe_zone(text)
+        };
+        let local = (!text.is_empty()).then(|| {
+            row_button(
+                "edit-undo-symbolic",
+                &tr!("the-local-time"),
+                set(AppletValue::Text(String::new())),
+            )
+        });
+        list_row(setting.name.clone())
+            .subtitle(described)
+            .suffixes(local)
+            .on_press(self.told(Message::Zones(instance.to_owned(), key.to_owned())))
+            .into()
+    }
+}
+
+fn text_setting_row(
+    ui: &Ui,
+    instance: &str,
+    key: &str,
+    setting: &Setting,
+    text: &str,
+    set: &Rc<dyn Fn(AppletValue) -> Shown>,
+) -> View<Shown> {
+    let id = format!("applet:{instance}:{key}");
+    let shown = ui.draft(&id).map_or_else(|| text.to_owned(), str::to_owned);
+    let applied = Shown::Both(Rc::from([
+        set(AppletValue::Text(shown.clone())),
+        Shown::Undraft(id.clone()),
+    ]));
+    let edited = id.clone();
+    let field = entry(&shown)
+        .on_input(move |text| Shown::Draft(edited.clone(), text))
+        .on_submit(applied.clone())
+        .align(Align::Fill, Align::Center);
+    let apply =
+        (shown != text).then(|| row_button("object-select-symbolic", &tr!("apply"), applied));
+    entry_row(setting.name.clone(), field)
+        .suffixes(apply)
+        .into()
+}
+
+fn choice_setting_row(
+    setting: &Setting,
+    choices: &[(String, String)],
+    text: &str,
+    set: Rc<dyn Fn(AppletValue) -> Shown>,
+) -> View<Shown> {
+    let names: Vec<String> = choices.iter().map(|(_, name)| name.clone()).collect();
+    let chosen = choices
+        .iter()
+        .position(|(choice, _)| choice == text)
+        .unwrap_or(0);
+    let values: Vec<String> = choices.iter().map(|(choice, _)| choice.clone()).collect();
+    combo_row(setting.name.clone(), &names, chosen, move |at| {
+        set(AppletValue::Text(values[at].clone()))
+    })
+    .into()
 }
 
 fn menu_id(instance: &str) -> String {

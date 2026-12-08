@@ -640,11 +640,44 @@ impl Appearance {
         .into()
     }
 
-    #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
     fn background_groups(&self) -> View<Shown> {
         let (light, dark) = Self::set();
         let differ = self.differ();
         let editing_dark = self.dark.editing_dark(differ);
+        let (tiles, more) = self.wallpaper_grid(&light, &dark, editing_dark);
+        let all: Option<View<_>> = more.then(|| {
+            let text = if self.all {
+                tr!("show-fewer")
+            } else {
+                tr!("show-all")
+            };
+            meridian_toolkit::button(text)
+                .on_press(Shown::Appearance(Message::All(!self.all)))
+                .align(Align::Center, Align::Center)
+                .key("all")
+                .into()
+        });
+        let pictures = section(tr!("background"));
+        let pictures = match self.styles(differ) {
+            Some(styles) => pictures.suffix(styles),
+            None => pictures,
+        };
+        let pictures = pictures
+            .contents(std::iter::once(tiles).chain(all))
+            .on_placed(|placed| Shown::Appearance(Message::BackgroundPlaced(placed)))
+            .key("background");
+        column![pictures, self.wallpaper_placement_section(&light, differ)]
+            .spacing(12.0)
+            .key("background-section")
+            .into()
+    }
+
+    fn wallpaper_grid(
+        &self,
+        light: &str,
+        dark: &str,
+        editing_dark: Option<bool>,
+    ) -> (View<Shown>, bool) {
         let (columns, height) = self.tiles();
         let is_chosen = |wallpaper: &Wallpaper| match editing_dark {
             Some(false) => wallpaper.light == light,
@@ -679,35 +712,7 @@ impl Appearance {
         .into();
         let tiles = std::iter::once(add).chain(shown.into_iter().map(|wallpaper| {
             let chosen = is_chosen(&wallpaper);
-            let mut layers = vec![self.thumb(&wallpaper.light, &wallpaper.dark, None)];
-            if wallpaper.added {
-                layers.push(
-                    overlay![icon("user-trash-symbolic", 16.0).align(Align::Center, Align::Center)]
-                        .min_size(34.0, 34.0)
-                        .radius(meridian_toolkit::style::control_radius(34.0))
-                        .background([0.0, 0.0, 0.0, 0.65])
-                        .foreground([1.0, 1.0, 1.0, 1.0])
-                        .hover_background([0.0, 0.0, 0.0, 0.75])
-                        .tooltip(tr!("remove-picture"))
-                        .on_press(Shown::Appearance(Message::Remove(wallpaper.light.clone())))
-                        .align(Align::End, Align::Start)
-                        .margin(Insets {
-                            top: 6.0,
-                            right: 6.0,
-                            ..Insets::default()
-                        })
-                        .key("remove")
-                        .into(),
-                );
-            }
-            let tile = overlay(layers)
-                .min_size(0.0, height)
-                .radius(12.0)
-                .clip()
-                .tooltip(wallpaper.name.clone())
-                .on_press(Shown::Appearance(Message::Wallpaper(wallpaper.clone())));
-            outlined(tile.into(), 12.0, OUTLINE_OFFSET, chosen)
-                .key((wallpaper.light, wallpaper.dark))
+            self.wallpaper_tile(wallpaper, height, chosen)
         }));
         // Lines of as many tiles as fit, the last filled out with room, so
         // that each tile is as wide.
@@ -718,7 +723,7 @@ impl Appearance {
             line.resize_with(columns, empty);
             lines.push(row(line).homogeneous().spacing(TILE_SPACING));
         }
-        let tiles = column(lines)
+        let grid = column(lines)
             .spacing(TILE_SPACING)
             .on_sized(|width, _| Shown::Appearance(Message::Width(width)))
             .on_drop(|carry| match carry.phase {
@@ -732,28 +737,43 @@ impl Appearance {
                 DropPhase::Dropped(_) => None,
                 _ => Some(Shown::Refresh),
             })
-            .key("wallpapers");
-        let all: Option<View<_>> = more.then(|| {
-            let text = if self.all {
-                tr!("show-fewer")
-            } else {
-                tr!("show-all")
-            };
-            meridian_toolkit::button(text)
-                .on_press(Shown::Appearance(Message::All(!self.all)))
-                .align(Align::Center, Align::Center)
-                .key("all")
-                .into()
-        });
-        let pictures = section(tr!("background"));
-        let pictures = match self.styles(differ) {
-            Some(styles) => pictures.suffix(styles),
-            None => pictures,
-        };
-        let pictures = pictures
-            .contents(std::iter::once(tiles.into()).chain(all))
-            .on_placed(|placed| Shown::Appearance(Message::BackgroundPlaced(placed)))
-            .key("background");
+            .key("wallpapers")
+            .into();
+        (grid, more)
+    }
+
+    fn wallpaper_tile(&self, wallpaper: Wallpaper, height: f32, chosen: bool) -> View<Shown> {
+        let mut layers = vec![self.thumb(&wallpaper.light, &wallpaper.dark, None)];
+        if wallpaper.added {
+            layers.push(
+                overlay![icon("user-trash-symbolic", 16.0).align(Align::Center, Align::Center)]
+                    .min_size(34.0, 34.0)
+                    .radius(meridian_toolkit::style::control_radius(34.0))
+                    .background([0.0, 0.0, 0.0, 0.65])
+                    .foreground([1.0, 1.0, 1.0, 1.0])
+                    .hover_background([0.0, 0.0, 0.0, 0.75])
+                    .tooltip(tr!("remove-picture"))
+                    .on_press(Shown::Appearance(Message::Remove(wallpaper.light.clone())))
+                    .align(Align::End, Align::Start)
+                    .margin(Insets {
+                        top: 6.0,
+                        right: 6.0,
+                        ..Insets::default()
+                    })
+                    .key("remove")
+                    .into(),
+            );
+        }
+        let tile = overlay(layers)
+            .min_size(0.0, height)
+            .radius(12.0)
+            .clip()
+            .tooltip(wallpaper.name.clone())
+            .on_press(Shown::Appearance(Message::Wallpaper(wallpaper.clone())));
+        outlined(tile.into(), 12.0, OUTLINE_OFFSET, chosen).key((wallpaper.light, wallpaper.dark))
+    }
+
+    fn wallpaper_placement_section(&self, light: &str, differ: bool) -> View<Shown> {
         let wallpaper = config::get::<groups::Wallpaper>();
         let mut placements = vec![
             (groups::Placement::Zoomed, tr!("zoom")),
@@ -799,10 +819,7 @@ impl Appearance {
                 .key("color")
                 .into(),
         ];
-        column![pictures, section("").rows(rows).key("placement"),]
-            .spacing(12.0)
-            .key("background-section")
-            .into()
+        section("").rows(rows).key("placement").into()
     }
 
     fn styles(&self, differ: bool) -> Option<View<Shown>> {
