@@ -923,6 +923,95 @@ fn windows_that_do_not_ask_wait_for_the_display() {
     assert!(!tearing(&session));
 }
 
+#[test]
+fn a_surface_has_one_tearing_control_at_a_time_and_can_reattach_after_destroy() {
+    let session = Session::start();
+    let error = tearing_reattach_then_duplicate(session.connect())
+        .expect("duplicate get_tearing_control must post a protocol error");
+    assert_eq!(error.object_interface, "wp_tearing_control_manager_v1");
+    assert_eq!(
+        error.code,
+        wayland_protocols::wp::tearing_control::v1::client::wp_tearing_control_manager_v1::Error::TearingControlExists as u32
+    );
+}
+
+struct TearingClient;
+
+impl
+    wayland_client::Dispatch<
+        wayland_client::protocol::wl_registry::WlRegistry,
+        wayland_client::globals::GlobalListContents,
+    > for TearingClient
+{
+    fn event(
+        _: &mut Self,
+        _: &wayland_client::protocol::wl_registry::WlRegistry,
+        _: wayland_client::protocol::wl_registry::Event,
+        _: &wayland_client::globals::GlobalListContents,
+        _: &wayland_client::Connection,
+        _: &wayland_client::QueueHandle<Self>,
+    ) {
+    }
+}
+
+macro_rules! ignore_tearing {
+    ($($interface:ty),*) => {$(
+        impl wayland_client::Dispatch<$interface, ()> for TearingClient {
+            fn event(
+                _: &mut Self,
+                _: &$interface,
+                _: <$interface as wayland_client::Proxy>::Event,
+                (): &(),
+                _: &wayland_client::Connection,
+                _: &wayland_client::QueueHandle<Self>,
+            ) {
+            }
+        }
+    )*};
+}
+
+ignore_tearing!(
+    wayland_client::protocol::wl_compositor::WlCompositor,
+    wayland_client::protocol::wl_surface::WlSurface,
+    wayland_protocols::wp::tearing_control::v1::client::wp_tearing_control_manager_v1::WpTearingControlManagerV1,
+    wayland_protocols::wp::tearing_control::v1::client::wp_tearing_control_v1::WpTearingControlV1
+);
+
+fn tearing_reattach_then_duplicate(
+    stream: std::os::unix::net::UnixStream,
+) -> Option<wayland_client::backend::protocol::ProtocolError> {
+    use wayland_client::{
+        Connection, DispatchError, backend::WaylandError, globals::registry_queue_init,
+        protocol::wl_compositor::WlCompositor,
+    };
+    use wayland_protocols::wp::tearing_control::v1::client::wp_tearing_control_manager_v1::WpTearingControlManagerV1;
+
+    let connection = Connection::from_socket(stream).expect("a connection");
+    let (globals, mut queue) =
+        registry_queue_init::<TearingClient>(&connection).expect("the globals");
+    let handle = queue.handle();
+    let compositor: WlCompositor = globals.bind(&handle, 1..=6, ()).expect("wl_compositor");
+    let manager: WpTearingControlManagerV1 = globals
+        .bind(&handle, 1..=1, ())
+        .expect("wp_tearing_control_manager_v1");
+    let surface = compositor.create_surface(&handle, ());
+    let first = manager.get_tearing_control(&surface, &handle, ());
+    queue
+        .roundtrip(&mut TearingClient)
+        .expect("first attachment");
+    first.destroy();
+    queue.roundtrip(&mut TearingClient).expect("detached");
+    let _second = manager.get_tearing_control(&surface, &handle, ());
+    queue
+        .roundtrip(&mut TearingClient)
+        .expect("re-attach after destroy");
+    let _duplicate = manager.get_tearing_control(&surface, &handle, ());
+    match queue.roundtrip(&mut TearingClient) {
+        Err(DispatchError::Backend(WaylandError::Protocol(error))) => Some(error),
+        _ => None,
+    }
+}
+
 fn surface_of(client: &Running) -> wayland_client::protocol::wl_surface::WlSurface {
     let Heard::Opened { surface, .. } = client
         .heard()

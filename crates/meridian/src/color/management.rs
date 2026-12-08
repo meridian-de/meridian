@@ -9,7 +9,7 @@ use std::{
     collections::VecDeque,
     sync::{
         Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicU64, Ordering},
     },
 };
 
@@ -31,6 +31,7 @@ use super::{Description, Luminances, NamedPrimaries, OUTPUT, Primaries, Transfer
 use crate::{
     compositor::{Cacheable, SurfaceData, with_states},
     dispatch::{Binds, Requests},
+    extension::{attach, attached},
     outputs::{Output, WeakOutput},
     render::target::Target,
     state::State,
@@ -56,9 +57,6 @@ impl Cacheable for SurfaceColor {
         *self
     }
 }
-
-#[derive(Debug, Default)]
-struct Managed(AtomicBool);
 
 #[derive(Debug, Default)]
 struct ShownOn(Mutex<Option<WeakOutput>>);
@@ -284,21 +282,13 @@ impl Requests<WpColorManagerV1> for Manager {
                     .push((resource, weak, identity));
             }
             Request::GetSurface { id, surface } => {
-                let taken = with_states(&surface, |states| {
-                    states
-                        .data_map
-                        .get_or_insert(Managed::default)
-                        .0
-                        .swap(true, Ordering::SeqCst)
-                });
-                if taken {
+                let object = data_init.init(id, SurfaceObject(surface.downgrade()));
+                if !attach(&surface, &object) {
                     resource.post_error(
                         wp_color_manager_v1::Error::SurfaceExists,
-                        "the surface has its colour managed already",
+                        "the surface has its color managed already",
                     );
-                    return;
                 }
-                data_init.init(id, SurfaceObject(surface.downgrade()));
             }
             Request::GetSurfaceFeedback { id, surface } => {
                 let target = state.target_of(shown_output(&surface).as_ref());
@@ -537,9 +527,8 @@ impl Requests<WpColorManagementSurfaceV1> for SurfaceObject {
     ) {
         if let Ok(surface) = self.0.upgrade() {
             with_states(&surface, |states| {
-                *states.cached_state.get::<SurfaceColor>().pending() = SurfaceColor::default();
-                if let Some(managed) = states.data_map.get::<Managed>() {
-                    managed.0.store(false, Ordering::SeqCst);
+                if attached::<WpColorManagementSurfaceV1>(states).is_none() {
+                    *states.cached_state.get::<SurfaceColor>().pending() = SurfaceColor::default();
                 }
             });
         }

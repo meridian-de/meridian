@@ -2,23 +2,20 @@
 //! without waiting for the next refresh, for low-latency games. Only a window
 //! in front over all of its output, fullscreen or covering it, is shown so.
 
-use std::{
-    cell::Cell,
-    sync::atomic::{AtomicBool, Ordering},
-};
+use std::cell::Cell;
 
 use wayland_protocols::wp::tearing_control::v1::server::{
     wp_tearing_control_manager_v1::{self, WpTearingControlManagerV1},
     wp_tearing_control_v1::{self, PresentationHint, WpTearingControlV1},
 };
 use wayland_server::{
-    Client, DataInit, DisplayHandle, New, Resource, WEnum, Weak, backend::ClientId,
-    protocol::wl_surface::WlSurface,
+    Client, DataInit, DisplayHandle, New, Resource, WEnum, Weak, protocol::wl_surface::WlSurface,
 };
 
 use crate::{
     compositor::{Cacheable, TraversalAction, with_states, with_surface_tree_downward},
     dispatch::{Binds, Requests},
+    extension::attach,
     outputs::Output,
     scene,
     shell::output_area,
@@ -35,10 +32,6 @@ impl Cacheable for Hint {
         *self
     }
 }
-
-/// Whether a surface has a tearing control, of which it may have one.
-#[derive(Debug, Default)]
-struct Controlled(AtomicBool);
 
 pub fn create_global(display: &DisplayHandle) {
     display.create_global::<State, WpTearingControlManagerV1, _>(1, ManagerGlobal);
@@ -125,21 +118,13 @@ impl Requests<WpTearingControlManagerV1> for Manager {
         else {
             return;
         };
-        let taken = with_states(&surface, |states| {
-            states
-                .data_map
-                .get_or_insert(Controlled::default)
-                .0
-                .swap(true, Ordering::Relaxed)
-        });
-        if taken {
+        let object = data_init.init(id, Control(surface.downgrade()));
+        if !attach(&surface, &object) {
             resource.post_error(
                 wp_tearing_control_manager_v1::Error::TearingControlExists,
                 "the surface already has a tearing control",
             );
-            return;
         }
-        data_init.init(id, Control(surface.downgrade()));
     }
 }
 
@@ -172,16 +157,6 @@ impl Requests<WpTearingControlV1> for Control {
             }
             wp_tearing_control_v1::Request::Destroy => self.set(false),
             _ => {}
-        }
-    }
-
-    fn destroyed(&self, _state: &mut State, _client: ClientId, _resource: &WpTearingControlV1) {
-        if let Ok(surface) = self.0.upgrade() {
-            with_states(&surface, |states| {
-                if let Some(controlled) = states.data_map.get::<Controlled>() {
-                    controlled.0.store(false, Ordering::Relaxed);
-                }
-            });
         }
     }
 }

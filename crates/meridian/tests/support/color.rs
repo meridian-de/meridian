@@ -4,12 +4,16 @@
 use std::os::unix::net::UnixStream;
 
 use wayland_client::{
-    Connection, Dispatch, QueueHandle, WEnum,
+    Connection, Dispatch, DispatchError, QueueHandle, WEnum,
+    backend::{WaylandError, protocol::ProtocolError},
     globals::{GlobalListContents, registry_queue_init},
-    protocol::{wl_output::WlOutput, wl_registry},
+    protocol::{
+        wl_compositor::WlCompositor, wl_output::WlOutput, wl_registry, wl_surface::WlSurface,
+    },
 };
 use wayland_protocols::wp::color_management::v1::client::{
     wp_color_management_output_v1::WpColorManagementOutputV1,
+    wp_color_management_surface_v1::WpColorManagementSurfaceV1,
     wp_color_manager_v1::{self, Feature, Primaries, TransferFunction, WpColorManagerV1},
     wp_image_description_info_v1::{self, WpImageDescriptionInfoV1},
     wp_image_description_v1::{self, WpImageDescriptionV1},
@@ -47,6 +51,29 @@ pub fn ask(stream: UnixStream) -> Told {
     description.get_information(&handle, ());
     queue.roundtrip(&mut told).expect("an answer");
     told
+}
+
+pub fn reattach_then_duplicate(stream: UnixStream) -> Option<ProtocolError> {
+    let connection = Connection::from_socket(stream).expect("a connection");
+    let (globals, mut queue) = registry_queue_init::<Told>(&connection).expect("the globals");
+    let handle = queue.handle();
+    let compositor: WlCompositor = globals.bind(&handle, 1..=6, ()).expect("wl_compositor");
+    let manager: WpColorManagerV1 = globals
+        .bind(&handle, 1..=2, ())
+        .expect("wp_color_manager_v1");
+    let surface = compositor.create_surface(&handle, ());
+    let mut told = Told::default();
+    let first = manager.get_surface(&surface, &handle, ());
+    queue.roundtrip(&mut told).expect("first attachment");
+    first.destroy();
+    queue.roundtrip(&mut told).expect("detached");
+    let _second = manager.get_surface(&surface, &handle, ());
+    queue.roundtrip(&mut told).expect("re-attach after destroy");
+    let _duplicate = manager.get_surface(&surface, &handle, ());
+    match queue.roundtrip(&mut told) {
+        Err(DispatchError::Backend(WaylandError::Protocol(error))) => Some(error),
+        _ => None,
+    }
 }
 
 impl Dispatch<WpColorManagerV1, ()> for Told {
@@ -123,7 +150,13 @@ macro_rules! ignored {
     )*};
 }
 
-ignored!(WpColorManagementOutputV1, WlOutput);
+ignored!(
+    WpColorManagementOutputV1,
+    WpColorManagementSurfaceV1,
+    WlCompositor,
+    WlOutput,
+    WlSurface
+);
 
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Told {
     fn event(

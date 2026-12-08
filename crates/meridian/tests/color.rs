@@ -6,7 +6,7 @@ use support::{
     solid::{ColorSpace, Layered},
 };
 use wayland_protocols::wp::color_management::v1::client::wp_color_manager_v1::{
-    Feature, Primaries, TransferFunction,
+    Error as ColorManagerError, Feature, Primaries, TransferFunction,
 };
 
 fn middle_of(space: ColorSpace, gray: u32) -> [u8; 3] {
@@ -83,4 +83,18 @@ fn the_outputs_show_srgb_at_gamma_2_2_and_the_rest_is_offered() {
     assert_eq!(told.output_transfer, Some(TransferFunction::Gamma22));
     assert_eq!(told.output_luminances, Some((2000, 80, 80)));
     assert!(told.done);
+}
+
+#[test]
+fn a_surface_has_one_color_manager_at_a_time_and_can_reattach_after_destroy() {
+    let session = Session::start();
+    let error = color::reattach_then_duplicate(session.connect())
+        .expect("duplicate get_surface must post a protocol error");
+    assert_eq!(error.object_interface, "wp_color_manager_v1");
+    assert_eq!(error.code, ColorManagerError::SurfaceExists as u32);
+    assert!(
+        error.message.contains("color") && !error.message.contains("colour"),
+        "expected US spelling in protocol error: {}",
+        error.message
+    );
 }
