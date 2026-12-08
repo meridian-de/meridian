@@ -181,6 +181,12 @@ impl Layers {
         self.0
             .retain(|_, &mut (_, used)| now.saturating_duration_since(used) < kept_for);
     }
+
+    pub(super) fn touch(&mut self, now: Instant) {
+        for (_, used) in self.0.values_mut() {
+            *used = now;
+        }
+    }
 }
 
 /// One group's picture, and what is made of it.

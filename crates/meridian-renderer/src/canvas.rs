@@ -16,11 +16,12 @@ mod transform;
 
 use std::{cell::RefCell, time::Instant};
 
+use meridian_canvas::NodeId;
 use meridian_vulkan::Renderer;
 
 use self::{
     builder::built,
-    model::{Model, Resources, Sight},
+    model::{CachedElements, ElementsKey, Model, Resources, Sight},
     surface::{cut_to, faded, stretched, whole},
     transform::Placing,
 };
@@ -149,6 +150,7 @@ pub fn elements(
     painting: Painting<'_>,
 ) -> Vec<OutputElement> {
     let Some(root) = canvas.tree.root() else {
+        canvas.pictures.elements = None;
         return Vec::new();
     };
     let own_scale = canvas.draw_for(Sight {
@@ -178,6 +180,29 @@ pub fn elements(
         .is_none_or(|area| surface.size.w <= area.size.w && surface.size.h <= area.size.h);
     let bounds = if fits { surface } else { shown };
     let stretching = painting.stretch != Scale::from(1.0);
+    let key = (!canvas.animating() && !stretching && !canvas.spinning).then(|| {
+        elements_key(
+            canvas,
+            resources,
+            renderer,
+            (root, spot, painting),
+            (bounds, surface),
+        )
+    });
+    if let Some(key) = key
+        && let Some((cached_elements, cached_glass)) = canvas
+            .pictures
+            .elements
+            .as_ref()
+            .filter(|cached| cached.key == key)
+            .map(|cached| (cached.elements.clone(), cached.glass.clone()))
+    {
+        canvas.glass = cached_glass;
+        refresh_marks(canvas, spot);
+        canvas.pictures.layers.touch(painting.now);
+        return cached_elements;
+    }
+    canvas.pictures.elements = None;
     let mut drawn = if stretching {
         stretched(canvas, resources, renderer, root, spot, own_scale, painting)
     } else {
@@ -201,7 +226,85 @@ pub fn elements(
     for element in &mut drawn {
         element.clip_to(surface);
     }
+    if let Some(key) = key
+        && !canvas.animating()
+        && !canvas.spinning
+        && !renderer.device_lost()
+        && painting.glyphs.changes() == key.glyphs
+        && !drawn.iter().any(|element| element.held.is_some())
+    {
+        canvas.pictures.elements = Some(CachedElements {
+            key,
+            elements: drawn.clone(),
+            glass: canvas.glass.clone(),
+        });
+    }
     drawn
+}
+
+fn refresh_marks(canvas: &mut Model, spot: Spot) {
+    if let Some(gauge) = canvas.gauge.as_mut() {
+        gauge.placed = Some(spot.exact(gauge.rect));
+    }
+    if let Some(tint) = canvas.tint.as_mut() {
+        tint.placed = Some(spot.exact(tint.rect));
+    }
+}
+
+fn rect_bits<Kind>(rect: Rectangle<f64, Kind>) -> [u64; 4] {
+    [
+        rect.loc.x.to_bits(),
+        rect.loc.y.to_bits(),
+        rect.size.w.to_bits(),
+        rect.size.h.to_bits(),
+    ]
+}
+
+fn shape_bits(shape: Option<(Rectangle<f64, Physical>, Radii)>) -> Option<([u64; 4], [u64; 4])> {
+    shape.map(|(rect, radii)| {
+        (
+            rect_bits(rect),
+            [
+                radii.top_left.to_bits(),
+                radii.top_right.to_bits(),
+                radii.bottom_right.to_bits(),
+                radii.bottom_left.to_bits(),
+            ],
+        )
+    })
+}
+
+fn elements_key(
+    canvas: &Model,
+    resources: &Resources,
+    renderer: &Renderer,
+    (root, spot, painting): (NodeId, Spot, Painting<'_>),
+    (bounds, surface): (Rectangle<i32, Physical>, Rectangle<i32, Physical>),
+) -> ElementsKey {
+    let root_changed = canvas
+        .tree
+        .get(root)
+        .map_or(0, meridian_canvas::Node::changed);
+    ElementsKey {
+        root,
+        root_changed,
+        resources: resources.changes(),
+        icons: painting.icons.changes(),
+        glyphs: painting.glyphs.changes(),
+        hinting: painting.glyphs.hinting(),
+        origin: (spot.origin.x.to_bits(), spot.origin.y.to_bits()),
+        scale: (spot.scale.x.to_bits(), spot.scale.y.to_bits()),
+        alpha: spot.alpha.to_bits(),
+        bounds,
+        surface,
+        target: *painting.target,
+        display: painting.display,
+        shape: shape_bits(painting.shape),
+        simple_corners: renderer.simple_corners,
+        floor: canvas.floor,
+        gauge: canvas.gauge.map(|marked| rect_bits(marked.rect)),
+        tint: canvas.tint.map(|marked| rect_bits(marked.rect)),
+    }
 }
 
 fn premultiplied(color: [f32; 4], painting: Painting<'_>) -> [f32; 4] {

@@ -131,6 +131,7 @@ pub struct Glyphs(RefCell<Atlas>);
 struct Atlas {
     hinting: Hinting,
     generation: u64,
+    changes: u64,
     entries: HashMap<Key, Entry>,
     pages: Vec<Page>,
     pages_made: u64,
@@ -158,6 +159,7 @@ impl Glyphs {
         let atlas = &mut *self.0.borrow_mut();
         if atlas.hinting != hinting {
             atlas.hinting = hinting;
+            atlas.changes += 1;
             atlas.entries.clear();
             atlas.hinters.clear();
             atlas.pages.clear();
@@ -189,6 +191,10 @@ impl Glyphs {
     /// How glyphs are fitted to the grid this frame.
     pub fn hinting(&self) -> Hinting {
         self.0.borrow().hinting
+    }
+
+    pub(crate) fn changes(&self) -> u64 {
+        self.0.borrow().changes
     }
 
     /// Places glyphs of `run` with their pens at `pens`, in output pixels,
@@ -566,6 +572,7 @@ impl Atlas {
 
     fn drop_page(&mut self, at: usize) {
         let id = self.pages.remove(at).id;
+        self.changes += 1;
         for entry in self.entries.values_mut() {
             if entry.slot.is_some_and(|(page, _)| page == id) {
                 entry.slot = None;

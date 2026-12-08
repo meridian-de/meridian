@@ -18,10 +18,12 @@ use meridian_vulkan::Texture;
 
 use super::{GlassPane, Layer, Layers, Shapes, spinner::SpinnerClock};
 use crate::{
+    OutputElement,
     face::Face,
     geometry::{Buffer, Logical, Physical, Rectangle, Scale, Size},
     scene::{self, Id},
     target::Target,
+    text::Hinting,
 };
 
 /// How long a picture a canvas was drawn through is kept once it is not,
@@ -344,6 +346,35 @@ impl Sight {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct ElementsKey {
+    pub root: NodeId,
+    pub root_changed: u64,
+    pub resources: u64,
+    pub icons: u64,
+    pub glyphs: u64,
+    pub hinting: Hinting,
+    pub origin: (u64, u64),
+    pub scale: (u64, u64),
+    pub alpha: u32,
+    pub bounds: Rectangle<i32, Physical>,
+    pub surface: Rectangle<i32, Physical>,
+    pub target: Target,
+    pub display: bool,
+    pub shape: Option<([u64; 4], [u64; 4])>,
+    pub simple_corners: bool,
+    pub floor: Id,
+    pub gauge: Option<[u64; 4]>,
+    pub tint: Option<[u64; 4]>,
+}
+
+#[derive(Debug)]
+pub(super) struct CachedElements {
+    pub key: ElementsKey,
+    pub elements: Vec<OutputElement>,
+    pub glass: Vec<GlassPane>,
+}
+
 /// The pictures and coverage kept from drawing a canvas for one sight.
 #[derive(Debug, Default)]
 pub struct Pictures {
@@ -365,6 +396,8 @@ pub struct Pictures {
     /// was.
     pub stretched: Vec<Layer>,
     pub stretched_used: Option<Instant>,
+    /// Last resting element list and glass panes built for this sight.
+    pub(super) elements: Option<CachedElements>,
     /// When it was last drawn through, while they are kept from then.
     pub drawn: Option<Instant>,
 }
@@ -387,6 +420,7 @@ impl Pictures {
             self.layers = Layers::default();
             self.shapes = Shapes::default();
             self.shaped = Vec::new();
+            self.elements = None;
             self.drawn = None;
         }
         if self.drawn.is_none() || gone(self.faded_used) {
@@ -412,6 +446,9 @@ impl Model {
 
     /// A node's values as shown at `now`, its animations where they are.
     pub fn shown<'a>(&self, id: NodeId, data: &'a NodeData, now: Instant) -> Cow<'a, NodeData> {
+        if self.moving_channels.is_empty() {
+            return Cow::Borrowed(data);
+        }
         let mut shown = Cow::Borrowed(data);
         let Some(&mask) = self.moving_channels.get(&id) else {
             return shown;
@@ -516,6 +553,7 @@ impl Model {
             if let Err(refused) = applied {
                 return (started, Some(refused));
             }
+            self.pictures.elements = None;
             for effect in effects.drain(..) {
                 started |= self.take(&effect, now, pace);
             }

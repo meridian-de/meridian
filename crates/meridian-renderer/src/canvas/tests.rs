@@ -846,3 +846,258 @@ fn a_scroll_view_at_rest_fades_as_it_did() {
     }
     assert!(frames[0] == frames[1] && frames[1] == frames[2]);
 }
+
+fn static_glass_model(resources: &mut Resources) -> Model {
+    use meridian_canvas::Edit;
+
+    let (_, text) = written(resources);
+    let glass = NodeData::Glass(meridian_canvas::Glass {
+        rect: Rect {
+            x: 10.0,
+            y: 10.0,
+            width: 120.0,
+            height: 80.0,
+        },
+        radii: [12.0; 4],
+        opacity: 1.0,
+        contrast: meridian_canvas::Contrast::Dark,
+        frost: 1,
+        fade: 0.0,
+    });
+    let mut model = tree(
+        vec![
+            Edit::Node {
+                id: node_id(2),
+                node: NodeData::Rectangle(Filled {
+                    rect: Rect {
+                        x: 0.0,
+                        y: 0.0,
+                        width: 240.0,
+                        height: 180.0,
+                    },
+                    radii: [0.0; 4],
+                    color: [0.2, 0.4, 0.6, 1.0],
+                    bottom: None,
+                    border: None,
+                }),
+            },
+            Edit::Node {
+                id: node_id(3),
+                node: glass,
+            },
+            Edit::Node {
+                id: node_id(4),
+                node: text,
+            },
+        ],
+        vec![node_id(2), node_id(3), node_id(4)],
+    );
+    model.gauge = Some(model::Marked::new(Rectangle::new(
+        (0.0, 0.0).into(),
+        (40.0, 20.0).into(),
+    )));
+    model.tint = Some(model::Marked::new(Rectangle::new(
+        (20.0, 10.0).into(),
+        (50.0, 30.0).into(),
+    )));
+    model
+}
+
+#[test]
+fn static_canvas_elements_cache_reuses_and_restores_glass_and_marks() {
+    use std::time::Duration;
+
+    let mut gpu = Gpu::any().expect("a GPU");
+    let drawing = (Glyphs::default(), Icons::default(), RefCell::default());
+    let mut resources = Resources::default();
+    let mut model = static_glass_model(&mut resources);
+    let now = Instant::now();
+
+    let first = elements(
+        &mut model,
+        &resources,
+        &mut gpu.renderer,
+        at_one(),
+        painting_at(now, &drawing),
+    );
+    let cached_key = model
+        .pictures
+        .elements
+        .as_ref()
+        .expect("static canvas populates elements cache")
+        .key;
+    assert_eq!(model.glass.len(), 1);
+    let expected_glass_id = model.glass[0].id;
+    let expected_gauge = model.gauge.expect("gauge").placed;
+    let expected_tint = model.tint.expect("tint").placed;
+    assert!(expected_gauge.is_some() && expected_tint.is_some());
+
+    model.glass.clear();
+    model.gauge.as_mut().expect("gauge").placed = None;
+    model.tint.as_mut().expect("tint").placed = None;
+    let second = elements(
+        &mut model,
+        &resources,
+        &mut gpu.renderer,
+        at_one(),
+        painting_at(now + Duration::from_millis(16), &drawing),
+    );
+    assert_eq!(
+        model.pictures.elements.as_ref().expect("cache hit").key,
+        cached_key
+    );
+    assert_eq!(first.len(), second.len());
+    assert_eq!(model.glass.len(), 1);
+    assert_eq!(model.glass[0].id, expected_glass_id);
+    assert_eq!(model.gauge.expect("gauge").placed, expected_gauge);
+    assert_eq!(model.tint.expect("tint").placed, expected_tint);
+    assert_eq!(shown(&mut gpu, first), shown(&mut gpu, second));
+
+    model.clear_pictures();
+    assert!(model.pictures.elements.is_none());
+}
+
+#[test]
+fn static_canvas_elements_cache_invalidates_on_edits_and_inputs() {
+    use meridian_canvas::Edit;
+
+    let mut gpu = Gpu::any().expect("a GPU");
+    let drawing = (Glyphs::default(), Icons::default(), RefCell::default());
+    let mut resources = Resources::default();
+    let mut model = static_glass_model(&mut resources);
+    let now = Instant::now();
+
+    let base = elements(
+        &mut model,
+        &resources,
+        &mut gpu.renderer,
+        at_one(),
+        painting_at(now, &drawing),
+    );
+    let base_key = model.pictures.elements.as_ref().expect("cached").key;
+
+    let mut edit_bytes = Vec::new();
+    Edit::Node {
+        id: node_id(2),
+        node: NodeData::Rectangle(Filled {
+            rect: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 240.0,
+                height: 180.0,
+            },
+            radii: [0.0; 4],
+            color: [0.8, 0.1, 0.2, 1.0],
+            bottom: None,
+            border: None,
+        }),
+    }
+    .write(&mut edit_bytes);
+    model.apply(&edit_bytes, now, model::Pace::default());
+    assert!(model.pictures.elements.is_none());
+    let edited = elements(
+        &mut model,
+        &resources,
+        &mut gpu.renderer,
+        at_one(),
+        painting_at(now, &drawing),
+    );
+    let edited_key = model.pictures.elements.as_ref().expect("re-cached").key;
+    assert_ne!(edited_key.root_changed, base_key.root_changed);
+    assert_ne!(shown(&mut gpu, base), shown(&mut gpu, edited));
+
+    let shifted = Spot {
+        origin: Point::from((12.0, 0.0)),
+        alpha: 0.5,
+        ..at_one()
+    };
+    let _ = elements(
+        &mut model,
+        &resources,
+        &mut gpu.renderer,
+        shifted,
+        painting_at(now, &drawing),
+    );
+    let shifted_key = model.pictures.elements.as_ref().expect("shifted key").key;
+    assert_ne!(shifted_key.origin, edited_key.origin);
+    assert_ne!(shifted_key.alpha, edited_key.alpha);
+
+    drawing.0.prepare(crate::text::Hinting::None);
+    let _ = elements(
+        &mut model,
+        &resources,
+        &mut gpu.renderer,
+        shifted,
+        painting_at(now, &drawing),
+    );
+    let hinting_key = model.pictures.elements.as_ref().expect("hinting key").key;
+    assert_ne!(hinting_key.glyphs, shifted_key.glyphs);
+
+    drawing.1.set_accent(0x0011_2233);
+    let _ = elements(
+        &mut model,
+        &resources,
+        &mut gpu.renderer,
+        shifted,
+        painting_at(now, &drawing),
+    );
+    let icon_key = model.pictures.elements.as_ref().expect("icon key").key;
+    assert_ne!(icon_key.icons, hinting_key.icons);
+}
+
+#[test]
+fn static_canvas_elements_cache_bypasses_while_animating() {
+    use std::time::Duration;
+
+    use meridian_canvas::{Animation, Curve, Edit};
+
+    let mut gpu = Gpu::any().expect("a GPU");
+    let drawing = (Glyphs::default(), Icons::default(), RefCell::default());
+    let mut resources = Resources::default();
+    let mut model = static_glass_model(&mut resources);
+    let now = Instant::now();
+
+    let _ = elements(
+        &mut model,
+        &resources,
+        &mut gpu.renderer,
+        at_one(),
+        painting_at(now, &drawing),
+    );
+    assert!(model.pictures.elements.is_some());
+
+    let mut anim_bytes = Vec::new();
+    Edit::Animate(Animation {
+        node: node_id(1),
+        channel: Channel::Translation,
+        target: [30.0, 0.0, 0.0, 0.0],
+        velocity: None,
+        curve: Curve::Spring { response: 0.3 },
+        cookie: 0,
+    })
+    .write(&mut anim_bytes);
+    model.apply(&anim_bytes, now, model::Pace::default());
+    let _ = elements(
+        &mut model,
+        &resources,
+        &mut gpu.renderer,
+        at_one(),
+        painting_at(now + Duration::from_millis(16), &drawing),
+    );
+    assert!(
+        model.pictures.elements.is_none(),
+        "animating canvas must bypass elements cache"
+    );
+    model.settle(now + Duration::from_secs(5), |_| {});
+    let _ = elements(
+        &mut model,
+        &resources,
+        &mut gpu.renderer,
+        at_one(),
+        painting_at(now + Duration::from_secs(5), &drawing),
+    );
+    assert!(
+        model.pictures.elements.is_some(),
+        "settled canvas caches elements again"
+    );
+}
