@@ -60,6 +60,7 @@ use wayland_protocols::{
             xdg_toplevel_drag_manager_v1::XdgToplevelDragManagerV1,
             xdg_toplevel_drag_v1::XdgToplevelDragV1,
         },
+        toplevel_tag::v1::client::xdg_toplevel_tag_manager_v1::XdgToplevelTagManagerV1,
     },
 };
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::ZwlrLayerShellV1;
@@ -261,6 +262,7 @@ pub(crate) struct Heard {
     pub(crate) importer: Option<ZxdgImporterV2>,
     pub(crate) dialogs: Option<XdgWmDialogV1>,
     pub(crate) toplevel_drags: Option<XdgToplevelDragManagerV1>,
+    pub(crate) toplevel_tags: Option<XdgToplevelTagManagerV1>,
     pub(crate) exporter: Option<ZxdgExporterV2>,
     pub(crate) shortcuts_inhibit: Option<ZwpKeyboardShortcutsInhibitManagerV1>,
     pub(crate) haptics: Option<MeridianHapticsV1>,
@@ -1064,6 +1066,7 @@ impl Heard {
         heard.exporter = globals.bind(handle, 1..=1, ()).ok();
         heard.dialogs = globals.bind(handle, 1..=1, ()).ok();
         heard.toplevel_drags = globals.bind(handle, 1..=1, ()).ok();
+        heard.toplevel_tags = globals.bind(handle, 1..=1, ()).ok();
         heard.shortcuts_inhibit = globals.bind(handle, 1..=1, ()).ok();
         heard.haptics = globals.bind(handle, 1..=1, ()).ok();
         heard
@@ -1316,6 +1319,7 @@ wayland_client::delegate_noop!(Heard: ignore ZxdgExporterV2);
 wayland_client::delegate_noop!(Heard: ignore XdgWmDialogV1);
 wayland_client::delegate_noop!(Heard: ignore XdgToplevelDragManagerV1);
 wayland_client::delegate_noop!(Heard: ignore XdgToplevelDragV1);
+wayland_client::delegate_noop!(Heard: ignore XdgToplevelTagManagerV1);
 wayland_client::delegate_noop!(Heard: ignore ZwpKeyboardShortcutsInhibitManagerV1);
 
 impl Dispatch<XdgWmBase, ()> for Heard {

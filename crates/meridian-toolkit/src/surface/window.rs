@@ -176,6 +176,12 @@ impl WindowSurface {
                 dialog.set_modal();
                 dialog
             });
+        if let (Some(tags), Some(tag)) = (
+            heard.toplevel_tags.as_ref(),
+            options.tag.as_deref().filter(|tag| !tag.is_empty()),
+        ) {
+            tags.set_toplevel_tag(&toplevel, tag.to_owned());
+        }
         drop(heard);
         painted.paint();
         painted.round(options.corners);

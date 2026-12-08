@@ -118,6 +118,10 @@ pub struct WindowOptions {
     pub title: String,
     /// The name of its desktop entry, without `.desktop`.
     pub app_id: String,
+    /// Distinguishes a secondary window from the app's other windows for
+    /// compositor-side size and placement persistence (`xdg-toplevel-tag-v1`).
+    /// Empty tags are ignored.
+    pub tag: Option<String>,
     /// In logical pixels, until the compositor or the person sizes it; 0
     /// along an axis for the room its view takes.
     pub size: (u32, u32),
@@ -139,6 +143,17 @@ pub struct WindowOptions {
     /// a window whose view is a card rounded so; 0 for as Meridian rounds
     /// windows.
     pub corners: u32,
+}
+
+impl WindowOptions {
+    /// Sets the window's `xdg-toplevel-tag-v1` tag so the compositor tracks
+    /// its saved size and maximized state separately from other windows of the
+    /// same app.
+    #[must_use]
+    pub fn tag(mut self, tag: impl Into<String>) -> Self {
+        self.tag = Some(tag.into());
+        self
+    }
 }
 
 /// How a window is, as the compositor last told.

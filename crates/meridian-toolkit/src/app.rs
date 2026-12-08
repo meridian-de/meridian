@@ -939,6 +939,7 @@ impl<M> Shell<M> {
             }
             (Self::Window { options, .. }, Role::Window(described)) => {
                 options.app_id == described.app_id
+                    && options.tag == described.tag
                     && options.parent == described.parent
                     && options.parent_window == described.parent_window
                     && options.modal == described.modal

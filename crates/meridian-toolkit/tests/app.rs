@@ -8185,3 +8185,139 @@ fn external_drop_menu_opens_without_stale_grab_and_accepts_clicks() {
     })
     .unwrap();
 }
+
+struct TaggedWindow {
+    title: &'static str,
+    tag: Option<&'static str>,
+    size: (u32, u32),
+    sized: Option<(f32, f32)>,
+}
+
+impl Component for TaggedWindow {
+    type Message = (f32, f32);
+
+    fn update(&mut self, size: (f32, f32)) {
+        self.sized = Some(size);
+    }
+
+    fn view(&self, _: &Context) -> Vec<Surface<(f32, f32)>> {
+        let mut options = WindowOptions {
+            title: self.title.to_owned(),
+            app_id: "org.example.Tagged".to_owned(),
+            size: self.size,
+            ..WindowOptions::default()
+        };
+        if let Some(tag) = self.tag {
+            options = options.tag(tag);
+        }
+        vec![window(
+            self.title,
+            options,
+            empty()
+                .expand()
+                .background(BLUE)
+                .on_sized(|width, height| (width, height)),
+        )]
+    }
+}
+
+fn open_tagged(
+    display: &Display,
+    compositor: &Compositor,
+    title: &'static str,
+    tag: Option<&'static str>,
+    size: (u32, u32),
+) -> (Running<TaggedWindow>, WindowId) {
+    let app = Running::new(display, |_| TaggedWindow {
+        title,
+        tag,
+        size,
+        sized: None,
+    });
+    let mut id = None;
+    run_until("tagged window shown", || {
+        id = compositor
+            .windows()
+            .into_iter()
+            .find(|win| win.title == title)
+            .map(|win| win.id);
+        id.is_some() && app.with(|win| win.sized.is_some())
+    });
+    (app, id.expect("opened window id"))
+}
+
+fn resize_and_close(
+    display: &Display,
+    compositor: &Compositor,
+    title: &'static str,
+    tag: Option<&'static str>,
+    initial: (u32, u32),
+    resized: (i32, i32),
+) -> (i32, i32) {
+    let (app, id) = open_tagged(display, compositor, title, tag, initial);
+    let opened = compositor.window(id);
+    compositor.resize_window(id, resized.0, resized.1);
+    run_until("window resized", || {
+        let win = compositor.window(id);
+        (win.width, win.height) == resized
+    });
+    drop(app);
+    run_until("window closed", || compositor.windows().is_empty());
+    (opened.width, opened.height)
+}
+
+#[test]
+fn tagged_windows_keep_separate_remembered_sizes_from_untagged_windows() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    crate::looping::on_loop(|| {
+        let display = Display::from_socket(compositor.connect()).expect("session display");
+
+        resize_and_close(&display, compositor, "main", None, (300, 200), (520, 380));
+        let inspector_initial = resize_and_close(
+            &display,
+            compositor,
+            "inspector",
+            Some("inspector"),
+            (260, 180),
+            (410, 290),
+        );
+        assert_ne!(
+            inspector_initial,
+            (520, 380),
+            "tagged window must not inherit the untagged window's remembered size"
+        );
+
+        let (_main, main_id) = open_tagged(&display, compositor, "main-reopened", None, (300, 200));
+        let main_info = compositor.window(main_id);
+        assert_eq!(
+            (main_info.width, main_info.height),
+            (520, 380),
+            "untagged window must reopen at its own remembered size"
+        );
+
+        let (_inspector, inspector_id) = open_tagged(
+            &display,
+            compositor,
+            "inspector-reopened",
+            Some("inspector"),
+            (260, 180),
+        );
+        let inspector_info = compositor.window(inspector_id);
+        assert_eq!(
+            (inspector_info.width, inspector_info.height),
+            (410, 290),
+            "tagged window must reopen at its tag's remembered size"
+        );
+
+        let (_empty_tag, empty_tag_id) =
+            open_tagged(&display, compositor, "empty-tag", Some(""), (260, 180));
+        let empty_info = compositor.window(empty_tag_id);
+        assert_eq!(
+            (empty_info.width, empty_info.height),
+            (520, 380),
+            "empty tag must be ignored and use the untagged remembered size"
+        );
+    })
+    .expect("thread loop");
+}
