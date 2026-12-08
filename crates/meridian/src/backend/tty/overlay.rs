@@ -102,25 +102,27 @@ pub(super) fn choose_zpos(
     index: u64,
 ) -> Option<AssignedZpos> {
     let base = primary.base();
-    if !overlay.mutable {
-        let above_primary = overlay.value > base;
-        let below_cursor =
-            cursor.is_none_or(|cursor| cursor.mutable || overlay.value < cursor.value);
-        return (above_primary && below_cursor).then_some(AssignedZpos::Inherited);
-    }
-    let (low, high) = overlay.range?;
-    let target = base.checked_add(1)?.checked_add(index)?.max(low);
-    if target > high {
-        return None;
-    }
-    let below_cursor = cursor.is_none_or(|cursor| {
-        if cursor.mutable {
-            cursor.range.is_some_and(|(_, c_high)| target < c_high)
+    let (zpos, assigned) = if overlay.mutable {
+        let (low, high) = overlay.range?;
+        let target = base.checked_add(1)?.checked_add(index)?.max(low);
+        if target > high {
+            return None;
+        }
+        (target, AssignedZpos::Set(target))
+    } else {
+        if overlay.value <= base {
+            return None;
+        }
+        (overlay.value, AssignedZpos::Inherited)
+    };
+    let below_cursor = cursor.is_none_or(|cursor_zpos| {
+        if cursor_zpos.mutable {
+            cursor_zpos.range.is_some_and(|(_, c_high)| zpos < c_high)
         } else {
-            target < cursor.value
+            zpos < cursor_zpos.value
         }
     });
-    below_cursor.then_some(AssignedZpos::Set(target))
+    below_cursor.then_some(assigned)
 }
 
 enum Committed {
@@ -446,6 +448,56 @@ mod tests {
         assert_eq!(
             choose_zpos(mutable_zero, immutable_zero, Some(immutable_one), 0),
             None
+        );
+    }
+
+    #[test]
+    fn choose_zpos_rejects_immutable_overlay_at_or_above_mutable_cursor_max() {
+        let primary = Zpos {
+            value: 0,
+            mutable: false,
+            range: Some((0, 0)),
+        };
+        let overlay = Zpos {
+            value: 5,
+            mutable: false,
+            range: Some((5, 5)),
+        };
+        let cursor_at_overlay = Zpos {
+            value: 0,
+            mutable: true,
+            range: Some((0, 5)),
+        };
+        let cursor_below_overlay = Zpos {
+            value: 0,
+            mutable: true,
+            range: Some((0, 3)),
+        };
+        let cursor_without_range = Zpos {
+            value: 0,
+            mutable: true,
+            range: None,
+        };
+        let cursor_above_overlay = Zpos {
+            value: 0,
+            mutable: true,
+            range: Some((0, 6)),
+        };
+        assert_eq!(
+            choose_zpos(overlay, primary, Some(cursor_at_overlay), 0),
+            None
+        );
+        assert_eq!(
+            choose_zpos(overlay, primary, Some(cursor_below_overlay), 0),
+            None
+        );
+        assert_eq!(
+            choose_zpos(overlay, primary, Some(cursor_without_range), 0),
+            None
+        );
+        assert_eq!(
+            choose_zpos(overlay, primary, Some(cursor_above_overlay), 0),
+            Some(AssignedZpos::Inherited)
         );
     }
 
