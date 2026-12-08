@@ -164,12 +164,13 @@ impl<C: Component + 'static> Runtime<C> {
             .iter()
             .any(|shown| shown.drawn.has_active_presses());
         let densified = state.follow_density(used_by_touch, active_press);
-        let polled = state.component.poll_internal();
-        state.described &= messages.is_empty() && !densified && !polled;
+        let mut changed = state.component.poll_internal();
+        changed |= densified;
         for message in messages {
-            state.component.update(message);
+            changed |= state.component.update_changed(message);
         }
-        if state.component.poll_internal() {
+        changed |= state.component.poll_internal();
+        if changed {
             state.described = false;
         }
         if self.restyled.take() {

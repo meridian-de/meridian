@@ -2,9 +2,10 @@ use meridian_testing::{Session, wait_until};
 use std::cell::Cell;
 
 use meridian_toolkit::{
-    About, App, AppWindowMessage, Axis, Body, ButtonLayout, Context, Display, MenuItem, Page,
-    PillAction, Placed, Program, Running, Widget, WidgetInput, WidgetLayout, WidgetLook, column,
-    empty, icon_button, lazy_grid, overlay, scroll, style::Choices, windowed::Windowed,
+    About, App, AppWindow, AppWindowMessage, Axis, Body, ButtonLayout, Component, Context, Display,
+    MenuItem, Page, PillAction, Placed, Program, Running, Surface, Widget, WidgetInput,
+    WidgetLayout, WidgetLook, WindowOptions, column, empty, icon_button, lazy_grid, overlay,
+    scroll, style::Choices, windowed::Windowed,
 };
 
 const GREEN: [f32; 4] = [0.0, 1.0, 0.0, 1.0];
@@ -1151,4 +1152,96 @@ fn a_band_drawn_on_a_page_from_under_its_items_covers_them_and_leaves_the_window
         assert_eq!((moved.x, moved.y), (at.x, at.y), "the window stays");
     })
     .unwrap();
+}
+
+#[test]
+fn component_window_skips_view_rebuilds_on_same_breakpoint_resizes() {
+    #[derive(Clone)]
+    enum Msg {
+        Window(AppWindowMessage),
+        Close,
+    }
+
+    struct Direct {
+        window: AppWindow,
+        views: Cell<usize>,
+        last_size: Option<(f32, f32)>,
+    }
+
+    impl Component for Direct {
+        type Message = Msg;
+
+        fn update(&mut self, message: Msg) {
+            let _ = self.update_changed(message);
+        }
+
+        fn update_changed(&mut self, message: Msg) -> bool {
+            match message {
+                Msg::Window(msg) => {
+                    if let AppWindowMessage::Sized(w, h) = msg {
+                        self.last_size = Some((w, h));
+                    }
+                    self.window.update_changed(msg)
+                }
+                Msg::Close => true,
+            }
+        }
+
+        fn view(&self, cx: &Context) -> Vec<Surface<Msg>> {
+            self.views.set(self.views.get() + 1);
+            let options = WindowOptions {
+                app_id: "org.example.DirectResize".to_owned(),
+                size: (700, 500),
+                ..WindowOptions::default()
+            };
+            vec![self.window.window(
+                "main",
+                options,
+                Body::page(Page::new(empty().background(GREEN).expand()).title("Direct")),
+                Msg::Window,
+                Msg::Close,
+                cx.style().corner_scale,
+            )]
+        }
+    }
+
+    let session = Session::start();
+    let compositor = session.compositor();
+    crate::looping::on_loop(|| {
+        let display = Display::from_socket(compositor.connect()).expect("connect");
+        let app = Running::new(&display, |sender| Direct {
+            window: AppWindow::new(Some(&display), About::default(), &sender, Msg::Window),
+            views: Cell::new(0),
+            last_size: None,
+        });
+        let mut id = None;
+        run_until("direct window mapped and sized", || {
+            id = compositor
+                .windows()
+                .into_iter()
+                .find(|w| w.app_id == "org.example.DirectResize")
+                .map(|w| w.id);
+            id.is_some() && app.with(|c| c.last_size == Some((700.0, 500.0)))
+        });
+        let id = id.expect("window id");
+        let baseline_views = app.with(|c| c.views.get());
+
+        for (w, h) in [(820, 540), (900, 560)] {
+            compositor.resize_window(id, w, h);
+            run_until("same-breakpoint resize applied", || {
+                app.with(|c| c.last_size == Some((w as f32, h as f32)))
+            });
+        }
+        assert_eq!(
+            app.with(|c| c.views.get()),
+            baseline_views,
+            "same-breakpoint resizes must not trigger Component::view()"
+        );
+
+        compositor.resize_window(id, 500, 560);
+        run_until("narrow breakpoint rebuilds view", || {
+            app.with(|c| c.window.narrow() && c.views.get() > baseline_views)
+        });
+    })
+    .expect("on_loop");
 }

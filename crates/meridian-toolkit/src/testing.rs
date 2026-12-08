@@ -154,15 +154,17 @@ impl<C: Component + 'static> Driver<C> {
         for _ in 0..ROUNDS {
             let _ = self.looping.settle();
             let messages = std::mem::take(&mut *self.inbox.borrow_mut());
-            let polled = self.component.poll_internal();
-            if messages.is_empty() && !polled && self.described {
+            let mut changed = self.component.poll_internal();
+            let had_messages = !messages.is_empty();
+            for message in messages {
+                changed |= self.component.update_changed(message);
+            }
+            changed |= self.component.poll_internal();
+            if changed || !self.described {
+                self.describe();
+            } else if !had_messages {
                 return;
             }
-            for message in messages {
-                self.component.update(message);
-            }
-            let _ = self.component.poll_internal();
-            self.describe();
         }
         panic!("the component never settles: each of its updates tells it more");
     }

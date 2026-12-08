@@ -59,6 +59,13 @@ pub trait Component {
 
     fn update(&mut self, message: Self::Message);
 
+    /// Applies `message` and reports whether [`Self::view`] needs to run again.
+    /// Override to return `false` for no-op messages.
+    fn update_changed(&mut self, message: Self::Message) -> bool {
+        self.update(message);
+        true
+    }
+
     /// Its surfaces, each with what it shows. Their views are painted in
     /// the style's paints and parts, which follow the style without being
     /// described again; `cx` tells the style for what else depends on it.

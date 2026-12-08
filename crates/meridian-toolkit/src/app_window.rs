@@ -2072,15 +2072,18 @@ impl AppWindow {
         }
     }
 
+    /// Applies `message` to the window's state.
     pub fn update(&mut self, message: AppWindowMessage) {
         let _ = self.update_changed(message);
     }
 
+    /// Applies `message` to the window's state and reports whether its views
+    /// need to be described again.
     #[expect(
         clippy::too_many_lines,
         reason = "handles all AppWindowMessage variants and reports whether view state changed"
     )]
-    pub(crate) fn update_changed(&mut self, message: AppWindowMessage) -> bool {
+    pub fn update_changed(&mut self, message: AppWindowMessage) -> bool {
         match message {
             AppWindowMessage::Layout(layout) => {
                 let changed = self.layout != layout;
@@ -4302,6 +4305,82 @@ mod tests {
         let list_labels = labels_of(&drawn(list_surface.into_root(), 480.0, 600.0));
         assert!(list_labels.contains(&back_label));
         assert!(list_labels.iter().any(|l| l == "Pin"));
+    }
+
+    #[test]
+    fn component_update_changed_skips_view_rebuild_on_same_breakpoint_resize() {
+        #[derive(Clone)]
+        enum Msg {
+            Window(AppWindowMessage),
+            Close,
+        }
+
+        struct Host {
+            window: AppWindow,
+            views: Cell<usize>,
+        }
+
+        impl crate::Component for Host {
+            type Message = Msg;
+
+            fn update(&mut self, message: Msg) {
+                let _ = self.update_changed(message);
+            }
+
+            fn update_changed(&mut self, message: Msg) -> bool {
+                match message {
+                    Msg::Window(msg) => self.window.update_changed(msg),
+                    Msg::Close => true,
+                }
+            }
+
+            fn view(&self, cx: &crate::Context) -> Vec<crate::Surface<Msg>> {
+                self.views.set(self.views.get() + 1);
+                vec![self.window.window(
+                    "main",
+                    WindowOptions::default(),
+                    Body::page(Page::new(label("Hello")).title("Main")),
+                    Msg::Window,
+                    Msg::Close,
+                    cx.style.corner_scale,
+                )]
+            }
+        }
+
+        let mut driver = crate::testing::Driver::new(|sender| Host {
+            window: AppWindow::new(None, About::default(), &sender, Msg::Window),
+            views: Cell::new(0),
+        });
+        let settled_views = driver.with(|c| c.views.get());
+
+        driver
+            .sender()
+            .send(Msg::Window(AppWindowMessage::Sized(900.0, 620.0)));
+        driver
+            .sender()
+            .send(Msg::Window(AppWindowMessage::Sized(960.0, 640.0)));
+        driver
+            .sender()
+            .send(Msg::Window(AppWindowMessage::ToolbarSized(
+                "Main".to_owned(),
+                TOOLBAR,
+            )));
+        driver.settle();
+        assert_eq!(
+            driver.with(|c| c.views.get()),
+            settled_views,
+            "same-breakpoint resizes and no-op toolbar sizes must not rebuild view()"
+        );
+
+        driver
+            .sender()
+            .send(Msg::Window(AppWindowMessage::Sized(500.0, 640.0)));
+        driver.settle();
+        assert_eq!(
+            driver.with(|c| c.views.get()),
+            settled_views + 1,
+            "crossing SPLIT_WIDTH must trigger a view() rebuild"
+        );
     }
 
     fn lay_out_at_text_scale<M: 'static>(
