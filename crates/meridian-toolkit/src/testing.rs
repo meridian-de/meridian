@@ -543,7 +543,9 @@ impl<C: Component + 'static> Driver<C> {
             );
             unseen(&mut laid.root, &mut self.typesetter, &mut laid.ids);
             layout_popovers(&mut laid.root, &mut self.typesetter, &mut laid.ids);
-            laid.root.tell_laid_out(&mut self.inbox.borrow_mut());
+            let mut told = Vec::new();
+            laid.root.tell_laid_out(&mut told);
+            self.inbox.borrow_mut().extend(told);
             laid_out.push(laid);
         }
         self.surfaces = laid_out;
@@ -723,5 +725,80 @@ impl<A: App> Deref for AppDriver<A> {
 impl<A: App> DerefMut for AppDriver<A> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::rc::Rc;
+
+    use super::Driver;
+    use crate::{
+        Component, Context, Surface, View, WidgetLayout, WindowOptions, empty, sender::Sender,
+        window,
+    };
+
+    #[derive(Debug, Clone, PartialEq)]
+    enum Msg {
+        PlacedReturned,
+        PlacedSent(f32),
+        SizedSent(f32, f32),
+        LeftOutSent(Vec<usize>),
+    }
+
+    struct LayoutSender {
+        sender: Sender<Msg>,
+        received: Vec<Msg>,
+    }
+
+    impl Component for LayoutSender {
+        type Message = Msg;
+
+        fn update(&mut self, message: Msg) {
+            self.received.push(message);
+        }
+
+        fn view(&self, _: &Context) -> Vec<Surface<Msg>> {
+            let placed_sender = self.sender.clone();
+            let sized_sender = self.sender.clone();
+            let left_out_sender = self.sender.clone();
+            let mut content: View<Msg> = crate::row![
+                empty::<Msg>().min_size(100.0, 20.0),
+                empty::<Msg>().min_size(100.0, 20.0).overflow_priority(1),
+            ]
+            .leave_out_overflow()
+            .on_placed(|_| Msg::PlacedReturned)
+            .into();
+            content = content
+                .on_placed_run(move |place| placed_sender.send(Msg::PlacedSent(place.width)));
+            content.run_mut().sized = Some(Rc::new(move |width, height| {
+                sized_sender.send(Msg::SizedSent(width, height));
+            }));
+            content.run_mut().left_out = Some(Rc::new(move |left| {
+                left_out_sender.send(Msg::LeftOutSent(left));
+            }));
+            vec![window(
+                "main",
+                WindowOptions {
+                    size: (120, 40),
+                    ..WindowOptions::default()
+                },
+                content,
+            )]
+        }
+    }
+
+    #[test]
+    fn layout_callbacks_can_send_messages_during_describe() {
+        let driver = Driver::new(|sender| LayoutSender {
+            sender,
+            received: Vec::new(),
+        });
+        driver.with(|component| {
+            assert!(component.received.contains(&Msg::PlacedReturned));
+            assert!(component.received.contains(&Msg::PlacedSent(120.0)));
+            assert!(component.received.contains(&Msg::SizedSent(120.0, 40.0)));
+            assert!(component.received.contains(&Msg::LeftOutSent(vec![1])));
+        });
     }
 }
