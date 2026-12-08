@@ -183,9 +183,7 @@ pub struct State {
     pub touches: HashMap<u32, Finger>,
     /// Touchscreens there are, which the seat has touch for.
     pub touchscreens: usize,
-    pub(crate) rotation: crate::rotation::Rotation,
-    pub(crate) light: crate::light::Light,
-    pub(crate) proximity: crate::proximity::Proximity,
+    pub(crate) sensors: crate::sensors::Sensors,
     pub(crate) display_pens: HashSet<String>,
     pub(crate) finger_places: HashMap<u32, Point<f64, Logical>>,
     pub(crate) dark_taps: crate::dark_taps::DarkTaps,
@@ -288,7 +286,7 @@ pub struct Shell {
     /// The windows spread out to pick one from, and while they go back.
     pub overview: Option<Overview>,
     /// The button turning the display held by the rotation lock once.
-    pub rotate_button: crate::rotation::RotateButton,
+    pub rotate_button: crate::sensors::rotation::RotateButton,
     /// How far the dock's plate at rest reaches up from the bottom of its
     /// output, as the dock tells: none while it is not there.
     pub dock_reach: i32,
@@ -919,9 +917,7 @@ impl State {
             layer_focus: None,
             touches: HashMap::new(),
             touchscreens: 0,
-            rotation: crate::rotation::Rotation::default(),
-            light: crate::light::Light::default(),
-            proximity: crate::proximity::Proximity::default(),
+            sensors: crate::sensors::Sensors::default(),
             display_pens: HashSet::new(),
             finger_places: HashMap::new(),
             dark_taps: crate::dark_taps::DarkTaps::default(),
@@ -967,21 +963,6 @@ impl State {
         if config.realtime {
             // Priority 2 preempts streaming (1) while remaining below audio (20).
             meridian_realtime::start(system_bus.as_deref(), 2);
-        }
-        // Otherwise only on a system bus of its own, as in tests.
-        if (config.accelerometer || system_bus.is_some())
-            && let Some(reader) = crate::proximity::reader(&state.loop_handle, system_bus.clone())
-        {
-            state.read_proximity_on(reader);
-        }
-        if (config.accelerometer || system_bus.is_some())
-            && let Some(follower) = crate::light::watch(
-                &state.loop_handle,
-                system_bus.clone(),
-                session::bus_address(&config.environment, session::BusType::Session),
-            )
-        {
-            state.follow_light(follower);
         }
 
         if state.backend.logs_pacing() {
@@ -1030,12 +1011,16 @@ impl State {
         if config.settings != SettingsSource::Fixed {
             state.follow_settings(config.settings.clone())?;
         }
-        // After the settings, which tell whether the rotation is held, so
-        // that the accelerometer is not claimed only to be let go of.
+        // After the settings, which tell whether automatic brightness and the
+        // rotation lock are on, so sensors are not claimed only to be released.
         if (config.accelerometer || system_bus.is_some())
-            && let Some(follower) = crate::rotation::watch(&state.loop_handle, system_bus)
+            && let Some(asked) = crate::sensors::watch(
+                &state.loop_handle,
+                system_bus,
+                session::bus_address(&config.environment, session::BusType::Session),
+            )
         {
-            state.follow_accelerometer(follower);
+            state.follow_sensors(asked);
         }
         handle
             .insert_source(

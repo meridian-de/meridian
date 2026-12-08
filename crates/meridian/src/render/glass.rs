@@ -311,7 +311,7 @@ pub fn panels<'a>(shell: &'a crate::state::Shell, output: &Output) -> Vec<Panel<
         id: &shell.rotate_button.ids.fill,
         glass: card.under(
             area.size.to_i32_round(),
-            (crate::rotation::SIZE / 2.0) as i32,
+            (crate::sensors::rotation::SIZE / 2.0) as i32,
         ),
         size: area.size,
         room: None,

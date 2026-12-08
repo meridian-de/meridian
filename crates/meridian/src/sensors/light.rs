@@ -9,32 +9,17 @@
 
 use std::{
     collections::VecDeque,
-    pin::Pin,
-    thread,
     time::{Duration, Instant},
 };
 
 use calloop::{
-    LoopHandle, RegistrationToken, channel,
+    RegistrationToken,
     timer::{TimeoutAction, Timer},
 };
-use futures_util::{Stream, StreamExt, stream};
-use meridian_loop::bus::{self as dbus, Properties};
 use tracing::{debug, warn};
-use zbus::{
-    Connection,
-    proxy::{CacheProperties, MethodFlags},
-    zvariant::OwnedValue,
-};
 
-use crate::{session, state::State};
-
-const SENSORS: &str = "net.hadess.SensorProxy";
-const SENSORS_PATH: &str = "/net/hadess/SensorProxy";
-const DAEMON: &str = "org.meridian.Daemon";
-const BRIGHTNESS_PATH: &str = "/org/meridian/Brightness";
-const BRIGHTNESS: &str = "org.meridian.Brightness";
-const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
+use super::Asked;
+use crate::state::State;
 
 /// How long the light stays brighter before it is followed, so that a flash
 /// or a reflection is not.
@@ -62,10 +47,14 @@ const KEEP_AFTER: Duration = Duration::from_secs(1);
 const FIRST_DARK_WAIT: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum LightEvent {
+pub(super) enum LightEvent {
     Light(Option<f64>),
     SetByHand { times: u32, level: f64 },
     TimesSetByHand(u32),
+}
+
+pub(super) fn light(has: Option<bool>, level: Option<f64>) -> Option<f64> {
+    has.filter(|has| *has).and(level)
 }
 
 fn lightness(level: f64) -> f64 {
@@ -274,9 +263,8 @@ impl Easing {
 
 /// Automatic brightness, as the compositor runs it.
 #[derive(Default)]
-pub struct Light {
-    follower: Option<async_channel::Sender<Asked>>,
-    claimed: bool,
+pub(super) struct Light {
+    pub(super) claimed: bool,
     easing: Easing,
     ease: Option<RegistrationToken>,
     keep: Option<RegistrationToken>,
@@ -284,307 +272,7 @@ pub struct Light {
     times_set_by_hand: u32,
 }
 
-/// Follows the light sensor on the system bus at `system`, or the system's
-/// own, and meridian-daemon's brightness on the session bus at `session`,
-/// on a thread of its own, which the sender it returns asks.
-pub fn watch(
-    handle: &LoopHandle<'static, State>,
-    system: Option<String>,
-    session: Option<String>,
-) -> Option<async_channel::Sender<Asked>> {
-    let (sender, told) = channel::channel();
-    let inserted = handle.insert_source(told, |event, (), state| {
-        if let channel::Event::Msg(told) = event {
-            state.light_told(told);
-        }
-    });
-    if let Err(error) = inserted {
-        warn!("the brightness follows no light: {error}");
-        return None;
-    }
-    let (asking, asked) = async_channel::unbounded();
-    let started = thread::Builder::new()
-        .name("light".to_owned())
-        .spawn(move || {
-            let Some(system) = session::system_bus(system.as_deref()) else {
-                return;
-            };
-            let session = session::bus(session.as_deref());
-            let following = follow(
-                system.into_inner(),
-                session.map(zbus::blocking::Connection::into_inner),
-                sender,
-                asked,
-            );
-            if let Err(error) = async_io::block_on(following) {
-                warn!("the light is not followed: {error}");
-            }
-        });
-    match started {
-        Ok(_) => Some(asking),
-        Err(error) => {
-            warn!("the brightness follows no light: {error}");
-            None
-        }
-    }
-}
-
-/// What the light thread is asked by the compositor.
-pub enum Asked {
-    /// Whether the light is wanted.
-    Wanted(bool),
-    /// Sets the brightness to a level, knowing of so many times it was
-    /// set by hand.
-    Brightness(f64, u32),
-}
-
-enum SensorEvent {
-    Asked(Asked),
-    Sensors(bool),
-    Sensed(Properties),
-    SystemGone,
-    Brightness(Properties),
-    Daemon,
-}
-
-struct Follower {
-    system: Connection,
-    session: Option<Connection>,
-    sender: channel::Sender<LightEvent>,
-    owned: bool,
-    wanted: bool,
-    claimed: Option<(Option<bool>, Option<f64>)>,
-}
-
-impl Follower {
-    async fn reconsider(&mut self) {
-        match (self.owned && self.wanted, self.claimed.is_some()) {
-            (true, false) => self.claimed = claim(&self.system).await,
-            (false, true) => {
-                self.claimed = None;
-                if self.owned {
-                    release(&self.system, "ReleaseLight", "light sensor").await;
-                }
-                let _ = self.sender.send(LightEvent::Light(None));
-            }
-            _ => {}
-        }
-    }
-
-    fn set_brightness(&self, level: f64, times_set_by_hand: u32) {
-        let Some(session) = self.session.clone() else {
-            return;
-        };
-        // Not waited for: the light goes on being followed meanwhile.
-        let spawner = session.clone();
-        spawner
-            .executor()
-            .spawn(
-                async move {
-                    let set = session
-                        .call_method(
-                            Some(DAEMON),
-                            BRIGHTNESS_PATH,
-                            Some(BRIGHTNESS),
-                            "SetAutomaticBrightness",
-                            &(level, times_set_by_hand),
-                        )
-                        .await;
-                    if let Err(error) = set {
-                        debug!("the brightness was not set to {level}: {error}");
-                    }
-                },
-                "brightness",
-            )
-            .detach();
-    }
-
-    fn sensed(&mut self, changed: &Properties) {
-        let Some((has, level)) = &mut self.claimed else {
-            return;
-        };
-        let has_now = dbus::get::<bool>(changed, "HasAmbientLight");
-        let level_now = dbus::get::<f64>(changed, "LightLevel");
-        if has_now.is_none() && level_now.is_none() {
-            return;
-        }
-        if has_now.is_some() {
-            *has = has_now;
-        }
-        if level_now.is_some() {
-            *level = level_now;
-        }
-        let _ = self.sender.send(LightEvent::Light(light(*has, *level)));
-    }
-}
-
-type Hearing = Pin<Box<dyn Stream<Item = SensorEvent>>>;
-
-async fn follow(
-    system: Connection,
-    session: Option<Connection>,
-    sender: channel::Sender<LightEvent>,
-    asked: async_channel::Receiver<Asked>,
-) -> zbus::Result<()> {
-    // Subscribed before claiming, as the first reading can come before the
-    // claim's reply.
-    let sensed = dbus::signals(
-        &system,
-        (Some(SENSORS), SENSORS_PATH, PROPERTIES),
-        Some("PropertiesChanged"),
-    )
-    .await?
-    .filter_map(|signal| {
-        let changed = dbus::body::<(String, Properties, Vec<String>)>(&signal)
-            .filter(|(interface, _, _)| interface == SENSORS)
-            .map(|(_, changed, _)| SensorEvent::Sensed(changed));
-        std::future::ready(changed)
-    })
-    .chain(stream::once(std::future::ready(SensorEvent::SystemGone)));
-    let sensors = dbus::owners(&system, SENSORS)
-        .await?
-        .map(|owner| SensorEvent::Sensors(owner.is_some()));
-    let mut heard: Vec<Hearing> = vec![
-        Box::pin(asked.map(SensorEvent::Asked)),
-        Box::pin(sensed),
-        Box::pin(sensors),
-    ];
-    if let Some(session) = &session {
-        let brightness = dbus::signals(
-            session,
-            (Some(DAEMON), BRIGHTNESS_PATH, PROPERTIES),
-            Some("PropertiesChanged"),
-        )
-        .await?
-        .filter_map(|signal| {
-            let changed = dbus::body::<(String, Properties, Vec<String>)>(&signal)
-                .filter(|(interface, _, _)| interface == BRIGHTNESS)
-                .map(|(_, changed, _)| SensorEvent::Brightness(changed));
-            std::future::ready(changed)
-        });
-        // A daemon started again counts from nothing, and one already
-        // there has counted what was never told here.
-        let daemons = dbus::owners(session, DAEMON)
-            .await?
-            .filter_map(|owner| std::future::ready(owner.map(|_| SensorEvent::Daemon)));
-        heard.push(Box::pin(brightness));
-        heard.push(Box::pin(daemons));
-    }
-    let mut heard = stream::select_all(heard);
-    let mut follower = Follower {
-        system,
-        session,
-        sender,
-        owned: false,
-        wanted: false,
-        claimed: None,
-    };
-    while let Some(heard) = heard.next().await {
-        match heard {
-            SensorEvent::Asked(Asked::Wanted(wanted)) => follower.wanted = wanted,
-            SensorEvent::Asked(Asked::Brightness(level, times)) => {
-                follower.set_brightness(level, times);
-            }
-            SensorEvent::Sensors(owned) => {
-                follower.owned = owned;
-                if !owned {
-                    follower.claimed = None;
-                    let _ = follower.sender.send(LightEvent::Light(None));
-                }
-            }
-            SensorEvent::Sensed(changed) => follower.sensed(&changed),
-            SensorEvent::SystemGone => return Ok(()),
-            SensorEvent::Brightness(changed) => {
-                if let Some((times, level)) = dbus::get::<(u32, f64)>(&changed, "SetByHand") {
-                    let _ = follower.sender.send(LightEvent::SetByHand { times, level });
-                }
-                continue;
-            }
-            SensorEvent::Daemon => {
-                if let Some(session) = &follower.session {
-                    tell_times_set_by_hand(session, &follower.sender).await;
-                }
-                continue;
-            }
-        }
-        follower.reconsider().await;
-    }
-    Ok(())
-}
-
-async fn tell_times_set_by_hand(session: &Connection, sender: &channel::Sender<LightEvent>) {
-    let told = property(session, DAEMON, BRIGHTNESS_PATH, BRIGHTNESS, "SetByHand")
-        .await
-        .and_then(|set| <(u32, f64)>::try_from(set).ok());
-    if let Some((times, _)) = told {
-        let _ = sender.send(LightEvent::TimesSetByHand(times));
-    }
-}
-
-async fn property(
-    bus: &Connection,
-    service: &str,
-    path: &str,
-    interface: &str,
-    name: &str,
-) -> Option<OwnedValue> {
-    let proxy: zbus::Proxy<'_> = zbus::proxy::Builder::new(bus)
-        .destination(service)
-        .ok()?
-        .path(path)
-        .ok()?
-        .interface(PROPERTIES)
-        .ok()?
-        .cache_properties(CacheProperties::No)
-        .build()
-        .await
-        .ok()?;
-    proxy
-        .call_with_flags("Get", MethodFlags::NoAutoStart.into(), &(interface, name))
-        .await
-        .ok()?
-}
-
-fn light(has: Option<bool>, level: Option<f64>) -> Option<f64> {
-    has.filter(|has| *has).and(level)
-}
-
-async fn claim(bus: &Connection) -> Option<(Option<bool>, Option<f64>)> {
-    let claimed = bus
-        .call_method(
-            Some(SENSORS),
-            SENSORS_PATH,
-            Some(SENSORS),
-            "ClaimLight",
-            &(),
-        )
-        .await;
-    if let Err(error) = claimed {
-        warn!("the light is not told: {error}");
-        return None;
-    }
-    let has = property(bus, SENSORS, SENSORS_PATH, SENSORS, "HasAmbientLight")
-        .await
-        .and_then(|has| bool::try_from(has).ok());
-    Some((has, None))
-}
-
-pub(crate) async fn release(bus: &Connection, method: &str, sensor: &str) {
-    let released = bus
-        .call_method(Some(SENSORS), SENSORS_PATH, Some(SENSORS), method, &())
-        .await;
-    if let Err(error) = released {
-        debug!("the {sensor} was not let go of: {error}");
-    }
-}
-
 impl State {
-    pub(crate) fn follow_light(&mut self, follower: async_channel::Sender<Asked>) {
-        self.light.follower = Some(follower);
-        self.light.claimed = false;
-        self.reconsider_light();
-    }
-
     fn lit_by_light(&self) -> bool {
         let outputs = &self.shell.outputs;
         self.built_in_output()
@@ -600,7 +288,7 @@ impl State {
     pub(crate) fn reconsider_light(&mut self) {
         let settings = self.shell.desktop.auto_brightness;
         let wanted = settings.enabled && self.lit_by_light() && self.in_front();
-        let light = &mut self.light;
+        let light = &mut self.sensors.light;
         if light.unechoed == Some(settings.offset) {
             light.unechoed = None;
         }
@@ -608,11 +296,11 @@ impl State {
             light.easing.offset = settings.offset;
         }
         light.easing.lowest = settings.lowest;
-        let Some(follower) = &light.follower else {
+        let Some(asked) = &self.sensors.asked else {
             return;
         };
         if std::mem::replace(&mut light.claimed, wanted) != wanted {
-            let _ = follower.try_send(Asked::Wanted(wanted));
+            let _ = asked.try_send(Asked::LightWanted(wanted));
             if !wanted {
                 light.easing.lost();
                 if let Some(ease) = light.ease.take() {
@@ -625,24 +313,26 @@ impl State {
         }
     }
 
-    fn light_told(&mut self, told: LightEvent) {
+    pub(super) fn light_told(&mut self, told: LightEvent) {
         debug!("{told:?}");
         let now = Instant::now();
         match told {
-            LightEvent::Light(Some(lux)) if self.light.claimed => self.light.easing.read(lux, now),
-            LightEvent::Light(_) => self.light.easing.lost(),
+            LightEvent::Light(Some(lux)) if self.sensors.light.claimed => {
+                self.sensors.light.easing.read(lux, now);
+            }
+            LightEvent::Light(_) => self.sensors.light.easing.lost(),
             LightEvent::SetByHand { times, level } => {
                 // Another session's backlight is no word on this one's.
-                if times != std::mem::replace(&mut self.light.times_set_by_hand, times)
+                if times != std::mem::replace(&mut self.sensors.light.times_set_by_hand, times)
                     && self.in_front()
                 {
-                    self.light.easing.set_by_hand(level, now);
+                    self.sensors.light.easing.set_by_hand(level, now);
                     self.keep_moved_offset();
                 }
                 return;
             }
             LightEvent::TimesSetByHand(times) => {
-                self.light.times_set_by_hand = times;
+                self.sensors.light.times_set_by_hand = times;
                 return;
             }
         }
@@ -651,69 +341,69 @@ impl State {
 
     fn ease_light(&mut self) {
         self.step_light();
-        let Some(wait) = self.light.easing.next_step() else {
+        let Some(wait) = self.sensors.light.easing.next_step() else {
             return;
         };
-        if self.light.ease.is_some() {
+        if self.sensors.light.ease.is_some() {
             return;
         }
         let token = self.loop_handle.insert_source(
             Timer::from_duration(wait),
             |_, (), state: &mut State| {
                 state.step_light();
-                if let Some(wait) = state.light.easing.next_step() {
+                if let Some(wait) = state.sensors.light.easing.next_step() {
                     TimeoutAction::ToDuration(wait)
                 } else {
-                    state.light.ease = None;
+                    state.sensors.light.ease = None;
                     TimeoutAction::Drop
                 }
             },
         );
         match token {
-            Ok(token) => self.light.ease = Some(token),
+            Ok(token) => self.sensors.light.ease = Some(token),
             Err(error) => warn!("the brightness cannot ease: {error}"),
         }
     }
 
     fn step_light(&mut self) {
-        if let Some(level) = self.light.easing.step(Instant::now()) {
+        if let Some(level) = self.sensors.light.easing.step(Instant::now()) {
             self.set_brightness(level);
         }
         self.keep_moved_offset();
     }
 
     fn set_brightness(&self, level: f64) {
-        let times_set_by_hand = self.light.times_set_by_hand;
-        if let Some(follower) = &self.light.follower {
-            let _ = follower.try_send(Asked::Brightness(level, times_set_by_hand));
+        let times_set_by_hand = self.sensors.light.times_set_by_hand;
+        if let Some(asked) = &self.sensors.asked {
+            let _ = asked.try_send(Asked::Brightness(level, times_set_by_hand));
         }
     }
 
     fn keep_moved_offset(&mut self) {
-        let Some(offset) = self.light.easing.moved_offset.take() else {
+        let Some(offset) = self.sensors.light.easing.moved_offset.take() else {
             return;
         };
-        self.light.unechoed = Some(offset);
-        if let Some(keep) = self.light.keep.take() {
+        self.sensors.light.unechoed = Some(offset);
+        if let Some(keep) = self.sensors.light.keep.take() {
             self.loop_handle.remove(keep);
         }
         let token = self.loop_handle.insert_source(
             Timer::from_duration(KEEP_AFTER),
             |_, (), state: &mut State| {
-                state.light.keep = None;
-                let offset = state.light.easing.offset;
+                state.sensors.light.keep = None;
+                let offset = state.sensors.light.easing.offset;
                 if let Some(settings) = &state.settings {
                     settings.keep_brightness_offset(offset);
                 }
                 // Back where the settings have it, they will not say so.
                 if (state.shell.desktop.auto_brightness.offset - offset).abs() < f64::EPSILON {
-                    state.light.unechoed = None;
+                    state.sensors.light.unechoed = None;
                 }
                 TimeoutAction::Drop
             },
         );
         match token {
-            Ok(token) => self.light.keep = Some(token),
+            Ok(token) => self.sensors.light.keep = Some(token),
             Err(error) => warn!("the brightness offset cannot be kept: {error}"),
         }
     }

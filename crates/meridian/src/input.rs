@@ -186,7 +186,8 @@ impl State {
             .or_else(|| self.primary_output())
             .or_else(|| self.shell.outputs.first().cloned())?;
         let area = output_area(&output);
-        let at = crate::rotation::touched_on(output.current_transform(), across, area.size);
+        let at =
+            crate::sensors::rotation::touched_on(output.current_transform(), across, area.size);
         Some(at + area.loc.to_f64())
     }
 }

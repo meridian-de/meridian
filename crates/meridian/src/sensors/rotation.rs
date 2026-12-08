@@ -7,25 +7,16 @@
 
 mod button;
 
-use std::{pin::Pin, thread};
-
-use calloop::{LoopHandle, channel};
-use futures_util::{Stream, StreamExt, stream};
-use meridian_loop::bus::{self as dbus, Properties};
 use tracing::{debug, info, warn};
-use zbus::{Connection, zvariant::OwnedValue};
+use zbus::zvariant::OwnedValue;
 
 pub use self::button::{ICON, ICON_NAME, RotateButton, SIZE};
+use super::Asked;
 use crate::{
     geometry::{Logical, Point, Size, Transform},
     outputs::{Change, Output, Setting},
-    session,
     state::State,
 };
-
-const SENSORS: &str = "net.hadess.SensorProxy";
-const SENSORS_PATH: &str = "/net/hadess/SensorProxy";
-const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 
 /// Which side of the device is up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,176 +48,15 @@ impl Orientation {
     }
 }
 
-#[derive(Debug, Default)]
-pub struct Rotation {
-    orientation: Option<Orientation>,
-    follower: Option<async_channel::Sender<bool>>,
-    claimed: bool,
-}
-
-/// Follows the accelerometer on the system bus at `address`, or the
-/// system's own, when there is one to follow, on a thread of its own,
-/// which the sender it returns tells whether it is wanted.
-pub fn watch(
-    handle: &LoopHandle<'static, State>,
-    address: Option<String>,
-) -> Option<async_channel::Sender<bool>> {
-    let (sender, told) = channel::channel();
-    let inserted = handle.insert_source(told, |event, (), state| {
-        if let channel::Event::Msg(orientation) = event {
-            state.orientation_told(orientation);
-        }
-    });
-    if let Err(error) = inserted {
-        warn!("the display turns with nothing: {error}");
-        return None;
-    }
-    let (wanting, wanted) = async_channel::unbounded();
-    let started = thread::Builder::new()
-        .name("accelerometer".to_owned())
-        .spawn(move || {
-            let Some(bus) = session::system_bus(address.as_deref()) else {
-                return;
-            };
-            if let Err(error) = async_io::block_on(follow(bus.into_inner(), sender, wanted)) {
-                warn!("the accelerometer is not followed: {error}");
-            }
-        });
-    match started {
-        Ok(_) => Some(wanting),
-        Err(error) => {
-            warn!("the display turns with nothing: {error}");
-            None
-        }
-    }
-}
-
-enum Event {
-    Wanted(bool),
-    Sensors(bool),
-    Sensed(Properties),
-    Gone,
-}
-
-struct Follower {
-    bus: Connection,
-    sender: channel::Sender<Option<Orientation>>,
-    owned: bool,
-    wanted: bool,
-    claimed: bool,
-}
-
-impl Follower {
-    async fn reconsider(&mut self) {
-        match (self.owned && self.wanted, self.claimed) {
-            (true, false) => self.claimed = claim(&self.bus, &self.sender).await,
-            (false, true) => {
-                self.claimed = false;
-                if self.owned {
-                    crate::light::release(&self.bus, "ReleaseAccelerometer", "accelerometer").await;
-                }
-                let _ = self.sender.send(None);
-            }
-            _ => {}
-        }
-    }
-}
-
-async fn follow(
-    bus: Connection,
-    sender: channel::Sender<Option<Orientation>>,
-    wanted: async_channel::Receiver<bool>,
-) -> zbus::Result<()> {
-    let sensed = dbus::signals(
-        &bus,
-        (Some(SENSORS), SENSORS_PATH, PROPERTIES),
-        Some("PropertiesChanged"),
-    )
-    .await?
-    .filter_map(|signal| {
-        let changed = dbus::body::<(String, Properties, Vec<String>)>(&signal)
-            .filter(|(interface, _, _)| interface == SENSORS)
-            .map(|(_, changed, _)| Event::Sensed(changed));
-        std::future::ready(changed)
-    })
-    .chain(stream::once(std::future::ready(Event::Gone)));
-    let sensors = dbus::owners(&bus, SENSORS)
-        .await?
-        .map(|owner| Event::Sensors(owner.is_some()));
-    let heard: Vec<Pin<Box<dyn Stream<Item = Event>>>> = vec![
-        Box::pin(wanted.map(Event::Wanted)),
-        Box::pin(sensed),
-        Box::pin(sensors),
-    ];
-    let mut heard = stream::select_all(heard);
-    let mut follower = Follower {
-        bus,
-        sender,
-        owned: false,
-        wanted: false,
-        claimed: false,
-    };
-    while let Some(heard) = heard.next().await {
-        match heard {
-            Event::Wanted(wanted) => follower.wanted = wanted,
-            Event::Sensors(owned) => {
-                follower.owned = owned;
-                if !owned {
-                    follower.claimed = false;
-                    let _ = follower.sender.send(None);
-                }
-            }
-            Event::Sensed(changed) => {
-                if follower.claimed
-                    && let Some(orientation) = changed.get("AccelerometerOrientation")
-                {
-                    let _ = follower.sender.send(orientation_of(orientation));
-                }
-                continue;
-            }
-            Event::Gone => return Ok(()),
-        }
-        follower.reconsider().await;
-    }
-    Ok(())
-}
-
-fn orientation_of(told: &OwnedValue) -> Option<Orientation> {
+pub(super) fn orientation_of(told: &OwnedValue) -> Option<Orientation> {
     let told: &str = told.downcast_ref().ok()?;
     Orientation::parse(told)
 }
 
-/// Claims the accelerometer, telling `sender` its orientation now; while
-/// claimed, it is told as it changes. iio-sensor-proxy owns its name
-/// before it opens its sensors, and tells only those that claimed one when
-/// it has, so it is claimed before it says it has one.
-async fn claim(bus: &Connection, sender: &channel::Sender<Option<Orientation>>) -> bool {
-    let claimed = bus
-        .call_method(
-            Some(SENSORS),
-            SENSORS_PATH,
-            Some(SENSORS),
-            "ClaimAccelerometer",
-            &(),
-        )
-        .await;
-    if let Err(error) = claimed {
-        warn!("the accelerometer is not told: {error}");
-        return false;
-    }
-    let orientation = bus
-        .call_method(
-            Some(SENSORS),
-            SENSORS_PATH,
-            Some(PROPERTIES),
-            "Get",
-            &(SENSORS, "AccelerometerOrientation"),
-        )
-        .await
-        .and_then(|reply| reply.body().deserialize::<OwnedValue>())
-        .ok();
-    let _ = sender.send(orientation.as_ref().and_then(orientation_of));
-    true
+#[derive(Debug, Default)]
+pub(super) struct Rotation {
+    orientation: Option<Orientation>,
+    pub(super) claimed: bool,
 }
 
 /// Where a finger at `(x, y)` across a touchscreen, each from 0 to 1 along
@@ -250,9 +80,9 @@ pub fn touched_on(
 }
 
 impl State {
-    fn orientation_told(&mut self, orientation: Option<Orientation>) {
+    pub(super) fn orientation_told(&mut self, orientation: Option<Orientation>) {
         debug!("the device is {orientation:?}");
-        let before = std::mem::replace(&mut self.rotation.orientation, orientation);
+        let before = std::mem::replace(&mut self.sensors.rotation.orientation, orientation);
         self.reconsider_rotation();
         if self.shell.desktop.behaviour.rotation_locked
             && let (Some(before), Some(orientation)) = (before, orientation)
@@ -281,12 +111,6 @@ impl State {
             .cloned()
     }
 
-    pub(crate) fn follow_accelerometer(&mut self, follower: async_channel::Sender<bool>) {
-        self.rotation.follower = Some(follower);
-        self.rotation.claimed = false;
-        self.reconsider_rotation();
-    }
-
     /// Claims the accelerometer while it could turn a display lit in the
     /// session in front, or offer the button that turns it once while the
     /// rotation is held and an app is in front, and lets go of it
@@ -303,12 +127,11 @@ impl State {
     }
 
     fn claim_accelerometer(&mut self, wanted: bool) {
-        let rotation = &mut self.rotation;
-        let Some(follower) = &rotation.follower else {
+        let Some(asked) = &self.sensors.asked else {
             return;
         };
-        if std::mem::replace(&mut rotation.claimed, wanted) != wanted {
-            let _ = follower.try_send(wanted);
+        if std::mem::replace(&mut self.sensors.rotation.claimed, wanted) != wanted {
+            let _ = asked.try_send(Asked::AccelerometerWanted(wanted));
         }
     }
 
@@ -317,7 +140,7 @@ impl State {
         if !held {
             self.shell.rotate_button.withdraw();
         }
-        let (false, Some(orientation)) = (held, self.rotation.orientation) else {
+        let (false, Some(orientation)) = (held, self.sensors.rotation.orientation) else {
             return;
         };
         let Some(output) = self.turning_output() else {
@@ -343,9 +166,7 @@ impl State {
         }
         info!("{} turned to {transform:?}", output.name());
     }
-}
 
-impl State {
     pub(crate) fn follow_held_rotation(&mut self) {
         if self.shell.desktop.behaviour.rotation_locked {
             self.reconsider_rotation();
