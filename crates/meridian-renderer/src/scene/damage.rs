@@ -9,6 +9,7 @@
 use std::{
     collections::{HashMap, VecDeque},
     hash::{BuildHasherDefault, Hasher},
+    ops::Range,
 };
 
 use crate::geometry::{Physical, Rectangle, Size};
@@ -62,7 +63,7 @@ struct Shown {
     at: usize,
     key: Key,
     count: Option<u64>,
-    visible: Vec<Rect>,
+    visible: Range<usize>,
 }
 
 /// Follows what an output showed from frame to frame, keeping each
@@ -73,6 +74,7 @@ struct Shown {
 pub struct Tracker<T> {
     last: Vec<Element<T>>,
     shown: Vec<Shown>,
+    visible_pool: Vec<Rect>,
     by_key: Map<Key, usize>,
     last_opaque: Vec<Rect>,
     frames: VecDeque<Vec<Rect>>,
@@ -80,6 +82,13 @@ pub struct Tracker<T> {
     size: Option<Size<i32, Physical>>,
     clear: Option<[u32; 4]>,
     instances: Map<Id, u32>,
+    next_shown: Vec<Shown>,
+    opaque_scratch: Vec<Rect>,
+    uncovered_scratch: Vec<Rect>,
+    subtract_scratch: Vec<Rect>,
+    visible_scratch: Vec<Rect>,
+    was_scratch: Vec<Option<usize>>,
+    showing_scratch: Vec<bool>,
 }
 
 impl<T> Default for Tracker<T> {
@@ -87,6 +96,7 @@ impl<T> Default for Tracker<T> {
         Self {
             last: Vec::new(),
             shown: Vec::new(),
+            visible_pool: Vec::new(),
             by_key: Map::default(),
             last_opaque: Vec::new(),
             frames: VecDeque::new(),
@@ -94,6 +104,13 @@ impl<T> Default for Tracker<T> {
             size: None,
             clear: None,
             instances: Map::default(),
+            next_shown: Vec::new(),
+            opaque_scratch: Vec::new(),
+            uncovered_scratch: Vec::new(),
+            subtract_scratch: Vec::new(),
+            visible_scratch: Vec::new(),
+            was_scratch: Vec::new(),
+            showing_scratch: Vec::new(),
         }
     }
 }
@@ -199,7 +216,7 @@ impl<T: Image> Tracker<T> {
         catch_up: bool,
     ) -> Drawn<'_, T> {
         let output = Rect::from_size(size);
-        let (mut damage, opaque, shown) = self.compared(&elements, output);
+        let mut damage = self.compared(&elements, output);
         let clear_bits = clear.map(f32::to_bits);
         if self.size != Some(size) || self.clear != Some(clear_bits) {
             damage = vec![output];
@@ -226,23 +243,7 @@ impl<T: Image> Tracker<T> {
             vec![output]
         };
 
-        self.size = Some(size);
-        self.clear = Some(clear_bits);
-        self.last_opaque.clone_from(&opaque);
-        self.last = elements;
-        let mut held: Vec<Option<Held>> = self
-            .last
-            .iter_mut()
-            .map(|element| element.held.take())
-            .collect();
-        self.by_key.clear();
-        self.by_key.extend(
-            shown
-                .iter()
-                .enumerate()
-                .map(|(rank, shown)| (shown.key, rank)),
-        );
-        self.shown = shown;
+        let held = self.commit_frame(elements, size, clear_bits);
         if total.is_empty() {
             return Drawn {
                 damage: total,
@@ -261,29 +262,7 @@ impl<T: Image> Tracker<T> {
         }
         self.frames.push_front(damage);
         self.frames.truncate(KEPT_FRAMES);
-        let last = &self.last;
-        let draws: Vec<_> = self
-            .shown
-            .iter()
-            .rev()
-            .filter_map(|shown| {
-                let over = intersected(&total, &shown.visible);
-                (!over.is_empty()).then_some((shown.at, over))
-            })
-            .collect();
-        let clear = Rect::subtract_rects_many(total.clone(), opaque);
-        Drawn {
-            damage: total,
-            held: draws
-                .iter()
-                .filter_map(|(at, _)| held[*at].take())
-                .collect(),
-            draws: draws
-                .into_iter()
-                .map(|(at, over)| (&last[at], over))
-                .collect(),
-            clear,
-        }
+        self.finish_drawn(total, held)
     }
 
     fn plan(
@@ -295,7 +274,7 @@ impl<T: Image> Tracker<T> {
         catch_up: bool,
     ) -> Drawn<'_, T> {
         let output = Rect::from_size(size);
-        let (mut damage, opaque, shown) = self.compared(&elements, output);
+        let mut damage = self.compared(&elements, output);
         let clear_bits = clear.map(f32::to_bits);
         if self.size != Some(size) || self.clear != Some(clear_bits) {
             damage = vec![output];
@@ -310,23 +289,7 @@ impl<T: Image> Tracker<T> {
             shaped(damage.iter().copied().chain(older).collect(), output)
         };
 
-        self.size = Some(size);
-        self.clear = Some(clear_bits);
-        self.last_opaque.clone_from(&opaque);
-        self.last = elements;
-        let mut held: Vec<Option<Held>> = self
-            .last
-            .iter_mut()
-            .map(|element| element.held.take())
-            .collect();
-        self.by_key.clear();
-        self.by_key.extend(
-            shown
-                .iter()
-                .enumerate()
-                .map(|(rank, shown)| (shown.key, rank)),
-        );
-        self.shown = shown;
+        let held = self.commit_frame(elements, size, clear_bits);
         if total.is_empty() {
             return Drawn {
                 damage: total,
@@ -337,17 +300,52 @@ impl<T: Image> Tracker<T> {
         }
         self.frames.push_front(damage);
         self.frames.truncate(KEPT_FRAMES);
-        let last = &self.last;
+        self.finish_drawn(total, held)
+    }
+
+    fn commit_frame(
+        &mut self,
+        elements: Vec<Element<T>>,
+        size: Size<i32, Physical>,
+        clear_bits: [u32; 4],
+    ) -> Vec<Option<Held>> {
+        self.size = Some(size);
+        self.clear = Some(clear_bits);
+        std::mem::swap(&mut self.last_opaque, &mut self.opaque_scratch);
+        self.last = elements;
+        let held = self
+            .last
+            .iter_mut()
+            .map(|element| element.held.take())
+            .collect();
+        std::mem::swap(&mut self.shown, &mut self.next_shown);
+        self.by_key.clear();
+        self.by_key.extend(
+            self.shown
+                .iter()
+                .enumerate()
+                .map(|(rank, shown)| (shown.key, rank)),
+        );
+        held
+    }
+
+    fn finish_drawn(&mut self, total: Vec<Rect>, mut held: Vec<Option<Held>>) -> Drawn<'_, T> {
         let draws: Vec<_> = self
             .shown
             .iter()
             .rev()
             .filter_map(|shown| {
-                let over = intersected(&total, &shown.visible);
+                let over = intersected(&total, &self.visible_pool[shown.visible.clone()]);
                 (!over.is_empty()).then_some((shown.at, over))
             })
             .collect();
-        let clear = Rect::subtract_rects_many(total.clone(), opaque);
+        let mut clear = total.clone();
+        Rect::subtract_rects_into(
+            &mut clear,
+            &mut self.subtract_scratch,
+            self.last_opaque.iter().copied(),
+        );
+        let last = &self.last;
         Drawn {
             damage: total,
             held: draws
@@ -362,21 +360,49 @@ impl<T: Image> Tracker<T> {
         }
     }
 
-    fn compared(
+    fn element_visible(
         &mut self,
-        elements: &[Element<T>],
-        output: Rect,
-    ) -> (Vec<Rect>, Vec<Rect>, Vec<Shown>) {
+        on: Rect,
+        hole: Option<Rect>,
+        culling: bool,
+    ) -> Option<Range<usize>> {
+        self.visible_scratch.clear();
+        if culling && !self.opaque_scratch.is_empty() {
+            self.visible_scratch.extend(
+                self.uncovered_scratch
+                    .iter()
+                    .filter_map(|rect| rect.intersection(on)),
+            );
+        } else {
+            self.visible_scratch.push(on);
+        }
+        if let Some(hole) = hole {
+            Rect::subtract_rects_into(
+                &mut self.visible_scratch,
+                &mut self.subtract_scratch,
+                [hole],
+            );
+        }
+        if self.visible_scratch.is_empty() {
+            return None;
+        }
+        let start = self.visible_pool.len();
+        self.visible_pool.extend_from_slice(&self.visible_scratch);
+        Some(start..self.visible_pool.len())
+    }
+
+    fn compared(&mut self, elements: &[Element<T>], output: Rect) -> Vec<Rect> {
         let mut damage = Vec::new();
-        let mut opaque: Vec<Rect> = Vec::new();
-        let mut uncovered: Vec<Rect> = vec![output];
-        let mut culling = true;
-        let mut shown: Vec<Shown> = Vec::with_capacity(elements.len());
-        // Where each shown element was among the last shown, if it was.
-        let mut was: Vec<Option<usize>> = Vec::with_capacity(elements.len());
+        self.visible_pool.clear();
+        self.next_shown.clear();
+        self.opaque_scratch.clear();
+        self.uncovered_scratch.clear();
+        self.uncovered_scratch.push(output);
+        self.was_scratch.clear();
         self.instances.clear();
+        let mut culling = true;
         for (at, element) in elements.iter().enumerate() {
-            if uncovered.is_empty() {
+            if self.uncovered_scratch.is_empty() {
                 break;
             }
             let instance = self.instances.entry(element.id).or_insert(0);
@@ -388,20 +414,9 @@ impl<T: Image> Tracker<T> {
             let Some(on) = area.intersection(output) else {
                 continue;
             };
-            let mut visible = if culling && !opaque.is_empty() {
-                uncovered
-                    .iter()
-                    .filter_map(|rect| rect.intersection(on))
-                    .collect()
-            } else {
-                vec![on]
-            };
-            if let Some(hole) = element.hole {
-                visible = Rect::subtract_rects_many(visible, [hole]);
-            }
-            if visible.is_empty() {
+            let Some(visible) = self.element_visible(on, element.hole, culling) else {
                 continue;
-            }
+            };
             let count = count_of(element);
             let rank = self.by_key.get(&key).copied();
             match rank.map(|rank| (&self.shown[rank], &self.last[self.shown[rank].at])) {
@@ -420,44 +435,53 @@ impl<T: Image> Tracker<T> {
                 None => damage.push(area),
             }
             if culling && !element.opaque.is_empty() {
-                let added_from = opaque.len();
-                opaque.extend(
+                let added_from = self.opaque_scratch.len();
+                self.opaque_scratch.extend(
                     element
                         .opaque
                         .iter()
                         .filter_map(|rect| rect.intersection(on)),
                 );
-                if opaque.len() > added_from {
-                    uncovered =
-                        Rect::subtract_rects_many(uncovered, opaque[added_from..].iter().copied());
+                if self.opaque_scratch.len() > added_from {
+                    Rect::subtract_rects_into(
+                        &mut self.uncovered_scratch,
+                        &mut self.subtract_scratch,
+                        self.opaque_scratch[added_from..].iter().copied(),
+                    );
                 }
-                culling = opaque.len() < MAX_OPAQUE_RECTS && uncovered.len() <= MAX_UNCOVERED;
+                culling = self.opaque_scratch.len() < MAX_OPAQUE_RECTS
+                    && self.uncovered_scratch.len() <= MAX_UNCOVERED;
             }
-            was.push(rank);
-            shown.push(Shown {
+            self.was_scratch.push(rank);
+            self.next_shown.push(Shown {
                 at,
                 key,
                 count,
                 visible,
             });
         }
-        damage.extend(reordered(&was, elements, &shown));
-        let mut showing = vec![false; self.shown.len()];
-        for rank in was.iter().flatten() {
-            showing[*rank] = true;
+        damage.extend(reordered(&self.was_scratch, elements, &self.next_shown));
+        self.showing_scratch.clear();
+        self.showing_scratch.resize(self.shown.len(), false);
+        for rank in self.was_scratch.iter().flatten() {
+            self.showing_scratch[*rank] = true;
         }
         damage.extend(
             self.shown
                 .iter()
-                .zip(showing)
+                .zip(self.showing_scratch.iter().copied())
                 .filter(|(_, showing)| !showing)
                 .filter_map(|(gone, _)| self.last[gone.at].area()),
         );
-        damage.extend(Rect::subtract_rects_many(
-            self.last_opaque.iter().copied(),
-            opaque.iter().copied(),
-        ));
-        (damage, opaque, shown)
+        self.visible_scratch.clear();
+        self.visible_scratch.extend_from_slice(&self.last_opaque);
+        Rect::subtract_rects_into(
+            &mut self.visible_scratch,
+            &mut self.subtract_scratch,
+            self.opaque_scratch.iter().copied(),
+        );
+        damage.extend_from_slice(&self.visible_scratch);
+        damage
     }
 }
 
@@ -544,9 +568,13 @@ fn shaped(mut rects: Vec<Rect>, output: Rect) -> Vec<Rect> {
     // Apart, as each is drawn over on its own: where two overlapped, what is
     // translucent would be blended in twice.
     let mut apart: Vec<Rect> = Vec::with_capacity(kept.len());
+    let mut piece = Vec::new();
+    let mut scratch = Vec::new();
     for rect in kept {
-        let new = Rect::subtract_rects_many(vec![rect], apart.iter().copied());
-        apart.extend(new);
+        piece.clear();
+        piece.push(rect);
+        Rect::subtract_rects_into(&mut piece, &mut scratch, apart.iter().copied());
+        apart.extend_from_slice(&piece);
     }
     apart
 }
@@ -1121,7 +1149,7 @@ mod tests {
                 at,
                 key: (elements[at].id, 0),
                 count: None,
-                visible: Vec::new(),
+                visible: 0..0,
             })
             .collect();
         // The hundred at the bottom came to the top, every seventh shown
@@ -1182,5 +1210,54 @@ mod tests {
             frame(&mut tracker, std::slice::from_ref(&with_reach)),
             vec![rect(0, 0, 40, 40)]
         );
+    }
+
+    #[test]
+    fn tracker_reuses_visible_pool_across_culling_holes_reordering_and_removal() {
+        let mut tracker = Tracker::default();
+        let size = Size::from(SIZE);
+        let top_id = Id::new();
+        let mid_id = Id::new();
+        let bg_id = Id::new();
+
+        let mut rim = solid(top_id, rect(10, 10, 40, 40), 1.0);
+        rim.hole = Some(rect(20, 20, 20, 20));
+        let mid = opaque(solid(mid_id, rect(15, 15, 30, 30), 0.7));
+        let bg = opaque(solid(bg_id, rect(0, 0, 100, 100), 0.2));
+
+        let first = tracker.frame(vec![rim.clone(), mid.clone(), bg.clone()], size, 0, CLEAR);
+        assert_eq!(first.damage, whole());
+        assert_eq!(first.draws.len(), 3);
+        assert!(first.clear.is_empty());
+        let bg_area: i32 = first.draws[0].1.iter().map(|r| r.size.w * r.size.h).sum();
+        assert_eq!(bg_area, 100 * 100 - 30 * 30);
+        let rim_area: i32 = first.draws[2].1.iter().map(|r| r.size.w * r.size.h).sum();
+        assert_eq!(rim_area, 40 * 40 - 20 * 20);
+        let pool_len = tracker.visible_pool.len();
+        let pool_cap = tracker.visible_pool.capacity();
+        assert!(pool_len > 0);
+
+        for _ in 0..5 {
+            let idle =
+                tracker.changed_frame(vec![rim.clone(), mid.clone(), bg.clone()], size, 1, CLEAR);
+            assert!(idle.is_empty());
+            assert_eq!(tracker.visible_pool.len(), pool_len);
+            assert_eq!(tracker.visible_pool.capacity(), pool_cap);
+        }
+
+        let swapped = tracker.frame(vec![mid.clone(), rim.clone(), bg.clone()], size, 1, CLEAR);
+        assert!(!swapped.damage.is_empty());
+        assert!(
+            swapped
+                .damage
+                .iter()
+                .all(|r| r.overlaps(rect(15, 15, 30, 30)))
+        );
+
+        let removed = tracker.frame(vec![bg], size, 1, CLEAR);
+        assert!(!removed.damage.is_empty());
+        assert_eq!(removed.draws.len(), 1);
+        assert_eq!(tracker.visible_pool.len(), 1);
+        assert_eq!(tracker.visible_pool.capacity(), pool_cap);
     }
 }
