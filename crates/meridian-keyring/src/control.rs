@@ -119,7 +119,7 @@ fn take(mut stream: UnixStream, daemon: &Rc<Daemon>, reading: &Arc<AtomicUsize>)
         let _ = stream.write_all(&[REFUSED]);
         return;
     };
-    let login = runs_as(peer.pid, login_uid());
+    let login = is_login_peer(peer, login_uid());
     if reading.fetch_add(1, Ordering::SeqCst) >= MAX_READING {
         reading.fetch_sub(1, Ordering::SeqCst);
         let _ = stream.write_all(&[FAILED]);
@@ -170,16 +170,8 @@ fn login_uid() -> u32 {
         .unwrap_or(0)
 }
 
-fn runs_as(pid: rustix::process::Pid, uid: u32) -> bool {
-    let pid = rustix::process::Pid::as_raw(Some(pid));
-    std::fs::read_to_string(format!("/proc/{pid}/status")).is_ok_and(|status| {
-        status
-            .lines()
-            .find_map(|line| line.strip_prefix("Uid:"))
-            .and_then(|ids| ids.split_whitespace().next())
-            .and_then(|real| real.parse::<u32>().ok())
-            == Some(uid)
-    })
+fn is_login_peer(peer: rustix::net::UCred, expected: u32) -> bool {
+    peer.uid.as_raw() == expected
 }
 
 /// Why a control request was not read.
@@ -236,4 +228,50 @@ pub fn encode(operation: u8, fields: &[&[u8]]) -> Zeroizing<Vec<u8>> {
         bytes.extend_from_slice(field);
     }
     bytes
+}
+
+#[cfg(test)]
+mod tests {
+    use rustix::{
+        net::UCred,
+        process::{Gid, Pid, Uid},
+    };
+
+    use super::is_login_peer;
+
+    #[test]
+    fn login_peer_uses_peercred_without_reading_proc() {
+        let unreadable_pid = Pid::from_raw(i32::MAX).expect("non-zero pid");
+        let root_under_hidepid = UCred {
+            pid: unreadable_pid,
+            uid: Uid::ROOT,
+            gid: Gid::ROOT,
+        };
+        assert!(
+            is_login_peer(root_under_hidepid, 0),
+            "root peer must be accepted via SO_PEERCRED even when /proc/<pid>/status is unreadable"
+        );
+
+        let user_uid = Uid::from_raw(1000);
+        let user_group = Gid::from_raw(1000);
+        let user_peer = UCred {
+            pid: rustix::process::getpid(),
+            uid: user_uid,
+            gid: user_group,
+        };
+        assert!(
+            !is_login_peer(user_peer, 0),
+            "non-root user peer must be rejected when login_uid is root"
+        );
+
+        let user_under_hidepid = UCred {
+            pid: unreadable_pid,
+            uid: user_uid,
+            gid: user_group,
+        };
+        assert!(
+            is_login_peer(user_under_hidepid, 1000),
+            "configured login_uid peer must be accepted via SO_PEERCRED without /proc"
+        );
+    }
 }

@@ -1,13 +1,10 @@
-//! The hand-over itself: a request to the daemon's control socket, made
-//! with the user's own credentials (on a joined thread when the caller is
-//! root, so a module running as root never speaks as root to a socket the
-//! user controls). It waits a bounded time and gives up silently.
+//! The hand-over itself: a request to the daemon's control socket, reached
+//! through verified non-symlink directory and socket descriptors and checked
+//! against the target user's peer credentials before sending any secret. It
+//! waits a bounded time and gives up silently.
 
 use std::{
-    os::{
-        fd::OwnedFd,
-        unix::{ffi::OsStrExt, fs::MetadataExt},
-    },
+    os::fd::{AsRawFd, OwnedFd},
     path::{Path, PathBuf},
     thread,
     time::{Duration, Instant},
@@ -15,13 +12,13 @@ use std::{
 
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
+    fs::{CWD, FileType, Mode, OFlags, fstat, openat},
     io::Errno,
     net::{
         AddressFamily, RecvFlags, SendFlags, SocketAddrUnix, SocketFlags, SocketType, connect,
         recv, send, socket_with, sockopt,
     },
-    process::{Gid, Uid},
-    thread::{set_thread_groups, set_thread_res_gid, set_thread_res_uid},
+    process::Uid,
 };
 use zeroize::Zeroizing;
 
@@ -37,75 +34,103 @@ const ANSWER_WITHIN: Duration = Duration::from_secs(5);
 /// Whose keyring, and where their runtime directory is.
 pub struct User {
     pub uid: u32,
-    pub gid: u32,
     pub runtime: PathBuf,
+}
+
+fn open_runtime_dir(path: &Path, uid: u32) -> Option<OwnedFd> {
+    if !path.is_absolute() {
+        return None;
+    }
+    let fd = openat(
+        CWD,
+        path,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .ok()?;
+    let stat = fstat(&fd).ok()?;
+    let valid = FileType::from_raw_mode(stat.st_mode) == FileType::Directory
+        && stat.st_uid == uid
+        && (stat.st_mode & 0o777) == 0o700;
+    valid.then_some(fd)
 }
 
 /// Whether `path` is a real directory owned by `uid` with mode `0700`.
 pub fn valid_runtime_dir(path: &Path, uid: u32) -> bool {
-    if !path.is_absolute() {
-        return false;
+    open_runtime_dir(path, uid).is_some()
+}
+
+fn open_subdir(dir: &OwnedFd, name: &str, uid: u32) -> Result<OwnedFd, Errno> {
+    let fd = openat(
+        dir,
+        name,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?;
+    let stat = fstat(&fd)?;
+    if FileType::from_raw_mode(stat.st_mode) != FileType::Directory || stat.st_uid != uid {
+        return Err(Errno::ACCESS);
     }
-    let Ok(metadata) = std::fs::symlink_metadata(path) else {
-        return false;
-    };
-    metadata.file_type().is_dir() && metadata.uid() == uid && (metadata.mode() & 0o777) == 0o700
+    Ok(fd)
+}
+
+fn open_control_socket(runtime: &OwnedFd, uid: u32) -> Result<OwnedFd, Errno> {
+    let meridian = open_subdir(runtime, "meridian", uid)?;
+    let keyring = open_subdir(&meridian, "keyring", uid)?;
+    let control = openat(
+        &keyring,
+        "control",
+        OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?;
+    let stat = fstat(&control)?;
+    if FileType::from_raw_mode(stat.st_mode) != FileType::Socket || stat.st_uid != uid {
+        return Err(Errno::ACCESS);
+    }
+    Ok(control)
 }
 
 /// Sends `operation` with `fields` to `user`'s keyring; the daemon's
 /// one-byte answer, if it gave one in time.
 pub fn hand_over(user: &User, operation: u8, fields: &[&[u8]]) -> Option<u8> {
-    if !valid_runtime_dir(&user.runtime, user.uid) {
-        return None;
-    }
+    let runtime = open_runtime_dir(&user.runtime, user.uid)?;
     let request = encode(operation, fields);
-    let socket = socket_path(&user.runtime);
-    let (uid, gid) = (Uid::from_raw(user.uid), Gid::from_raw(user.gid));
-    if rustix::process::geteuid() == uid && rustix::process::getegid() == gid {
-        return exchange(&socket, uid, &request);
+    let fd = connect_within(&runtime, user.uid, Instant::now() + CONNECT_WITHIN)?;
+    exchange(&fd, Uid::from_raw(user.uid), &request)
+}
+
+fn try_connect(control: &OwnedFd, deadline: Instant) -> Option<OwnedFd> {
+    let path = format!("/proc/self/fd/{}", control.as_raw_fd());
+    let address = SocketAddrUnix::new(path.as_bytes()).ok()?;
+    let fd = socket_with(
+        AddressFamily::UNIX,
+        SocketType::STREAM,
+        SocketFlags::NONBLOCK | SocketFlags::CLOEXEC,
+        None,
+    )
+    .ok()?;
+    match connect(&fd, &address) {
+        Ok(()) => Some(fd),
+        Err(Errno::INPROGRESS)
+            if wait_ready(&fd, PollFlags::OUT, deadline)
+                && sockopt::socket_error(&fd) == Ok(Ok(())) =>
+        {
+            Some(fd)
+        }
+        Err(_) => None,
     }
-    // Dropping root with setresuid is irreversible for the calling thread, so
-    // isolate the credential change on a dedicated thread and join it before
-    // returning.
-    thread::Builder::new()
-        .name("keyring hand-over".to_owned())
-        .spawn(move || {
-            become_user(uid, gid)
-                .then(|| exchange(&socket, uid, &request))
-                .flatten()
-        })
-        .ok()?
-        .join()
-        .ok()
-        .flatten()
 }
 
-fn become_user(uid: Uid, gid: Gid) -> bool {
-    set_thread_groups(&[gid]).is_ok()
-        && set_thread_res_gid(gid, gid, gid).is_ok()
-        && set_thread_res_uid(uid, uid, uid).is_ok()
-}
-
-fn connect_within(socket: &Path, deadline: Instant) -> Option<OwnedFd> {
-    let address = SocketAddrUnix::new(socket.as_os_str().as_bytes()).ok()?;
+fn connect_within(runtime: &OwnedFd, uid: u32, deadline: Instant) -> Option<OwnedFd> {
     loop {
-        let fd = socket_with(
-            AddressFamily::UNIX,
-            SocketType::STREAM,
-            SocketFlags::NONBLOCK | SocketFlags::CLOEXEC,
-            None,
-        )
-        .ok()?;
-        match connect(&fd, &address) {
-            Ok(()) => return Some(fd),
-            Err(Errno::INPROGRESS) => {
-                if wait_ready(&fd, PollFlags::OUT, deadline)
-                    && sockopt::socket_error(&fd) == Ok(Ok(()))
-                {
+        match open_control_socket(runtime, uid) {
+            Ok(control) => {
+                if let Some(fd) = try_connect(&control, deadline) {
                     return Some(fd);
                 }
             }
-            Err(_) => {}
+            Err(Errno::NOENT) => {}
+            Err(_) => return None,
         }
         let remaining = deadline.checked_duration_since(Instant::now())?;
         if remaining.is_zero() {
@@ -178,18 +203,18 @@ fn recv_byte_within(fd: &OwnedFd, deadline: Instant) -> Option<u8> {
     }
 }
 
-fn exchange(socket: &Path, expected_uid: Uid, request: &[u8]) -> Option<u8> {
-    let fd = connect_within(socket, Instant::now() + CONNECT_WITHIN)?;
-    let peer = sockopt::socket_peercred(&fd).ok()?;
+fn exchange(fd: &OwnedFd, expected_uid: Uid, request: &[u8]) -> Option<u8> {
+    let peer = sockopt::socket_peercred(fd).ok()?;
     if peer.uid != expected_uid {
         return None;
     }
     let deadline = Instant::now() + ANSWER_WITHIN;
-    send_all_within(&fd, request, deadline)
-        .then(|| recv_byte_within(&fd, deadline))
+    send_all_within(fd, request, deadline)
+        .then(|| recv_byte_within(fd, deadline))
         .flatten()
 }
 
+#[cfg(test)]
 fn socket_path(runtime: &Path) -> PathBuf {
     runtime.join("meridian").join("keyring").join("control")
 }
@@ -248,7 +273,6 @@ mod tests {
         let started = std::time::Instant::now();
         let user = super::User {
             uid: rustix::process::geteuid().as_raw(),
-            gid: rustix::process::getegid().as_raw(),
             runtime: directory.path().to_owned(),
         };
         assert_eq!(super::hand_over(&user, super::START, &[]), None);
@@ -332,7 +356,6 @@ mod tests {
 
         let user = super::User {
             uid: rustix::process::geteuid().as_raw(),
-            gid: rustix::process::getegid().as_raw(),
             runtime: directory.path().to_owned(),
         };
         let started = std::time::Instant::now();
@@ -387,11 +410,10 @@ mod tests {
         runtime: std::path::PathBuf,
         socket: &std::path::Path,
         uid: u32,
-        gid: u32,
         message: &str,
     ) {
         let (heard, thread) = spawn_one_shot_listener(socket);
-        let user = super::User { uid, gid, runtime };
+        let user = super::User { uid, runtime };
         assert_eq!(super::hand_over(&user, super::UNLOCK, &[b"secret"]), None);
         thread.join().expect("listener joins");
         assert!(
@@ -404,7 +426,6 @@ mod tests {
     fn hand_over_rejects_insecure_and_symlinked_runtime_dir() {
         let directory = tempfile::tempdir().expect("tempdir creates");
         let uid = rustix::process::geteuid().as_raw();
-        let gid = rustix::process::getegid().as_raw();
 
         let wide_runtime = directory.path().join("wide");
         let wide_socket = super::socket_path(&wide_runtime);
@@ -416,7 +437,6 @@ mod tests {
             wide_runtime,
             &wide_socket,
             uid,
-            gid,
             "secret was sent through a mode 0755 runtime directory",
         );
 
@@ -432,7 +452,6 @@ mod tests {
             link_runtime,
             &target_socket,
             uid,
-            gid,
             "secret was sent through a symlinked runtime directory",
         );
     }
@@ -440,18 +459,97 @@ mod tests {
     #[test]
     fn exchange_refuses_peer_with_mismatched_uid() {
         let directory = tempfile::tempdir().expect("tempdir creates");
+        let uid = rustix::process::geteuid().as_raw();
+        std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700))
+            .expect("runtime permissions set");
         let socket = super::socket_path(directory.path());
         std::fs::create_dir_all(socket.parent().expect("socket parent"))
             .expect("socket dir creates");
         let (heard, listener_thread) = spawn_one_shot_listener(&socket);
         let request = super::encode(super::UNLOCK, &[b"secret"]);
-        let other_uid =
-            rustix::process::Uid::from_raw(rustix::process::geteuid().as_raw().wrapping_add(1));
-        assert_eq!(super::exchange(&socket, other_uid, &request), None);
+        let runtime =
+            super::open_runtime_dir(directory.path(), uid).expect("valid runtime directory");
+        let fd = super::connect_within(
+            &runtime,
+            uid,
+            std::time::Instant::now() + super::CONNECT_WITHIN,
+        )
+        .expect("connects via verified descriptor");
+        let other_uid = rustix::process::Uid::from_raw(uid.wrapping_add(1));
+        assert_eq!(super::exchange(&fd, other_uid, &request), None);
+        drop(fd);
         listener_thread.join().expect("listener joins");
         assert!(
             !heard.load(std::sync::atomic::Ordering::Acquire),
             "secret bytes were written to a peer with mismatched UID"
+        );
+    }
+
+    #[test]
+    fn hand_over_rejects_symlinked_subdirectories_and_socket() {
+        let directory = tempfile::tempdir().expect("tempdir creates");
+        let uid = rustix::process::geteuid().as_raw();
+
+        let outside = directory.path().join("outside");
+        std::fs::create_dir_all(outside.join("keyring")).expect("outside dir creates");
+
+        let runtime_meridian_link = directory.path().join("rt-meridian");
+        std::fs::create_dir(&runtime_meridian_link).expect("runtime creates");
+        std::fs::set_permissions(
+            &runtime_meridian_link,
+            std::fs::Permissions::from_mode(0o700),
+        )
+        .expect("runtime permissions set");
+        std::os::unix::fs::symlink(&outside, runtime_meridian_link.join("meridian"))
+            .expect("meridian symlink creates");
+        assert_runtime_rejected(
+            runtime_meridian_link,
+            &outside.join("keyring").join("control"),
+            uid,
+            "secret was sent through a symlinked meridian directory",
+        );
+
+        let runtime_keyring_link = directory.path().join("rt-keyring");
+        std::fs::create_dir_all(runtime_keyring_link.join("meridian"))
+            .expect("runtime/meridian creates");
+        std::fs::set_permissions(
+            &runtime_keyring_link,
+            std::fs::Permissions::from_mode(0o700),
+        )
+        .expect("runtime permissions set");
+        let outside_keyring = directory.path().join("outside-keyring");
+        std::fs::create_dir(&outside_keyring).expect("outside keyring creates");
+        std::os::unix::fs::symlink(
+            &outside_keyring,
+            runtime_keyring_link.join("meridian").join("keyring"),
+        )
+        .expect("keyring symlink creates");
+        assert_runtime_rejected(
+            runtime_keyring_link,
+            &outside_keyring.join("control"),
+            uid,
+            "secret was sent through a symlinked keyring directory",
+        );
+
+        let runtime_socket_link = directory.path().join("rt-socket");
+        std::fs::create_dir_all(runtime_socket_link.join("meridian").join("keyring"))
+            .expect("runtime/meridian/keyring creates");
+        std::fs::set_permissions(&runtime_socket_link, std::fs::Permissions::from_mode(0o700))
+            .expect("runtime permissions set");
+        let outside_socket = directory.path().join("outside-control");
+        std::os::unix::fs::symlink(
+            &outside_socket,
+            runtime_socket_link
+                .join("meridian")
+                .join("keyring")
+                .join("control"),
+        )
+        .expect("control symlink creates");
+        assert_runtime_rejected(
+            runtime_socket_link,
+            &outside_socket,
+            uid,
+            "secret was sent through a symlinked control socket",
         );
     }
 }

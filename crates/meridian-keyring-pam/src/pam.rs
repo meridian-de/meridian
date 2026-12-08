@@ -68,7 +68,7 @@ impl Handle {
             return None;
         }
         // SAFETY: a non-null entry is a passwd PAM filled in.
-        let (uid, gid) = unsafe { ((*entry).pw_uid, (*entry).pw_gid) };
+        let uid = unsafe { (*entry).pw_uid };
         let runtime = self
             .env(c"XDG_RUNTIME_DIR")
             .map(|path| PathBuf::from(OsStr::from_bytes(&path)))
@@ -79,7 +79,7 @@ impl Handle {
             })
             .filter(|path| handover::valid_runtime_dir(path, uid))
             .unwrap_or_else(|| PathBuf::from(format!("/run/user/{uid}")));
-        Some(User { uid, gid, runtime })
+        Some(User { uid, runtime })
     }
 
     fn keep(&self, name: &CStr, secret: Option<Secret>) {
