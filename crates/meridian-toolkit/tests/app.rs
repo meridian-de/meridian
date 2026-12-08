@@ -376,6 +376,8 @@ fn a_part_mapped_into_its_parent_tells_the_parent_its_messages() {
 struct Spawned {
     told: Vec<&'static str>,
     _kept: Task,
+    unblock_blocking: Option<std::sync::mpsc::SyncSender<()>>,
+    unblock_late: Option<async_channel::Sender<()>>,
 }
 
 impl Component for Spawned {
@@ -383,6 +385,15 @@ impl Component for Spawned {
 
     fn update(&mut self, told: &'static str) {
         self.told.push(told);
+        if told == "kept"
+            && let Some(unblock) = self.unblock_blocking.take()
+        {
+            unblock.send(()).expect("blocking task waiting");
+        } else if told == "blocking"
+            && let Some(unblock) = self.unblock_late.take()
+        {
+            unblock.try_send(()).expect("late task waiting");
+        }
     }
 
     fn view(&self, _: &Context) -> Vec<Surface<&'static str>> {
@@ -395,23 +406,40 @@ fn spawned_work_tells_what_it_comes_to_unless_its_task_is_dropped() {
     let session = Session::start();
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
-        let display = Display::from_socket(compositor.connect()).unwrap();
+        let display = Display::from_socket(compositor.connect()).expect("session display");
         let app = Running::new(&display, |sender| {
-            let after = |ms, told| async move {
-                meridian_loop::sleep(Duration::from_millis(ms)).await;
-                told
-            };
-            drop(sender.spawn(after(10, "dropped")));
-            sender.spawn(after(60, "late")).detach();
+            let (unblock_dropped, dropped_ready) = async_channel::bounded::<()>(1);
+            let (unblock_blocking, blocking_ready) = std::sync::mpsc::sync_channel::<()>(1);
+            let (unblock_late, late_ready) = async_channel::bounded::<()>(1);
+            let dropped = sender.spawn(async move {
+                dropped_ready.recv().await.expect("dropped task channel");
+                "dropped"
+            });
+            unblock_dropped
+                .try_send(())
+                .expect("dropped task holds receiver");
+            drop(dropped);
             sender
-                .spawn_blocking(|| {
-                    std::thread::sleep(Duration::from_millis(20));
+                .spawn(async move {
+                    late_ready.recv().await.expect("blocking task signals late");
+                    meridian_loop::sleep(Duration::ZERO).await;
+                    "late"
+                })
+                .detach();
+            sender
+                .spawn_blocking(move || {
+                    blocking_ready.recv().expect("kept task signals blocking");
                     "blocking"
                 })
                 .detach();
             Spawned {
                 told: Vec::new(),
-                _kept: sender.spawn(after(0, "kept")),
+                _kept: sender.spawn(async {
+                    meridian_loop::sleep(Duration::ZERO).await;
+                    "kept"
+                }),
+                unblock_blocking: Some(unblock_blocking),
+                unblock_late: Some(unblock_late),
             }
         });
         run_until("the late one told", || {
@@ -422,7 +450,7 @@ fn spawned_work_tells_what_it_comes_to_unless_its_task_is_dropped() {
             ["kept", "blocking", "late"]
         );
     })
-    .unwrap();
+    .expect("thread loop");
 }
 
 struct Slid {
@@ -4160,17 +4188,18 @@ fn a_continuous_paste_does_not_freeze_the_app_loop() {
             compositor.screenshot().pixel(100, 25) == [0xFF, 0xFF, 0xFF]
         });
         copier.copy_streaming(&chunk, Arc::clone(&stop));
-        let started = Instant::now();
-        run_until("the offer advertised", || {
-            started.elapsed() > Duration::from_millis(100)
-        });
+        run_until("the text offered", || display.has_clipboard_text());
         compositor.chord(&["Control_L", "v"]);
-        run_until("the streaming paste began", || !copier.read().is_empty());
+        wait_until("the streaming paste began", || {
+            crate::looping::step();
+            !copier.read().is_empty()
+        });
 
         // While the writer keeps feeding bytes without pause, the app loop
         // must still turn and handle input promptly.
         compositor.type_text("hi");
-        run_until("input handled during continuous paste", || {
+        wait_until("input handled during continuous paste", || {
+            crate::looping::step();
             app.with(|typed| typed.name == "hi")
         });
 
@@ -5226,11 +5255,16 @@ fn text_carried_internally_goes_to_the_program_s_own_views_alone() {
         let taken = || other.with(|taker| taker.told.clone());
         run_until("shown", || {
             let shot = compositor.screenshot();
-            shot.pixel(450, 50) == [0xFF, 0xFF, 0] && shot.pixel(250, 50) == [0, 0, 0xFF]
+            shot.pixel(50, 50) == [0xFF, 0, 0]
+                && shot.pixel(450, 50) == [0xFF, 0xFF, 0]
+                && shot.pixel(250, 50) == [0, 0, 0xFF]
         });
 
         compositor.press(50, 50);
         compositor.move_pointer(70, 50);
+        run_until("its icon shown", || {
+            compositor.screenshot().pixel(70, 50) == [0xFF; 3]
+        });
         compositor.move_pointer(450, 50);
         run_until("its icon over the other program's view", || {
             compositor.screenshot().pixel(450, 50) == [0xFF; 3]

@@ -26,6 +26,17 @@ pub fn turn() {
     });
 }
 
+/// Runs one turn of the thread's loop without waiting.
+pub fn step() {
+    LOOP.with_borrow_mut(|running| {
+        running
+            .as_mut()
+            .expect("the test runs on_loop")
+            .turn(Some(Duration::ZERO))
+            .expect("the loop turns");
+    });
+}
+
 fn turn_for(wait: Duration) {
     LOOP.with_borrow_mut(|running| {
         running
