@@ -7,7 +7,10 @@ use meridian_canvas::{
 };
 use meridian_motion::Spring;
 
-use super::{Drawing, Fade, PULSE_DIMS, PULSE_SECONDS, SLIDE_WAIT, Slot, curve, shut, unfolds};
+use super::{
+    Drawing, Fade, PULSE_DIMS, PULSE_SECONDS, SLIDE_WAIT, Slot, curve,
+    look::{shut, unfolds},
+};
 use crate::tree::{Node, Shown};
 
 const ATTENTION_ALPHA: f32 = 0.28;
@@ -124,10 +127,105 @@ impl Drawing<'_> {
         self.animate(slot, Channel::Opacity, target, curve(spring), cookie)
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "handles each Fade variant's initial channels and animations"
-    )]
+    fn animate_pose(
+        &mut self,
+        slot: &mut Slot,
+        translation: [f32; 4],
+        scale: [f32; 4],
+        spring: Spring,
+    ) {
+        self.animate(slot, Channel::Scale, scale, curve(spring), 0);
+        self.animate(slot, Channel::Translation, translation, curve(spring), 0);
+    }
+
+    fn fade_in_group(
+        &mut self,
+        slot: &mut Slot,
+        group: &NodeData,
+        drawn: bool,
+        spring: Spring,
+        zoomed: Option<([f32; 4], [f32; 4])>,
+    ) -> bool {
+        if !drawn {
+            let mut hidden = group.clone();
+            hidden.set_channel(Channel::Opacity, [0.0; 4]);
+            if let Some((translation, scale)) = zoomed {
+                hidden.set_channel(Channel::Translation, translation);
+                hidden.set_channel(Channel::Scale, scale);
+            }
+            self.send(slot, hidden);
+        }
+        if zoomed.is_some() {
+            let translation = group.channel(Channel::Translation).unwrap_or_default();
+            let scale = group.channel(Channel::Scale).unwrap_or_default();
+            self.animate_pose(slot, translation, scale, spring);
+        }
+        let opacity = group.channel(Channel::Opacity).unwrap_or_default()[0];
+        self.fade(slot, opacity, spring, 0)
+    }
+
+    fn unfold_group(
+        &mut self,
+        slot: &mut Slot,
+        group: &NodeData,
+        drawn: bool,
+        spring: Spring,
+        from: [f32; 4],
+    ) -> bool {
+        let translation = group.channel(Channel::Translation).unwrap_or_default();
+        let clip = group.channel(Channel::Bounds);
+        if !drawn {
+            let mut hidden = group.clone();
+            hidden.set_channel(Channel::Opacity, [0.0; 4]);
+            hidden.set_channel(Channel::Translation, from);
+            if let Some(clip) = clip {
+                hidden.set_channel(Channel::Bounds, shut(clip));
+            }
+            self.send(slot, hidden);
+        }
+        if let Some(clip) = clip {
+            self.animate(slot, Channel::Bounds, clip, curve(spring), 0);
+        }
+        self.animate(slot, Channel::Translation, translation, curve(spring), 0);
+        let opacity = group.channel(Channel::Opacity).unwrap_or_default()[0];
+        self.fade(slot, opacity, spring, 0)
+    }
+
+    fn fade_out_group(
+        &mut self,
+        slot: &mut Slot,
+        group: &mut NodeData,
+        spring: Spring,
+        cookie: u32,
+        zoomed: Option<([f32; 4], [f32; 4])>,
+    ) -> bool {
+        group.set_channel(Channel::Opacity, [0.0; 4]);
+        if let Some((translation, scale)) = zoomed {
+            group.set_channel(Channel::Translation, translation);
+            group.set_channel(Channel::Scale, scale);
+            self.animate_pose(slot, translation, scale, spring);
+        }
+        self.fade(slot, 0.0, spring, cookie)
+    }
+
+    fn fold_group(
+        &mut self,
+        slot: &mut Slot,
+        group: &mut NodeData,
+        spring: Spring,
+        cookie: u32,
+        to: [f32; 4],
+    ) -> bool {
+        group.set_channel(Channel::Opacity, [0.0; 4]);
+        if let Some(clip) = group.channel(Channel::Bounds) {
+            group.set_channel(Channel::Bounds, shut(clip));
+            self.animate(slot, Channel::Bounds, shut(clip), curve(spring), 0);
+        }
+        group.set_channel(Channel::Translation, to);
+        self.animate(slot, Channel::Translation, to, curve(spring), 0);
+        self.fade(slot, 0.0, spring, cookie)
+    }
+
     pub(super) fn fade_group(
         &mut self,
         slot: &mut Slot,
@@ -136,9 +234,8 @@ impl Drawing<'_> {
         fade: Fade,
         zoomed: Option<(Point, Point)>,
     ) -> bool {
-        let shown = |channel| group.channel(channel).unwrap_or_default();
-        let (translation, scale) = (shown(Channel::Translation), shown(Channel::Scale));
-        let clip = group.channel(Channel::Bounds);
+        let translation = group.channel(Channel::Translation).unwrap_or_default();
+        let scale = group.channel(Channel::Scale).unwrap_or_default();
         let off = |shift: Point| {
             [
                 translation[0] + shift.x,
@@ -154,88 +251,42 @@ impl Drawing<'_> {
             )
         });
         match fade {
-            Fade::In(spring, _, _) => {
-                if !drawn {
-                    let mut hidden = group.clone();
-                    hidden.set_channel(Channel::Opacity, [0.0; 4]);
-                    if let Some((translation, scale)) = zoomed {
-                        hidden.set_channel(Channel::Translation, translation);
-                        hidden.set_channel(Channel::Scale, scale);
-                    }
-                    self.send(slot, hidden);
-                }
-                if zoomed.is_some() {
-                    self.animate(slot, Channel::Scale, scale, curve(spring), 0);
-                    self.animate(slot, Channel::Translation, translation, curve(spring), 0);
-                }
-                let opacity = shown(Channel::Opacity)[0];
-                self.fade(slot, opacity, spring, 0)
-            }
+            Fade::In(spring, _, _) => self.fade_in_group(slot, group, drawn, spring, zoomed),
             Fade::Unfold(spring, shift) => {
-                if !drawn {
-                    let mut hidden = group.clone();
-                    hidden.set_channel(Channel::Opacity, [0.0; 4]);
-                    hidden.set_channel(Channel::Translation, off(shift));
-                    if let Some(clip) = clip {
-                        hidden.set_channel(Channel::Bounds, shut(clip));
-                    }
-                    self.send(slot, hidden);
-                }
-                if let Some(clip) = clip {
-                    self.animate(slot, Channel::Bounds, clip, curve(spring), 0);
-                }
-                self.animate(slot, Channel::Translation, translation, curve(spring), 0);
-                let opacity = shown(Channel::Opacity)[0];
-                self.fade(slot, opacity, spring, 0)
+                self.unfold_group(slot, group, drawn, spring, off(shift))
             }
             Fade::Out(spring, cookie, _, _) => {
-                group.set_channel(Channel::Opacity, [0.0; 4]);
-                if let Some((translation, scale)) = zoomed {
-                    group.set_channel(Channel::Translation, translation);
-                    group.set_channel(Channel::Scale, scale);
-                    self.animate(slot, Channel::Scale, scale, curve(spring), 0);
-                    self.animate(slot, Channel::Translation, translation, curve(spring), 0);
-                }
-                self.fade(slot, 0.0, spring, cookie)
+                self.fade_out_group(slot, group, spring, cookie, zoomed)
             }
             Fade::PoseIn(spring, _, _) => {
-                if !drawn && let Some((translation, scale)) = zoomed {
+                if !drawn && let Some((from_translation, from_scale)) = zoomed {
                     let mut hidden = group.clone();
-                    hidden.set_channel(Channel::Translation, translation);
-                    hidden.set_channel(Channel::Scale, scale);
+                    hidden.set_channel(Channel::Translation, from_translation);
+                    hidden.set_channel(Channel::Scale, from_scale);
                     self.send(slot, hidden);
                 }
                 if zoomed.is_some() {
-                    self.animate(slot, Channel::Scale, scale, curve(spring), 0);
-                    self.animate(slot, Channel::Translation, translation, curve(spring), 0);
+                    self.animate_pose(slot, translation, scale, spring);
                 }
                 false
             }
             Fade::PoseOut(spring, _, _) => {
-                if let Some((translation, scale)) = zoomed {
-                    group.set_channel(Channel::Translation, translation);
-                    group.set_channel(Channel::Scale, scale);
-                    self.animate(slot, Channel::Scale, scale, curve(spring), 0);
-                    self.animate(slot, Channel::Translation, translation, curve(spring), 0);
+                if let Some((to_translation, to_scale)) = zoomed {
+                    group.set_channel(Channel::Translation, to_translation);
+                    group.set_channel(Channel::Scale, to_scale);
+                    self.animate_pose(slot, to_translation, to_scale, spring);
                 }
                 false
             }
             Fade::Fold(spring, cookie, shift) => {
-                group.set_channel(Channel::Opacity, [0.0; 4]);
-                if let Some(clip) = clip {
-                    group.set_channel(Channel::Bounds, shut(clip));
-                    self.animate(slot, Channel::Bounds, shut(clip), curve(spring), 0);
-                }
-                group.set_channel(Channel::Translation, off(shift));
-                self.animate(slot, Channel::Translation, off(shift), curve(spring), 0);
-                self.fade(slot, 0.0, spring, cookie)
+                self.fold_group(slot, group, spring, cookie, off(shift))
             }
             Fade::ChildrenIn | Fade::ChildrenOut(_) => false,
             Fade::Gone(_) => {
                 group.set_channel(Channel::Opacity, [0.0; 4]);
-                if let Some((translation, scale)) = zoomed {
-                    group.set_channel(Channel::Translation, translation);
-                    group.set_channel(Channel::Scale, scale);
+                if let Some((to_translation, to_scale)) = zoomed {
+                    group.set_channel(Channel::Translation, to_translation);
+                    group.set_channel(Channel::Scale, to_scale);
                 }
                 false
             }

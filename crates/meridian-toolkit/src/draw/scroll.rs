@@ -6,7 +6,7 @@ use meridian_canvas::{
 use meridian_motion::Spring;
 use meridian_style::alpha;
 
-use super::{BAR_FILL, Drawing, SCROLL_FADE, curve, thumb_placed};
+use super::{BAR_FILL, Drawing, SCROLL_FADE, curve, look::thumb_placed};
 use crate::{
     tree::{Node, Shown},
     view::Axis,

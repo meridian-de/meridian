@@ -1,28 +1,111 @@
 //! What a node shows itself, its paths, text, fields and glyphs.
 
 use meridian_canvas::{
-    Cap, Color, FillRule, Glyph, Icon, Image, Join, NodeData, PathElement, Point, Rect, Rectangle,
-    Spinner, Stroke, Text, Transform,
+    Cap, Color, FillRule, Glyph, Icon, Image, ImageId, Join, NodeData, PathElement, Point, Rect,
+    Rectangle, Spinner, Stroke, Text, Transform,
 };
 use meridian_style::alpha;
 use meridian_text::{Set, Spot};
 
-use super::{CARET, DIMMED, Drawing, covered, underlines};
+use super::{
+    CARET, DIMMED, Drawing,
+    look::{covered, dims_text_only, underlines},
+};
 use crate::{
     entry::Field,
     tree::{self, Node, Place, Shown},
-    view::{self, Align, Pictured, Segment, Trace},
+    view::{self, Align, Look, Pictured, Segment, Trace},
 };
 
+struct PictureFrame {
+    image: ImageId,
+    source: Rect,
+    rect: Rect,
+    blocks: u8,
+    transform: Transform,
+}
+
+struct FieldBand {
+    top: f32,
+    height: f32,
+    clip: Option<(f32, f32)>,
+}
+
+impl FieldBand {
+    fn contains(&self, y0: f32, y1: f32) -> bool {
+        self.clip
+            .is_none_or(|(min_y, max_y)| y1 >= min_y && y0 <= max_y)
+    }
+}
+
+fn fitted_source(size: (u32, u32), place: Place) -> (Rect, Rect) {
+    let source = Rect {
+        x: 0.0,
+        y: 0.0,
+        width: size.0 as f32,
+        height: size.1 as f32,
+    };
+    (source, fitted(source, place))
+}
+
+fn held_picture(
+    image: &crate::image::Image,
+    part: Option<(f32, f32, f32, f32)>,
+    blocks: u8,
+    fit_whole: bool,
+    place: Place,
+    whole: Rect,
+) -> Option<PictureFrame> {
+    let size = image.size();
+    if fit_whole && part.is_none() {
+        return (size.0 > 0 && size.1 > 0).then(|| {
+            let (source, rect) = fitted_source(size, place);
+            PictureFrame {
+                image: image.id(),
+                source,
+                rect,
+                blocks,
+                transform: Transform::Normal,
+            }
+        });
+    }
+    Some(PictureFrame {
+        image: image.id(),
+        source: part.map_or_else(
+            || covered(size, place),
+            |(x, y, width, height)| Rect {
+                x,
+                y,
+                width,
+                height,
+            },
+        ),
+        rect: whole,
+        blocks,
+        transform: Transform::Normal,
+    })
+}
+
+fn field_strip(origin: Point, rect: [f32; 4], color: Color) -> NodeData {
+    NodeData::Rectangle(Rectangle {
+        rect: Rect {
+            x: origin.x + rect[0],
+            y: origin.y + rect[1],
+            width: rect[2],
+            height: rect[3],
+        },
+        radii: [2.0; 4],
+        color,
+        bottom: None,
+        border: None,
+    })
+}
+
 impl Drawing<'_> {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "dispatches all Shown node variants to canvas node data"
-    )]
     pub(super) fn content<M>(&mut self, node: &mut Node<M>) -> Vec<NodeData> {
         let typing = node.touched.typing;
         let place = node.place;
-        let label_dim = if super::dims_text_only(node) {
+        let label_dim = if dims_text_only(node) {
             node.look.opacity
         } else {
             1.0
@@ -38,136 +121,7 @@ impl Drawing<'_> {
                 },
                 color: self.foreground,
             })],
-            Shown::Picture(pictured) => {
-                let whole = Rect {
-                    x: 0.0,
-                    y: 0.0,
-                    width: place.width,
-                    height: place.height,
-                };
-                let room = (place.width * self.scale, place.height * self.scale);
-                match pictured {
-                    Pictured::File(path) => {
-                        self.pictures
-                            .picture(path, room, true)
-                            .map(|(image, size)| {
-                                (image, covered(size, place), whole, 0, Transform::Normal)
-                            })
-                    }
-                    Pictured::Whole(path) => self
-                        .pictures
-                        .picture(path, room, false)
-                        .filter(|&(_, (width, height))| width > 0 && height > 0)
-                        .map(|(image, (width, height))| {
-                            let source = Rect {
-                                x: 0.0,
-                                y: 0.0,
-                                width: width as f32,
-                                height: height as f32,
-                            };
-                            (image, source, fitted(source, place), 0, Transform::Normal)
-                        }),
-                    Pictured::Thumbnail { path, max_side } => self
-                        .pictures
-                        .thumbnail(path, *max_side)
-                        .map(|(image, size)| {
-                            (image, covered(size, place), whole, 0, Transform::Normal)
-                        }),
-                    Pictured::Bytes {
-                        bytes,
-                        fitted: fit_whole,
-                        ..
-                    } => self
-                        .pictures
-                        .picture_bytes(bytes, room, !*fit_whole)
-                        .filter(|&(_, (width, height))| width > 0 && height > 0)
-                        .map(|(image, size)| {
-                            if *fit_whole {
-                                let source = Rect {
-                                    x: 0.0,
-                                    y: 0.0,
-                                    width: size.0 as f32,
-                                    height: size.1 as f32,
-                                };
-                                (image, source, fitted(source, place), 0, Transform::Normal)
-                            } else {
-                                (image, covered(size, place), whole, 0, Transform::Normal)
-                            }
-                        }),
-                    Pictured::Live {
-                        sink,
-                        fit,
-                        transform,
-                        ..
-                    } => {
-                        if let Some(surface) = &self.surface {
-                            sink.attach_surface(surface);
-                        }
-                        let transform = *transform;
-                        sink.current()
-                            .filter(|&(_, (w, h))| w > 0 && h > 0)
-                            .map(|(image, size)| {
-                                let (source, rect) =
-                                    live_placement(size, place, room, self.scale, *fit, transform);
-                                (image, source, rect, 0, transform)
-                            })
-                    }
-                    Pictured::Held {
-                        image,
-                        part,
-                        blocks,
-                        fitted: fit_whole,
-                    } => {
-                        let size = image.size();
-                        if *fit_whole && part.is_none() {
-                            (size.0 > 0 && size.1 > 0).then(|| {
-                                let source = Rect {
-                                    x: 0.0,
-                                    y: 0.0,
-                                    width: size.0 as f32,
-                                    height: size.1 as f32,
-                                };
-                                (
-                                    image.id(),
-                                    source,
-                                    fitted(source, place),
-                                    *blocks,
-                                    Transform::Normal,
-                                )
-                            })
-                        } else {
-                            Some((
-                                image.id(),
-                                part.map_or_else(
-                                    || covered(size, place),
-                                    |(x, y, width, height)| Rect {
-                                        x,
-                                        y,
-                                        width,
-                                        height,
-                                    },
-                                ),
-                                whole,
-                                *blocks,
-                                Transform::Normal,
-                            ))
-                        }
-                    }
-                }
-                .filter(|_| place.width > 0.0 && place.height > 0.0)
-                .map(|(image, source, rect, blocks, transform)| {
-                    NodeData::Image(Image {
-                        rect,
-                        image,
-                        source: Some(source),
-                        radii: node.look.drawn_radii(rect.width, rect.height),
-                        blocks,
-                        transform,
-                    })
-                })
-                .into_iter()
-                .collect()
-            }
+            Shown::Picture(pictured) => self.picture(pictured, &node.look, place),
             Shown::Label(text) => self.text(text, typing, place, node.layout.align[0], label_dim),
             Shown::Path(path) => vec![self.path(path, place)],
             Shown::Icon(icon) if icon.names.is_empty() => Vec::new(),
@@ -188,6 +142,112 @@ impl Drawing<'_> {
                 ],
             })],
             _ => Vec::new(),
+        }
+    }
+
+    fn picture(&mut self, pictured: &Pictured, look: &Look, place: Place) -> Vec<NodeData> {
+        if place.width <= 0.0 || place.height <= 0.0 {
+            return Vec::new();
+        }
+        let whole = Rect {
+            x: 0.0,
+            y: 0.0,
+            width: place.width,
+            height: place.height,
+        };
+        let room = (place.width * self.scale, place.height * self.scale);
+        self.resolve_picture(pictured, place, whole, room)
+            .map(|frame| {
+                NodeData::Image(Image {
+                    rect: frame.rect,
+                    image: frame.image,
+                    source: Some(frame.source),
+                    radii: look.drawn_radii(frame.rect.width, frame.rect.height),
+                    blocks: frame.blocks,
+                    transform: frame.transform,
+                })
+            })
+            .into_iter()
+            .collect()
+    }
+
+    fn resolve_picture(
+        &mut self,
+        pictured: &Pictured,
+        place: Place,
+        whole: Rect,
+        room: (f32, f32),
+    ) -> Option<PictureFrame> {
+        let plain = |image, source, rect| PictureFrame {
+            image,
+            source,
+            rect,
+            blocks: 0,
+            transform: Transform::Normal,
+        };
+        match pictured {
+            Pictured::File(path) => self
+                .pictures
+                .picture(path, room, true)
+                .map(|(image, size)| plain(image, covered(size, place), whole)),
+            Pictured::Whole(path) => self
+                .pictures
+                .picture(path, room, false)
+                .filter(|&(_, (width, height))| width > 0 && height > 0)
+                .map(|(image, size)| {
+                    let (source, rect) = fitted_source(size, place);
+                    plain(image, source, rect)
+                }),
+            Pictured::Thumbnail { path, max_side } => self
+                .pictures
+                .thumbnail(path, *max_side)
+                .map(|(image, size)| plain(image, covered(size, place), whole)),
+            Pictured::Bytes {
+                bytes,
+                fitted: fit_whole,
+                ..
+            } => self
+                .pictures
+                .picture_bytes(bytes, room, !*fit_whole)
+                .filter(|&(_, (width, height))| width > 0 && height > 0)
+                .map(|(image, size)| {
+                    if *fit_whole {
+                        let (source, rect) = fitted_source(size, place);
+                        plain(image, source, rect)
+                    } else {
+                        plain(image, covered(size, place), whole)
+                    }
+                }),
+            Pictured::Live {
+                sink,
+                fit,
+                transform,
+                ..
+            } => {
+                if let Some(surface) = &self.surface {
+                    sink.attach_surface(surface);
+                }
+                let transform = *transform;
+                sink.current()
+                    .filter(|&(_, (w, h))| w > 0 && h > 0)
+                    .map(|(image, size)| {
+                        let (source, rect) =
+                            live_placement(size, place, room, self.scale, *fit, transform);
+                        PictureFrame {
+                            image,
+                            source,
+                            rect,
+                            blocks: 0,
+                            transform,
+                        }
+                    })
+            }
+            Pictured::Held {
+                image,
+                part,
+                blocks,
+                fitted: fit_whole,
+            } => held_picture(image, *part, *blocks, *fit_whole, place, whole),
         }
     }
 
@@ -346,10 +406,6 @@ impl Drawing<'_> {
         nodes
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "draws highlights, selection, gutter, and clipped text"
-    )]
     fn field(&mut self, field: &mut Field, typing: bool, place: Place) -> Vec<NodeData> {
         field.fit_scroll(place.width, place.height, typing, self.typesetter);
         let marks = field.marks(self.typesetter);
@@ -358,125 +414,152 @@ impl Drawing<'_> {
             .map_or(self.foreground, |paint| paint.over(self.foreground));
         let top = field.top(place.height, self.typesetter);
         let gutter = field.gutter_width(self.typesetter);
-        let left = gutter - field.scroll;
-        let clip_band = (field.lines && place.height > 0.0).then_some((
-            field.scroll_down - 48.0,
-            field.scroll_down + place.height + 48.0,
-        ));
-        let visible_y =
-            |y0: f32, y1: f32| clip_band.is_none_or(|(min_y, max_y)| y1 >= min_y && y0 <= max_y);
-        let strip = |x: f32, y: f32, width: f32, height: f32, color: Color| {
-            NodeData::Rectangle(Rectangle {
-                rect: Rect {
-                    x: left + x,
-                    y: top + y,
-                    width,
-                    height,
-                },
-                radii: [2.0; 4],
-                color,
-                bottom: None,
-                border: None,
-            })
+        let origin = Point {
+            x: gutter - field.scroll,
+            y: top,
+        };
+        let band = FieldBand {
+            top,
+            height: place.height,
+            clip: (field.lines && place.height > 0.0).then_some((
+                field.scroll_down - 48.0,
+                field.scroll_down + place.height + 48.0,
+            )),
         };
         let mut nodes = Vec::new();
-        if !field.highlights.is_empty() && !field.blank() {
-            let highlights = field.highlights.clone();
-            let active = field.active_highlight;
-            let text_len = field.text.as_str().len();
-            let [r, g, b, _] = self.signals[1];
-            let passive_fill = [r, g, b, 0.25];
-            let active_fill = [r, g, b, 0.55];
-            let boxes: Vec<(Color, Vec<[f32; 4]>)> = {
-                let line = field.line(self.typesetter);
-                highlights
-                    .into_iter()
-                    .enumerate()
-                    .filter_map(|(idx, range)| {
-                        let start = range.start.min(text_len);
-                        let end = range.end.min(text_len);
-                        if start >= end {
-                            return None;
-                        }
-                        let fill = if active == Some(idx) {
-                            active_fill
-                        } else {
-                            passive_fill
-                        };
-                        Some((fill, line.boxes(start..end)))
-                    })
-                    .collect()
-            };
-            for (fill, rects) in boxes {
-                for [x0, y0, x1, y1] in rects {
-                    if visible_y(y0, y1) {
-                        nodes.push(strip(x0, y0, x1 - x0, y1 - y0, fill));
-                    }
-                }
-            }
-        }
+        self.field_highlights(field, origin, &band, &mut nodes);
         if typing {
             for &[x0, y0, x1, y1] in &marks.selected {
-                if visible_y(y0, y1) {
-                    nodes.push(strip(x0, y0, x1 - x0, y1 - y0, self.selection));
+                if band.contains(y0, y1) {
+                    nodes.push(field_strip(
+                        origin,
+                        [x0, y0, x1 - x0, y1 - y0],
+                        self.selection,
+                    ));
                 }
             }
         }
-        let origin = Point { x: left, y: top };
+        self.field_text(field, origin, color, band.clip, &mut nodes);
+        for &[x0, _, x1, y1] in &marks.composed {
+            nodes.push(field_strip(origin, [x0, y1 - CARET, x1 - x0, CARET], color));
+        }
+        if gutter > 0.0 {
+            self.field_gutter(field, gutter, &band, color, &mut nodes);
+        }
+        nodes
+    }
+
+    fn field_highlights(
+        &mut self,
+        field: &mut Field,
+        origin: Point,
+        band: &FieldBand,
+        nodes: &mut Vec<NodeData>,
+    ) {
+        if field.highlights.is_empty() || field.blank() {
+            return;
+        }
+        let highlights = field.highlights.clone();
+        let active = field.active_highlight;
+        let text_len = field.text.as_str().len();
+        let [r, g, b, _] = self.signals[1];
+        let passive_fill = [r, g, b, 0.25];
+        let active_fill = [r, g, b, 0.55];
+        let boxes: Vec<(Color, Vec<[f32; 4]>)> = {
+            let line = field.line(self.typesetter);
+            highlights
+                .into_iter()
+                .enumerate()
+                .filter_map(|(idx, range)| {
+                    let start = range.start.min(text_len);
+                    let end = range.end.min(text_len);
+                    if start >= end {
+                        return None;
+                    }
+                    let fill = if active == Some(idx) {
+                        active_fill
+                    } else {
+                        passive_fill
+                    };
+                    Some((fill, line.boxes(start..end)))
+                })
+                .collect()
+        };
+        for (fill, rects) in boxes {
+            for [x0, y0, x1, y1] in rects {
+                if band.contains(y0, y1) {
+                    nodes.push(field_strip(origin, [x0, y0, x1 - x0, y1 - y0], fill));
+                }
+            }
+        }
+    }
+
+    fn field_text(
+        &mut self,
+        field: &mut Field,
+        origin: Point,
+        color: Color,
+        clip_band: Option<(f32, f32)>,
+        nodes: &mut Vec<NodeData>,
+    ) {
         if field.blank() && !field.placeholder.is_empty() {
             let placeholder = self.typesetter.set(&field.placeholder, &field.font, None);
             let origin = if field.centred {
                 Point {
-                    x: (left - placeholder.width / 2.0).floor(),
+                    x: (origin.x - placeholder.width / 2.0).floor(),
                     ..origin
                 }
             } else {
                 origin
             };
             nodes.extend(self.glyphs(&placeholder, origin, alpha(color, DIMMED)));
+            return;
+        }
+        let spans = field.active_spans().to_vec();
+        let set = field.line(self.typesetter).runs_in_band(clip_band);
+        if spans.is_empty() {
+            nodes.extend(self.glyphs(&set, origin, color));
         } else {
-            let spans = field.active_spans().to_vec();
-            let set = field.line(self.typesetter).runs_in_band(clip_band);
-            if spans.is_empty() {
-                nodes.extend(self.glyphs(&set, origin, color));
-            } else {
-                nodes.extend(self.styled_glyphs(&set, origin, color, &[], &spans, 1.0));
+            nodes.extend(self.styled_glyphs(&set, origin, color, &[], &spans, 1.0));
+        }
+    }
+
+    fn field_gutter(
+        &mut self,
+        field: &mut Field,
+        gutter: f32,
+        band: &FieldBand,
+        color: Color,
+        nodes: &mut Vec<NodeData>,
+    ) {
+        let line_tops = field
+            .line(self.typesetter)
+            .logical_line_tops_in_band(band.clip);
+        let num_font = field.font.clone().tabular();
+        let num_color = alpha(color, DIMMED);
+        let rule_x = (gutter - 7.0).floor();
+        nodes.push(NodeData::Rectangle(Rectangle {
+            rect: Rect {
+                x: rule_x,
+                y: 0.0,
+                width: 1.0,
+                height: band.height,
+            },
+            radii: [0.0; 4],
+            color: alpha(self.foreground, 0.1),
+            bottom: None,
+            border: None,
+        }));
+        for (line_no, y0, y1) in line_tops {
+            if !band.contains(y0, y1) {
+                continue;
             }
+            let text = line_no.to_string();
+            let num_set = self.typesetter.set(&text, &num_font, None);
+            let num_x = (rule_x - 6.0 - num_set.width).max(0.0).floor();
+            let num_y = band.top + y0 + (((y1 - y0) - num_set.height) / 2.0).floor();
+            nodes.extend(self.glyphs(&num_set, Point { x: num_x, y: num_y }, num_color));
         }
-        for &[x0, _, x1, y1] in &marks.composed {
-            nodes.push(strip(x0, y1 - CARET, x1 - x0, CARET, color));
-        }
-        if gutter > 0.0 {
-            let line_tops = field
-                .line(self.typesetter)
-                .logical_line_tops_in_band(clip_band);
-            let num_font = field.font.clone().tabular();
-            let num_color = alpha(color, DIMMED);
-            let rule_x = (gutter - 7.0).floor();
-            nodes.push(NodeData::Rectangle(Rectangle {
-                rect: Rect {
-                    x: rule_x,
-                    y: 0.0,
-                    width: 1.0,
-                    height: place.height,
-                },
-                radii: [0.0; 4],
-                color: alpha(self.foreground, 0.1),
-                bottom: None,
-                border: None,
-            }));
-            for (line_no, y0, y1) in line_tops {
-                if !visible_y(y0, y1) {
-                    continue;
-                }
-                let text = line_no.to_string();
-                let num_set = self.typesetter.set(&text, &num_font, None);
-                let num_x = (rule_x - 6.0 - num_set.width).max(0.0).floor();
-                let num_y = top + y0 + (((y1 - y0) - num_set.height) / 2.0).floor();
-                nodes.extend(self.glyphs(&num_set, Point { x: num_x, y: num_y }, num_color));
-            }
-        }
-        nodes
     }
 
     pub(super) fn caret(&mut self, field: &mut Field, place: Place) -> Option<NodeData> {
