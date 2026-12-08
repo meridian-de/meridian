@@ -272,6 +272,12 @@ impl Open {
     fn group_in_sight(&self) -> Option<usize> {
         self.titles.iter().rposition(|title| title.line <= self.top)
     }
+
+    fn scrolled(&mut self, offset: f32) -> bool {
+        let previous = self.group_in_sight();
+        self.top = (offset / LINE).round().max(0.0) as usize;
+        self.group_in_sight() != previous
+    }
 }
 
 impl Component for Card {
@@ -315,8 +321,7 @@ impl Component for Card {
             }
             Message::Scrolled(offset) => {
                 if let Some(open) = &mut self.open {
-                    let top = (offset / LINE).round().max(0.0) as usize;
-                    open.top = top;
+                    open.scrolled(offset);
                 }
             }
             Message::Move(across, down) => {
@@ -344,6 +349,14 @@ impl Component for Card {
                 }
             }
         }
+    }
+
+    fn update_changed(&mut self, message: Message) -> bool {
+        if let Message::Scrolled(offset) = message {
+            return self.open.as_mut().is_some_and(|open| open.scrolled(offset));
+        }
+        self.update(message);
+        true
     }
 
     fn view(&self, _: &Context) -> Vec<Surface<Message>> {
@@ -510,4 +523,79 @@ fn bar(open: &Open) -> View<Message> {
         ..Insets::default()
     })
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn open_with_groups(title_lines: &[usize]) -> Open {
+        let titles = title_lines
+            .iter()
+            .enumerate()
+            .map(|(index, &line)| Title {
+                line,
+                icon: "face-smile-symbolic",
+                name: format!("Group {index}"),
+            })
+            .collect::<Vec<_>>();
+        Open {
+            at: At::default(),
+            query: String::new(),
+            lines: Rc::default(),
+            rows: Vec::new(),
+            bar: titles.clone(),
+            titles,
+            chosen: None,
+            top: 0,
+            scroll: (ScrollTo::Top(0), 0),
+        }
+    }
+
+    #[test]
+    fn scrolling_within_a_group_reports_unchanged() {
+        let mut open = open_with_groups(&[0, 5, 12]);
+        assert_eq!(open.group_in_sight(), Some(0));
+
+        assert!(!open.scrolled(10.0));
+        assert_eq!(open.top, 0);
+        assert!(!open.scrolled(4.0 * LINE));
+        assert_eq!(open.top, 4);
+        assert!(!open.scrolled(4.4 * LINE));
+        assert_eq!(open.top, 4);
+    }
+
+    #[test]
+    fn scrolling_across_group_boundaries_reports_changed() {
+        let mut open = open_with_groups(&[0, 5, 12]);
+
+        assert!(open.scrolled(4.6 * LINE));
+        assert_eq!(open.top, 5);
+        assert_eq!(open.group_in_sight(), Some(1));
+
+        assert!(!open.scrolled(11.0 * LINE));
+        assert_eq!(open.top, 11);
+
+        assert!(open.scrolled(12.0 * LINE));
+        assert_eq!(open.top, 12);
+        assert_eq!(open.group_in_sight(), Some(2));
+
+        assert!(open.scrolled(4.0 * LINE));
+        assert_eq!(open.top, 4);
+        assert_eq!(open.group_in_sight(), Some(0));
+
+        assert!(!open.scrolled(-20.0));
+        assert_eq!(open.top, 0);
+    }
+
+    #[test]
+    fn scrolling_search_results_without_titles_reports_unchanged() {
+        let mut open = open_with_groups(&[]);
+        assert_eq!(open.group_in_sight(), None);
+
+        assert!(!open.scrolled(3.0 * LINE));
+        assert_eq!(open.top, 3);
+        assert!(!open.scrolled(9.0 * LINE));
+        assert_eq!(open.top, 9);
+    }
 }
