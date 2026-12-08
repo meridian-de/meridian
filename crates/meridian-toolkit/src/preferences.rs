@@ -8,7 +8,7 @@ use crate::{IntoView, Scroll, Widget};
 use futures_util::StreamExt;
 use meridian_loop::bus::Cut;
 use meridian_motion::Spring;
-use meridian_style::DIM;
+use meridian_style::{DIM, Style};
 use meridian_text::Font;
 use zbus::zvariant::OwnedValue;
 
@@ -458,7 +458,7 @@ impl<M: Clone + 'static> SettingsDialog<M> {
     }
 }
 
-fn view_matches<M>(view: &View<M>, needle: &str) -> bool {
+fn view_matches<M>(view: &mut View<M>, needle: &str, style: &Style) -> bool {
     use crate::view::{Boxed, Kind};
     if view
         .handlers
@@ -475,42 +475,52 @@ fn view_matches<M>(view: &View<M>, needle: &str) -> bool {
     {
         return true;
     }
-    match &view.kind {
+    if matches!(view.kind, Kind::Styled(_))
+        && let Kind::Styled(make) = std::mem::replace(&mut view.kind, Kind::Empty)
+    {
+        view.kind = Kind::Overlay(vec![make(style)]);
+    }
+    let any =
+        |children: &mut [View<M>]| children.iter_mut().any(|c| view_matches(c, needle, style));
+    match &mut view.kind {
         Kind::Label(text) => text.text.to_lowercase().contains(needle),
         Kind::Boxed(Boxed { children, .. })
         | Kind::Overlay(children)
         | Kind::Centred(children)
-        | Kind::Form(_, children) => children.iter().any(|child| view_matches(child, needle)),
-        Kind::Grid(grid) => grid
-            .children
-            .iter()
-            .any(|child| view_matches(child, needle)),
-        Kind::Columns(columns) => columns
-            .children
-            .iter()
-            .any(|child| view_matches(child, needle)),
-        Kind::Stack(stack) => stack
-            .children
-            .iter()
-            .any(|child| view_matches(child, needle)),
+        | Kind::Form(_, children) => any(children),
+        Kind::Grid(grid) => any(&mut grid.children),
+        Kind::Columns(columns) => any(&mut columns.children),
+        Kind::Wrap(wrap) => any(&mut wrap.children),
+        Kind::Stack(stack) => any(&mut stack.children),
         Kind::Scroll(scroll) => {
-            view_matches(&scroll.content, needle)
+            view_matches(&mut scroll.content, needle, style)
                 || scroll
                     .pinned
-                    .as_deref()
-                    .is_some_and(|header| view_matches(header, needle))
+                    .as_deref_mut()
+                    .is_some_and(|header| view_matches(header, needle, style))
         }
-        Kind::Marquee(child, _) => view_matches(child, needle),
-        _ => false,
+        Kind::Marquee(child, _) => view_matches(child, needle, style),
+        Kind::Styled(_) => unreachable!("styled views are materialized above"),
+        Kind::LazyGrid(_)
+        | Kind::LazyList(_)
+        | Kind::Icon(_)
+        | Kind::Picture(_)
+        | Kind::Spinner
+        | Kind::Path(_)
+        | Kind::Entry(_)
+        | Kind::Empty
+        | Kind::Kept(_) => false,
     }
 }
 
-fn section_matches<M>(sec: &Section<M>, needle: &str) -> bool {
+fn section_matches<M>(sec: &mut Section<M>, needle: &str, style: &Style) -> bool {
     sec.title.to_lowercase().contains(needle)
         || sec.description.to_lowercase().contains(needle)
-        || sec.items.iter().any(|item| match item {
-            SectionItem::Rows(rows) => rows.iter().any(|view| view_matches(view, needle)),
-            SectionItem::View(view) => view_matches(view, needle),
+        || sec.items.iter_mut().any(|item| match item {
+            SectionItem::Rows(rows) => rows
+                .iter_mut()
+                .any(|view| view_matches(view, needle, style)),
+            SectionItem::View(view) => view_matches(view, needle, style),
         })
 }
 
@@ -564,7 +574,7 @@ impl<M: Clone + 'static> From<SettingsDialog<M>> for View<M> {
         let body = if query.is_empty() {
             settings_tabs(pages, controlled, max_height)
         } else {
-            settings_search(pages, &query, max_height)
+            settings_search(pages, query, max_height)
         };
         let main_view: View<M> = crate::column![..search_bar, body].key("main").into();
         let subpage_back = subpage.as_ref().map(|(_, back, _)| back.clone());
@@ -627,32 +637,38 @@ impl<M: Clone + 'static> From<SettingsDialog<M>> for View<M> {
 
 fn settings_search<M: 'static>(
     pages: Vec<SettingsPage<M>>,
-    query: &str,
+    query: String,
     max_height: f32,
 ) -> View<M> {
-    let mut matched: Vec<Section<M>> = Vec::new();
-    for page in pages {
-        if let SettingsPage::Sections { sections: secs, .. } = page {
-            matched.extend(secs.into_iter().filter(|s| section_matches(s, query)));
+    crate::view::with_style(move |style| -> View<M> {
+        let mut matched: Vec<Section<M>> = Vec::new();
+        for page in pages {
+            if let SettingsPage::Sections { sections: secs, .. } = page {
+                matched.extend(
+                    secs.into_iter().filter_map(|mut sec| {
+                        section_matches(&mut sec, &query, style).then_some(sec)
+                    }),
+                );
+            }
         }
-    }
-    if matched.is_empty() {
-        crate::empty_state("edit-find-symbolic", crate::i18n::tr!("no-results"))
-            .min_size(0.0, 220.0)
-            .into()
-    } else {
-        sections(matched)
-            .scrolled()
-            .bar_ends_with_corners(
-                (0.0, crate::view::CornerClearance::None),
-                (
-                    0.0,
-                    crate::view::CornerClearance::Scaled(crate::dialog::SHEET_RADIUS),
-                ),
-            )
-            .max_content_size(max_height)
-            .into()
-    }
+        if matched.is_empty() {
+            crate::empty_state("edit-find-symbolic", crate::i18n::tr!("no-results"))
+                .min_size(0.0, 220.0)
+                .into()
+        } else {
+            sections(matched)
+                .scrolled()
+                .bar_ends_with_corners(
+                    (0.0, crate::view::CornerClearance::None),
+                    (
+                        0.0,
+                        crate::view::CornerClearance::Scaled(crate::dialog::SHEET_RADIUS),
+                    ),
+                )
+                .max_content_size(max_height)
+                .into()
+        }
+    })
 }
 
 fn settings_tabs<M: 'static>(
@@ -1293,5 +1309,67 @@ mod tests {
             !told.contains(&Msg::Main),
             "off-screen main settings page must not be Tab-focusable: {told:?}"
         );
+    }
+
+    #[test]
+    fn settings_dialog_search_traverses_wrap_box_and_styled_views() {
+        use crate::{Component, Context, Surface, WindowOptions, testing::Driver, window};
+
+        struct Host {
+            query: String,
+        }
+
+        impl Component for Host {
+            type Message = Option<String>;
+
+            fn update(&mut self, msg: Option<String>) {
+                if let Some(q) = msg {
+                    self.query = q;
+                }
+            }
+
+            fn view(&self, _: &Context) -> Vec<Surface<Option<String>>> {
+                let dlg = settings_dialog("Preferences", None)
+                    .page(
+                        "General",
+                        [
+                            section("Tags")
+                                .content(crate::wrap_box![label("Alpha"), label("Experimental")]),
+                            section("Badges").content(crate::with_style(|_| label("Styled Badge"))),
+                            section("Nested").content(crate::with_style(|_| {
+                                crate::wrap_box![crate::with_style(|_| label("Nested Pill"))]
+                            })),
+                            section("Other").content(label("Plain Row")),
+                        ],
+                    )
+                    .search(self.query.clone(), Some);
+                vec![window("prefs", WindowOptions::default(), dlg)]
+            }
+        }
+
+        let mut driver = Driver::new(|_| Host {
+            query: String::new(),
+        });
+
+        driver.send(Some("experimental".to_owned()));
+        assert!(
+            driver.shows("Experimental"),
+            "SettingsDialog search must match labels inside wrap_box!"
+        );
+        assert!(!driver.shows("Plain Row"));
+
+        driver.send(Some("styled badge".to_owned()));
+        assert!(
+            driver.shows("Styled Badge"),
+            "SettingsDialog search must match labels inside with_style"
+        );
+        assert!(!driver.shows("Plain Row"));
+
+        driver.send(Some("nested pill".to_owned()));
+        assert!(
+            driver.shows("Nested Pill"),
+            "SettingsDialog search must match nested styled and wrap_box labels"
+        );
+        assert!(!driver.shows("Plain Row"));
     }
 }
