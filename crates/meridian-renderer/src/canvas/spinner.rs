@@ -9,7 +9,7 @@ use std::{
 
 use meridian_canvas::Spinner;
 
-use super::{OutputElement, Painting, Placing, Spot, model::Pace, premultiplied};
+use super::{OutputElement, Painting, Spot, model::Pace, premultiplied, transform::Placing};
 use crate::{
     geometry::{Physical, Rectangle},
     gpu::programs::spinner,

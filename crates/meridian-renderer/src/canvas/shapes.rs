@@ -256,7 +256,7 @@ mod tests {
                     bounds,
                     || {
                         outlined += 1;
-                        super::super::outlined(path, placed)
+                        super::super::path::outlined(path, placed)
                     },
                 )
                 .expect("rasterized")
