@@ -544,7 +544,12 @@ impl Focus {
             .iter()
             .rev()
             .find(|node| matches!(node.shown, Shown::Scroll(_)))
-            .map_or(1.0, |scroll| (scroll.place.height / row).floor());
+            .and_then(|scroll| {
+                (row.is_finite() && row > 0.0 && scroll.place.height.is_finite())
+                    .then(|| (scroll.place.height / row).floor())
+                    .filter(|rows| rows.is_finite())
+            })
+            .unwrap_or(1.0);
         let page = page.max(1.0) as usize;
         let to = step_to(*from, keystroke.keysym, laid_columns, count, page)?;
         Some(stepped(to, keystroke.modifiers))
@@ -845,17 +850,18 @@ fn step_to(
             0
         });
     };
+    let step = columns.saturating_mul(page);
     Some(match key {
         Keysym::Left | Keysym::KP_Left => at.saturating_sub(1),
-        Keysym::Right | Keysym::KP_Right => (at + 1).min(last),
+        Keysym::Right | Keysym::KP_Right => at.saturating_add(1).min(last),
         Keysym::Up | Keysym::KP_Up if at >= columns => at - columns,
-        Keysym::Down | Keysym::KP_Down if at + columns <= last => at + columns,
+        Keysym::Down | Keysym::KP_Down if at.saturating_add(columns) <= last => at + columns,
         // From the row above the last, short of a cell below, to the last.
         Keysym::Down | Keysym::KP_Down if at / columns < last / columns => last,
         Keysym::Home | Keysym::KP_Home => 0,
         Keysym::End | Keysym::KP_End => last,
-        Keysym::Page_Up | Keysym::KP_Page_Up => at.saturating_sub(columns * page),
-        Keysym::Page_Down | Keysym::KP_Page_Down => (at + columns * page).min(last),
+        Keysym::Page_Up | Keysym::KP_Page_Up => at.saturating_sub(step),
+        Keysym::Page_Down | Keysym::KP_Page_Down => at.saturating_add(step).min(last),
         _ => at,
     })
 }
@@ -2629,6 +2635,37 @@ mod tests {
         assert!(
             (caret_x_after_drag - caret_x_on_press).abs() < 0.01,
             "caret x shifted from {caret_x_on_press} to {caret_x_after_drag}"
+        );
+    }
+
+    #[test]
+    fn lazy_grid_page_keys_with_zero_cell_height_do_not_overflow() {
+        let view: View<Told> = crate::scroll(
+            crate::Axis::Down,
+            crate::lazy_grid(2, 10, (10.0, 0.0), |_| empty())
+                .on_step(Some(2), |to, keys| Told::Stepped(to, keys.shift)),
+        )
+        .into();
+        let mut root = drawn(view, 100.0, 100.0);
+        let mut focus = Focus::default();
+        focus.keyboard(true);
+        tap(&mut focus, &mut root, Keysym::Tab, false);
+
+        assert_eq!(
+            tap(&mut focus, &mut root, Keysym::Page_Down, false),
+            [Told::Stepped(4, false)]
+        );
+        assert_eq!(
+            tap(&mut focus, &mut root, Keysym::Page_Up, false),
+            [Told::Stepped(0, false)]
+        );
+        assert_eq!(
+            super::step_to(Some(2), Keysym::Page_Down, 2, 10, usize::MAX),
+            Some(9)
+        );
+        assert_eq!(
+            super::step_to(Some(2), Keysym::Page_Up, 2, 10, usize::MAX),
+            Some(0)
         );
     }
 }
