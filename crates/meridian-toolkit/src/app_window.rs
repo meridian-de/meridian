@@ -496,6 +496,7 @@ pub struct Body<M> {
     keys: Option<Keys<M>>,
     shortcuts: Vec<(String, M)>,
     documented_shortcuts: Vec<(String, String, String)>,
+    shortcut_sections: Option<Vec<ShortcutSection>>,
     info: Option<View<M>>,
     sidebar_width: Option<(f32, f32)>,
     info_width: Option<(f32, f32)>,
@@ -527,6 +528,7 @@ impl<M> Body<M> {
             keys: None,
             shortcuts: Vec::new(),
             documented_shortcuts: Vec::new(),
+            shortcut_sections: None,
             info: None,
             sidebar_width: None,
             info_width: None,
@@ -705,6 +707,17 @@ impl<M> Body<M> {
         self
     }
 
+    /// Sets the shortcut sections shown in the window's Keyboard Shortcuts
+    /// dialog, overriding startup sections passed to
+    /// [`Program::shortcuts`](crate::Program::shortcuts) or
+    /// [`AppWindow::shortcuts`]. Passing an empty `Vec` clears startup
+    /// sections while keeping bindings added with [`Self::shortcut_in`].
+    #[must_use]
+    pub fn shortcuts(mut self, sections: Vec<ShortcutSection>) -> Self {
+        self.shortcut_sections = Some(sections);
+        self
+    }
+
     /// Registers `accelerator` to send `message` and documents it under
     /// `section` as `label` in the window's Keyboard Shortcuts dialog.
     /// Sections sharing a title (including `"General"`) are merged.
@@ -831,6 +844,7 @@ pub struct AppWindow {
     display: Option<Display>,
     about: About,
     shortcuts: Vec<ShortcutSection>,
+    body_shortcut_sections: RefCell<Option<Vec<ShortcutSection>>>,
     body_shortcuts: RefCell<Vec<ShortcutSection>>,
     body_bound_shortcuts: RefCell<Vec<String>>,
     layout: ButtonLayout,
@@ -1934,6 +1948,7 @@ impl AppWindow {
             display: display.cloned(),
             about,
             shortcuts: Vec::new(),
+            body_shortcut_sections: RefCell::new(None),
             body_shortcuts: RefCell::new(Vec::new()),
             body_bound_shortcuts: RefCell::new(Vec::new()),
             layout: ButtonLayout::of_session(),
@@ -1987,7 +2002,8 @@ impl AppWindow {
         });
     }
 
-    /// The app's own `shortcuts`, listed after those every window has.
+    /// The app's own `shortcuts`, listed after those every window has;
+    /// overridden per frame when [`Body::shortcuts`] is set.
     #[must_use]
     pub fn shortcuts(mut self, shortcuts: Vec<ShortcutSection>) -> Self {
         self.shortcuts = shortcuts;
@@ -2437,6 +2453,7 @@ impl AppWindow {
             keys,
             shortcuts,
             documented_shortcuts,
+            shortcut_sections,
             info,
             sidebar_width,
             info_width,
@@ -2453,6 +2470,7 @@ impl AppWindow {
             options.title = title;
         }
         self.default_shortcuts.set(default_shortcuts);
+        self.body_shortcut_sections.replace(shortcut_sections);
         self.body_bound_shortcuts.replace(
             shortcuts
                 .iter()
@@ -2688,12 +2706,13 @@ impl AppWindow {
         let matches = |candidate: &str| {
             crate::accelerator::canonical(candidate).as_deref() == Some(target.as_str())
         };
+        let overridden = self.body_shortcut_sections.borrow();
+        let app_sections: &[ShortcutSection] = overridden.as_deref().unwrap_or(&self.shortcuts);
         self.body_bound_shortcuts
             .borrow()
             .iter()
             .any(|bound| bound == &target)
-            || self
-                .shortcuts
+            || app_sections
                 .iter()
                 .flat_map(|section| &section.shortcuts)
                 .flat_map(|(_, accels)| accels)
@@ -2751,7 +2770,9 @@ impl AppWindow {
                 shortcuts,
             });
         }
-        for section in &self.shortcuts {
+        let overridden = self.body_shortcut_sections.borrow();
+        let app_sections: &[ShortcutSection] = overridden.as_deref().unwrap_or(&self.shortcuts);
+        for section in app_sections {
             merge_shortcut_section(&mut merged, section);
         }
         for section in self.body_shortcuts.borrow().iter() {
@@ -3103,6 +3124,103 @@ mod tests {
         assert!(general.shortcuts.iter().any(|(l, _)| l == "New Tab"));
         assert!(general.shortcuts.iter().any(|(l, _)| l == "Save"));
         assert!(all.iter().any(|s| s.title == "View"));
+    }
+
+    #[test]
+    fn body_shortcuts_overrides_startup_sections_live_while_dialog_is_open() {
+        fn collect_labels<M>(node: &crate::tree::Node<M>, out: &mut Vec<String>) {
+            if let crate::tree::Shown::Label(lbl) = &node.shown {
+                out.push(lbl.label.text.clone());
+            }
+            for child in &node.children {
+                collect_labels(child, out);
+            }
+        }
+
+        let _loop = meridian_loop::Loop::new().expect("loop");
+        let style = meridian_style::Style::new(meridian_style::Choices::default());
+        let mut win = AppWindow::on_run(None, About::default(), &noop_run()).shortcuts(vec![
+            ShortcutSection {
+                title: "Startup".to_owned(),
+                shortcuts: vec![
+                    ("Old Action".to_owned(), vec!["<Control>o".to_owned()]),
+                    ("Custom Close".to_owned(), vec!["<Control>w".to_owned()]),
+                ],
+            },
+        ]);
+        win.update(AppWindowMessage::Shortcuts);
+
+        let render_labels = |win: &AppWindow, body: Body<&'static str>| {
+            let root = drawn(
+                win.managed_window(
+                    "main",
+                    WindowOptions::default(),
+                    body,
+                    noop_run(),
+                    Rc::new(|| {}),
+                    1.0,
+                )
+                .into_root()
+                .styled_in(&style),
+                800.0,
+                600.0,
+            );
+            let mut labels = Vec::new();
+            collect_labels(&root, &mut labels);
+            labels
+        };
+
+        let close_label = tr!("close-window");
+
+        let initial = render_labels(&win, Body::page(Page::new(empty().expand())));
+        assert!(initial.iter().any(|l| l == "Old Action"));
+        assert!(initial.iter().any(|l| l == "Custom Close"));
+        assert!(!initial.iter().any(|l| l == &close_label));
+
+        let live_one = render_labels(
+            &win,
+            Body::page(Page::new(empty().expand())).shortcuts(vec![ShortcutSection {
+                title: "Dynamic".to_owned(),
+                shortcuts: vec![("Live Reload".to_owned(), vec!["<Control>r".to_owned()])],
+            }]),
+        );
+        assert!(
+            live_one.iter().any(|l| l == "Live Reload"),
+            "open shortcuts dialog must display Body::shortcuts sections"
+        );
+        assert!(
+            !live_one.iter().any(|l| l == "Old Action"),
+            "Body::shortcuts must override startup sections"
+        );
+        assert!(
+            live_one.iter().any(|l| l == &close_label),
+            "replacing startup <Control>w restores built-in Close Window"
+        );
+
+        let live_two = render_labels(
+            &win,
+            Body::page(Page::new(empty().expand())).shortcuts(vec![ShortcutSection {
+                title: "Dynamic".to_owned(),
+                shortcuts: vec![("Second Action".to_owned(), vec!["<Control>b".to_owned()])],
+            }]),
+        );
+        assert!(live_two.iter().any(|l| l == "Second Action"));
+        assert!(!live_two.iter().any(|l| l == "Live Reload"));
+
+        let cleared = render_labels(
+            &win,
+            Body::page(Page::new(empty().expand()))
+                .shortcuts(Vec::new())
+                .shortcut_in("Editing", "Save", "<Control>s", "save"),
+        );
+        assert!(cleared.iter().any(|l| l == "Save"));
+        assert!(!cleared.iter().any(|l| l == "Old Action"));
+        assert!(!cleared.iter().any(|l| l == "Second Action"));
+        assert!(cleared.iter().any(|l| l == &close_label));
+
+        let restored = render_labels(&win, Body::page(Page::new(empty().expand())));
+        assert!(restored.iter().any(|l| l == "Old Action"));
+        assert!(!restored.iter().any(|l| l == "Save"));
     }
 
     #[test]

@@ -113,7 +113,8 @@ impl<M: Clone + 'static> Program<M> {
     }
 
     /// The app's own `shortcuts`, listed in its main window's Keyboard
-    /// Shortcuts after those every window has.
+    /// Shortcuts after those every window has; overridden per frame when
+    /// [`crate::Body::shortcuts`] is set.
     #[must_use]
     pub fn shortcuts(mut self, shortcuts: Vec<ShortcutSection>) -> Self {
         self.shortcuts = shortcuts;
