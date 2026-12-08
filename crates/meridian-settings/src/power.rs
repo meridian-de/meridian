@@ -81,15 +81,48 @@ pub enum Message {
     /// The battery's own device, by its path, and what it tells.
     Device(String, Health),
     SetMode(&'static str),
+    ModeResult {
+        request: u64,
+        applied: Result<String, Option<String>>,
+    },
     LimitCharging(bool),
+    LimitResult {
+        request: u64,
+        applied: Result<bool, Option<bool>>,
+    },
 }
 
+#[cfg_attr(test, derive(Clone))]
 struct Power {
+    sender: Sender<Shown>,
+    bus: Option<zbus::Connection>,
     offered: Vec<String>,
     active: Option<String>,
+    confirmed_active: Option<String>,
+    mode_request: u64,
     battery: Option<Charge>,
     on_battery: bool,
     device: Option<(String, Health)>,
+    confirmed_limit: Option<bool>,
+    limit_request: u64,
+}
+
+impl Power {
+    fn new(sender: &Sender<Shown>, bus: Option<zbus::Connection>) -> Self {
+        Self {
+            sender: sender.clone(),
+            bus,
+            offered: Vec::new(),
+            active: None,
+            confirmed_active: None,
+            mode_request: 0,
+            battery: None,
+            on_battery: false,
+            device: None,
+            confirmed_limit: None,
+            limit_request: 0,
+        }
+    }
 }
 
 pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
@@ -97,13 +130,7 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
     follow_battery(sender);
     follow_on_battery(sender);
     follow_device(sender);
-    Box::new(Power {
-        offered: Vec::new(),
-        active: None,
-        battery: None,
-        on_battery: false,
-        device: None,
-    })
+    Box::new(Power::new(sender, None))
 }
 
 impl Page for Power {
@@ -113,27 +140,27 @@ impl Page for Power {
         };
         match message {
             Message::Modes { offered, active } => {
+                self.mode_request += 1;
                 self.offered.clone_from(offered);
                 self.active.clone_from(active);
+                self.confirmed_active.clone_from(active);
             }
             Message::Battery(battery) => self.battery.clone_from(battery),
             &Message::OnBattery(on_battery) => self.on_battery = on_battery,
-            Message::Device(device, health) => self.device = Some((device.clone(), health.clone())),
-            &Message::LimitCharging(on) => {
-                if let Some((device, health)) = &mut self.device {
-                    limit_charging(device, on);
-                    if let Some(limit) = &mut health.limit {
-                        limit.0 = on;
-                    }
-                }
+            Message::Device(device, health) => {
+                self.limit_request += 1;
+                self.confirmed_limit = health.limit.map(|(on, ..)| on);
+                self.device = Some((device.clone(), health.clone()));
             }
-            &Message::SetMode(mode) => {
-                // Offered once the service is there.
-                if self.active.as_deref() != Some(mode) && !self.offered.is_empty() {
-                    set_mode(mode);
-                    self.active = Some(mode.to_owned());
-                }
+            &Message::LimitCharging(on) => self.request_limit(on),
+            Message::LimitResult { request, applied } if *request == self.limit_request => {
+                self.apply_limit_result(*applied);
             }
+            &Message::SetMode(mode) => self.request_mode(mode),
+            Message::ModeResult { request, applied } if *request == self.mode_request => {
+                self.apply_mode_result(applied);
+            }
+            Message::LimitResult { .. } | Message::ModeResult { .. } => {}
         }
     }
 
@@ -265,6 +292,67 @@ impl Page for Power {
 }
 
 impl Power {
+    fn request_mode(&mut self, mode: &'static str) {
+        // Offered once the service is there.
+        if self.active.as_deref() == Some(mode) || self.offered.is_empty() {
+            return;
+        }
+        self.mode_request += 1;
+        self.active = Some(mode.to_owned());
+        set_mode(
+            self.bus.clone(),
+            self.sender.clone(),
+            self.mode_request,
+            mode,
+        );
+    }
+
+    fn request_limit(&mut self, on: bool) {
+        let Some((device, health)) = &mut self.device else {
+            return;
+        };
+        let Some(limit) = &mut health.limit else {
+            return;
+        };
+        self.limit_request += 1;
+        limit.0 = on;
+        limit_charging(
+            self.bus.clone(),
+            self.sender.clone(),
+            self.limit_request,
+            device,
+            on,
+        );
+    }
+
+    fn apply_mode_result(&mut self, applied: &Result<String, Option<String>>) {
+        match applied {
+            Ok(mode) => self.confirmed_active = Some(mode.clone()),
+            Err(Some(actual)) => {
+                self.confirmed_active = Some(actual.clone());
+                self.active = Some(actual.clone());
+            }
+            Err(None) => self.active.clone_from(&self.confirmed_active),
+        }
+    }
+
+    fn apply_limit_result(&mut self, applied: Result<bool, Option<bool>>) {
+        match applied {
+            Ok(on) => self.confirmed_limit = Some(on),
+            Err(actual) => {
+                if let Some(actual) = actual {
+                    self.confirmed_limit = Some(actual);
+                }
+                if let (Some(reverted), Some((_, health))) =
+                    (actual.or(self.confirmed_limit), &mut self.device)
+                    && let Some(limit) = &mut health.limit
+                {
+                    limit.0 = reverted;
+                }
+            }
+        }
+    }
+
     fn battery_rows(&self, charge: &Charge) -> Vec<View<Shown>> {
         let mut rows = vec![
             property_row(tr!("charge"), describe_charge(charge, self.on_battery)).key("charge"),
@@ -389,40 +477,90 @@ fn follow_power_mode(sender: &Sender<Shown>) {
     });
 }
 
-fn set_mode(mode: &'static str) {
+async fn connection_or_system(bus: Option<zbus::Connection>) -> zbus::Result<zbus::Connection> {
+    match bus {
+        Some(connection) => Ok(connection),
+        None => meridian_loop::bus::system().await,
+    }
+}
+
+fn set_mode(
+    bus: Option<zbus::Connection>,
+    sender: Sender<Shown>,
+    request: u64,
+    mode: &'static str,
+) {
     meridian_loop::spawn(async move {
-        let set = match meridian_loop::bus::system().await {
-            Ok(connection) => connection
-                .call_method(
-                    Some(PROFILES),
-                    PROFILES_PATH,
-                    Some("org.freedesktop.DBus.Properties"),
-                    "Set",
-                    &(PROFILES, "ActiveProfile", owned(mode)),
-                )
-                .await
-                .map(drop),
-            Err(error) => Err(error),
-        };
-        if let Err(error) = set {
-            tracing::warn!("the power mode was not set to {mode}: {error}");
-        }
+        let applied = apply_mode(bus, mode).await;
+        sender.send(Shown::Power(Message::ModeResult { request, applied }));
     });
 }
 
-fn limit_charging(device: &str, on: bool) {
+async fn apply_mode(
+    bus: Option<zbus::Connection>,
+    mode: &'static str,
+) -> Result<String, Option<String>> {
+    let connection = match connection_or_system(bus).await {
+        Ok(connection) => connection,
+        Err(error) => {
+            tracing::warn!("the power mode was not set to {mode}: {error}");
+            return Err(None);
+        }
+    };
+    let set = connection
+        .call_method(
+            Some(PROFILES),
+            PROFILES_PATH,
+            Some("org.freedesktop.DBus.Properties"),
+            "Set",
+            &(PROFILES, "ActiveProfile", owned(mode)),
+        )
+        .await;
+    if let Err(error) = set {
+        tracing::warn!("the power mode was not set to {mode}: {error}");
+        let properties = bus::properties(&connection, PROFILES, PROFILES_PATH, PROFILES).await;
+        return Err(get::<String>(&properties, "ActiveProfile"));
+    }
+    Ok(mode.to_owned())
+}
+
+fn limit_charging(
+    bus: Option<zbus::Connection>,
+    sender: Sender<Shown>,
+    request: u64,
+    device: &str,
+    on: bool,
+) {
     let device = device.to_owned();
     meridian_loop::spawn(async move {
-        if let Err(error) = ask_limit(&device, on).await {
-            tracing::warn!("the battery's charge limit was not turned {on}: {error}");
-        }
+        let applied = apply_limit(bus, &device, on).await;
+        sender.send(Shown::Power(Message::LimitResult { request, applied }));
     });
 }
 
-async fn ask_limit(device: &str, on: bool) -> zbus::Result<()> {
-    let connection = meridian_loop::bus::system().await?;
+async fn apply_limit(
+    bus: Option<zbus::Connection>,
+    device: &str,
+    on: bool,
+) -> Result<bool, Option<bool>> {
+    let connection = match connection_or_system(bus).await {
+        Ok(connection) => connection,
+        Err(error) => {
+            tracing::warn!("the battery's charge limit was not turned {on}: {error}");
+            return Err(None);
+        }
+    };
+    if let Err(error) = ask_limit(&connection, device, on).await {
+        tracing::warn!("the battery's charge limit was not turned {on}: {error}");
+        let properties = bus::properties(&connection, UPOWER, device, DEVICE).await;
+        return Err(get::<bool>(&properties, "ChargeThresholdEnabled"));
+    }
+    Ok(on)
+}
+
+async fn ask_limit(connection: &zbus::Connection, device: &str, on: bool) -> zbus::Result<()> {
     let names = (UPOWER, device, DEVICE);
-    meridian_loop::bus::ask_authorized(&connection, names, "EnableChargeThreshold", &(on,)).await
+    meridian_loop::bus::ask_authorized(connection, names, "EnableChargeThreshold", &(on,)).await
 }
 
 fn follow_device(sender: &Sender<Shown>) {
@@ -526,7 +664,35 @@ fn follow_on_battery(sender: &Sender<Shown>) {
 
 #[cfg(test)]
 mod tests {
+    use meridian_toolkit::{App, Body, Context, Page as ToolkitPage, testing::AppDriver};
+
     use super::*;
+
+    struct PowerHarness {
+        page: Power,
+        ui: Ui,
+        ignore_results: bool,
+    }
+
+    impl App for PowerHarness {
+        type Message = Shown;
+
+        fn update(&mut self, message: Self::Message) {
+            if self.ignore_results
+                && matches!(
+                    message,
+                    Shown::Power(Message::ModeResult { .. } | Message::LimitResult { .. })
+                )
+            {
+                return;
+            }
+            self.page.update(&self.ui, &message);
+        }
+
+        fn body(&self, _cx: &Context) -> Body<Self::Message> {
+            Body::page(ToolkitPage::new(self.page.view(&self.ui)))
+        }
+    }
 
     fn held_at_its_limit() -> Charge {
         Charge {
@@ -552,5 +718,293 @@ mod tests {
             describe_charge(&held_at_its_limit(), false),
             "81% · Discharging"
         );
+    }
+
+    struct FakeProfiles {
+        active: String,
+        reject: bool,
+    }
+
+    #[zbus::interface(name = "org.freedesktop.UPower.PowerProfiles")]
+    impl FakeProfiles {
+        #[zbus(property)]
+        fn active_profile(&self) -> String {
+            self.active.clone()
+        }
+
+        #[zbus(property)]
+        fn set_active_profile(&mut self, profile: String) -> zbus::fdo::Result<()> {
+            if self.reject {
+                return Err(zbus::fdo::Error::AccessDenied("denied".to_owned()));
+            }
+            self.active = profile;
+            Ok(())
+        }
+    }
+
+    struct FakeBattery {
+        limit_enabled: bool,
+        reject: bool,
+    }
+
+    #[zbus::interface(name = "org.freedesktop.UPower.Device")]
+    impl FakeBattery {
+        #[zbus(property)]
+        fn charge_threshold_enabled(&self) -> bool {
+            self.limit_enabled
+        }
+
+        fn enable_charge_threshold(&mut self, enabled: bool) -> zbus::fdo::Result<()> {
+            if self.reject {
+                return Err(zbus::fdo::Error::AccessDenied("polkit canceled".to_owned()));
+            }
+            self.limit_enabled = enabled;
+            Ok(())
+        }
+    }
+
+    fn fake_power_bus(
+        device_path: &str,
+        active: &str,
+        limit_enabled: bool,
+    ) -> (
+        tempfile::TempDir,
+        meridian_testing::Bus,
+        zbus::Connection,
+        zbus::Connection,
+    ) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let bus = meridian_testing::Bus::start(dir.path());
+        let (server, client) = zbus::block_on(async {
+            let server = zbus::connection::Builder::address(bus.address())
+                .expect("server address")
+                .serve_at(
+                    PROFILES_PATH,
+                    FakeProfiles {
+                        active: active.to_owned(),
+                        reject: true,
+                    },
+                )
+                .expect("serve profiles")
+                .serve_at(
+                    device_path,
+                    FakeBattery {
+                        limit_enabled,
+                        reject: true,
+                    },
+                )
+                .expect("serve battery")
+                .name(PROFILES)
+                .expect("profiles bus name")
+                .name(UPOWER)
+                .expect("upower bus name")
+                .build()
+                .await
+                .expect("server connection");
+            let client = zbus::connection::Builder::address(bus.address())
+                .expect("client address")
+                .build()
+                .await
+                .expect("client connection");
+            (server, client)
+        });
+        (dir, bus, server, client)
+    }
+
+    #[test]
+    fn failed_set_mode_reverts_optimistic_active_mode() {
+        let mut app = AppDriver::new(|sender| PowerHarness {
+            page: Power::new(&sender, None),
+            ui: Ui::default(),
+            ignore_results: false,
+        });
+        app.send(Shown::Power(Message::Modes {
+            offered: vec![
+                "performance".to_owned(),
+                "balanced".to_owned(),
+                "power-saver".to_owned(),
+            ],
+            active: Some("balanced".to_owned()),
+        }));
+        app.send(Shown::Power(Message::SetMode("invalid-test-mode")));
+        app.run_until("active power mode reverted", |driver| {
+            driver.with(|harness| harness.page.active.as_deref() == Some("balanced"))
+        });
+    }
+
+    #[test]
+    fn failed_limit_charging_reverts_optimistic_switch() {
+        let mut app = AppDriver::new(|sender| PowerHarness {
+            page: Power::new(&sender, None),
+            ui: Ui::default(),
+            ignore_results: false,
+        });
+        app.send(Shown::Power(Message::Device(
+            "/org/freedesktop/UPower/devices/battery_TEST_NONEXISTENT".to_owned(),
+            Health {
+                capacity: 95.0,
+                cycles: 10,
+                limit: Some((false, 75, 80)),
+            },
+        )));
+        app.send(Shown::Power(Message::LimitCharging(true)));
+        app.run_until("charge limit reverted", |driver| {
+            driver.with(|harness| {
+                harness
+                    .page
+                    .device
+                    .as_ref()
+                    .and_then(|(_, health)| health.limit)
+                    .is_some_and(|(on, ..)| !on)
+            })
+        });
+    }
+
+    #[test]
+    fn rejected_dbus_calls_requery_actual_daemon_state() {
+        let device_path = "/org/freedesktop/UPower/devices/battery_BAT0";
+        let (dir, bus, server, client) = fake_power_bus(device_path, "power-saver", false);
+        let mut app = AppDriver::new(|sender| PowerHarness {
+            page: Power::new(&sender, Some(client)),
+            ui: Ui::default(),
+            ignore_results: false,
+        });
+        app.send(Shown::Power(Message::Modes {
+            offered: vec![
+                "performance".to_owned(),
+                "balanced".to_owned(),
+                "power-saver".to_owned(),
+            ],
+            active: Some("balanced".to_owned()),
+        }));
+        app.send(Shown::Power(Message::SetMode("performance")));
+        app.run_until("active mode synced from daemon", |driver| {
+            driver.with(|harness| harness.page.active.as_deref() == Some("power-saver"))
+        });
+
+        app.send(Shown::Power(Message::Device(
+            device_path.to_owned(),
+            Health {
+                capacity: 98.0,
+                cycles: 12,
+                limit: Some((false, 75, 80)),
+            },
+        )));
+        app.send(Shown::Power(Message::LimitCharging(true)));
+        app.run_until("charge limit synced from daemon", |driver| {
+            driver.with(|harness| {
+                harness
+                    .page
+                    .device
+                    .as_ref()
+                    .and_then(|(_, health)| health.limit)
+                    .is_some_and(|(on, ..)| !on)
+            })
+        });
+        drop((server, bus, dir));
+    }
+
+    #[test]
+    fn stale_mode_failure_does_not_overwrite_newer_choice() {
+        let (dir, bus, server, client) = fake_power_bus(
+            "/org/freedesktop/UPower/devices/battery_BAT0",
+            "balanced",
+            false,
+        );
+        let mut app = AppDriver::new(|sender| PowerHarness {
+            page: Power::new(&sender, Some(client)),
+            ui: Ui::default(),
+            ignore_results: true,
+        });
+        app.send(Shown::Power(Message::Modes {
+            offered: vec![
+                "performance".to_owned(),
+                "balanced".to_owned(),
+                "power-saver".to_owned(),
+            ],
+            active: Some("balanced".to_owned()),
+        }));
+        app.send(Shown::Power(Message::SetMode("performance")));
+        let first = app.with(|harness| harness.page.mode_request);
+        app.send(Shown::Power(Message::SetMode("power-saver")));
+        let second = app.with(|harness| harness.page.mode_request);
+
+        let ui = Ui::default();
+        let stale = Shown::Power(Message::ModeResult {
+            request: first,
+            applied: Err(Some("balanced".to_owned())),
+        });
+        let latest = Shown::Power(Message::ModeResult {
+            request: second,
+            applied: Err(None),
+        });
+        app.with(|harness| assert_eq!(harness.page.active.as_deref(), Some("power-saver")));
+        // Deliver out-of-order results directly so the background fake bus cannot race.
+        let mut page = app.with(|harness| harness.page.clone());
+        page.update(&ui, &stale);
+        assert_eq!(page.active.as_deref(), Some("power-saver"));
+        page.update(&ui, &latest);
+        assert_eq!(page.active.as_deref(), Some("balanced"));
+        drop((server, bus, dir));
+    }
+
+    #[test]
+    fn stale_limit_failure_does_not_overwrite_newer_choice() {
+        let (dir, bus, server, client) = fake_power_bus(
+            "/org/freedesktop/UPower/devices/battery_BAT0",
+            "balanced",
+            false,
+        );
+        let mut app = AppDriver::new(|sender| PowerHarness {
+            page: Power::new(&sender, Some(client)),
+            ui: Ui::default(),
+            ignore_results: true,
+        });
+        app.send(Shown::Power(Message::Device(
+            "/org/freedesktop/UPower/devices/battery_BAT0".to_owned(),
+            Health {
+                capacity: 95.0,
+                cycles: 10,
+                limit: Some((false, 75, 80)),
+            },
+        )));
+        app.send(Shown::Power(Message::LimitCharging(true)));
+        let first = app.with(|harness| harness.page.limit_request);
+        app.send(Shown::Power(Message::LimitCharging(false)));
+        let second = app.with(|harness| harness.page.limit_request);
+
+        let ui = Ui::default();
+        let mut page = app.with(|harness| harness.page.clone());
+        page.update(
+            &ui,
+            &Shown::Power(Message::LimitResult {
+                request: first,
+                applied: Err(Some(true)),
+            }),
+        );
+        assert_eq!(
+            page.device.as_ref().and_then(|(_, health)| health.limit),
+            Some((false, 75, 80))
+        );
+        page.update(
+            &ui,
+            &Shown::Power(Message::LimitResult {
+                request: second,
+                applied: Ok(false),
+            }),
+        );
+        assert_eq!(page.confirmed_limit, Some(false));
+        page.update(
+            &ui,
+            &Shown::Power(Message::LimitResult {
+                request: second,
+                applied: Err(Some(true)),
+            }),
+        );
+        assert_eq!(
+            page.device.as_ref().and_then(|(_, health)| health.limit),
+            Some((true, 75, 80))
+        );
+        drop((server, bus, dir));
     }
 }
