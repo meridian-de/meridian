@@ -704,10 +704,15 @@ impl Applets {
                 config::change::<groups::Panel>(move |panel| {
                     applet_settings::set(panel, &set, &key, &value);
                 });
-                if let Some(Open::Color { instance, .. } | Open::Zones { instance, .. }) =
-                    &self.open
-                {
-                    self.open = Some(Open::Settings(instance.clone()));
+                match &self.open {
+                    Some(Open::Color { instance, key }) => {
+                        self.sender.send(Shown::Undraft(color_draft(key)));
+                        self.open = Some(Open::Settings(instance.clone()));
+                    }
+                    Some(Open::Zones { instance, .. }) => {
+                        self.open = Some(Open::Settings(instance.clone()));
+                    }
+                    _ => {}
                 }
             }
             Message::Color(instance, key) => {
@@ -739,9 +744,11 @@ impl Applets {
             }
             Message::Close => {
                 self.open = match self.open.take() {
-                    Some(Open::Color { instance, .. } | Open::Zones { instance, .. }) => {
+                    Some(Open::Color { instance, key }) => {
+                        self.sender.send(Shown::Undraft(color_draft(&key)));
                         Some(Open::Settings(instance))
                     }
+                    Some(Open::Zones { instance, .. }) => Some(Open::Settings(instance)),
                     _ => None,
                 };
             }
@@ -1135,27 +1142,34 @@ impl Applets {
             Open::Color { instance, key } => {
                 let current = applet_value(instance, key)
                     .and_then(|value| value.as_str().and_then(parse_hex));
-                let id = format!("color:{key}");
+                let id = color_draft(key);
                 let text = ui
                     .draft(&id)
                     .map_or_else(|| current.map(hex).unwrap_or_default(), str::to_owned);
                 let (instance, key, owner) = (instance.clone(), key.clone(), self.owner);
+                let (edited_id, picked_id, closed_id) = (id.clone(), id.clone(), id);
                 Some(color_chooser(
                     tr!("choose-a-color"),
                     current,
                     &text,
-                    move |text| Shown::Draft(id.clone(), text),
+                    move |text| Shown::Draft(edited_id.clone(), text),
                     move |color| {
-                        Shown::Applets(
-                            owner,
-                            Message::Set(
-                                instance.clone(),
-                                key.clone(),
-                                AppletValue::Text(hex(color)),
+                        Shown::Both(Rc::from([
+                            Shown::Undraft(picked_id.clone()),
+                            Shown::Applets(
+                                owner,
+                                Message::Set(
+                                    instance.clone(),
+                                    key.clone(),
+                                    AppletValue::Text(hex(color)),
+                                ),
                             ),
-                        )
+                        ]))
                     },
-                    self.told(Message::Close),
+                    Shown::Both(Rc::from([
+                        Shown::Undraft(closed_id),
+                        self.told(Message::Close),
+                    ])),
                 ))
             }
             Open::Zones {
@@ -1684,6 +1698,10 @@ pub fn launcher_icon_row() -> View<Shown> {
         .into()
 }
 
+fn color_draft(key: &str) -> String {
+    format!("color:{key}")
+}
+
 #[cfg(test)]
 mod tests {
     use std::{path::PathBuf, rc::Rc};
@@ -1829,5 +1847,86 @@ mod tests {
         assert_eq!(found_ids(&app), vec!["test/latest"]);
         app.send(found_message(first, "test/stale"));
         assert_eq!(found_ids(&app), vec!["test/latest"]);
+    }
+
+    struct ColorConfirmHarness {
+        applets: Applets,
+        ui: Ui,
+        undrafted: Vec<String>,
+    }
+
+    impl ColorConfirmHarness {
+        fn record(&mut self, message: &Shown) {
+            match message {
+                Shown::Both(messages) => {
+                    for inner in messages.iter() {
+                        self.record(inner);
+                    }
+                }
+                Shown::Undraft(id) => self.undrafted.push(id.clone()),
+                Shown::Applets(_, Message::Set(..)) => {}
+                other => self.applets.update(&self.ui, other),
+            }
+        }
+    }
+
+    impl App for ColorConfirmHarness {
+        type Message = Shown;
+
+        fn update(&mut self, message: Self::Message) {
+            self.record(&message);
+        }
+
+        fn body(&self, _cx: &Context) -> Body<Self::Message> {
+            Body::page(Page::new(empty())).over(self.applets.dialog(&self.ui))
+        }
+    }
+
+    #[test]
+    fn color_chooser_cancel_and_escape_clear_hex_draft() {
+        let mut app = AppDriver::new(|sender| crate::window::Settings::new(sender, None));
+        app.send(Shown::Show("panel".to_owned()));
+        let open = Shown::Applets(
+            Owner::Panel,
+            Message::Color("test-applet".to_owned(), "accent".to_owned()),
+        );
+        app.send(open.clone());
+        let initial = app.value_of("#rrggbb").expect("hex entry");
+        app.type_into("#rrggbb", "#123456");
+        app.press("Close");
+
+        app.send(open.clone());
+        assert_eq!(
+            app.value_of("#rrggbb").as_deref(),
+            Some(initial.as_str()),
+            "closing the applet color chooser must clear the hex draft"
+        );
+
+        app.type_into("#rrggbb", "#654321");
+        app.send(Shown::Escape);
+        app.send(open);
+        assert_eq!(
+            app.value_of("#rrggbb").as_deref(),
+            Some(initial.as_str()),
+            "escaping the applet color chooser must clear the hex draft"
+        );
+    }
+
+    #[test]
+    fn color_chooser_confirm_clears_hex_draft() {
+        let mut app = AppDriver::new(|sender| ColorConfirmHarness {
+            applets: Applets::new(Owner::Panel, &sender),
+            ui: Ui::default(),
+            undrafted: Vec::new(),
+        });
+        app.send(Shown::Applets(
+            Owner::Panel,
+            Message::Color("test-applet".to_owned(), "accent".to_owned()),
+        ));
+        app.press("#3584e4");
+        assert!(
+            app.with(|harness| harness.undrafted.iter().any(|id| id == "color:accent")),
+            "confirming an applet color must clear its hex draft"
+        );
     }
 }

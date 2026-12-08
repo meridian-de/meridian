@@ -6,8 +6,8 @@ use std::rc::Rc;
 
 use meridian_config::groups;
 use meridian_toolkit::{
-    Align, Paint, View, Widget, WidgetInput, WidgetLayout, WidgetLook, color_chooser, color_of,
-    empty, hex, list_row, parse_hex,
+    Align, Paint, Sender, View, Widget, WidgetInput, WidgetLayout, WidgetLook, color_chooser,
+    color_of, empty, hex, list_row, parse_hex,
 };
 
 use crate::{
@@ -95,15 +95,22 @@ pub struct EdgeStyle {
     kept: Box<dyn Kept>,
     draft: &'static str,
     told: fn(Message) -> Shown,
+    sender: Sender<Shown>,
     choosing_color: bool,
 }
 
 impl EdgeStyle {
-    pub fn new(kept: Box<dyn Kept>, draft: &'static str, told: fn(Message) -> Shown) -> Self {
+    pub fn new(
+        kept: Box<dyn Kept>,
+        draft: &'static str,
+        told: fn(Message) -> Shown,
+        sender: &Sender<Shown>,
+    ) -> Self {
         Self {
             kept,
             draft,
             told,
+            sender: sender.clone(),
             choosing_color: false,
         }
     }
@@ -115,7 +122,11 @@ impl EdgeStyle {
                 self.choosing_color = false;
                 self.kept.set_color(&hex(*color));
             }
-            Message::Close => self.choosing_color = false,
+            Message::Close => {
+                if std::mem::take(&mut self.choosing_color) {
+                    self.sender.send(Shown::Undraft(self.draft.to_owned()));
+                }
+            }
         }
     }
 
@@ -172,7 +183,10 @@ impl EdgeStyle {
                     told(Message::Color(color)),
                 ]))
             },
-            told(Message::Close),
+            Shown::Both(Rc::from([
+                Shown::Undraft(draft.to_owned()),
+                told(Message::Close),
+            ])),
         ))
     }
 }
@@ -194,4 +208,48 @@ fn styles(app_color: bool) -> Vec<(groups::EdgeStyle, String)> {
         offered.push((groups::EdgeStyle::AppColor, tr!("app-color")));
     }
     offered
+}
+
+#[cfg(test)]
+mod tests {
+    use meridian_toolkit::testing::AppDriver;
+
+    use super::{Message, Shown};
+    use crate::window::Settings;
+
+    #[test]
+    fn color_chooser_cancel_and_escape_clear_hex_draft() {
+        let mut app = AppDriver::new(|sender| Settings::new(sender, None));
+        for (page, open) in [
+            ("panel", Shown::Panel(Message::ChooseColor)),
+            ("dock", Shown::Dock(Message::ChooseColor)),
+        ] {
+            app.send(Shown::Show(page.to_owned()));
+            app.send(open.clone());
+            let initial = app.value_of("#rrggbb").expect("hex entry");
+            let draft = if initial == "#123456" {
+                "#654321"
+            } else {
+                "#123456"
+            };
+            app.type_into("#rrggbb", draft);
+            app.press("Close");
+
+            app.send(open.clone());
+            assert_eq!(
+                app.value_of("#rrggbb").as_deref(),
+                Some(initial.as_str()),
+                "{page}: closing the color chooser must clear the hex draft"
+            );
+
+            app.type_into("#rrggbb", draft);
+            app.send(Shown::Escape);
+            app.send(open);
+            assert_eq!(
+                app.value_of("#rrggbb").as_deref(),
+                Some(initial.as_str()),
+                "{page}: escaping the color chooser must clear the hex draft"
+            );
+        }
+    }
 }

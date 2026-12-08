@@ -1237,7 +1237,11 @@ impl Page for Appearance {
                 }
                 None => {}
             },
-            Message::CloseColor => self.choosing_color = None,
+            Message::CloseColor => {
+                if self.choosing_color.take().is_some() {
+                    self.sender.send(Shown::Undraft(DRAFT.to_owned()));
+                }
+            }
             &Message::Buttons(set, left) => {
                 let (Some(set), Some(left)) = (set, left) else {
                     return;
@@ -1309,7 +1313,10 @@ impl Page for Appearance {
                     Shown::Appearance(Message::Color(color)),
                 ]))
             },
-            Shown::Appearance(Message::CloseColor),
+            Shown::Both(Rc::from([
+                Shown::Undraft(DRAFT.to_owned()),
+                Shown::Appearance(Message::CloseColor),
+            ])),
         ))
     }
 }
@@ -1382,4 +1389,45 @@ fn outlined(view: View<Shown>, radius: f32, offset: f32, chosen: bool) -> View<S
 fn is_picture(path: &std::path::Path, mime: &meridian_desktop::mime::Database) -> bool {
     let name = path.file_name().map(|name| name.to_string_lossy());
     mime.guess(name.as_deref(), None).starts_with("image/")
+}
+
+#[cfg(test)]
+mod tests {
+    use meridian_toolkit::testing::AppDriver;
+
+    use super::{Chosen, Message, Shown};
+    use crate::window::Settings;
+
+    #[test]
+    fn color_chooser_cancel_and_escape_clear_hex_draft() {
+        let mut app = AppDriver::new(|sender| Settings::new(sender, None));
+        app.send(Shown::Show("appearance".to_owned()));
+
+        app.send(Shown::Appearance(Message::ChooseColor(Chosen::Background)));
+        let initial = app.value_of("#rrggbb").expect("hex entry");
+        let draft = if initial == "#123456" {
+            "#654321"
+        } else {
+            "#123456"
+        };
+        app.type_into("#rrggbb", draft);
+        assert_eq!(app.value_of("#rrggbb").as_deref(), Some(draft));
+        app.press("Close");
+
+        app.send(Shown::Appearance(Message::ChooseColor(Chosen::Background)));
+        assert_eq!(
+            app.value_of("#rrggbb").as_deref(),
+            Some(initial.as_str()),
+            "closing the color chooser must clear the hex draft"
+        );
+
+        app.type_into("#rrggbb", draft);
+        app.send(Shown::Escape);
+        app.send(Shown::Appearance(Message::ChooseColor(Chosen::Background)));
+        assert_eq!(
+            app.value_of("#rrggbb").as_deref(),
+            Some(initial.as_str()),
+            "escaping the color chooser must clear the hex draft"
+        );
+    }
 }

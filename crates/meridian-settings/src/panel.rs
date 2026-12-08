@@ -26,7 +26,7 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
     Box::new(Panel {
         sources: Sources::new(sender),
         applets: Applets::new(Owner::Panel, sender),
-        style: EdgeStyle::new(Box::new(PanelSettings), "panel-color", Shown::Panel),
+        style: EdgeStyle::new(Box::new(PanelSettings), "panel-color", Shown::Panel, sender),
     })
 }
 

@@ -45,7 +45,7 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
     Box::new(Dock {
         sender: sender.clone(),
         applets: Applets::new(Owner::Dock, sender),
-        style: EdgeStyle::new(Box::new(DockSettings), "dock-color", Shown::Dock),
+        style: EdgeStyle::new(Box::new(DockSettings), "dock-color", Shown::Dock, sender),
     })
 }
 
