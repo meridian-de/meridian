@@ -1075,3 +1075,115 @@ fn window_buttons_keep_contrast_over_custom_page_background() {
     );
 }
 
+#[derive(Clone)]
+enum SwitcherMsg {
+    Tab(usize),
+    SwitcherPlaced(crate::view::Placed),
+    PinnedPlaced(crate::view::Placed),
+}
+
+struct SwitcherApp {
+    tabs: Vec<&'static str>,
+    active: usize,
+    with_pinned: bool,
+    scrolled: bool,
+    switcher: Option<crate::view::Placed>,
+    pinned: Option<crate::view::Placed>,
+}
+
+impl crate::App for SwitcherApp {
+    type Message = SwitcherMsg;
+
+    fn update(&mut self, message: SwitcherMsg) {
+        match message {
+            SwitcherMsg::Tab(tab) => self.active = tab,
+            SwitcherMsg::SwitcherPlaced(placed) => self.switcher = Some(placed),
+            SwitcherMsg::PinnedPlaced(placed) => self.pinned = Some(placed),
+        }
+    }
+
+    fn body(&self, _: &crate::Context) -> Body<SwitcherMsg> {
+        let content = label(format!("Tab {}", self.active)).expand();
+        let page = if self.scrolled {
+            Page::scrolled(content)
+        } else {
+            Page::new(content)
+        }
+        .title("Overview")
+        .middle(
+            navigation::view_switcher(self.tabs.iter().copied(), self.active, SwitcherMsg::Tab)
+                .on_placed(SwitcherMsg::SwitcherPlaced),
+        )
+        .pinned(
+            self.with_pinned
+                .then(|| label("Notice").on_placed(SwitcherMsg::PinnedPlaced).into()),
+        );
+        Body::page(page)
+    }
+}
+
+fn switcher_driver(
+    tabs: &[&'static str],
+    with_pinned: bool,
+    scrolled: bool,
+) -> crate::testing::AppDriver<SwitcherApp> {
+    crate::testing::AppDriver::new(|_| SwitcherApp {
+        tabs: tabs.to_vec(),
+        active: 0,
+        with_pinned,
+        scrolled,
+        switcher: None,
+        pinned: None,
+    })
+}
+
+#[test]
+fn cramped_view_switcher_moves_to_pinned_below_toolbar_and_returns_when_wider() {
+    let mut driver = switcher_driver(&["Settings", "Mascot", "Pages"], false, false);
+    let wide = driver
+        .with(|app| app.switcher)
+        .expect("wide switcher placed");
+    assert!(wide.y < crate::app_window::TOOLBAR);
+    assert!(!driver.shows("Overview"));
+
+    driver.resize(360.0, 600.0);
+    let narrow = driver
+        .with(|app| app.switcher)
+        .expect("narrow switcher placed");
+    assert!(
+        narrow.y >= crate::app_window::TOOLBAR - 1.0,
+        "cramped 3-tab switcher at 360 px must drop below the toolbar: {narrow:?}"
+    );
+    assert!(
+        (narrow.width - wide.width).abs() < 1.0,
+        "dropped switcher must keep its full natural width ({} vs wide {})",
+        narrow.width,
+        wide.width
+    );
+    assert!(driver.shows("Overview"));
+    driver.press("Mascot");
+    assert_eq!(driver.with(|app| app.active), 1);
+
+    driver.resize(560.0, 600.0);
+    let restored = driver
+        .with(|app| app.switcher)
+        .expect("restored switcher placed");
+    assert!(restored.y < crate::app_window::TOOLBAR);
+    assert!(!driver.shows("Overview"));
+
+    let mut short = switcher_driver(&["Day", "Week"], false, false);
+    short.resize(360.0, 600.0);
+    let short_narrow = short
+        .with(|app| app.switcher)
+        .expect("short switcher placed");
+    assert!(short_narrow.y < crate::app_window::TOOLBAR);
+
+    let mut with_pinned = switcher_driver(&["Settings", "Mascot", "Pages"], true, true);
+    with_pinned.resize(360.0, 600.0);
+    let sw = with_pinned.with(|app| app.switcher).expect("switcher");
+    let pn = with_pinned.with(|app| app.pinned).expect("existing pinned");
+    assert!(
+        sw.y >= crate::app_window::TOOLBAR - 1.0 && pn.y >= sw.y + sw.height,
+        "dropped switcher ({sw:?}) must sit above existing pinned header ({pn:?})"
+    );
+}

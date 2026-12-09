@@ -185,7 +185,7 @@ impl<M> Node<M> {
             Shown::Overlay | Shown::Stack { .. } => {
                 self.measure_layered(axis, for_size, typesetter)
             }
-            Shown::Centred => self.measure_centred(axis, for_size, typesetter),
+            Shown::Centred(_) => self.measure_centred(axis, for_size, typesetter),
             &mut Shown::Columns { count, spacing } => {
                 self.measure_columns(axis, count, spacing, for_size, typesetter)
             }

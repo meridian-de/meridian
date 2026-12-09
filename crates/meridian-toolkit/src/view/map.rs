@@ -292,6 +292,7 @@ fn handlers<M: 'static, N: 'static>(handlers: Handlers<M>, told: &Told<M, N>) ->
         sized: handlers.sized.map(|sized| two(sized, told)),
         placed: handlers.placed.map(|placed| owned(placed, told)),
         left_out: handlers.left_out.map(|left_out| owned(left_out, told)),
+        middle_fit: handlers.middle_fit.map(|fit| two(fit, told)),
         insensitive: handlers.insensitive,
         spills: handlers.spills,
         whole_window: handlers.whole_window,

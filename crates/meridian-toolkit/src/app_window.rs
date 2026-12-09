@@ -141,6 +141,9 @@ pub enum AppWindowMessage {
     ActionsLeftOut(String, Vec<usize>),
     /// The toolbar of the page of this title measured this tall.
     ToolbarSized(String, f32),
+    /// The toolbar of the page of this title had `available` width for its
+    /// middle view, whose natural width measured `natural`.
+    ToolbarMiddleFit(String, f32, f32),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -189,6 +192,7 @@ pub struct AppWindow {
     output: Option<crate::Output>,
     left_out: HashMap<String, Vec<usize>>,
     toolbar_heights: HashMap<String, f32>,
+    switcher_dropped: HashMap<String, f32>,
     toast: Option<ActiveToast>,
     toast_gen: u64,
     tell_not_opened: NotOpened,
@@ -311,6 +315,33 @@ impl<M: 'static> Dispatch<M> {
             }
         }
     }
+
+    fn attach_middle_fit(&self, mut view: View<M>, title: String) -> View<M> {
+        match self {
+            Self::Tell(told) => {
+                let told = Rc::clone(told);
+                view.handlers_mut().middle_fit = Some(Rc::new(move |available, natural| {
+                    told(AppWindowMessage::ToolbarMiddleFit(
+                        title.clone(),
+                        available,
+                        natural,
+                    ))
+                }));
+                view
+            }
+            Self::Run(run) => {
+                let run = Rc::clone(run);
+                view.run_mut().middle_fit = Some(Rc::new(move |available, natural| {
+                    run(AppWindowMessage::ToolbarMiddleFit(
+                        title.clone(),
+                        available,
+                        natural,
+                    ));
+                }));
+                view
+            }
+        }
+    }
 }
 
 struct WindowBindings<M> {
@@ -386,6 +417,7 @@ impl AppWindow {
             output: None,
             left_out: HashMap::new(),
             toolbar_heights: HashMap::new(),
+            switcher_dropped: HashMap::new(),
             toast: None,
             toast_gen: 0,
             tell_not_opened,

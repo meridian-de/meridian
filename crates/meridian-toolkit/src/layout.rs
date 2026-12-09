@@ -497,7 +497,7 @@ impl<M> Node<M> {
             Shown::Label(text) => text.fit(width, typesetter),
             Shown::Entry(field) => field.fit_scroll(width, height, self.touched.typing, typesetter),
             Shown::Overlay | Shown::Stack { .. } => self.allocate_layered(whole, typesetter),
-            Shown::Centred => self.allocate_centred(whole, typesetter),
+            Shown::Centred(_) => self.allocate_centred(whole, typesetter),
             &mut Shown::Columns { count, spacing } => {
                 self.allocate_columns(width, count, spacing, typesetter);
             }

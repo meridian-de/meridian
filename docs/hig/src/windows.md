@@ -43,7 +43,9 @@ less, while anything can still leave the toolbar, and stays
 page's actions leave first, the last of them first, and each is then an
 item of the window menu named as its button is. The window menu's button
 and the window's own buttons never leave. Once nothing more can, the middle narrows past that width: a
-title is cut short, and a path gives way as described under
+title is cut short, a view switcher drops onto a centered row under the
+toolbar so its tab labels stay whole (showing the page's title in the
+toolbar when one is set), and a path gives way as described under
 [Views and tabs](#views-and-tabs). No pill is ever narrower than it is
 tall, as a pill holding one button is.
 

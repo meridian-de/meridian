@@ -109,6 +109,9 @@ impl AppWindow {
                 changed
             }
             AppWindowMessage::ToolbarSized(title, height) => self.apply_toolbar_size(title, height),
+            AppWindowMessage::ToolbarMiddleFit(title, available, natural) => {
+                self.apply_middle_fit(title, available, natural)
+            }
             AppWindowMessage::Open(uri) => {
                 if let Some(display) = &self.display {
                     let not_opened = Rc::clone(&self.tell_not_opened);
@@ -214,6 +217,23 @@ impl AppWindow {
             self.toolbar_heights.insert(title, effective);
         }
         true
+    }
+
+    fn apply_middle_fit(&mut self, title: String, available: f32, natural: f32) -> bool {
+        if !available.is_finite() || !natural.is_finite() {
+            return false;
+        }
+        match self.switcher_dropped.get(&title).copied() {
+            None if natural > available + 0.5 => {
+                self.switcher_dropped.insert(title, natural);
+                true
+            }
+            Some(needed) if available >= needed + 1.0 => {
+                self.switcher_dropped.remove(&title);
+                true
+            }
+            _ => false,
+        }
     }
 
     fn show(&mut self, shown: Shown) {

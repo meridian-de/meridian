@@ -463,7 +463,7 @@ pub(super) fn starting_fold_spring<M>(node: &Node<M>, drawn: bool) -> Option<Spr
         node.shown,
         Shown::Boxed { .. }
             | Shown::Overlay
-            | Shown::Centred
+            | Shown::Centred(_)
             | Shown::Stack { .. }
             | Shown::Grid { .. }
     ) {

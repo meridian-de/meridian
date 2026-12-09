@@ -79,6 +79,12 @@ impl<M> Node<M> {
                 child.forget_measures();
             }
         }
+        let [start, middle, end] =
+            [0, 1, 2].map(|at| measures.get(at).copied().unwrap_or_default());
+        if let Shown::Centred(fit) = &mut self.shown {
+            fit.middle_available = (whole.width - start.0 - end.0).max(0.0);
+            fit.middle_natural = middle.1.ceil();
+        }
         for (child, (start, end)) in self
             .children
             .iter_mut()

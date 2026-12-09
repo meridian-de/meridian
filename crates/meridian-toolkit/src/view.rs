@@ -346,6 +346,7 @@ pub(crate) struct Layout {
     pub(crate) for_left_out: bool,
     pub(crate) collapses: bool,
     pub(crate) leaves_out: bool,
+    pub(crate) is_switcher: bool,
     pub(crate) aspect_fit: Option<(f32, f32)>,
 }
 
@@ -1518,6 +1519,7 @@ pub(crate) struct RunHandlers {
     pub(crate) sized: Option<Rc<dyn Fn(f32, f32)>>,
     pub(crate) placed: Option<Rc<dyn Fn(Placed)>>,
     pub(crate) left_out: Option<Rc<dyn Fn(Vec<usize>)>>,
+    pub(crate) middle_fit: Option<Rc<dyn Fn(f32, f32)>>,
     pub(crate) expires: Option<(Duration, Rc<dyn Fn()>)>,
 }
 
@@ -1655,6 +1657,7 @@ pub(crate) struct Handlers<M> {
     pub(crate) sized: Option<Rc<dyn Fn(f32, f32) -> M>>,
     pub(crate) placed: Option<Rc<dyn Fn(Placed) -> M>>,
     pub(crate) left_out: Option<Rc<dyn Fn(Vec<usize>) -> M>>,
+    pub(crate) middle_fit: Option<Rc<dyn Fn(f32, f32) -> M>>,
     pub(crate) insensitive: bool,
     pub(crate) spills: bool,
     pub(crate) whole_window: bool,
@@ -1740,6 +1743,7 @@ impl<M> Default for Handlers<M> {
             sized: None,
             placed: None,
             left_out: None,
+            middle_fit: None,
             insensitive: false,
             spills: false,
             whole_window: false,

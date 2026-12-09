@@ -477,6 +477,29 @@ impl<M: Clone + 'static> Chrome<'_, M> {
     }
 
     #[track_caller]
+    fn drop_cramped_switcher(&self, page: &mut Page<M>, toolbar_key: &str) -> bool {
+        let has_switcher = page.toolbar_hidden != Some(true)
+            && page.middle.as_ref().is_some_and(|v| v.layout.is_switcher);
+        if has_switcher && self.window.switcher_dropped.contains_key(toolbar_key) {
+            let switcher = page.middle.take().expect("checked above");
+            let switcher_row = crate::overlay![switcher.align(Align::Center, Align::Start)]
+                .margin(Insets {
+                    top: 0.0,
+                    right: TOOLBAR_SPACING,
+                    bottom: 6.0,
+                    left: TOOLBAR_SPACING,
+                })
+                .key("pinned-switcher")
+                .into();
+            page.pinned = Some(match page.pinned.take() {
+                Some(existing) => crate::column![switcher_row, existing].into(),
+                None => switcher_row,
+            });
+        }
+        has_switcher
+    }
+
+    #[track_caller]
     pub(super) fn page_toolbar(
         &self,
         page: &mut Page<M>,
@@ -490,9 +513,11 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         let inset = self.window.inset();
         let toolbar = self.window.toolbar_height();
         let toolbar_key = page.title.clone().unwrap_or_default();
+        let has_switcher = self.drop_cramped_switcher(page, &toolbar_key);
         let subtitle = page.subtitle.take();
-        let has_subtitle =
-            page.title.is_some() && subtitle.as_deref().is_some_and(|s| !s.is_empty());
+        let has_subtitle = page.middle.is_none()
+            && page.title.is_some()
+            && subtitle.as_deref().is_some_and(|s| !s.is_empty());
         let bar_clearance = self.window.toolbar_height_for(&toolbar_key, has_subtitle);
         let docked_start = !start;
         let start = start.then(|| self.start(page.background)).flatten();
@@ -538,7 +563,12 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             .align(Align::Fill, Align::Start)
             .key("toolbar");
         bar.layout.padding = Insets::y(inset);
-        let bar = self.told.attach_toolbar_size(bar, toolbar_key);
+        let bar = self.told.attach_toolbar_size(bar, toolbar_key.clone());
+        let bar = if has_switcher {
+            self.told.attach_middle_fit(bar, toolbar_key)
+        } else {
+            bar
+        };
         let bar = match page.toolbar_hidden {
             None => Some(bar),
             Some(false) => Some(bar.animate(SLIDE)),

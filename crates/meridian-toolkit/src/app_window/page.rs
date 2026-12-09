@@ -160,7 +160,9 @@ impl<M> Page<M> {
     }
 
     /// `view` in the middle of the toolbar in the title's place, as a view
-    /// switcher.
+    /// switcher. When a [`crate::view_switcher`] does not fit beside the
+    /// toolbar's other controls, it moves onto a centered pinned row below
+    /// the toolbar and reveals the page's title if one was set.
     #[must_use]
     pub fn middle(mut self, view: impl IntoView<M>) -> Self {
         self.middle = Some(view.into());

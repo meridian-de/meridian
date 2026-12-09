@@ -435,7 +435,7 @@ pub fn view_switcher<M: 'static>(
 pub(crate) fn switcher_capsule<M: 'static>(tabs: Vec<View<M>>) -> View<M> {
     let inner_radius =
         crate::density::density_sized(crate::button::REGULAR_RADIUS, crate::button::LARGE_RADIUS);
-    capsule(tabs)
+    let mut view = capsule(tabs)
         .styled(move |look, style| {
             let radius = if style.corner_scale <= 0.0 {
                 0.0
@@ -452,7 +452,9 @@ pub(crate) fn switcher_capsule<M: 'static>(tabs: Vec<View<M>>) -> View<M> {
                 simple: style.simple_corners,
             });
         })
-        .role(Role::TabList)
+        .role(Role::TabList);
+    view.layout.is_switcher = true;
+    view
 }
 
 /// A rich tab item for [`tab_bar_items`].

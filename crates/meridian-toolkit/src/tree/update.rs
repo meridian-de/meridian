@@ -9,8 +9,8 @@ use std::{
 use meridian_canvas::{Point, Transform};
 
 use super::{
-    Departing, Expiry, Fitted, Holds, How, Lazy, LazyRows, Node, Place, Scrolled, Sent, Shapes,
-    Shown, Text, Touched,
+    CentredFit, Departing, Expiry, Fitted, Holds, How, Lazy, LazyRows, Node, Place, Scrolled, Sent,
+    Shapes, Shown, Text, Touched,
 };
 use crate::{
     entry::Field,
@@ -35,7 +35,7 @@ impl<M> Node<M> {
             Shown::Spinner => 11,
             Shown::Path(_) => 12,
             Shown::Marquee(_) => 13,
-            Shown::Centred => 14,
+            Shown::Centred(_) => 14,
             Shown::Columns { .. } => 15,
             Shown::Form(_) => 16,
             Shown::Wrap { .. } => 17,
@@ -158,11 +158,17 @@ impl<M> Node<M> {
                 h.placed.is_some()
                     || h.sized.is_some()
                     || h.left_out.is_some()
+                    || h.middle_fit.is_some()
                     || h.scrolled.is_some()
                     || h.scrolled_bounds.is_some()
                     || h.turned.is_some()
             })
-            || run.is_some_and(|r| r.placed.is_some() || r.sized.is_some() || r.left_out.is_some());
+            || run.is_some_and(|r| {
+                r.placed.is_some()
+                    || r.sized.is_some()
+                    || r.left_out.is_some()
+                    || r.middle_fit.is_some()
+            });
         let height_for_width = self.layout.leaves_out
             || self.layout.aspect_fit.is_some()
             || match &self.shown {
@@ -400,6 +406,7 @@ impl<M> Node<M> {
                 (old_sink, old_fit, old_transform, measured),
                 (new_sink, new_fit, new_transform),
             ),
+            (Shown::Centred(_), Shown::Centred(_)) => (false, false),
             (shown, new) => {
                 let changed = !shown.lays_out_as(&new);
                 let mut dirty = !shown.drawn_as(&new);
@@ -845,7 +852,7 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
             boxed.children,
         ),
         Kind::Overlay(children) => (Shown::Overlay, children),
-        Kind::Centred(children) => (Shown::Centred, children),
+        Kind::Centred(children) => (Shown::Centred(CentredFit::default()), children),
         Kind::Form(part, children) => (
             Shown::Form(match part {
                 FormPart::Form { most } => Fitted::Form { most },

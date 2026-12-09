@@ -38,6 +38,13 @@ pub(crate) struct Place {
     pub(crate) height: f32,
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct CentredFit {
+    pub(crate) middle_available: f32,
+    pub(crate) middle_natural: f32,
+    pub(crate) told: Option<(u32, u32)>,
+}
+
 pub(crate) enum Shown<M> {
     Boxed {
         axis: Axis,
@@ -45,7 +52,7 @@ pub(crate) enum Shown<M> {
         homogeneous: bool,
     },
     Overlay,
-    Centred,
+    Centred(CentredFit),
     Grid {
         spacing: [f32; 2],
         homogeneous: [bool; 2],
@@ -190,7 +197,7 @@ impl<M> Shown<M> {
                     && size_to_active == other_size_to_active
             }
             (Self::Overlay, Self::Overlay)
-            | (Self::Centred, Self::Centred)
+            | (Self::Centred(_), Self::Centred(_))
             | (Self::Entry(_), Self::Entry(_))
             | (Self::Spinner, Self::Spinner)
             | (Self::Path(_), Self::Path(_))
@@ -205,7 +212,7 @@ impl<M> Shown<M> {
         match (self, other) {
             (Self::Boxed { .. }, Self::Boxed { .. })
             | (Self::Overlay, Self::Overlay)
-            | (Self::Centred, Self::Centred)
+            | (Self::Centred(_), Self::Centred(_))
             | (Self::Grid { .. }, Self::Grid { .. })
             | (Self::Columns { .. }, Self::Columns { .. })
             | (Self::Wrap { .. }, Self::Wrap { .. })
@@ -814,6 +821,14 @@ impl<M> Node<M> {
                     self.told_left_out = Some(left);
                 }
             }
+            if let Shown::Centred(fit) = &mut self.shown {
+                Self::tell_middle_fit(
+                    fit,
+                    handlers.middle_fit.as_deref(),
+                    run.and_then(|r| r.middle_fit.as_deref()),
+                    told,
+                );
+            }
             if let (Shown::Scroll(scrolled), Some(scrolled_to)) =
                 (&mut self.shown, &handlers.scrolled)
                 && scrolled.told.map(f32::to_bits) != Some(scrolled.offset.to_bits())
@@ -853,6 +868,28 @@ impl<M> Node<M> {
         }
         if let Some(popover) = &mut self.popover {
             popover.root.tell_laid_out(told);
+        }
+    }
+
+    fn tell_middle_fit(
+        fit: &mut CentredFit,
+        handler: Option<&dyn Fn(f32, f32) -> M>,
+        run: Option<&dyn Fn(f32, f32)>,
+        told: &mut Vec<M>,
+    ) {
+        if handler.is_none() && run.is_none() {
+            return;
+        }
+        let key = (fit.middle_available.to_bits(), fit.middle_natural.to_bits());
+        if fit.told == Some(key) {
+            return;
+        }
+        fit.told = Some(key);
+        if let Some(handler) = handler {
+            told.push(handler(fit.middle_available, fit.middle_natural));
+        }
+        if let Some(run) = run {
+            run(fit.middle_available, fit.middle_natural);
         }
     }
 
