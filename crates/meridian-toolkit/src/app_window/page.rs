@@ -111,7 +111,9 @@ impl<M> Page<M> {
     }
 
     /// Overrides the page background with a flat color (including translucent
-    /// colors over a clear canvas, without compositor glass blur).
+    /// colors over a clear canvas, without compositor glass blur). Window
+    /// control buttons placed over the page adapt their ink to keep contrast
+    /// against this color.
     #[must_use]
     pub fn background(mut self, color: Color) -> Self {
         self.background = Some(color);

@@ -3,8 +3,13 @@
 
 use crate::i18n::tr;
 use meridian_motion::Spring;
+use meridian_style::Color;
 use meridian_style::window_buttons::{AT_REST, FILL, REACH_ACROSS, RIM, ROW, SYMBOL, UNFOCUSED};
 pub(crate) use meridian_style::window_buttons::{CIRCLE, SPACING};
+
+const MIN_INK_CONTRAST: f32 = 4.5;
+const LIGHT_INK: Color = [1.0; 4];
+const DARK_INK: Color = [0.14, 0.14, 0.14, 1.0];
 
 use crate::Widget;
 use crate::paint;
@@ -24,7 +29,7 @@ pub fn window_buttons<M: Clone>(
     state: WindowState,
     close: &M,
 ) -> View<M> {
-    window_buttons_sink(buttons, state, &Sink::Tell(close.clone()))
+    window_buttons_sink(buttons, state, &Sink::Tell(close.clone()), None)
 }
 
 #[track_caller]
@@ -32,6 +37,7 @@ pub(crate) fn window_buttons_sink<M: Clone>(
     buttons: &[WindowButton],
     state: WindowState,
     close: &Sink<M>,
+    backdrop: Option<Color>,
 ) -> View<M> {
     let shown = buttons
         .iter()
@@ -53,11 +59,43 @@ pub(crate) fn window_buttons_sink<M: Clone>(
             WindowButton::Close => closing(circle, close.clone()),
         }
     });
-    row(circles)
+    let buttons: View<M> = row(circles)
         .spacing(SPACING)
         .input_overflow()
         .min_size(0.0, ROW)
-        .into()
+        .into();
+    match backdrop {
+        Some(bg) => buttons.styled(move |look, style| {
+            look.foreground = contrast_ink_on(bg, style).map(Paint::Color);
+        }),
+        None => buttons,
+    }
+}
+
+fn contrast_ink_on(backdrop: Color, style: &meridian_style::Style) -> Option<Color> {
+    let alpha = backdrop[3].clamp(0.0, 1.0);
+    if alpha <= 0.0 {
+        return None;
+    }
+    let base = style.dialog.background;
+    let effective = [
+        backdrop[0] * alpha + base[0] * (1.0 - alpha),
+        backdrop[1] * alpha + base[1] * (1.0 - alpha),
+        backdrop[2] * alpha + base[2] * (1.0 - alpha),
+        1.0,
+    ];
+    let current = meridian_style::contrast_ratio(style.dialog.foreground, effective);
+    if current >= MIN_INK_CONTRAST {
+        return None;
+    }
+    let light_ratio = meridian_style::contrast_ratio(LIGHT_INK, effective);
+    let dark_ratio = meridian_style::contrast_ratio(DARK_INK, effective);
+    let (alternate, best) = if light_ratio >= dark_ratio {
+        (LIGHT_INK, light_ratio)
+    } else {
+        (DARK_INK, dark_ratio)
+    };
+    (best > current).then_some(alternate)
 }
 
 #[track_caller]

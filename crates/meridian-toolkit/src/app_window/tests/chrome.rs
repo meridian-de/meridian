@@ -963,3 +963,115 @@ fn body_pages_hides_offscreen_lower_pages_from_focus_and_access() {
         "off-screen lower page must not be Tab-focusable: {told:?}"
     );
 }
+
+fn close_button_ink(page: Page<()>, style: &meridian_style::Style, info: bool) -> [f32; 4] {
+    let mut win = AppWindow::on_run(None, About::default(), &noop_run());
+    win.update(AppWindowMessage::Sized(900.0, 600.0));
+    let body = if info {
+        Body::page(page).info(empty().expand())
+    } else {
+        Body::page(page)
+    };
+    let surface = win.managed_window(
+        "main",
+        WindowOptions::default(),
+        body,
+        noop_run(),
+        Rc::new(|| {}),
+        1.0,
+    );
+    let root = crate::draw::drawn_in_style(surface.into_root(), style, 900.0, 600.0);
+    let (close, _, _) =
+        find_key(&root, Key::of("window-close-symbolic")).expect("close button node");
+    match close.sent.background.as_ref().map(|(_, data)| data) {
+        Some(meridian_canvas::NodeData::Rectangle(rect)) => rect.color,
+        other => panic!("expected close button rectangle, got {other:?}"),
+    }
+}
+
+fn opaque(color: [f32; 4]) -> [f32; 4] {
+    [color[0], color[1], color[2], 1.0]
+}
+
+#[test]
+fn window_buttons_keep_contrast_over_custom_page_background() {
+    let _loop = meridian_loop::Loop::new().expect("loop");
+    let light = meridian_style::Style::new(meridian_style::Choices {
+        scheme: meridian_style::Scheme::Light,
+        ..Default::default()
+    });
+    let dark = meridian_style::Style::new(meridian_style::Choices {
+        scheme: meridian_style::Scheme::Dark,
+        ..Default::default()
+    });
+
+    let black = [0.0, 0.0, 0.0, 1.0];
+    let white = [1.0, 1.0, 1.0, 1.0];
+    let on_black = close_button_ink(
+        Page::new(empty().expand())
+            .under_toolbar()
+            .background(black),
+        &light,
+        false,
+    );
+    assert!(
+        meridian_style::contrast_ratio(opaque(on_black), black) >= 4.5,
+        "light-theme window buttons over dark Page::background must switch to light ink, got {on_black:?}"
+    );
+
+    let on_white = close_button_ink(
+        Page::new(empty().expand())
+            .under_toolbar()
+            .background(white),
+        &dark,
+        false,
+    );
+    assert!(
+        meridian_style::contrast_ratio(opaque(on_white), white) >= 4.5,
+        "dark-theme window buttons over light Page::background must switch to dark ink, got {on_white:?}"
+    );
+
+    let on_docked_info = close_button_ink(
+        Page::new(empty().expand())
+            .under_toolbar()
+            .background(black),
+        &light,
+        true,
+    );
+    assert!(
+        meridian_style::contrast_ratio(opaque(on_docked_info), light.sidebar.background) >= 4.5,
+        "docked info window buttons must keep contrast against the sidebar, got {on_docked_info:?}"
+    );
+
+    let default_light = close_button_ink(Page::new(empty().expand()), &light, false);
+    assert!(
+        meridian_style::contrast_ratio(opaque(default_light), light.dialog.background) >= 4.5,
+        "default page window buttons must keep session ink, got {default_light:?}"
+    );
+
+    let on_translucent = close_button_ink(
+        Page::new(empty().expand())
+            .under_toolbar()
+            .background([0.0, 0.0, 0.0, 0.85]),
+        &light,
+        false,
+    );
+    assert!(
+        meridian_style::contrast_ratio(opaque(on_translucent), [0.15, 0.15, 0.15, 1.0]) >= 4.5,
+        "translucent dark Page::background must switch window buttons to light ink, got {on_translucent:?}"
+    );
+
+    let on_transparent = close_button_ink(
+        Page::new(empty().expand())
+            .under_toolbar()
+            .background([0.0, 0.0, 0.0, 0.0]),
+        &light,
+        false,
+    );
+    assert_eq!(
+        on_transparent.map(f32::to_bits),
+        default_light.map(f32::to_bits),
+        "fully transparent Page::background must leave session ink unchanged"
+    );
+}
+

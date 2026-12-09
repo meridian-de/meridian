@@ -444,6 +444,53 @@ pub(crate) fn drawn<M: 'static>(
 }
 
 #[cfg(test)]
+pub(crate) fn drawn_in_style<M: 'static>(
+    view: impl Into<crate::View<M>>,
+    style: &meridian_style::Style,
+    width: f32,
+    height: f32,
+) -> Node<M> {
+    let mut view = view.into();
+    view.in_style(style);
+    let mut node = Node::new(view);
+    let mut typesetter = Typesetter::default();
+    let place = crate::tree::Place {
+        x: 0.0,
+        y: 0.0,
+        width,
+        height,
+    };
+    node.allocate(place, &mut typesetter);
+    let mut edits = Vec::new();
+    Drawing {
+        typesetter: &mut typesetter,
+        fonts: &mut Unnamed,
+        pictures: &mut Framed,
+        ids: &mut Ids::default(),
+        edits: &mut edits,
+        signals: [style.error.color, style.warning.color, style.success.color],
+        foreground: style.dialog.foreground,
+        focus_ring: (style.accent.color, 2.0),
+        selection: style.accent.soft,
+        link: style.accent.color,
+        default_link: style.accent.color,
+        transition: None,
+        recolor: None,
+        parent_fade: None,
+        held: false,
+        hover_revealed: false,
+        afresh: false,
+        leaving: Leaving::Allowed,
+        scale: 1.0,
+        now: Instant::now(),
+        blinks_until: None,
+        surface: None,
+    }
+    .root(&mut node, None);
+    node
+}
+
+#[cfg(test)]
 pub(crate) fn find_scroll<M>(node: &Node<M>) -> Option<&crate::tree::Scrolled> {
     if let crate::tree::Shown::Scroll(scrolled) = &node.shown {
         return Some(scrolled);
