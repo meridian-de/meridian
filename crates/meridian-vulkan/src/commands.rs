@@ -593,7 +593,8 @@ impl Drop for Commands {
 #[cfg(test)]
 pub(crate) fn open_gpu_device() -> Option<Arc<Device>> {
     let mut nodes: Vec<_> = std::fs::read_dir("/dev/dri")
-        .ok()?
+        .into_iter()
+        .flatten()
         .filter_map(|entry| entry.ok().map(|entry| entry.path()))
         .filter(|path| {
             path.file_name()
@@ -601,13 +602,23 @@ pub(crate) fn open_gpu_device() -> Option<Arc<Device>> {
         })
         .collect();
     nodes.sort();
-    let file = std::fs::File::options()
-        .read(true)
-        .write(true)
-        .open(nodes.first()?)
-        .ok()?;
-    let node = rustix::fs::fstat(&file).ok()?.st_rdev;
-    Device::open(Some(node), crate::Priority::Normal, true).ok()
+    let opened = nodes.first().and_then(|path| {
+        let file = std::fs::File::options()
+            .read(true)
+            .write(true)
+            .open(path)
+            .ok()?;
+        let node = rustix::fs::fstat(&file).ok()?.st_rdev;
+        Device::open(Some(node), crate::Priority::Normal, true).ok()
+    });
+    if let Some(device) = opened {
+        return Some(device);
+    }
+    assert!(
+        std::env::var_os("MERIDIAN_TESTS_WITHOUT_GPU").is_some(),
+        "no render node; MERIDIAN_TESTS_WITHOUT_GPU=1 runs the tests in software"
+    );
+    None
 }
 
 #[cfg(test)]
@@ -643,7 +654,9 @@ mod tests {
 
     #[test]
     fn submit_locks_its_own_queue_instead_of_graphics() {
-        let device = open_gpu_device().expect("a Vulkan GPU");
+        let Some(device) = open_gpu_device() else {
+            return;
+        };
         let video = device
             .video_encode
             .map(|encode| encode.queue)
