@@ -2,7 +2,7 @@
 //! names and keywords, what the session can be asked to do, and how often
 //! and how lately each app was started.
 
-use meridian_i18n::{tr, tr_noop};
+use meridian_locale::{tr, tr_noop};
 use std::{cmp::Reverse, collections::HashMap};
 
 use meridian_desktop::DesktopEntry;

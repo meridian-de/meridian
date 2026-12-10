@@ -2,7 +2,7 @@
 //! done through the system prompter once the client calls Prompt, and
 //! answered with Completed.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,

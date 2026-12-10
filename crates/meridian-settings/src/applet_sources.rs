@@ -2,7 +2,7 @@
 //! folders added, a repository updated only when asked and the commits it
 //! brings approved.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{
     path::{Path, PathBuf},
     rc::Rc,

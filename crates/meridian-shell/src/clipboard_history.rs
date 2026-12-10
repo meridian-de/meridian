@@ -9,7 +9,7 @@
 //! `Changed` as they change, for a page of its own; none while the session
 //! is locked, as the keyboard shows over the lock screen too.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,

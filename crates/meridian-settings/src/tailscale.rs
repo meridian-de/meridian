@@ -2,7 +2,7 @@
 //! tailnet, the exit node the traffic leaves through, and the devices
 //! online; and, for a user not its operator, how to become it.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::rc::Rc;
 
 use meridian_tailscale::{State, Tailnet};

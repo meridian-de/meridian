@@ -1,0 +1,18 @@
+[package]
+name = "meridian-locale"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The Meridian session's Fluent message catalog"
+repository.workspace = true
+publish = false
+
+[dependencies]
+meridian-i18n.workspace = true
+
+[dev-dependencies]
+fluent-syntax = "0.12"
+
+[lints]
+workspace = true

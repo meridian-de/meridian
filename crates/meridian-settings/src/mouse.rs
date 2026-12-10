@@ -1,7 +1,7 @@
 //! The mouse and the touchpad, and when the pointer hides.
 
 use meridian_config::groups::{AccelProfile, ClickMethod, Mouse, ScrollMethod, SendEvents};
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use meridian_toolkit::{Sender, View, Widget, WidgetInput, sections, switch_row};
 
 use crate::{

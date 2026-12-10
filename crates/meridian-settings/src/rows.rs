@@ -1,6 +1,6 @@
 //! Rows that show a setting and write it back.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::rc::Rc;
 
 use meridian_config::groups;

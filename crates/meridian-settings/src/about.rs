@@ -2,7 +2,7 @@
 //! and renames, the system and Meridian's version, and the hardware, all of
 //! it copied as text for a bug report.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{
     fmt::Write as _,
     fs,

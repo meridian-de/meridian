@@ -2,7 +2,7 @@
 //! whether it is used at all. A change asks to be kept, and goes back by
 //! itself if it is not, in case it left nothing to see the question on.
 
-use meridian_i18n::{tr, tr_noop};
+use meridian_locale::{tr, tr_noop};
 use std::{cell::RefCell, collections::HashMap, os::fd::AsFd, rc::Rc, time::Duration};
 
 use meridian_config::groups::{self, VariableRefreshRate};

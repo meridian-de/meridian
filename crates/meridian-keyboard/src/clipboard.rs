@@ -2,7 +2,7 @@
 //! each entry typed as it is tapped; along the bottom a key back to the
 //! letters, a button forgetting them all and Backspace.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{cell::RefCell, pin::pin, rc::Rc};
 
 use futures_util::StreamExt;

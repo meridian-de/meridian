@@ -14,7 +14,7 @@
 pub(crate) mod browse;
 mod sections;
 
-use meridian_i18n::{tr, tr_noop};
+use meridian_locale::{tr, tr_noop};
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,

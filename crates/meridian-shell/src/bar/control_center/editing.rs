@@ -10,7 +10,7 @@
 
 use crate::config;
 use meridian_config::groups;
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{collections::HashMap, time::Duration};
 
 use meridian_config::Group as _;

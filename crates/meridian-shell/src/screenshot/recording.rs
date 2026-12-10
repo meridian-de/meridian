@@ -3,7 +3,7 @@
 //! given its own once the recorder has finished it, and its file is put on
 //! the clipboard.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{
     cell::RefCell,
     path::{Path, PathBuf},

@@ -2,7 +2,7 @@
 //! its own. polkitd gets exactly one answer: the password was accepted, the
 //! user gave up, or polkitd withdrew the request itself.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -492,7 +492,7 @@ mod tests {
         rc::Rc,
     };
 
-    use meridian_i18n::tr;
+    use meridian_locale::tr;
 
     use super::{Authentication, detail_rows, row_title};
     use crate::{

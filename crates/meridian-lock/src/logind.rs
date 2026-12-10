@@ -3,7 +3,7 @@
 //! for logind's answers: the lock is drawn by the same loop, and logind is
 //! slowest just as the machine wakes.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{
     cell::{Cell, RefCell},
     os::fd::OwnedFd,

@@ -38,7 +38,7 @@ pub fn change(current: &str, new: &str) -> Changed {
     match run(current, new) {
         Ok(changed) => changed,
         Err(error) if error.kind() == io::ErrorKind::TimedOut => {
-            Changed::Failed(meridian_i18n::tr!("password-change-timed-out"))
+            Changed::Failed(meridian_locale::tr!("password-change-timed-out"))
         }
         Err(error) => Changed::Failed(error.to_string()),
     }

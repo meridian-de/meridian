@@ -1,7 +1,7 @@
 //! org.freedesktop.impl.portal.Wallpaper: a picture an app hands over shown
 //! as the wallpaper, after the user has seen it when the app asks for that.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use zbus::zvariant::OwnedObjectPath;
 
 use crate::{

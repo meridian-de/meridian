@@ -4,7 +4,7 @@
 //! display in HDR. The displays are followed as display settings follow
 //! them.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{cell::RefCell, os::fd::AsFd, rc::Rc};
 
 use meridian_displays::{arrangement::Head, client::Outputs, hdr_peak};

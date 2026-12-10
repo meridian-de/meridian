@@ -5,7 +5,7 @@
 //! Beside the one-handed keys, buttons back to the whole width and over to
 //! the other side.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use meridian_toolkit::{
     Align, Axis, Drag, DragPhase, Finger, Insets, Side as PopoverSide, Spring, View, Widget,
     WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, column, empty, icon, label, overlay,

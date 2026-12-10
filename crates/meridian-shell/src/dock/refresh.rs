@@ -290,7 +290,7 @@ impl Row {
         match item.kind {
             Kind::Launcher => {
                 item.face = launcher_icon;
-                item.name = meridian_i18n::tr!("show-apps");
+                item.name = meridian_locale::tr!("show-apps");
             }
             Kind::Trash => {
                 item.face = Face::Named(
@@ -301,7 +301,7 @@ impl Row {
                     }
                     .to_owned(),
                 );
-                item.name = meridian_i18n::tr!("trash");
+                item.name = meridian_locale::tr!("trash");
             }
             Kind::Stack => {
                 if let Some((face, name, badge)) = folder {

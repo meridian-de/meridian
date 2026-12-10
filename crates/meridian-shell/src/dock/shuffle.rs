@@ -4,7 +4,7 @@
 //! which the drag's icon says. Files dropped on an app open with it, in the
 //! Trash go there, and folders and installed apps' entries join the dock.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::path::Path;
 
 use meridian_toolkit::{

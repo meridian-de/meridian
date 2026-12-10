@@ -2,7 +2,7 @@
 //! around it, separate from regular windows. One card shows at a
 //! time; one taken down fades out as the next comes in.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{cell::Cell, hash::Hash, rc::Rc};
 
 use meridian_toolkit::{

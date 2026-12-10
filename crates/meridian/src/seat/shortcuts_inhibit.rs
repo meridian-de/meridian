@@ -14,7 +14,7 @@ use std::{
 };
 
 use calloop::{LoopHandle, channel};
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use tracing::warn;
 use wayland_protocols::wp::keyboard_shortcuts_inhibit::zv1::server::{
     zwp_keyboard_shortcuts_inhibit_manager_v1::{self, ZwpKeyboardShortcutsInhibitManagerV1},

@@ -2,7 +2,7 @@
 //! follows from `window-rules` as each window opens. A rule can take the
 //! app of a window open, which meridian lists on its control socket.
 
-use meridian_i18n::{tr, tr_noop};
+use meridian_locale::{tr, tr_noop};
 use std::rc::Rc;
 
 use meridian_config::groups;

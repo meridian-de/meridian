@@ -21,7 +21,7 @@ mod sound;
 mod stream;
 mod torch;
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{collections::HashMap, rc::Rc};
 
 use meridian_config::groups;

@@ -5,7 +5,7 @@
 //! the window in use once the card is gone. The list is read once, while
 //! nothing else is going on, and has views for the lines in sight alone.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{rc::Rc, time::Duration};
 
 use meridian_emoji::Group;

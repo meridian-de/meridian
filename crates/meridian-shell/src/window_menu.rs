@@ -2,7 +2,7 @@
 //! asks, over everything on that display, until one is chosen or the menu is
 //! clicked away.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::rc::Rc;
 
 use meridian_loop::bus::{self, Properties};

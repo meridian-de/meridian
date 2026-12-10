@@ -11,7 +11,7 @@
 //! listed has a dot on its icon, unless they are all of low urgency or
 //! the notification settings turn its dots off.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{
     cell::{Cell, RefCell, RefMut},
     collections::{HashMap, HashSet},

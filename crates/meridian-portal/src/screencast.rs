@@ -1,7 +1,7 @@
 //! org.freedesktop.impl.portal.ScreenCast: outputs and windows as PipeWire
 //! streams, for an app the user has picked them for.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};

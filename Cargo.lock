@@ -2772,8 +2772,8 @@ dependencies = [
  "meridian-dmem",
  "meridian-files",
  "meridian-glsl",
- "meridian-i18n",
  "meridian-kms",
+ "meridian-locale",
  "meridian-log",
  "meridian-loop",
  "meridian-malloc",
@@ -2835,7 +2835,7 @@ dependencies = [
  "meridian-desktop",
  "meridian-device",
  "meridian-dirs",
- "meridian-i18n",
+ "meridian-locale",
  "meridian-loop",
  "meridian-testing",
  "percent-encoding",
@@ -3030,7 +3030,7 @@ version = "0.1.0"
 dependencies = [
  "emojis",
  "meridian-config",
- "meridian-i18n",
+ "meridian-locale",
  "meridian-text",
  "tempfile",
  "tracing",
@@ -3043,7 +3043,7 @@ dependencies = [
  "futures-util",
  "meridian-config",
  "meridian-control",
- "meridian-i18n",
+ "meridian-locale",
  "meridian-loop",
  "meridian-time",
  "meridian-toolkit",
@@ -3083,8 +3083,8 @@ dependencies = [
  "meridian-config",
  "meridian-dm",
  "meridian-face",
- "meridian-i18n",
  "meridian-keyring",
+ "meridian-locale",
  "meridian-log",
  "meridian-loop",
  "meridian-malloc",
@@ -3102,7 +3102,6 @@ name = "meridian-i18n"
 version = "0.1.0"
 dependencies = [
  "fluent-bundle",
- "fluent-syntax",
  "meridian-dirs",
  "tempfile",
  "tracing",
@@ -3138,7 +3137,7 @@ dependencies = [
  "meridian-control",
  "meridian-device",
  "meridian-emoji",
- "meridian-i18n",
+ "meridian-locale",
  "meridian-log",
  "meridian-loop",
  "meridian-malloc",
@@ -3173,7 +3172,7 @@ dependencies = [
  "jiff",
  "meridian-desktop",
  "meridian-dirs",
- "meridian-i18n",
+ "meridian-locale",
  "meridian-log",
  "meridian-loop",
  "meridian-malloc",
@@ -3218,6 +3217,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "meridian-locale"
+version = "0.1.0"
+dependencies = [
+ "fluent-syntax",
+ "meridian-i18n",
+]
+
+[[package]]
 name = "meridian-lock"
 version = "0.1.0"
 dependencies = [
@@ -3232,8 +3239,8 @@ dependencies = [
  "meridian-dirs",
  "meridian-dm",
  "meridian-face",
- "meridian-i18n",
  "meridian-keyring",
+ "meridian-locale",
  "meridian-log",
  "meridian-loop",
  "meridian-malloc",
@@ -3341,7 +3348,7 @@ dependencies = [
 name = "meridian-pages"
 version = "0.1.0"
 dependencies = [
- "meridian-i18n",
+ "meridian-locale",
 ]
 
 [[package]]
@@ -3400,8 +3407,8 @@ dependencies = [
  "async-io",
  "futures-util",
  "meridian-desktop",
- "meridian-i18n",
  "meridian-keyring",
+ "meridian-locale",
  "meridian-log",
  "meridian-loop",
  "meridian-malloc",
@@ -3436,7 +3443,7 @@ dependencies = [
  "meridian-dirs",
  "meridian-displays",
  "meridian-eis",
- "meridian-i18n",
+ "meridian-locale",
  "meridian-log",
  "meridian-loop",
  "meridian-malloc",
@@ -3533,7 +3540,7 @@ dependencies = [
 name = "meridian-services"
 version = "0.1.0"
 dependencies = [
- "meridian-i18n",
+ "meridian-locale",
 ]
 
 [[package]]
@@ -3556,8 +3563,8 @@ dependencies = [
  "meridian-displays",
  "meridian-dm",
  "meridian-files",
- "meridian-i18n",
  "meridian-icons",
+ "meridian-locale",
  "meridian-log",
  "meridian-loop",
  "meridian-malloc",
@@ -3607,8 +3614,8 @@ dependencies = [
  "meridian-displays",
  "meridian-emoji",
  "meridian-files",
- "meridian-i18n",
  "meridian-icons",
+ "meridian-locale",
  "meridian-log",
  "meridian-loop",
  "meridian-malloc",
@@ -3674,7 +3681,7 @@ dependencies = [
  "meridian-desktop",
  "meridian-dm",
  "meridian-eis",
- "meridian-i18n",
+ "meridian-locale",
  "meridian-log",
  "meridian-loop",
  "meridian-paired",

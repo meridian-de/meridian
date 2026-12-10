@@ -9,7 +9,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-meridian-i18n.workspace = true
+meridian-locale.workspace = true
 
 [lints]
 workspace = true

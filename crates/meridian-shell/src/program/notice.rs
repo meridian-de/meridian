@@ -1,7 +1,7 @@
 //! Notifications programs have the shell post for them: one clicked opens
 //! the card of the applet it came from, as the shell's own do.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,

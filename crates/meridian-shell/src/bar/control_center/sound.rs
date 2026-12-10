@@ -4,7 +4,7 @@
 //! outputs; and the keys that set them, shown on the OSD while the card is
 //! closed.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{
     rc::Rc,
     time::{Duration, Instant},

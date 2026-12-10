@@ -6,7 +6,7 @@
 
 use meridian_applets::{Lane, Placement};
 use meridian_config::groups;
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use meridian_toolkit::{
     Align, Anchor, Font, Insets, KeyboardInteractivity, Layer, LayerOptions, MENU_PADDING,
     MenuItem, Output, Side, Spring, Surface, View, Widget, WidgetAccess, WidgetInput, WidgetLayout,

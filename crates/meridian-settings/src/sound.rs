@@ -5,7 +5,7 @@
 //! alerts come from and how loud they are; and how far the volume keys turn
 //! the volume.
 
-use meridian_i18n::{tr, tr_noop};
+use meridian_locale::{tr, tr_noop};
 use std::{
     cell::RefCell,
     collections::HashMap,
@@ -88,8 +88,8 @@ const OUTPUT: Kind = Kind {
     set_volume: "SetVolume",
     set_muted: "SetMuted",
     set_profile: "SetOutputProfile",
-    title: meridian_i18n::tr_noop!("output"),
-    device: meridian_i18n::tr_noop!("output-device"),
+    title: meridian_locale::tr_noop!("output"),
+    device: meridian_locale::tr_noop!("output-device"),
     mute_icon: "audio-volume-muted-symbolic",
 };
 
@@ -107,8 +107,8 @@ const INPUT: Kind = Kind {
     set_volume: "SetInputVolume",
     set_muted: "SetInputMuted",
     set_profile: "SetInputProfile",
-    title: meridian_i18n::tr_noop!("input"),
-    device: meridian_i18n::tr_noop!("input-device"),
+    title: meridian_locale::tr_noop!("input"),
+    device: meridian_locale::tr_noop!("input-device"),
     mute_icon: "microphone-disabled-symbolic",
 };
 

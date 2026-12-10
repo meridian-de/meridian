@@ -3,7 +3,7 @@
 
 use meridian_applets::Lane;
 use meridian_config::groups::{self, DockEdge, DockVisibility};
-use meridian_i18n::{tr, tr_noop};
+use meridian_locale::{tr, tr_noop};
 use meridian_toolkit::{
     Sender, View, Widget, WidgetInput, WidgetLook, list_row, section, sections, style::DISABLED,
 };

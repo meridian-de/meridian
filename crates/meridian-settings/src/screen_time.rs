@@ -4,7 +4,7 @@
 
 use jiff::civil;
 use meridian_desktop::Icon;
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use meridian_time::Written;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},

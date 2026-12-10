@@ -2,7 +2,7 @@
 //! settings switch on, as numbers or small graphs, and a card with a graph
 //! of every reading there is.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{collections::VecDeque, fmt::Write};
 
 use meridian_applets::settings::AppletValue;
@@ -127,7 +127,7 @@ fn detail(resource: Resource, sample: &Sample) -> String {
     };
     match resource {
         Resource::Cpu => {
-            let mut line = meridian_i18n::tr!("count-core", count = sample.cores.len());
+            let mut line = meridian_locale::tr!("count-core", count = sample.cores.len());
             if let Some(degrees) = sample.cpu_temperature {
                 let _ = write!(line, " · {degrees:.0}°");
             }

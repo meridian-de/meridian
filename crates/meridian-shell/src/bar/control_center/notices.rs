@@ -6,7 +6,7 @@
 //! come and go folding, so that none is drawn over another as the list
 //! makes room or closes up.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{
     collections::{HashMap, HashSet},
     hash::Hash,

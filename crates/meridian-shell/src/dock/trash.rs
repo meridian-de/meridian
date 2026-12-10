@@ -4,7 +4,7 @@
 //! specification has it, and the home folder's is in the data folder; all
 //! of them are looked at here, with nothing else running.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{
     cell::{Cell, RefCell},
     path::{Path, PathBuf},

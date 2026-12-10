@@ -196,7 +196,11 @@ fn rust_files(folder: &Path) -> Vec<PathBuf> {
         for entry in fs::read_dir(&folder).expect("a folder").flatten() {
             let path = entry.path();
             let name = entry.file_name();
-            if path.is_dir() && name != "target" && name != "meridian-i18n" {
+            if path.is_dir()
+                && name != "target"
+                && name != "meridian-i18n"
+                && name != "meridian-locale"
+            {
                 folders.push(path);
             } else if path.extension().is_some_and(|extension| extension == "rs") {
                 found.push(path);

@@ -2,7 +2,7 @@
 //! gives out, read from the operator database, and the user's own, kept in
 //! the mobile-network settings by the operator's code.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use meridian_toolkit::{Widget, WidgetInput};
 use std::rc::Rc;
 

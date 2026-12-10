@@ -2,7 +2,7 @@
 //! the Meridian shell and settings.
 
 pub mod nm {
-    use meridian_i18n::tr;
+    use meridian_locale::tr;
 
     pub const SERVICE: &str = "org.freedesktop.NetworkManager";
     pub const PATH: &str = "/org/freedesktop/NetworkManager";

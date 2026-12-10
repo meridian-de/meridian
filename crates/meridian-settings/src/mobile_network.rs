@@ -6,7 +6,7 @@
 mod access_points;
 mod pin;
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{future::Future, rc::Rc};
 
 use meridian_modem::{AccessPoint, Generation, Gsm, Modem, Network, State};

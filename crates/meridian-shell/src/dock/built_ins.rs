@@ -2,7 +2,7 @@
 //! dock: the System Monitor's graphs in an icon's place, and Now Playing's
 //! pill, there only while something plays; each with its card.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::collections::HashMap;
 
 use meridian_config::groups;

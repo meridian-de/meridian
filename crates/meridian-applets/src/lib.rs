@@ -9,7 +9,7 @@ pub mod secrets;
 pub mod settings;
 pub mod sources;
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{
     collections::{BTreeMap, HashMap},
     hash::BuildHasher,

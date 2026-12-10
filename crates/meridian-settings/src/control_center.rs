@@ -3,7 +3,7 @@
 //! one removed leaves it.
 
 use meridian_config::groups::{self, CustomTile};
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use meridian_toolkit::{
     Align, Insets, Sender, Steps, View, Widget, WidgetInput, WidgetLayout, WidgetLook, card_list,
     entry, entry_row, form_dialog, icon, label, list_row, section, sections, spin_row, style::DIM,

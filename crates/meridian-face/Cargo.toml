@@ -12,7 +12,7 @@ publish = false
 futures-util = { workspace = true, features = ["std"] }
 meridian-config.workspace = true
 meridian-control.workspace = true
-meridian-i18n.workspace = true
+meridian-locale.workspace = true
 meridian-loop.workspace = true
 meridian-time.workspace = true
 meridian-toolkit.workspace = true

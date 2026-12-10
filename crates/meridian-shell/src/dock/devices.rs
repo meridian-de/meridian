@@ -1,7 +1,7 @@
 //! Drives plugged in, among the dock's applets before the Trash: each
 //! opens to what is on it, and its menu ejects it.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{collections::HashMap, rc::Rc};
 
 use meridian_toolkit::Sender;

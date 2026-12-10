@@ -4,7 +4,7 @@
 //! the compositor gives the keyboard to takes the typing. Where the person
 //! has a PIN, mdm keeping it, the lock asks for that first.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{path::PathBuf, rc::Rc, time::Duration};
 
 use meridian_config::{Group, Store, groups};

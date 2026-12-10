@@ -2,7 +2,7 @@
 //! the client says around it. The card stays up from one prompt to the
 //! next, so a wrong password is asked again in place.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{cell::RefCell, rc::Rc};
 
 use meridian_keyring::sys::Locked;

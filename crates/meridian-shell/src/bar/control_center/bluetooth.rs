@@ -3,7 +3,7 @@
 //! disconnect, with their battery when they tell it, and an icon while one
 //! is connected. Pairing new devices is left to Settings.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::rc::Rc;
 
 use futures_util::StreamExt;

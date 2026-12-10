@@ -6,7 +6,7 @@
 //! can be. The newest of an app's heads the menu of its icon while the
 //! icon has a dot.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::rc::Rc;
 
 use meridian_toolkit::{

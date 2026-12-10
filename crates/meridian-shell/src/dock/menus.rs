@@ -3,7 +3,7 @@
 //! desktop entry offers, pinning and quitting; a picture's Restore and
 //! Close; a folder's, a drive's and the Trash's own.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use meridian_toolkit::{
     Keystroke, Keysym, MenuItem, View, WidgetInput, headed_menu, menu, style::Style,
 };

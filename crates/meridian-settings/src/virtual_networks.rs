@@ -4,7 +4,7 @@
 //! read-only connection, which asks for no password, each time the page is
 //! shown.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use meridian_toolkit::Widget;
 use std::rc::Rc;
 

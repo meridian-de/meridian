@@ -2,7 +2,7 @@
 //! lock is up the default reader is claimed for the user, when they have
 //! prints on it, and a finger that matches ends the lock.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{
     cell::{Cell, RefCell},
     pin::pin,

@@ -2,7 +2,7 @@
 //! corner, and a click shows the newest things in a grid to open or drag
 //! out. It is read away from the dock, again soon after it changes.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{
     ffi::OsString,
     path::{Path, PathBuf},

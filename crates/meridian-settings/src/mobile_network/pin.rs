@@ -2,7 +2,7 @@
 //! for another, and typed, or the PUK after too many wrong tries, to unlock
 //! a SIM that waits for it.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::rc::Rc;
 
 use meridian_modem::{Lock, Modem};

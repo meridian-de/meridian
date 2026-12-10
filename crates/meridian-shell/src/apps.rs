@@ -1,7 +1,7 @@
 //! The installed application a window belongs to, found by its app id,
 //! which apps set to their desktop file's name or something close to it.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{
     cell::{Cell, OnceCell, RefCell},
     collections::HashMap,

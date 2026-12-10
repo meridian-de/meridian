@@ -1,7 +1,7 @@
 //! The shortcuts meridian takes before the focused window sees the keys.
 
 use meridian_config::groups::{AppShortcut, CustomShortcut, Shortcuts as Kept};
-use meridian_i18n::{tr, tr_noop};
+use meridian_locale::{tr, tr_noop};
 use meridian_toolkit::{
     Align, Font, Insets, Keystroke, Keysym, Modifiers, Sender, View, Weight, Widget, WidgetAccess,
     WidgetInput, WidgetLayout, WidgetLook, accelerator, card_list, column, dialog, entry,

@@ -3,7 +3,7 @@
 //! bar and what happens as it runs low; when the computer suspends, when
 //! the screen blanks and what the power button does.
 
-use meridian_i18n::{tr, tr_noop};
+use meridian_locale::{tr, tr_noop};
 use meridian_toolkit::{Widget, WidgetInput};
 
 use meridian_config::groups;

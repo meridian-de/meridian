@@ -4,7 +4,7 @@
 //! before it given back once the battery charges, unless another was
 //! picked meanwhile.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,

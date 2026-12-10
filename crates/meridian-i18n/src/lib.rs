@@ -1,28 +1,23 @@
-//! The translations of the session's programs, as Fluent catalogs: each
-//! program's English built in, a translation read from
+//! Fluent message catalogs with POSIX locale lookup and English fallback:
+//! each catalog's English is built in, translations are read from
 //! `locale/<language>/<catalogue>.ftl` in the data folders for the
-//! languages the session asks for, and each message taken from the first
-//! of them that has it.
+//! languages the session asks for, and each message is taken from the first
+//! bundle that has it.
 //!
-//! Messages are written by their ids with [`tr!`]: `tr!("lock")`, or
-//! `tr!("saved-name", name = file_name)` for one with variables. A message
-//! an id is kept for and translated later is marked with [`tr_noop!`].
+//! Messages are looked up by id with [`tr!`]: `tr!(@ CATALOGUE, "quit")`, or
+//! `tr!(@ CATALOGUE, "saved-name", name = file_name)` for one with
+//! variables. A message kept as an id and translated later is marked with
+//! [`tr_noop!`].
 
 use std::{borrow::Cow, path::PathBuf, sync::OnceLock};
 
 use fluent_bundle::{FluentArgs, FluentResource, FluentValue, concurrent::FluentBundle};
 use unic_langid::{CharacterDirection, LanguageIdentifier};
 
-/// The catalog every program of the session but the toolkit translates
-/// from.
-pub static MERIDIAN: Catalogue = Catalogue::new(
-    "meridian",
-    include_str!("../../../locale/en-US/meridian.ftl"),
-);
-
-/// The message `id` of a catalog, Meridian's unless one is named first
-/// with `@`, with its variables: `tr!("saved-name", name = file_name)`.
-/// `tr!("id"; &pairs)` takes them as a slice of names and texts.
+/// Looks up `id` in `$catalogue`, with optional variables:
+/// `tr!(@ CATALOGUE, "saved-name", name = file_name)`.
+/// `tr!(@ CATALOGUE, "id"; &pairs)` takes them as a slice of names and
+/// texts.
 #[macro_export]
 macro_rules! tr {
     (@ $catalogue:path, $id:expr) => {
@@ -33,9 +28,6 @@ macro_rules! tr {
     };
     (@ $catalogue:path, $id:expr, $($name:ident = $value:expr),+ $(,)?) => {
         $catalogue.text($id, &[$((stringify!($name), $crate::Arg::from($value))),+])
-    };
-    ($($rest:tt)+) => {
-        $crate::tr!(@ $crate::MERIDIAN, $($rest)+)
     };
 }
 

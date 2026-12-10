@@ -4,7 +4,7 @@
 //! standard input go lines telling what is done with it. What it shows is drawn in the shell's own
 //! look: an icon, a label and a tooltip, a menu and a card it describes.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{
     cell::{Cell, Ref, RefCell},
     collections::{HashMap, VecDeque},

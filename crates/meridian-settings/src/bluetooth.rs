@@ -3,7 +3,7 @@
 //! forgotten; and, while the page is shown, the computer visible to others
 //! and the devices nearby, looked for and paired.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{collections::HashMap, rc::Rc};
 
 use meridian_toolkit::{

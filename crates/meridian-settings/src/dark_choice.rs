@@ -3,7 +3,7 @@
 //! and while it is on, which style's choice the page shows and changes,
 //! the one in use to begin with.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use meridian_toolkit::{View, label, switch_row, toggle_group};
 
 use crate::window::Message;

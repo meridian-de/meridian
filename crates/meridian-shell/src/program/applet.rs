@@ -2,7 +2,7 @@
 //! program describes, in the shell's own look, and what is done with them
 //! told to the program.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},

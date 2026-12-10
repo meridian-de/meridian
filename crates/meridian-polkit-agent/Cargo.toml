@@ -13,7 +13,7 @@ autotests = false
 async-io.workspace = true
 futures-util = { workspace = true, features = ["io", "std"] }
 meridian-desktop.workspace = true
-meridian-i18n.workspace = true
+meridian-locale.workspace = true
 meridian-keyring.workspace = true
 meridian-log.workspace = true
 meridian-loop.workspace = true

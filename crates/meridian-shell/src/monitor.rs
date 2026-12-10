@@ -4,7 +4,7 @@
 
 mod readings;
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{
     cell::{Cell, Ref, RefCell},
     collections::VecDeque,
@@ -125,7 +125,7 @@ pub fn size(bytes: u64) -> String {
 /// `bytes_per_second`, short.
 pub fn rate(bytes_per_second: f64) -> String {
     // Translators: a speed, such as "1.2 MB/s".
-    meridian_i18n::tr!("size-s", size = &size(bytes_per_second as u64))
+    meridian_locale::tr!("size-s", size = &size(bytes_per_second as u64))
 }
 
 type Changed = Rc<dyn Fn()>;

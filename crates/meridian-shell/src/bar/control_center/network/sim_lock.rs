@@ -4,7 +4,7 @@
 //! SIM again without asking when it locks again, as it does whenever the
 //! modem restarts. A card left is not put up again until it is asked for.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::collections::{HashMap, HashSet};
 
 use meridian_modem::{Lock, Sim, State};

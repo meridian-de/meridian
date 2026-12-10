@@ -3,7 +3,7 @@
 //! may have; what they allow is kept with Meridian's keybindings, where
 //! Settings changes it, and the compositor takes the keys from the session.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},

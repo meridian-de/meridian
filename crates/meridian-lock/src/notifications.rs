@@ -2,7 +2,7 @@
 //! never what they say, as the shell's notification server tells for the
 //! apps that let the lock screen show theirs.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::pin::pin;
 
 use futures_util::StreamExt;

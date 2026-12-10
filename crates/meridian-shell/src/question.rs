@@ -4,7 +4,7 @@
 //! Cancel or a click beside the card leaves it unanswered. The card is there
 //! at once, and fades out as one with what it asks.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,

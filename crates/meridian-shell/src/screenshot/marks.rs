@@ -2,7 +2,7 @@
 //! unreadable and numbered steps, in the coordinates of the display they
 //! are painted on.
 
-use meridian_i18n::tr_noop;
+use meridian_locale::tr_noop;
 use meridian_toolkit::{
     Align, Font, Image, Paint, Segment, Trace, View, WidgetLayout, WidgetLook, canvas::Color,
     empty, image_part, label, overlay, path,

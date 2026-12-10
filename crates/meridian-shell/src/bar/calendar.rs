@@ -1,7 +1,7 @@
 //! The clock's card: the day, the month around it, and the time in other
 //! cities. Opened, it starts on today.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 
 use jiff::{Span, civil};
 use meridian_config::groups;

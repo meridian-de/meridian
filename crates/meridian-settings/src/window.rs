@@ -1,7 +1,7 @@
 //! A sidebar of pages beside the one that is open; on a narrow window the
 //! sidebar floats over the page when it is shown.
 
-use meridian_i18n::{tr, tr_noop};
+use meridian_locale::{tr, tr_noop};
 use std::{
     cell::Cell,
     collections::{HashMap, HashSet},

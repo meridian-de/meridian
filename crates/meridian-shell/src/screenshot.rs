@@ -11,7 +11,7 @@ mod marks;
 mod recording;
 mod tool;
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,

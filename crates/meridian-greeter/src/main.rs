@@ -6,7 +6,7 @@
 
 mod keys;
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{
     cell::Cell, io::Write, os::unix::net::UnixStream, path::PathBuf, pin::pin, process::ExitCode,
     rc::Rc,

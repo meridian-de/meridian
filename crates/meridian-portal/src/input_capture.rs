@@ -3,7 +3,7 @@
 //! edge of the screen, as an app sharing them with another computer does.
 //! The compositor takes them and sends them to the app over EIS.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet, VecDeque},

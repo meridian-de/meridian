@@ -1,7 +1,7 @@
 //! The tool's bars: the one to choose the kind of shot with, and the one
 //! to paint with.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use meridian_toolkit::{
     Align, Insets, Paint, View, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook,
     WidgetMaterial, empty, entry, icon, label, overlay, row,

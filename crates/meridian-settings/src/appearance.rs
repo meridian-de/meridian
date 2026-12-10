@@ -2,7 +2,7 @@
 //! animations. The rows read and write TOML settings through `meridian-config`;
 //! the compositor, shell, and apps pick up changes live.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet, VecDeque},
@@ -34,42 +34,42 @@ use meridian_toolkit::files;
 const ACCENTS: [(groups::Accent, &str, u32); 8] = [
     (
         groups::Accent::Teal,
-        meridian_i18n::tr_noop!("teal"),
+        meridian_locale::tr_noop!("teal"),
         0x0f8b8d,
     ),
     (
         groups::Accent::Blue,
-        meridian_i18n::tr_noop!("blue"),
+        meridian_locale::tr_noop!("blue"),
         0x2f6fed,
     ),
     (
         groups::Accent::Violet,
-        meridian_i18n::tr_noop!("violet"),
+        meridian_locale::tr_noop!("violet"),
         0x7856d8,
     ),
     (
         groups::Accent::Pink,
-        meridian_i18n::tr_noop!("pink"),
+        meridian_locale::tr_noop!("pink"),
         0xd6406b,
     ),
     (
         groups::Accent::Orange,
-        meridian_i18n::tr_noop!("orange"),
+        meridian_locale::tr_noop!("orange"),
         0xe0552b,
     ),
     (
         groups::Accent::Amber,
-        meridian_i18n::tr_noop!("amber"),
+        meridian_locale::tr_noop!("amber"),
         0xc27c0e,
     ),
     (
         groups::Accent::Green,
-        meridian_i18n::tr_noop!("green"),
+        meridian_locale::tr_noop!("green"),
         0x4a8f3c,
     ),
     (
         groups::Accent::Slate,
-        meridian_i18n::tr_noop!("slate"),
+        meridian_locale::tr_noop!("slate"),
         0x5f6b7a,
     ),
 ];

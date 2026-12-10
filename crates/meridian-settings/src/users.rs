@@ -5,7 +5,7 @@
 //! is changed through passwd, and the PIN through mdm, each taking the
 //! password.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{path::PathBuf, rc::Rc};
 
 use meridian_dm::pin;

@@ -5,7 +5,7 @@
 //! connection saved for it gets one, to its operator's first access point
 //! for the internet, with data on and none abroad.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::collections::HashMap;
 
 use futures_util::StreamExt;

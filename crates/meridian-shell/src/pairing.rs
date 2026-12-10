@@ -3,7 +3,7 @@
 //! device, or leave to pair or connect, asked on a question card whoever
 //! started the pairing. Only `BlueZ` itself is answered.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,

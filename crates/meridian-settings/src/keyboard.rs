@@ -2,7 +2,7 @@
 //! repeat, and the on-screen keyboard: its row of digits, its glides,
 //! words offered and corrected, and the words the user kept on it.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},

@@ -1,7 +1,7 @@
 //! The system's clock, as timedated keeps it: set from the network or by
 //! hand, and the time zone, chosen from those it lists.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{rc::Rc, time::Duration};
 
 use meridian_config::groups;

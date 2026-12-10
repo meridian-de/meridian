@@ -3,7 +3,7 @@
 //! the ssh keys with whether each is unlocked. A saved secret is never read
 //! here; reading one is for the app that saved it.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,

@@ -4,7 +4,7 @@
 //! page. Search finds pages by them; Settings' own search finds the rows
 //! too and opens a page at the row found.
 
-use meridian_i18n::{tr, tr_noop};
+use meridian_locale::{tr, tr_noop};
 
 /// A page of Settings.
 pub struct Page {

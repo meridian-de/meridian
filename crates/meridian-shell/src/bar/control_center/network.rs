@@ -15,7 +15,7 @@
 mod mobile;
 mod sim_lock;
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{
     collections::{HashMap, HashSet},
     time::Duration,

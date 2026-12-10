@@ -6,7 +6,7 @@
 //! own, and meridian lights the screen for a press on a dark one without
 //! telling the shell.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{cell::RefCell, os::fd::OwnedFd, rc::Rc};
 
 use meridian_config::groups;

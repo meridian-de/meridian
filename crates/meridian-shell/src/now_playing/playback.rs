@@ -2,7 +2,7 @@
 //! fetched and read ahead with the color it has most of, where in the
 //! song the player is, and the pill and the card that show it.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{
     path::PathBuf,
     rc::Rc,

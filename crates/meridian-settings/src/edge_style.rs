@@ -1,7 +1,7 @@
 //! The Style row of the panel or the dock, and the color of a solid one,
 //! which meridian-shell reads.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::rc::Rc;
 
 use meridian_config::groups;

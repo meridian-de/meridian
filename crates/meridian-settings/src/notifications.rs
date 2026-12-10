@@ -2,7 +2,7 @@
 //! Disturb, by hand and on a schedule, whether they show on the lock
 //! screen, and what each app that sent one may do.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use meridian_toolkit::Widget;
 use std::rc::Rc;
 

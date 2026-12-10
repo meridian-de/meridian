@@ -3,7 +3,7 @@
 //! start again without asking, as the portal frontend keeps them in the
 //! permission store; and the keyrings.
 
-use meridian_i18n::{tr, tr_noop};
+use meridian_locale::{tr, tr_noop};
 use std::{cell::Cell, collections::HashMap, rc::Rc};
 
 use futures_util::StreamExt;

@@ -3,7 +3,7 @@
 //! removed, and the system's, turned off for the user alone by a copy of
 //! the entry in the user's directory that is hidden.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{
     ffi::OsString,
     path::{Path, PathBuf},

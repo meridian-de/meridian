@@ -4,7 +4,7 @@
 //! shell's picker and the on-screen keyboard keep alike.
 
 use meridian_config::{Store, groups::PickedEmoji};
-use meridian_i18n::tr_noop;
+use meridian_locale::tr_noop;
 
 const SKIN_TONES: std::ops::RangeInclusive<u32> = 0x1F3FB..=0x1F3FF;
 

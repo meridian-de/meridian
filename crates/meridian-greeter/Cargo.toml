@@ -14,7 +14,7 @@ async-process.workspace = true
 futures-util = { workspace = true, features = ["io", "std"] }
 meridian-dm.workspace = true
 meridian-face.workspace = true
-meridian-i18n.workspace = true
+meridian-locale.workspace = true
 meridian-keyring.workspace = true
 meridian-log.workspace = true
 meridian-loop.workspace = true

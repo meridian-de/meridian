@@ -5,7 +5,7 @@
 //! networks libvirt keeps; and `NetworkManager` as the Wi-Fi page reads it
 //! too.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use meridian_modem::Gsm;

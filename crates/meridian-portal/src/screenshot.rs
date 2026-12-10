@@ -1,7 +1,7 @@
 //! org.freedesktop.impl.portal.Screenshot: a picture of the desktop, or the
 //! color of one pixel of it, for an app that cannot look for itself.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{io::Write, os::unix::fs::OpenOptionsExt, rc::Rc, time::Duration};
 
 use meridian_toolkit::{Display, Pixels};

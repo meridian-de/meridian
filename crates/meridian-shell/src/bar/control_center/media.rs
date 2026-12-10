@@ -3,7 +3,7 @@
 //! player up. With nothing playing it says so. A song the player goes on
 //! to shows on the OSD while the card is closed.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use meridian_toolkit::{
     Align, Insets, View, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial,
     column, overlay, paint, row, symbol,

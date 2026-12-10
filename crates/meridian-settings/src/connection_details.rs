@@ -3,7 +3,7 @@
 //! Wi-Fi, the private address, written back to it; a Wi-Fi network's
 //! password, and a QR code a phone joins it from; and forgetting it.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet, VecDeque},

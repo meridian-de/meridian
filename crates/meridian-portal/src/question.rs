@@ -1,7 +1,7 @@
 //! A deny/grant question in a window of its own, which is what the Access
 //! backend is and what a screenshot asks before it takes one.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{
     cell::{OnceCell, RefCell},
     path::PathBuf,

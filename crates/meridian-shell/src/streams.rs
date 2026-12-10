@@ -5,7 +5,7 @@
 //! asked on the shell's question cards. The Control Center's tile and
 //! Settings start them, the latter through the `stream-connect` action.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,

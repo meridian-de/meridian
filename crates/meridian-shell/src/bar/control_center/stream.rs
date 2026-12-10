@@ -2,7 +2,7 @@
 //! connects to the PC streamed from last, or shows a stream started, and a
 //! page of the PCs paired with, to connect to, show or disconnect.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use meridian_toolkit::{Align, View, WidgetLayout, row, style::Style};
 
 use super::{

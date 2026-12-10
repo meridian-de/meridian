@@ -4,7 +4,7 @@
 //! goes on drawing while the disk syncs it. Until its last write is made a
 //! group shows as changed; once it is, or if it failed, as its file has it.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{cell::RefCell, rc::Rc};
 
 use meridian_config::{Group, Store, groups::DeviceSettings};

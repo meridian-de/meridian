@@ -12,7 +12,7 @@
 //! button opens the overview, and the wheel goes through the workspaces.
 //! A finger does nothing but open the overview and close it.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::rc::Rc;
 
 use meridian_toolkit::{

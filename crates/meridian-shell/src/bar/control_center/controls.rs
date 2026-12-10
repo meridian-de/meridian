@@ -11,7 +11,7 @@
 
 use crate::config;
 use meridian_config::groups;
-use meridian_i18n::{tr, tr_noop};
+use meridian_locale::{tr, tr_noop};
 use std::borrow::Cow;
 
 use meridian_toolkit::{

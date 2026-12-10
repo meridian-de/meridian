@@ -2,7 +2,7 @@
 //! display, or of one with a layout of its own, and the dock's layout, in
 //! their three lanes; applets added, taken off, and dragged between lanes.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{path::PathBuf, rc::Rc, time::Duration};
 
 use meridian_applets::{

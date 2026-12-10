@@ -6,7 +6,7 @@
 //! one more by its code, what each is shown at, and connecting to one,
 //! which the shell does.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{collections::HashMap, ffi::OsStr, net::Ipv4Addr, pin::pin};
 
 use futures_util::{AsyncBufReadExt, AsyncWriteExt, StreamExt};

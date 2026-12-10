@@ -1,7 +1,7 @@
 //! What the Control Center's card is made of: round buttons, and pages
 //! with a way back and a list of choices.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use meridian_toolkit::{
     Align, Axis, Font, Insets, Spring, View, Weight, WidgetAccess, WidgetInput, WidgetLayout,
     WidgetLook, WidgetMaterial, WidgetMotion, column, icon, label, overlay, row, scroll,

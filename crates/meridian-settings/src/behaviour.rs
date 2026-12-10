@@ -3,7 +3,7 @@
 //! whether Num Lock is on as the session starts, which meridian reads, and where and how the
 //! shell saves screenshots and recordings.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use meridian_toolkit::{Widget, WidgetInput, WidgetLook, style::DISABLED, switch_row};
 use std::{collections::HashMap, os::unix::fs::PermissionsExt, rc::Rc};
 

@@ -2,7 +2,7 @@
 //! hides its name, and those joined before with their details, from
 //! `NetworkManager`.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{collections::HashMap, rc::Rc};
 
 use meridian_toolkit::{

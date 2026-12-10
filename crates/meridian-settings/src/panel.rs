@@ -3,7 +3,7 @@
 
 use meridian_applets::Lane;
 use meridian_config::groups;
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use meridian_toolkit::Widget;
 use meridian_toolkit::{Sender, View, section, sections};
 

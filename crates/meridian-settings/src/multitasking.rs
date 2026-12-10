@@ -1,7 +1,7 @@
 //! Workspaces, as many as are used or a number of them.
 
 use meridian_config::groups::Workspaces;
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use meridian_toolkit::{
     Steps, View, Widget, WidgetInput, WidgetLook, card_list, section, sections, spin_row,
     style::DISABLED, switch_row,

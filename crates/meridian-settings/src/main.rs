@@ -49,7 +49,7 @@ mod window_rules;
 
 use std::process::ExitCode;
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use meridian_toolkit::{About, Program};
 
 use crate::window::{Message, Settings};

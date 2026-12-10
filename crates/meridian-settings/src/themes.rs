@@ -1,6 +1,6 @@
 //! The page that picks the themes of GTK 3 apps, icons and the pointer.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::rc::Rc;
 
 use meridian_config::groups::Themes as Kept;

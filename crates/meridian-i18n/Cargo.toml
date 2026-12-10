@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license = "MIT OR Apache-2.0"
-description = "The translations of the Meridian session's programs, as Fluent catalogues"
+description = "Fluent message catalogs with POSIX locale lookup and English fallback"
 repository.workspace = true
 
 [dependencies]
@@ -14,7 +14,6 @@ tracing.workspace = true
 unic-langid = "0.9"
 
 [dev-dependencies]
-fluent-syntax = "0.12"
 tempfile.workspace = true
 
 [lints]

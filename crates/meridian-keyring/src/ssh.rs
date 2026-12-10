@@ -8,7 +8,7 @@
 //! Each ssh client is served on a thread of its own, plain blocking reads
 //! and writes; what needs the user or the keyrings goes to the main loop.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{
     cell::RefCell,
     collections::BTreeMap,

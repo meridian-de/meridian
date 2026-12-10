@@ -2,7 +2,7 @@
 //! a clock, what a program's manifest asks for. Kept by instance, so that
 //! two of a kind each have their own.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::collections::HashMap;
 
 pub use meridian_config::groups::AppletValue;

@@ -15,7 +15,7 @@ mod privacy;
 mod switcher;
 mod tray;
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{
     collections::{HashMap, HashSet},
     rc::Rc,

@@ -6,7 +6,7 @@
 //! its app, found from the process that owns it, as some apps give their
 //! icon another id each time they run.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{
     cell::RefCell,
     path::{Path, PathBuf},

@@ -4,7 +4,7 @@
 //! opens. The terminal, while xdg-terminal-exec is what starts one, heads
 //! its list.
 
-use meridian_i18n::{tr, tr_noop};
+use meridian_locale::{tr, tr_noop};
 use meridian_toolkit::Widget;
 use std::rc::Rc;
 

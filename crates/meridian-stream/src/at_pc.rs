@@ -1,7 +1,7 @@
 //! What a stream asks of the session on the PC: someone there to allow it, and
 //! the machine not to sleep under it.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{
     collections::HashMap,
     os::fd::OwnedFd,

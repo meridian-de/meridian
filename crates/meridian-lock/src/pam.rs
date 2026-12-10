@@ -3,7 +3,7 @@
 #![expect(unsafe_code, reason = "PAM is a C library")]
 
 use meridian_dm::greeter::Conversation;
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{
     ffi::{CStr, CString},
     ptr,

@@ -1,7 +1,7 @@
 //! What Search finds besides the apps, which meridian-shell reads.
 
 use meridian_config::groups;
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use meridian_toolkit::{Sender, View, sections};
 
 use crate::{

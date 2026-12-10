@@ -1,7 +1,7 @@
 //! What is playing, on the lock screen: the cover, the song, and buttons to
 //! go back, play or pause and go on, while there is a player.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{path::PathBuf, rc::Rc};
 
 use meridian_face::look::{DIM, card};

@@ -1,7 +1,7 @@
 //! The client's end: proves itself to a paired PC, gives the password, then
 //! shows pictures as they arrive, whole or not at all.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
     io::{self, BufRead, Write},

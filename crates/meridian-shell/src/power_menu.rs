@@ -4,7 +4,7 @@
 //! menu being the deliberate step; Escape or a tap beside the buttons
 //! closes it.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::rc::Rc;
 
 use meridian_toolkit::{

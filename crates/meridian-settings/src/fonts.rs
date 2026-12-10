@@ -1,7 +1,7 @@
 //! The fonts of apps and titlebars, each shown in itself, and how text is
 //! drawn.
 
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use std::rc::Rc;
 
 use meridian_config::groups::{Antialiasing, Fonts as Kept, Hinting};

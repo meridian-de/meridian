@@ -12,7 +12,7 @@ use std::{
 };
 
 use meridian_config::groups;
-use meridian_i18n::tr;
+use meridian_locale::tr;
 use meridian_media::Playing;
 use meridian_toolkit::{
     Align, Anchor, Component, Context, Display, Font, Insets, KeptPicture, KeyboardInteractivity,

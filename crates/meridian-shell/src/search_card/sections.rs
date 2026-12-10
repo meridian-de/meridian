@@ -4,7 +4,7 @@
 //! several goes under the first section that takes one, in their order.
 
 use meridian_desktop::DesktopEntry;
-use meridian_i18n::tr_noop;
+use meridian_locale::tr_noop;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Section {
