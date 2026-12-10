@@ -308,3 +308,117 @@ fn an_unknown_method_returns_unknown_method_without_stopping_prompt() {
     setup.wait_card();
     asker.stop();
 }
+
+fn call_prompter(
+    connection: &zbus::blocking::Connection,
+    method: &str,
+    path: &str,
+) -> zbus::Result<()> {
+    let callback = OwnedObjectPath::try_from(path).expect("callback path");
+    connection
+        .call_method(
+            Some(PROMPTER),
+            "/org/gnome/keyring/Prompter",
+            Some("org.gnome.keyring.internal.Prompter"),
+            method,
+            &(callback,),
+        )
+        .map(|_| ())
+}
+
+#[test]
+fn sandboxed_caller_is_refused_on_prompter() {
+    let setup = Setup::start();
+    let bus_address = setup.session.session_bus().address();
+    let info = setup.session.directory().join("sandbox-flatpak-info");
+    std::fs::write(&info, "[Application]\nname=org.example.Sandboxed\n")
+        .expect("flatpak-info writes");
+    let socket_dir = bus_address
+        .strip_prefix("unix:path=")
+        .and_then(|rest| rest.split(',').next())
+        .map(std::path::Path::new)
+        .and_then(std::path::Path::parent)
+        .expect("bus socket directory");
+    let script = r"
+import sys, gi
+gi.require_version('Gio', '2.0')
+from gi.repository import Gio, GLib
+
+bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+dest = 'org.gnome.keyring.SystemPrompter'
+path = '/org/gnome/keyring/Prompter'
+iface = 'org.gnome.keyring.internal.Prompter'
+callback = '/org/example/sandboxed'
+
+def expect_denied(method, params):
+    try:
+        bus.call_sync(dest, path, iface, method, params, None, Gio.DBusCallFlags.NONE, 5000, None)
+        sys.exit(f'{method} unexpectedly succeeded')
+    except GLib.Error as err:
+        assert 'AccessDenied' in err.message, f'{method}: {err.message}'
+
+expect_denied('BeginPrompting', GLib.Variant('(o)', (callback,)))
+expect_denied('PerformPrompt', GLib.Variant('(osa{sv}s)', (callback, 'password', {}, '')))
+expect_denied('StopPrompting', GLib.Variant('(o)', (callback,)))
+";
+    let output = std::process::Command::new("bwrap")
+        .args(["--die-with-parent"])
+        .args(["--ro-bind", "/usr", "/usr"])
+        .args(["--symlink", "usr/lib64", "/lib64"])
+        .args(["--symlink", "usr/lib", "/lib"])
+        .args(["--symlink", "usr/bin", "/bin"])
+        .args(["--proc", "/proc", "--dev", "/dev"])
+        .arg("--bind")
+        .args([socket_dir, socket_dir])
+        .arg("--ro-bind")
+        .arg(&info)
+        .arg("/.flatpak-info")
+        .env("DBUS_SESSION_BUS_ADDRESS", bus_address)
+        .args(["python3", "-c", script])
+        .output()
+        .expect("bwrap runs");
+    assert!(
+        output.status.success(),
+        "sandboxed check failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(setup.cards(), 0);
+}
+
+#[test]
+fn one_caller_cannot_exceed_per_sender_waiting_limit() {
+    let setup = Setup::start();
+    let mut first = setup.asker("org.example.First");
+    let second = setup.asker("org.example.Second");
+    first.begin();
+    first.wait_ready();
+    first.perform("password", &[message("Hold active slot")]);
+    setup.wait_card();
+
+    let conn = first.service.connection();
+    for slot in 1..=4 {
+        let path = format!("/org/example/prompt/{slot}");
+        call_prompter(conn, "BeginPrompting", &path).expect("waiting slot within per-sender limit");
+    }
+    let overflow = call_prompter(conn, "BeginPrompting", "/org/example/prompt/5")
+        .expect_err("fifth waiting prompt from same sender must be refused");
+    let remote = match &overflow {
+        zbus::Error::MethodError(name, _, _) => Some(name.as_str()),
+        _ => None,
+    };
+    assert_eq!(
+        remote,
+        Some("org.freedesktop.DBus.Error.Failed"),
+        "{overflow}"
+    );
+
+    second.begin();
+    call_prompter(conn, "StopPrompting", "/org/example/prompt/1")
+        .expect("stopping a waiting prompt frees a slot");
+    call_prompter(conn, "BeginPrompting", "/org/example/prompt/5")
+        .expect("freed waiting slot accepts a new prompt");
+
+    first.stop();
+    second.stop();
+}

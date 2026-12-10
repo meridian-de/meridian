@@ -12,6 +12,7 @@ use std::{
 };
 
 use futures_util::StreamExt;
+use meridian_desktop::access::{Lookups, sandboxed};
 use meridian_keyring::exchange::Exchange;
 use meridian_loop::bus::{self, Outbox, Return};
 use serde::Serialize;
@@ -19,6 +20,8 @@ use zbus::{
     Message, MessageStream,
     fdo::{DBusProxy, RequestNameFlags, RequestNameReply},
     message::Flags,
+    names::BusName,
+    proxy::CacheProperties,
     zvariant::{DynamicType, OwnedObjectPath},
 };
 
@@ -32,6 +35,7 @@ pub const NAME: &str = "org.gnome.keyring.SystemPrompter";
 const PATH: &str = "/org/gnome/keyring/Prompter";
 const INTERFACE: &str = "org.gnome.keyring.internal.Prompter";
 const CALLBACK: &str = "org.gnome.keyring.internal.Prompter.Callback";
+const ACCESS_DENIED: &str = bus::error::ACCESS_DENIED;
 const FAILED: &str = bus::error::FAILED;
 const INVALID_ARGS: &str = bus::error::INVALID_ARGS;
 const INTROSPECTION: &str = r#"<node>
@@ -46,6 +50,9 @@ const INTROSPECTION: &str = r#"<node>
 </node>"#;
 
 const MAX_WAITING: usize = 32;
+// Caps queued prompts per bus connection so one caller cannot fill the global
+// queue and block keyring or pinentry prompts from other clients.
+const MAX_WAITING_PER_SENDER: usize = 4;
 // A caller holding the screen after BeginPrompting has no dialog on screen
 // for the user to dismiss, so reclaim the lock if PerformPrompt does not arrive.
 const PERFORM_WITHIN: Duration = Duration::from_secs(5);
@@ -80,7 +87,54 @@ pub struct Prompter {
     shared: Rc<Shared>,
 }
 
+#[derive(Default)]
+struct Callers {
+    known: HashMap<String, bool>,
+    lookups: Lookups,
+}
+
+impl Callers {
+    fn cached(&self, sender: &str) -> Option<bool> {
+        self.known.get(sender).copied()
+    }
+
+    fn begin_lookup(&mut self, sender: &str) {
+        self.lookups.start(sender);
+    }
+
+    fn finish_lookup(&mut self, sender: &str, allowed: Option<bool>) -> bool {
+        let present = self.lookups.end(sender);
+        match (present, allowed) {
+            (true, Some(allowed)) => {
+                self.known.insert(sender.to_owned(), allowed);
+                allowed
+            }
+            _ => false,
+        }
+    }
+
+    fn left(&mut self, sender: &str) {
+        self.known.remove(sender);
+        self.lookups.left(sender);
+    }
+}
+
+fn queue_room(waiting: &VecDeque<Callback>, sender: &str) -> Result<(), (&'static str, String)> {
+    if waiting.len() >= MAX_WAITING {
+        return Err((FAILED, "too many prompts are waiting".to_owned()));
+    }
+    let from_sender = waiting.iter().filter(|entry| entry.name == sender).count();
+    if from_sender >= MAX_WAITING_PER_SENDER {
+        return Err((
+            FAILED,
+            "too many prompts are waiting for this caller".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 struct Shared {
+    dbus: DBusProxy<'static>,
     outbox: Outbox,
     tasks: RefCell<Vec<meridian_loop::Task>>,
     screen: Rc<Screen>,
@@ -88,6 +142,7 @@ struct Shared {
     waiting: RefCell<VecDeque<Callback>>,
     active: RefCell<Option<Active>>,
     readying: RefCell<HashMap<NonZeroU32, Callback>>,
+    callers: RefCell<Callers>,
 }
 
 impl Prompter {
@@ -97,10 +152,14 @@ impl Prompter {
         // Read from now on, so that no call made once the name is taken is
         // missed.
         let calls = MessageStream::from(&connection);
-        let names = DBusProxy::new(&connection).await?;
+        let names = DBusProxy::builder(&connection)
+            .cache_properties(CacheProperties::No)
+            .build()
+            .await?;
         let owners = names.receive_name_owner_changed().await?;
         let (outbox, sending) = Outbox::sending(&connection);
         let shared = Rc::new(Shared {
+            dbus: names,
             outbox,
             tasks: RefCell::default(),
             screen: Rc::clone(&screen),
@@ -108,13 +167,15 @@ impl Prompter {
             waiting: RefCell::default(),
             active: RefCell::default(),
             readying: RefCell::default(),
+            callers: RefCell::default(),
         });
         shared.tasks.borrow_mut().extend([
             meridian_loop::Task::start(sending),
             meridian_loop::Task::start(answer(Rc::downgrade(&shared), calls)),
             meridian_loop::Task::start(follow_clients(Rc::downgrade(&shared), owners)),
         ]);
-        let owned = names
+        let owned = shared
+            .dbus
             .request_name(
                 NAME.try_into().expect("the prompter's name"),
                 RequestNameFlags::DoNotQueue.into(),
@@ -155,7 +216,7 @@ async fn answer(shared: Weak<Shared>, mut calls: MessageStream) {
             continue;
         };
         match message.message_type() {
-            zbus::message::Type::MethodCall => shared.call(&message),
+            zbus::message::Type::MethodCall => shared.call(&message).await,
             zbus::message::Type::MethodReturn | zbus::message::Type::Error => {
                 shared.replied(&message);
             }
@@ -176,6 +237,7 @@ async fn follow_clients(shared: Weak<Shared>, mut owners: zbus::fdo::NameOwnerCh
             continue;
         }
         let name = args.name().as_str();
+        shared.callers.borrow_mut().left(name);
         let gone: Vec<Callback> = shared
             .waiting
             .borrow()
@@ -197,25 +259,57 @@ async fn follow_clients(shared: Weak<Shared>, mut owners: zbus::fdo::NameOwnerCh
 }
 
 impl Shared {
-    fn call(self: &Rc<Self>, call: &Message) {
+    async fn call(self: &Rc<Self>, call: &Message) {
         if let Some(answer) = bus::standard(call, PATH, INTROSPECTION) {
             self.outbox.reply(call, answer);
             return;
         }
-        let header = call.header();
-        let path = header.path().map(zbus::zvariant::ObjectPath::as_str);
-        let interface = header.interface().map(zbus::names::InterfaceName::as_str);
-        let sender = header.sender().map_or("", |sender| sender.as_str());
-        let method = header.member().map_or("", |member| member.as_str());
-        let answer = self.dispatch(path, interface, sender, method, call);
+        let (path, interface, sender, method) = {
+            let header = call.header();
+            (
+                header.path().map(|path| path.as_str().to_owned()),
+                header.interface().map(|iface| iface.as_str().to_owned()),
+                header.sender().map(|sender| sender.as_str().to_owned()),
+                header.member().map(|member| member.as_str().to_owned()),
+            )
+        };
+        let answer = self
+            .dispatch(
+                path.as_deref(),
+                interface.as_deref(),
+                sender.as_deref(),
+                method.as_deref().unwrap_or(""),
+                call,
+            )
+            .await;
         self.outbox.reply(call, answer.map(|()| Return::empty()));
     }
 
-    fn dispatch(
+    async fn authorize(&self, sender: &str) -> bool {
+        if !sender.starts_with(':') {
+            return false;
+        }
+        if let Some(allowed) = self.callers.borrow().cached(sender) {
+            return allowed;
+        }
+        let Ok(bus_name) = BusName::try_from(sender) else {
+            return false;
+        };
+        self.callers.borrow_mut().begin_lookup(sender);
+        let allowed = self
+            .dbus
+            .get_connection_unix_process_id(bus_name)
+            .await
+            .ok()
+            .map(|pid| !sandboxed(pid));
+        self.callers.borrow_mut().finish_lookup(sender, allowed)
+    }
+
+    async fn dispatch(
         self: &Rc<Self>,
         path: Option<&str>,
         interface: Option<&str>,
-        sender: &str,
+        sender: Option<&str>,
         method: &str,
         call: &Message,
     ) -> Result<(), (&'static str, String)> {
@@ -229,6 +323,15 @@ impl Shared {
             return Err((
                 bus::error::UNKNOWN_INTERFACE,
                 format!("no interface {}", interface.unwrap_or("")),
+            ));
+        }
+        let Some(sender) = sender.filter(|sender| !sender.is_empty()) else {
+            return Err((ACCESS_DENIED, "caller identity is unavailable".to_owned()));
+        };
+        if !self.authorize(sender).await {
+            return Err((
+                ACCESS_DENIED,
+                "sandboxed caller cannot access the system prompter".to_owned(),
             ));
         }
         let callback_of = |object_path: OwnedObjectPath| Callback {
@@ -307,9 +410,7 @@ impl Shared {
                 "already begun prompting for this callback".to_owned(),
             ));
         }
-        if self.waiting.borrow().len() >= MAX_WAITING {
-            return Err((FAILED, "too many prompts are waiting".to_owned()));
-        }
+        queue_room(&self.waiting.borrow(), &callback.name)?;
         self.waiting.borrow_mut().push_back(callback);
         self.schedule_next();
         Ok(())
@@ -506,5 +607,61 @@ impl Shared {
                 shared.stop(&callback, true);
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::VecDeque;
+
+    use super::{Callback, Callers, MAX_WAITING, MAX_WAITING_PER_SENDER, queue_room};
+
+    #[test]
+    fn caller_cache_fails_closed_on_errors_and_disconnects() {
+        let mut callers = Callers::default();
+
+        callers.begin_lookup(":1.10");
+        assert!(callers.finish_lookup(":1.10", Some(true)));
+        assert_eq!(callers.cached(":1.10"), Some(true));
+        callers.left(":1.10");
+        assert_eq!(callers.cached(":1.10"), None);
+
+        callers.begin_lookup(":1.11");
+        assert!(!callers.finish_lookup(":1.11", Some(false)));
+        assert_eq!(callers.cached(":1.11"), Some(false));
+
+        callers.begin_lookup(":1.12");
+        assert!(!callers.finish_lookup(":1.12", None));
+        assert_eq!(callers.cached(":1.12"), None);
+
+        callers.begin_lookup(":1.13");
+        callers.left(":1.13");
+        assert!(!callers.finish_lookup(":1.13", Some(true)));
+        assert_eq!(callers.cached(":1.13"), None);
+    }
+
+    #[test]
+    fn queue_room_caps_each_sender_and_total_waiting() {
+        let mut waiting = VecDeque::new();
+        for slot in 0..MAX_WAITING_PER_SENDER {
+            assert!(queue_room(&waiting, ":1.1").is_ok());
+            waiting.push_back(Callback {
+                name: ":1.1".to_owned(),
+                path: format!("/p/{slot}"),
+            });
+        }
+        assert!(queue_room(&waiting, ":1.1").is_err());
+        assert!(queue_room(&waiting, ":1.2").is_ok());
+
+        waiting.pop_front();
+        assert!(queue_room(&waiting, ":1.1").is_ok());
+
+        for slot in waiting.len()..MAX_WAITING {
+            waiting.push_back(Callback {
+                name: format!(":1.{slot}"),
+                path: format!("/p/{slot}"),
+            });
+        }
+        assert!(queue_room(&waiting, ":1.999").is_err());
     }
 }
