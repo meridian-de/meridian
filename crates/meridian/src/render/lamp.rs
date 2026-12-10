@@ -218,14 +218,14 @@ impl Bend {
     fn down_at(&self, y: f64) -> f64 {
         let (mut above, mut below) = (0.0, 1.0);
         for _ in 0..52 {
-            let middle = (above + below) * 0.5;
+            let middle = f64::midpoint(above, below);
             if self.row_at(middle) < y {
                 above = middle;
             } else {
                 below = middle;
             }
         }
-        (above + below) * 0.5
+        f64::midpoint(above, below)
     }
 
     fn sides_at(&self, row: f64) -> [f64; 2] {

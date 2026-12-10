@@ -374,7 +374,6 @@ fn hand_over(command: &mut Command, moved: &[OwnedFd]) {
 
 /// Being the spawner, on the socket Meridian hands it as standard input,
 /// until Meridian ends.
-#[must_use]
 pub fn serve() -> ExitCode {
     let socket = match set_up() {
         Ok(socket) => socket,
