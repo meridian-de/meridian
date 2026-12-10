@@ -11,7 +11,7 @@ repository.workspace = true
 async-channel.workspace = true
 async-process.workspace = true
 meridian-loop.workspace = true
-rustix = { workspace = true, features = ["fs"] }
+rustix = { workspace = true, features = ["fs", "process"] }
 thiserror.workspace = true
 
 [lints]

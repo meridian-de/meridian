@@ -8,10 +8,11 @@ mod dimensions;
 pub use dimensions::dimensions;
 
 use std::{
+    ffi::OsStr,
     fs::File,
     io::{self, Read, Seek, Write},
     num::NonZero,
-    os::unix::fs::OpenOptionsExt,
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     process::ExitStatus,
     sync::{Arc, OnceLock},
@@ -22,6 +23,9 @@ use std::{
 /// Keeps one caller from copying unbounded data into a memfd before the
 /// sandboxed loader rejects it.
 const MAX_ENCODED_BYTES: usize = 64 * 1024 * 1024;
+
+const LOADER_NAME: &str = "meridian-picture-loader";
+const FLATPAK_LIBEXECDIR: &str = "/app/libexec";
 
 const LIBEXECDIR: &str = match option_env!("LIBEXECDIR") {
     Some(directory) => directory,
@@ -86,13 +90,86 @@ pub enum LoadError {
     },
 }
 
-/// The loader: `MERIDIAN_PICTURE_LOADER` when it is set, for a build not
-/// installed, else the one installed.
+struct LoaderEnv<'a> {
+    env_override: Option<&'a OsStr>,
+    flatpak_libexec: Option<&'a Path>,
+    libexec_dir: &'a Path,
+    current_exe: Option<&'a Path>,
+    path_env: Option<&'a OsStr>,
+    euid: u32,
+}
+
+fn is_executable_file(path: &Path) -> bool {
+    path.is_file() && rustix::fs::access(path, rustix::fs::Access::EXEC_OK).is_ok()
+}
+
+const fn is_trusted_dir_metadata(is_dir: bool, uid: u32, mode: u32, euid: u32) -> bool {
+    if !is_dir {
+        return false;
+    }
+    if uid == 0 {
+        (mode & 0o022) == 0
+    } else {
+        uid == euid && (mode & 0o002) == 0
+    }
+}
+
+fn is_trusted_dir(dir: &Path, euid: u32) -> bool {
+    std::fs::metadata(dir)
+        .is_ok_and(|meta| is_trusted_dir_metadata(meta.is_dir(), meta.uid(), meta.mode(), euid))
+}
+
+fn find_in_path(path_env: &OsStr, euid: u32) -> Option<PathBuf> {
+    std::env::split_paths(path_env)
+        .filter(|dir| !dir.as_os_str().is_empty() && dir.is_absolute() && is_trusted_dir(dir, euid))
+        .map(|dir| dir.join(LOADER_NAME))
+        .find(|candidate| is_executable_file(candidate))
+}
+
+fn loader_from(env: &LoaderEnv<'_>) -> PathBuf {
+    if let Some(override_path) = env.env_override.filter(|value| !value.is_empty()) {
+        return PathBuf::from(override_path);
+    }
+    if let Some(dir) = env.flatpak_libexec {
+        let candidate = dir.join(LOADER_NAME);
+        if is_executable_file(&candidate) {
+            return candidate;
+        }
+    }
+    let libexec_candidate = env.libexec_dir.join(LOADER_NAME);
+    if is_executable_file(&libexec_candidate) {
+        return libexec_candidate;
+    }
+    if let Some(dir) = env.current_exe.and_then(Path::parent) {
+        let candidate = dir.join(LOADER_NAME);
+        if is_executable_file(&candidate) {
+            return candidate;
+        }
+    }
+    if let Some(candidate) = env.path_env.and_then(|path| find_in_path(path, env.euid)) {
+        return candidate;
+    }
+    libexec_candidate
+}
+
+/// The loader: `MERIDIAN_PICTURE_LOADER` when set and non-empty, else
+/// `/app/libexec` inside Flatpak, `LIBEXECDIR`, the executable's directory,
+/// or a trusted `PATH` directory, falling back to `LIBEXECDIR`.
 pub fn loader() -> PathBuf {
-    std::env::var_os("MERIDIAN_PICTURE_LOADER").map_or_else(
-        || Path::new(LIBEXECDIR).join("meridian-picture-loader"),
-        PathBuf::from,
-    )
+    let env_override = std::env::var_os("MERIDIAN_PICTURE_LOADER");
+    let flatpak_libexec = Path::new("/.flatpak-info")
+        .exists()
+        .then_some(Path::new(FLATPAK_LIBEXECDIR));
+    let current_exe = std::env::current_exe().ok();
+    let path_env = std::env::var_os("PATH");
+    loader_from(&LoaderEnv {
+        env_override: env_override.as_deref(),
+        flatpak_libexec,
+        libexec_dir: Path::new(LIBEXECDIR),
+        current_exe: current_exe.as_deref(),
+        path_env: path_env.as_deref(),
+        euid: rustix::process::geteuid().as_raw(),
+    })
 }
 
 /// The picture in the file at `path`, within `largest` pixels a side when
@@ -553,5 +630,183 @@ mod tests {
         assert_eq!(pixel_bytes(16_385, 16_384), None);
         assert_eq!(pixel_bytes(0x8000_0000, 0x8000_0000), None);
         assert_eq!(pixel_bytes(0, 1), None);
+    }
+
+    struct TestDir(std::path::PathBuf);
+
+    impl TestDir {
+        fn new(label: &str) -> Self {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let id = NEXT.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "meridian-picture-test-{label}-{}-{id}",
+                std::process::id()
+            ));
+            std::fs::create_dir_all(&path).expect("test dir created");
+            Self(path)
+        }
+
+        fn subdir(&self, name: &str, mode: u32) -> std::path::PathBuf {
+            use std::os::unix::fs::PermissionsExt as _;
+            let dir = self.0.join(name);
+            std::fs::create_dir_all(&dir).expect("subdir created");
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode))
+                .expect("dir permissions set");
+            dir
+        }
+
+        fn write_loader(dir: &std::path::Path, mode: u32) -> std::path::PathBuf {
+            use std::os::unix::fs::PermissionsExt as _;
+            let file = dir.join(super::LOADER_NAME);
+            std::fs::write(&file, b"#!/bin/sh\n").expect("loader written");
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode))
+                .expect("file permissions set");
+            file
+        }
+    }
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn loader_resolution_respects_precedence_and_trusts_only_safe_executables() {
+        use std::{ffi::OsStr, path::Path};
+
+        let root = TestDir::new("loader");
+        let euid = rustix::process::geteuid().as_raw();
+        let flatpak_dir = root.subdir("flatpak", 0o755);
+        let libexec_dir = root.subdir("libexec", 0o755);
+        let exe_dir = root.subdir("exe", 0o755);
+        let empty_dir = root.subdir("empty", 0o755);
+        let flatpak_loader = TestDir::write_loader(&flatpak_dir, 0o755);
+        let libexec_loader = TestDir::write_loader(&libexec_dir, 0o755);
+        let exe_loader = TestDir::write_loader(&exe_dir, 0o755);
+        let current_exe = exe_dir.join("app-bin");
+
+        assert_eq!(
+            super::loader_from(&super::LoaderEnv {
+                env_override: Some(OsStr::new("/custom/loader")),
+                flatpak_libexec: Some(&flatpak_dir),
+                libexec_dir: &libexec_dir,
+                current_exe: Some(&current_exe),
+                path_env: None,
+                euid,
+            }),
+            Path::new("/custom/loader")
+        );
+
+        assert_eq!(
+            super::loader_from(&super::LoaderEnv {
+                env_override: Some(OsStr::new("")),
+                flatpak_libexec: Some(&flatpak_dir),
+                libexec_dir: &libexec_dir,
+                current_exe: Some(&current_exe),
+                path_env: None,
+                euid,
+            }),
+            flatpak_loader
+        );
+
+        assert_eq!(
+            super::loader_from(&super::LoaderEnv {
+                env_override: None,
+                flatpak_libexec: None,
+                libexec_dir: &libexec_dir,
+                current_exe: Some(&current_exe),
+                path_env: None,
+                euid,
+            }),
+            libexec_loader
+        );
+
+        assert_eq!(
+            super::loader_from(&super::LoaderEnv {
+                env_override: None,
+                flatpak_libexec: None,
+                libexec_dir: &empty_dir,
+                current_exe: Some(&current_exe),
+                path_env: None,
+                euid,
+            }),
+            exe_loader
+        );
+
+        assert_eq!(
+            super::loader_from(&super::LoaderEnv {
+                env_override: None,
+                flatpak_libexec: None,
+                libexec_dir: &empty_dir,
+                current_exe: None,
+                path_env: None,
+                euid,
+            }),
+            empty_dir.join(super::LOADER_NAME)
+        );
+    }
+
+    #[test]
+    fn loader_path_fallback_skips_relative_world_writable_and_non_executable_entries() {
+        let root = TestDir::new("path");
+        let euid = rustix::process::geteuid().as_raw();
+        let empty_dir = root.subdir("empty", 0o755);
+        let world_dir = root.subdir("world", 0o777);
+        let decoy_dir = root.subdir("decoy", 0o755);
+        let trusted_mode = if euid == 0 { 0o755 } else { 0o775 };
+        let trusted_dir = root.subdir("trusted", trusted_mode);
+        let strict_dir = root.subdir("strict", 0o755);
+        let _world_loader = TestDir::write_loader(&world_dir, 0o755);
+        let _decoy_loader = TestDir::write_loader(&decoy_dir, 0o644);
+        let trusted_loader = TestDir::write_loader(&trusted_dir, 0o755);
+        let strict_loader = TestDir::write_loader(&strict_dir, 0o755);
+
+        let path_env = std::env::join_paths([
+            std::path::PathBuf::new(),
+            std::path::PathBuf::from("."),
+            std::path::PathBuf::from("relative/bin"),
+            world_dir,
+            decoy_dir,
+            trusted_dir,
+        ])
+        .expect("joined PATH");
+
+        assert_eq!(
+            super::loader_from(&super::LoaderEnv {
+                env_override: None,
+                flatpak_libexec: None,
+                libexec_dir: &empty_dir,
+                current_exe: None,
+                path_env: Some(path_env.as_os_str()),
+                euid,
+            }),
+            trusted_loader
+        );
+
+        assert_eq!(
+            super::loader_from(&super::LoaderEnv {
+                env_override: None,
+                flatpak_libexec: None,
+                libexec_dir: &empty_dir,
+                current_exe: None,
+                path_env: Some(strict_dir.as_os_str()),
+                euid,
+            }),
+            strict_loader
+        );
+    }
+
+    #[test]
+    fn trusted_dir_metadata_checks_owner_and_write_bits() {
+        assert!(!super::is_trusted_dir_metadata(false, 0, 0o755, 1000));
+        assert!(super::is_trusted_dir_metadata(true, 0, 0o755, 1000));
+        assert!(!super::is_trusted_dir_metadata(true, 0, 0o775, 1000));
+        assert!(!super::is_trusted_dir_metadata(true, 0, 0o757, 1000));
+        assert!(super::is_trusted_dir_metadata(true, 1000, 0o755, 1000));
+        assert!(super::is_trusted_dir_metadata(true, 1000, 0o775, 1000));
+        assert!(!super::is_trusted_dir_metadata(true, 1000, 0o757, 1000));
+        assert!(!super::is_trusted_dir_metadata(true, 1001, 0o755, 1000));
     }
 }
