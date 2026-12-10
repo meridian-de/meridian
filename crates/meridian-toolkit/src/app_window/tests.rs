@@ -316,7 +316,7 @@ fn page_leading_controls_are_preserved_after_back_button() {
     let (leading, _, _) = find_key(&root, Key::of("leading")).expect("leading capsule");
     let row = &leading.children[0];
     assert_eq!(row.children.len(), 3, "back button plus both leading items");
-    assert!(row.children[0].key == Some(Key::of("back")));
+    assert_eq!(row.children[0].key, Some(Key::of("back")));
     assert!(row.children[0].place.x < row.children[1].place.x);
     assert!(row.children[1].place.x < row.children[2].place.x);
     let labels = labels_of(&root);
