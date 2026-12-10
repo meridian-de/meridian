@@ -5,12 +5,12 @@ const EN_US: &str = include_str!("../locale/en-US/meridian-toolkit.ftl");
 const RU: &str = include_str!("../locale/ru/meridian-toolkit.ftl");
 const UK: &str = include_str!("../locale/uk/meridian-toolkit.ftl");
 
-pub(crate) static CATALOGUE: meridian_i18n::Catalogue =
-    meridian_i18n::Catalogue::with_builtins("meridian-toolkit", EN_US, &[("ru", RU), ("uk", UK)]);
+pub(crate) static CATALOG: meridian_i18n::Catalog =
+    meridian_i18n::Catalog::with_builtins("meridian-toolkit", EN_US, &[("ru", RU), ("uk", UK)]);
 
 macro_rules! tr {
     ($($message:tt)+) => {
-        meridian_i18n::tr!(@ $crate::i18n::CATALOGUE, $($message)+)
+        meridian_i18n::tr!(@ $crate::i18n::CATALOG, $($message)+)
     };
 }
 

@@ -1,11 +1,11 @@
 //! Fluent message catalogs with POSIX locale lookup and English fallback:
 //! each catalog's English is built in, translations are read from
-//! `locale/<language>/<catalogue>.ftl` in the data folders for the
+//! `locale/<language>/<catalog>.ftl` in the data folders for the
 //! languages the session asks for, and each message is taken from the first
 //! bundle that has it.
 //!
-//! Messages are looked up by id with [`tr!`]: `tr!(@ CATALOGUE, "quit")`, or
-//! `tr!(@ CATALOGUE, "saved-name", name = file_name)` for one with
+//! Messages are looked up by id with [`tr!`]: `tr!(@ CATALOG, "quit")`, or
+//! `tr!(@ CATALOG, "saved-name", name = file_name)` for one with
 //! variables. A message kept as an id and translated later is marked with
 //! [`tr_noop!`].
 
@@ -14,20 +14,29 @@ use std::{borrow::Cow, path::PathBuf, sync::OnceLock};
 use fluent_bundle::{FluentArgs, FluentResource, FluentValue, concurrent::FluentBundle};
 use unic_langid::{CharacterDirection, LanguageIdentifier};
 
-/// Looks up `id` in `$catalogue`, with optional variables:
-/// `tr!(@ CATALOGUE, "saved-name", name = file_name)`.
-/// `tr!(@ CATALOGUE, "id"; &pairs)` takes them as a slice of names and
+/// Looks up `id` in `$catalog`, with optional variables:
+/// `tr!(@ CATALOG, "saved-name", name = file_name)`.
+/// `tr!(@ CATALOG, "id"; &pairs)` takes them as a slice of names and
 /// texts.
 #[macro_export]
 macro_rules! tr {
-    (@ $catalogue:path, $id:expr) => {
-        $catalogue.text($id, &[])
+    (@ $catalog:expr, $id:expr $(,)?) => {
+        $crate::Catalog::text(&$catalog, $id, &[])
     };
-    (@ $catalogue:path, $id:expr; $pairs:expr) => {
-        $catalogue.text_with($id, $pairs)
+    (@ $catalog:expr, $id:expr; $pairs:expr $(,)?) => {
+        $crate::Catalog::text_with(&$catalog, $id, $pairs)
     };
-    (@ $catalogue:path, $id:expr, $($name:ident = $value:expr),+ $(,)?) => {
-        $catalogue.text($id, &[$((stringify!($name), $crate::Arg::from($value))),+])
+    (@ $catalog:expr, $id:expr, $($name:ident = $value:expr),+ $(,)?) => {
+        $crate::Catalog::text(
+            &$catalog,
+            $id,
+            &[$((::core::stringify!($name), $crate::Arg::from($value))),+],
+        )
+    };
+    ($($invalid:tt)*) => {
+        ::core::compile_error!(
+            "tr! requires a catalog: tr!(@ CATALOG, \"id\") or tr!(@ CATALOG, \"id\", key = value)"
+        )
     };
 }
 
@@ -86,21 +95,35 @@ impl<'a> From<Cow<'a, str>> for Arg<'a> {
 
 macro_rules! numbers {
     ($($number:ty),+) => {
-        $(impl From<$number> for Arg<'_> {
-            fn from(number: $number) -> Self {
-                Arg::Number(f64::from(number))
+        $(
+            impl From<$number> for Arg<'_> {
+                fn from(number: $number) -> Self {
+                    Arg::Number(f64::from(number))
+                }
             }
-        })+
+            impl From<&$number> for Arg<'_> {
+                fn from(number: &$number) -> Self {
+                    Arg::Number(f64::from(*number))
+                }
+            }
+        )+
     };
 }
 
 macro_rules! counts {
     ($($count:ty),+) => {
-        $(impl From<$count> for Arg<'_> {
-            fn from(count: $count) -> Self {
-                Arg::Number(count as f64)
+        $(
+            impl From<$count> for Arg<'_> {
+                fn from(count: $count) -> Self {
+                    Arg::Number(count as f64)
+                }
             }
-        })+
+            impl From<&$count> for Arg<'_> {
+                fn from(count: &$count) -> Self {
+                    Arg::Number(*count as f64)
+                }
+            }
+        )+
     };
 }
 
@@ -109,14 +132,14 @@ counts!(u64, usize, i64, isize);
 
 /// A program's messages: its English, and the translations found for the
 /// session's languages, read the first time a message is asked for.
-pub struct Catalogue {
+pub struct Catalog {
     name: &'static str,
     english: &'static str,
     builtins: &'static [(&'static str, &'static str)],
     bundles: OnceLock<Vec<FluentBundle<FluentResource>>>,
 }
 
-impl Catalogue {
+impl Catalog {
     /// The catalog `name`, with `english` as its own messages, the
     /// contents of its `en-US/<name>.ftl`.
     pub const fn new(name: &'static str, english: &'static str) -> Self {
@@ -165,7 +188,7 @@ impl Catalogue {
         id.to_owned()
     }
 
-    /// [`Catalogue::text`] with variables that are all texts.
+    /// [`Catalog::text`] with variables that are all texts.
     pub fn text_with(&self, id: &str, pairs: &[(&str, &str)]) -> String {
         let args: Vec<(&str, Arg)> = pairs
             .iter()
@@ -289,7 +312,7 @@ fn posix_language(posix: &str) -> Option<LanguageIdentifier> {
 mod tests {
     use std::path::PathBuf;
 
-    use super::{Catalogue, languages};
+    use super::{Catalog, languages};
 
     const ENGLISH: &str = "\
 saved-name = Saved { $name }
@@ -301,38 +324,63 @@ files-left =
 quit = Quit
 ";
 
-    fn with_german(german: &str) -> (Catalogue, tempfile::TempDir) {
+    fn with_german(german: &str) -> (Catalog, tempfile::TempDir) {
         let data = tempfile::tempdir().expect("a folder");
         let folder = data.path().join("locale/de");
         std::fs::create_dir_all(&folder).expect("the language's folder");
         std::fs::write(folder.join("test.ftl"), german).expect("the translation");
-        let catalogue = Catalogue::new("test", ENGLISH);
+        let catalog = Catalog::new("test", ENGLISH);
         let chosen = languages(Some("de_DE.UTF-8"), None);
-        let loaded = catalogue.load(&chosen, &[PathBuf::from(data.path())]);
-        assert!(catalogue.bundles.set(loaded).is_ok());
-        (catalogue, data)
+        let loaded = catalog.load(&chosen, &[PathBuf::from(data.path())]);
+        assert!(catalog.bundles.set(loaded).is_ok());
+        (catalog, data)
     }
 
     #[test]
     fn a_message_is_taken_from_the_translation_and_english_where_it_has_none() {
-        let (catalogue, _data) = with_german("saved-name = { $name } gespeichert\n");
+        let (catalog, _data) = with_german("saved-name = { $name } gespeichert\n");
         assert_eq!(
-            crate::tr!(@ catalogue, "saved-name", name = "notes.txt"),
+            crate::tr!(@ catalog, "saved-name", name = "notes.txt"),
             "notes.txt gespeichert"
         );
-        assert_eq!(crate::tr!(@ catalogue, "quit"), "Quit");
-        assert_eq!(crate::tr!(@ catalogue, "nowhere"), "nowhere");
+        assert_eq!(crate::tr!(@ catalog, "quit"), "Quit");
+        assert_eq!(crate::tr!(@ catalog, "quit",), "Quit");
+        assert_eq!(crate::tr!(@ catalog, "nowhere"), "nowhere");
+    }
+
+    #[test]
+    fn tr_accepts_catalog_expressions_and_borrowed_numbers() {
+        struct Holder {
+            catalog: Catalog,
+        }
+        let (catalog, _data) = with_german("");
+        let holder = Holder { catalog };
+        let one = 1_u32;
+        let three = 3_usize;
+        assert_eq!(crate::tr!(@ &holder.catalog, "quit"), "Quit");
+        assert_eq!(
+            crate::tr!(@ holder.catalog, "saved-name"; &[("name", "a.txt")]),
+            "Saved a.txt"
+        );
+        assert_eq!(
+            crate::tr!(@ holder.catalog, "files-left", count = &one),
+            "One file left"
+        );
+        assert_eq!(
+            crate::tr!(@ holder.catalog, "files-left", count = &three,),
+            "3 files left"
+        );
     }
 
     #[test]
     fn a_count_chooses_the_form_its_language_has_for_it() {
-        let (catalogue, _data) = with_german("");
+        let (catalog, _data) = with_german("");
         assert_eq!(
-            crate::tr!(@ catalogue, "files-left", count = 1),
+            crate::tr!(@ catalog, "files-left", count = 1),
             "One file left"
         );
         assert_eq!(
-            crate::tr!(@ catalogue, "files-left", count = 3_usize),
+            crate::tr!(@ catalog, "files-left", count = 3_usize),
             "3 files left"
         );
     }

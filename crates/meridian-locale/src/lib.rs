@@ -6,10 +6,10 @@
 
 #[doc(hidden)]
 pub use meridian_i18n as __i18n;
-pub use meridian_i18n::{Catalogue, tr_noop};
+pub use meridian_i18n::{Catalog, tr_noop};
 
 /// The catalog used by the Meridian session's programs.
-pub static MERIDIAN: Catalogue = Catalogue::new(
+pub static MERIDIAN: Catalog = Catalog::new(
     "meridian",
     include_str!("../../../locale/en-US/meridian.ftl"),
 );
@@ -32,6 +32,7 @@ mod tests {
     fn tr_macros_resolve_session_messages() {
         let search = crate::tr!("search");
         assert!(!search.is_empty() && search != "search", "{search}");
+        assert_eq!(crate::tr!("search",), search);
         assert!(crate::tr!("secret-of-app", app = "demo").contains("demo"));
         assert!(crate::tr!("secret-of-app"; &[("app", "demo")]).contains("demo"));
         assert_eq!(tr_noop!("search"), "search");
