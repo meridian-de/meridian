@@ -530,7 +530,11 @@ fn past_their_limits() -> Vec<Edit> {
 }
 
 #[test]
-#[expect(clippy::float_cmp, reason = "values kept at their bounds exactly")]
+#[expect(
+    clippy::allow_attributes,
+    reason = "float_cmp in tests differs across clippy versions"
+)]
+#[allow(clippy::float_cmp, reason = "values kept at their bounds exactly")]
 fn edits_past_their_limits_are_written_within_them() {
     let edits = past_their_limits();
     for edit in &edits {

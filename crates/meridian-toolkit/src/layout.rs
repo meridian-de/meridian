@@ -7,7 +7,11 @@ pub(crate) mod form;
 mod measure;
 mod scrolled;
 #[cfg(test)]
-#[expect(clippy::float_cmp, reason = "layout on whole pixels gives exact sizes")]
+#[expect(
+    clippy::allow_attributes,
+    reason = "float_cmp in tests differs across clippy versions"
+)]
+#[allow(clippy::float_cmp, reason = "layout on whole pixels gives exact sizes")]
 mod tests;
 pub(crate) mod text;
 

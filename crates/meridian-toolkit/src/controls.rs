@@ -1228,7 +1228,11 @@ pub(crate) fn chosen(look: &mut Look, style: &Style, on_glass: bool) {
 }
 
 #[cfg(test)]
-#[expect(clippy::float_cmp, reason = "colours are compared as they were given")]
+#[expect(
+    clippy::allow_attributes,
+    reason = "float_cmp in tests differs across clippy versions"
+)]
+#[allow(clippy::float_cmp, reason = "colours are compared as they were given")]
 mod tests {
     use meridian_canvas::{Edit, NodeData};
     use meridian_style::{Choices, Scheme, Style, Tier, alpha};
