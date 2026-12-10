@@ -107,6 +107,7 @@ parley = "0.13"
 percent-encoding = "2.3"
 pipewire = "0.10"
 png = "0.18"
+qrcode = { version = "0.15", default-features = false }
 quick-xml = { version = "0.42", features = ["serialize"] }
 realfft = "3.5"
 reis = "0.7"
