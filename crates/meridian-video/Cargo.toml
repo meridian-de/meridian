@@ -6,7 +6,6 @@ rust-version.workspace = true
 license = "MIT OR Apache-2.0"
 description = "Frames of the Meridian compositor converted and encoded on the GPU through Vulkan Video"
 repository.workspace = true
-publish = false
 autotests = false
 
 [features]
