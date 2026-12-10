@@ -1,10 +1,10 @@
 //! What needs unsafe code: memory for secrets in the clear, on pages of
 //! their own kept out of swap and core dumps and wiped before they go
-//! back, and the socket systemd passes.
+//! back.
 
 #![expect(
     unsafe_code,
-    reason = "mapping pages and taking a passed descriptor are unsafe in rustix and std"
+    reason = "mapping and locking secret pages is unsafe in rustix and std"
 )]
 
 use std::{fmt, ptr, ptr::NonNull, slice};
@@ -127,36 +127,6 @@ pub fn harden() {
     if let Err(error) = process::setrlimit(Resource::Core, none) {
         tracing::warn!("the process can leave a core dump: {error}");
     }
-}
-
-/// The sockets systemd passed, as `sd_listen_fds(3)` describes, by the
-/// names their units give them; each closed on exec, so that what the
-/// daemon runs does not hold them.
-pub fn passed_sockets() -> Vec<(String, std::os::fd::OwnedFd)> {
-    const FIRST: std::os::fd::RawFd = 3;
-    let pid: Option<u32> = std::env::var("LISTEN_PID")
-        .ok()
-        .and_then(|pid| pid.parse().ok());
-    let count: Option<i32> = std::env::var("LISTEN_FDS")
-        .ok()
-        .and_then(|count| count.parse().ok());
-    let (Some(pid), Some(count)) = (pid, count) else {
-        return Vec::new();
-    };
-    if pid != std::process::id() || !(1..=16).contains(&count) {
-        return Vec::new();
-    }
-    let names = std::env::var("LISTEN_FDNAMES").unwrap_or_default();
-    let mut names = names.split(':');
-    (FIRST..FIRST + count)
-        .map(|fd| {
-            // SAFETY: systemd passed these to this process for it to own,
-            // and nothing else in it took them: this runs once, at start.
-            let fd: std::os::fd::OwnedFd = unsafe { std::os::fd::FromRawFd::from_raw_fd(fd) };
-            let _ = rustix::io::fcntl_setfd(&fd, rustix::io::FdFlags::CLOEXEC);
-            (names.next().unwrap_or_default().to_owned(), fd)
-        })
-        .collect()
 }
 
 #[cfg(test)]

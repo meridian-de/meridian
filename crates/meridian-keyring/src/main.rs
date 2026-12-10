@@ -51,10 +51,10 @@ fn main() -> ExitCode {
         }
     };
     let daemon = Daemon::start(bus.inner().clone(), store);
-    let mut passed = sys::passed_sockets();
+    let mut passed = meridian_desktop::system::activated_unix_listeners();
     let mut passed = |name: &str| {
         let at = passed.iter().position(|(passed, _)| passed == name)?;
-        Some(passed.remove(at).1)
+        Some(std::os::fd::OwnedFd::from(passed.remove(at).1))
     };
     let Some(runtime) = meridian_dirs::runtime_dir() else {
         tracing::error!("no XDG_RUNTIME_DIR to put the keyring's sockets in");
