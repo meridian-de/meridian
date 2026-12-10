@@ -42,7 +42,7 @@ paths := "sed -e 's|@bindir@|" + prefix + "/bin|g' -e 's|@libexecdir@|" + libexe
 # The translated catalogs, Meridian's and the toolkit's.
 translations := `ls locale/*/meridian.ftl crates/meridian-toolkit/locale/*/meridian-toolkit.ftl | grep -v /en-US/ | tr '\n' ' ' || true`
 version := `sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1`
-issues := "https://github.com/sachesi/meridian/issues"
+issues := "https://github.com/meridian-de/meridian/issues"
 
 default:
     @just --list

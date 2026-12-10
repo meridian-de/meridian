@@ -150,7 +150,7 @@ Everything above is covered in more depth in the [documentation](docs/README.md)
 including installation, settings, shortcuts, and writing applets. For working on
 Meridian itself, see [CONTRIBUTING.md](CONTRIBUTING.md); report security problems
 as [SECURITY.md](SECURITY.md) explains instead of in the
-[issue tracker](https://github.com/sachesi/meridian/issues).
+[issue tracker](https://github.com/meridian-de/meridian/issues).
 
 ## Credits
 

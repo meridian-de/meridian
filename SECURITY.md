@@ -1,7 +1,7 @@
 # Security
 
 Please report a vulnerability privately instead of opening a public issue: through
-[a private advisory](https://github.com/sachesi/meridian/security/advisories/new) on
+[a private advisory](https://github.com/meridian-de/meridian/security/advisories/new) on
 GitHub, or by mail to sachesi <xsachesi@pm.me>. Say what you found, how to reproduce it
 and which commit you ran; a fix is worked out with you before anything is published.
 

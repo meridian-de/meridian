@@ -26,7 +26,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-meridian-toolkit = { git = "https://github.com/sachesi/meridian" }
+meridian-toolkit = { git = "https://github.com/meridian-de/meridian" }
 ```
 
 The toolkit brings the main loop it runs on. `use meridian_toolkit::prelude::*;`
