@@ -1,6 +1,6 @@
 //! What the loader gives up before it decodes.
 
-use rustix::process::{Resource, Rlimit, setrlimit};
+use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
 
 #[derive(Debug, thiserror::Error)]
 pub enum SandboxError {
@@ -14,10 +14,7 @@ pub enum SandboxError {
     OpenFiles(std::io::Error),
     #[error("the loader's calls were not cut: {0}")]
     Seccomp(String),
-    #[error(
-        "the loader cannot be shut off here: no system call filter is made for {arch} \
-         and this kernel's Landlock does not shut it all"
-    )]
+    #[error("the loader cannot be shut off here: no system call filter is made for {arch}")]
     Unsupported { arch: &'static str },
 }
 
@@ -53,6 +50,16 @@ fn mapped_limit() -> u64 {
     mapped_limit_for(mem_total)
 }
 
+fn clamped_limit(requested: u64, current: Rlimit) -> Rlimit {
+    let bound = current
+        .maximum
+        .map_or(requested, |hard| requested.min(hard));
+    Rlimit {
+        current: Some(bound),
+        maximum: Some(bound),
+    }
+}
+
 pub fn limit() -> Result<(), SandboxError> {
     let max_mapped = mapped_limit();
     for (resource, most) in [
@@ -60,30 +67,24 @@ pub fn limit() -> Result<(), SandboxError> {
         (Resource::As, max_mapped),
         (Resource::Fsize, MAX_WRITTEN),
     ] {
-        setrlimit(
-            resource,
-            Rlimit {
-                current: Some(most),
-                maximum: Some(most),
-            },
-        )
-        .map_err(SandboxError::Limits)?;
+        let bounded = clamped_limit(most, getrlimit(resource));
+        setrlimit(resource, bounded).map_err(SandboxError::Limits)?;
     }
     Ok(())
 }
 
 /// Gives up every file, every connection and every system call decoding
-/// needs none of. A kernel without Landlock still has the calls cut; where
-/// they cannot be, nothing is decoded unless Landlock shuts everything.
+/// needs none of. Landlock runs as defense in depth, while decoding
+/// proceeds only when the system call filter is active.
 pub fn enter() -> Result<(), SandboxError> {
     close_inherited()?;
     rustix::thread::set_no_new_privs(true).map_err(SandboxError::NoNewPrivs)?;
-    let files_shut = shut_files()?;
-    shut_enough(cut_calls()?, files_shut)
+    shut_files()?;
+    shut_enough(cut_calls()?)
 }
 
-fn shut_enough(calls_cut: bool, files_shut: bool) -> Result<(), SandboxError> {
-    if calls_cut || files_shut {
+fn shut_enough(calls_cut: bool) -> Result<(), SandboxError> {
+    if calls_cut {
         Ok(())
     } else {
         Err(SandboxError::Unsupported {
@@ -114,19 +115,18 @@ fn close_inherited() -> Result<(), SandboxError> {
     Ok(())
 }
 
-fn shut_files() -> Result<bool, landlock::RulesetError> {
+fn shut_files() -> Result<(), landlock::RulesetError> {
     use landlock::{
-        ABI, Access, AccessFs, AccessNet, Ruleset, RulesetAttr, RulesetCreatedAttr, RulesetStatus,
-        Scope,
+        ABI, Access, AccessFs, AccessNet, Ruleset, RulesetAttr, RulesetCreatedAttr, Scope,
     };
-    let status = Ruleset::default()
+    let _status = Ruleset::default()
         .handle_access(AccessFs::from_all(ABI::V6))?
         .handle_access(AccessNet::from_all(ABI::V6))?
         .scope(Scope::from_all(ABI::V6))?
         .create()?
         .no_new_privs(true)
         .restrict_self()?;
-    Ok(status.ruleset == RulesetStatus::FullyEnforced)
+    Ok(())
 }
 
 #[cfg(any(
@@ -220,10 +220,54 @@ mod tests {
     const LIMITED: &str = "MERIDIAN_PICTURE_LOADER_TEST_LIMITED";
 
     #[test]
-    fn a_loader_decodes_only_with_its_calls_cut_or_landlock_shutting_it_all() {
-        assert!(shut_enough(true, false).is_ok());
-        assert!(shut_enough(false, true).is_ok());
-        assert!(shut_enough(false, false).is_err());
+    fn a_loader_decodes_only_with_its_calls_cut() {
+        assert!(shut_enough(true).is_ok());
+        assert!(shut_enough(false).is_err());
+    }
+
+    #[test]
+    fn clamped_limit_respects_existing_hard_limit() {
+        use rustix::process::Rlimit;
+
+        assert_eq!(
+            super::clamped_limit(
+                8 << 30,
+                Rlimit {
+                    current: Some(2 << 30),
+                    maximum: Some(4 << 30),
+                },
+            ),
+            Rlimit {
+                current: Some(4 << 30),
+                maximum: Some(4 << 30),
+            }
+        );
+        assert_eq!(
+            super::clamped_limit(
+                20,
+                Rlimit {
+                    current: Some(60),
+                    maximum: Some(120),
+                },
+            ),
+            Rlimit {
+                current: Some(20),
+                maximum: Some(20),
+            }
+        );
+        assert_eq!(
+            super::clamped_limit(
+                20,
+                Rlimit {
+                    current: None,
+                    maximum: None,
+                },
+            ),
+            Rlimit {
+                current: Some(20),
+                maximum: Some(20),
+            }
+        );
     }
 
     #[test]
