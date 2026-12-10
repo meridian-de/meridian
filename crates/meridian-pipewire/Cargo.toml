@@ -6,7 +6,6 @@ rust-version.workspace = true
 license = "MIT OR Apache-2.0"
 description = "Shared PipeWire card model, pod, and F32LE audio stream helpers"
 repository.workspace = true
-publish = false
 
 [dependencies]
 drm-fourcc.workspace = true

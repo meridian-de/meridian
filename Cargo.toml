@@ -83,7 +83,7 @@ meridian-network = { path = "crates/meridian-network", version = "0.1.0" }
 meridian-paired = { path = "crates/meridian-paired" }
 meridian-picture = { path = "crates/meridian-picture", version = "0.1.0" }
 meridian-pages = { path = "crates/meridian-pages" }
-meridian-pipewire = { path = "crates/meridian-pipewire" }
+meridian-pipewire = { path = "crates/meridian-pipewire", version = "0.1.0" }
 meridian-protocols = { path = "crates/meridian-protocols", version = "0.1.0" }
 meridian-realtime = { path = "crates/meridian-realtime" }
 meridian-renderer = { path = "crates/meridian-renderer", version = "0.1.0" }
@@ -95,7 +95,7 @@ meridian-text = { path = "crates/meridian-text", version = "0.1.0" }
 meridian-time = { path = "crates/meridian-time", version = "0.1.0" }
 meridian-toolkit = { path = "crates/meridian-toolkit", version = "0.1.0" }
 meridian-typing = { path = "crates/meridian-typing" }
-meridian-video = { path = "crates/meridian-video" }
+meridian-video = { path = "crates/meridian-video", version = "0.1.0" }
 meridian-words = { path = "crates/meridian-words" }
 meridian-vulkan = { path = "crates/meridian-vulkan", version = "0.1.0" }
 meridian-watchdog = { path = "crates/meridian-watchdog" }

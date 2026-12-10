@@ -6,7 +6,6 @@ rust-version.workspace = true
 license = "MIT OR Apache-2.0"
 description = "Decodes one picture for Meridian, shut off from everything but its input and output"
 repository.workspace = true
-publish = false
 
 [[bin]]
 name = "meridian-picture-loader"
