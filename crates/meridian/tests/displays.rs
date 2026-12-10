@@ -144,7 +144,7 @@ fn a_display_without_a_variable_refresh_rate_refuses_one() {
         )
     );
     assert!(!displays.session.compositor().output(left).adaptive_sync);
-    assert!(layouts(&displays.session).is_empty());
+    assert_eq!(layouts(&displays.session), [] as [Vec<KeptDisplay>; 0]);
 }
 
 #[test]
@@ -157,7 +157,7 @@ fn a_display_that_cannot_show_hdr_refuses_it() {
         (1, format!("meridian: {left} cannot show HDR").as_str())
     );
     assert!(!displays.session.compositor().output(left).hdr);
-    assert!(layouts(&displays.session).is_empty());
+    assert_eq!(layouts(&displays.session), [] as [Vec<KeptDisplay>; 0]);
 }
 
 #[test]
@@ -173,7 +173,7 @@ fn a_display_that_cannot_show_ten_bits_refuses_them() {
         )
     );
     assert!(!displays.session.compositor().output(left).ten_bit);
-    assert!(layouts(&displays.session).is_empty());
+    assert_eq!(layouts(&displays.session), [] as [Vec<KeptDisplay>; 0]);
 }
 
 #[test]
@@ -217,7 +217,7 @@ fn a_dry_run_changes_nothing() {
     let displays = Displays::start();
     displays.say(&["--dry-run", &displays.left, "scale", "2"]);
     assert_eq!(displays.frame(&displays.left), (0, 0, WIDTH, HEIGHT));
-    assert!(layouts(&displays.session).is_empty());
+    assert_eq!(layouts(&displays.session), [] as [Vec<KeptDisplay>; 0]);
 }
 
 #[test]
@@ -236,7 +236,7 @@ fn changes_made_once_are_not_kept() {
     let left = &displays.left;
     displays.say(&["--once", left, "scale", "2"]);
     displays.wait_frame(left, (0, 0, WIDTH / 2, HEIGHT / 2));
-    assert!(layouts(&displays.session).is_empty());
+    assert_eq!(layouts(&displays.session), [] as [Vec<KeptDisplay>; 0]);
 }
 
 #[test]

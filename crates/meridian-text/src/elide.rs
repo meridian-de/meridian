@@ -340,7 +340,7 @@ mod tests {
         let font = sans();
         for width in [-1.0, f32::NAN] {
             let cut = typesetter.set_cut_in_middle("", &font, width);
-            assert!(cut.spots.is_empty());
+            assert_eq!(cut.spots, []);
         }
         let wrapped = typesetter.wrapped_cut_in_middle(
             "",

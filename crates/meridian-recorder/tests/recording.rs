@@ -661,5 +661,5 @@ fn a_recording_stops_at_once_while_the_screen_keeps_changing() {
     let recorder = Recorder::start(&changing.session, &["--output", "HEADLESS-1", "--cpu"]);
     thread::sleep(Duration::from_secs(1));
     let file = recorder.stop_within(Duration::from_secs(2));
-    assert!(!tracks(&file)[0].samples.is_empty());
+    assert_ne!(tracks(&file)[0].samples, []);
 }

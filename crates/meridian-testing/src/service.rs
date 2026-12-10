@@ -751,7 +751,7 @@ mod tests {
             signal.body().deserialize().expect("PropertiesChanged body");
         assert_eq!(iface, NAME);
         assert_eq!(changed.get("Shown"), Some(&value(true)));
-        assert!(invalidated.is_empty());
+        assert_eq!(invalidated, [""; 0]);
     }
 
     #[test]

@@ -3723,7 +3723,7 @@ fn a_pinned_app_let_go_off_the_dock_fades_there_rather_than_going_back() {
     }
     dock.settle();
     assert!(!shows(&compositor.screenshot(), 0));
-    assert!(dock.dock_settings().favorite_apps.is_empty());
+    assert_eq!(dock.dock_settings().favorite_apps, [""; 0]);
 }
 
 /// Let go anywhere on the dock past the pinned apps, by the separator or

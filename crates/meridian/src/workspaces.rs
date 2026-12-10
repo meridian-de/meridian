@@ -1175,7 +1175,7 @@ mod tests {
         let mut workspaces = Workspaces::default();
         workspaces.attach("only", &[]);
         let kept = workspaces.row("only").unwrap().order.clone();
-        assert!(workspaces.detach("only", None).is_empty());
+        assert_eq!(workspaces.detach("only", None), []);
         workspaces.attach("next", &[]);
         assert_eq!(workspaces.row("next").unwrap().order, kept);
         assert_eq!(workspaces.rows().len(), 1);

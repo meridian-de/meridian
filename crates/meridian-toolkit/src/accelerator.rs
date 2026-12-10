@@ -305,7 +305,7 @@ mod tests {
             [["Super", "+"]]
         );
         assert_eq!(listed_of(&["<Super>a", "<Super>b", "<Super>c"]).len(), 2);
-        assert!(listed_of(&[]).is_empty());
+        assert_eq!(listed_of(&[]), [] as [Vec<String>; 0]);
     }
 
     #[test]

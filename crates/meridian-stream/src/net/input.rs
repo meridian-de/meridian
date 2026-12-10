@@ -353,7 +353,7 @@ mod tests {
         sending.push(to(0.5));
         receiving.take(&sending.datagram(0).unwrap()).unwrap();
         let (got, through) = receiving.take(&stale).unwrap();
-        assert!(got.is_empty());
+        assert_eq!(got, []);
         assert_eq!(through, Some(1));
     }
 

@@ -387,7 +387,7 @@ fn the_gpu_drawing_is_told_by_its_name() {
     let (_meridian, control) = headless(directory.path());
     let said = said(&control, &["gpu"]);
     assert_eq!(said.lines().count(), 1, "{said:?}");
-    assert!(!said.trim().is_empty());
+    assert_ne!(said.trim(), "");
 }
 
 #[test]

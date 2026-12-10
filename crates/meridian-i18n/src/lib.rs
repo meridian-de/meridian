@@ -394,7 +394,7 @@ quit = Quit
             names(languages(Some("pt_BR.UTF-8"), Some("fr_CA:de"))),
             ["fr-CA", "fr", "de", "pt-BR", "pt"]
         );
-        assert!(languages(Some("C.UTF-8"), Some("de")).is_empty());
-        assert!(languages(None, None).is_empty());
+        assert_eq!(languages(Some("C.UTF-8"), Some("de")), [""; 0]);
+        assert_eq!(languages(None, None), [""; 0]);
     }
 }

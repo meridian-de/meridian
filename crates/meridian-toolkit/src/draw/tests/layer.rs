@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn what_did_not_change_is_not_sent_again() {
     let mut canvas = Canvas::new(painted());
-    assert!(!canvas.draw(None).is_empty());
+    assert_ne!(canvas.draw(None), []);
     assert_eq!(canvas.draw(None), []);
     assert_eq!(canvas.draw(Some(painted())), []);
 }

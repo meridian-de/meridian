@@ -614,7 +614,7 @@ fn an_open_network_joined() {
     let page = open(super::Page::Wifi);
     page.settings.click_on(Role::Button, "Cafe");
     let (settings, device, point) = joined(&page);
-    assert!(settings.is_empty());
+    assert_eq!(settings, HashMap::default());
     assert_eq!((device.as_str(), point.as_str()), (WIFI, CAFE));
 }
 

@@ -224,9 +224,9 @@ mod tests {
                 "network-connectivity-established"
             ]
         );
-        assert!(sounds(&[70, 30, 10, 40, 70]).is_empty());
-        assert!(sounds(&[70, 40, 70]).is_empty());
-        assert!(sounds(&[20]).is_empty());
+        assert_eq!(sounds(&[70, 30, 10, 40, 70]), [""; 0]);
+        assert_eq!(sounds(&[70, 40, 70]), [""; 0]);
+        assert_eq!(sounds(&[20]), [""; 0]);
     }
 
     #[test]

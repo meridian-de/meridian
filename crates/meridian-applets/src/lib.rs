@@ -506,6 +506,6 @@ mod tests {
             taken,
             ["someone/weather", "someone/weather#2", "someone/weather#3"]
         );
-        assert!(instances_anywhere(&panel, &dock).is_empty());
+        assert_eq!(instances_anywhere(&panel, &dock), [""; 0]);
     }
 }

@@ -392,7 +392,7 @@ mod tests {
             "#version 100\nprecision highp float;\nuniform sampler2D tex;\nuniform float alpha;\nvarying vec2 v_coords;\nvoid main() { gl_FragColor = texture2D(tex, v_coords) * alpha; }\n",
         )
         .unwrap();
-        assert!(translated.uniforms.is_empty());
+        assert_eq!(translated.uniforms, []);
         assert!(
             translated
                 .source

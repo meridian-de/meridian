@@ -516,7 +516,7 @@ fn relative_motion_survives_zero_outputs() {
     let name = session.outputs()[0].name.clone();
     session.request(Request::Unplug(name));
     session.settle();
-    assert!(session.outputs().is_empty());
+    assert_eq!(session.outputs(), []);
 
     session.request(Request::Pointer(PointerAction::MoveBy {
         dx: 10.0,

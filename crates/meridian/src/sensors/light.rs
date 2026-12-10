@@ -624,7 +624,7 @@ mod tests {
         easing.moved_offset = None;
         let offset = easing.offset;
         let asked = run(&mut easing, now, 300, |_| 5_000.0);
-        assert!(!asked.is_empty());
+        assert_ne!(asked, [] as [f64; 0]);
         assert!((easing.offset - offset).abs() < f64::EPSILON);
         assert_eq!(easing.moved_offset, None);
     }

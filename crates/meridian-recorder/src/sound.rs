@@ -290,7 +290,7 @@ mod tests {
                 packet.at,
                 Duration::from_secs(1) + Duration::from_millis(20 * index as u64)
             );
-            assert!(!packet.data.is_empty());
+            assert_ne!(packet.data, []);
         }
         assert!(mixer.queues.iter().all(VecDeque::is_empty));
 

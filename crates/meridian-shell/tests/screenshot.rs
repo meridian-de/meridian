@@ -863,7 +863,7 @@ fn control_shift_print_records_the_screen_until_pressed_again() {
             .config::<groups::Screenshots>(|screenshots| screenshots.recording_microphone = true),
     );
     let compositor = shots.session.compositor();
-    assert!(shots.pill_columns().is_empty());
+    assert_eq!(shots.pill_columns(), [] as [i32; 0]);
     compositor.chord(&["Control_L", "Shift_L", "Print"]);
     assert_eq!(
         shots.recorder_arguments(),

@@ -1015,7 +1015,7 @@ mod tests {
     fn a_display_given_up_on_is_asked_again_a_minute_later() {
         let start = Instant::now();
         let given_up = HashMap::from([("DP-1".to_owned(), start)]);
-        assert!(due(&given_up, start + Duration::from_secs(3)).is_empty());
+        assert_eq!(due(&given_up, start + Duration::from_secs(3)), [""; 0]);
         assert_eq!(due(&given_up, start + ASK_AGAIN), ["DP-1"]);
     }
 

@@ -2037,7 +2037,7 @@ mod tests {
         // Decode order: I(0), P(3), B(1), B(2)
         queue.push(0, 0, 0, &mut out);
         queue.push(1, 90, 3, &mut out);
-        assert!(out.is_empty());
+        assert_eq!(out, []);
         queue.push(2, 30, 1, &mut out);
         assert_eq!(out.pop_front(), Some((0, 0)));
         queue.push(3, 60, 2, &mut out);
@@ -2045,7 +2045,7 @@ mod tests {
         queue.drain_into(&mut out);
         assert_eq!(out.pop_front(), Some((3, 60)));
         assert_eq!(out.pop_front(), Some((1, 90)));
-        assert!(out.is_empty());
+        assert_eq!(out, []);
     }
 
     #[test]

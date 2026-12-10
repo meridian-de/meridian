@@ -166,7 +166,7 @@ fn an_app_asked_to_close_is_told_first_and_closes_its_window_itself() {
     );
     compositor.chord(&["Control_L", "w"]);
     assert!(app.wait().success(), "{:?}", app.heard());
-    assert!(compositor.windows().is_empty());
+    assert_eq!(compositor.windows(), []);
 }
 
 #[test]

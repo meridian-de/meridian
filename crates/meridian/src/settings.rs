@@ -655,7 +655,7 @@ mod tests {
     fn button_layout_without_a_colon_is_all_left() {
         let layout = ButtonLayout::parse("close");
         assert_eq!(layout.left, [WindowButton::Close]);
-        assert!(layout.right.is_empty());
+        assert_eq!(layout.right, []);
     }
 
     #[test]

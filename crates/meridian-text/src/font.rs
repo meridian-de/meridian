@@ -711,7 +711,7 @@ mod tests {
         );
         assert_eq!(font.weight, FontWeight::NORMAL);
         assert!((font.size - 10.0 * 96.0 / 72.0).abs() < 1e-4);
-        assert!(Font::from_description("").families.is_empty());
+        assert_eq!(Font::from_description("").families.as_ref(), []);
         // A family whose name ends in a style word keeps the rest.
         let font = Font::from_description("Noto Sans Bold");
         assert_eq!(

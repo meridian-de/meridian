@@ -355,12 +355,18 @@ mod tests {
     fn a_window_goes_on_a_plane_once_it_stayed_put() {
         let mut promotions = Promotions::default();
         let video = Id::new();
-        assert!(frames(&mut promotions, &[(video, at(0))], &[], STABLE_FRAMES - 1).is_empty());
+        assert_eq!(
+            frames(&mut promotions, &[(video, at(0))], &[], STABLE_FRAMES - 1),
+            []
+        );
         assert!(
             promotions.frame(&[(video, at(5))], &[]).is_empty(),
             "moved, it starts again"
         );
-        assert!(frames(&mut promotions, &[(video, at(5))], &[], STABLE_FRAMES - 2).is_empty());
+        assert_eq!(
+            frames(&mut promotions, &[(video, at(5))], &[], STABLE_FRAMES - 2),
+            []
+        );
         assert_eq!(promotions.frame(&[(video, at(5))], &[]), [video]);
         assert_eq!(
             promotions.frame(&[(video, at(9))], &[video]),
@@ -376,10 +382,16 @@ mod tests {
         let fit = [(video, at(0))];
         assert_eq!(frames(&mut promotions, &fit, &[], STABLE_FRAMES), [video]);
         promotions.frame(&[], &[video]);
-        assert!(frames(&mut promotions, &fit, &[], STABLE_FRAMES * 2 - 1).is_empty());
+        assert_eq!(
+            frames(&mut promotions, &fit, &[], STABLE_FRAMES * 2 - 1),
+            []
+        );
         assert_eq!(promotions.frame(&fit, &[]), [video]);
         promotions.frame(&[], &[video]);
-        assert!(frames(&mut promotions, &fit, &[], STABLE_FRAMES * 4 - 1).is_empty());
+        assert_eq!(
+            frames(&mut promotions, &fit, &[], STABLE_FRAMES * 4 - 1),
+            []
+        );
         assert_eq!(promotions.frame(&fit, &[]), [video]);
     }
 
@@ -390,7 +402,7 @@ mod tests {
         let fit = [(video, at(0))];
         frames(&mut promotions, &fit, &[], STABLE_FRAMES);
         promotions.refused(video);
-        assert!(frames(&mut promotions, &fit, &[], MAX_FRAMES - 1).is_empty());
+        assert_eq!(frames(&mut promotions, &fit, &[], MAX_FRAMES - 1), []);
         assert_eq!(promotions.frame(&fit, &[]), [video]);
     }
 

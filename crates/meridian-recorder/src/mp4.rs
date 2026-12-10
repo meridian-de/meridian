@@ -560,7 +560,7 @@ mod tests {
         let mut mp4 = Mp4::new(Vec::new(), None);
         mp4.add_video(at_ms(0), picture(1), true).unwrap();
         mp4.add_video(at_ms(3000), picture(2), true).unwrap();
-        assert!(mp4.out.is_empty());
+        assert_eq!(mp4.out, []);
     }
 
     #[test]

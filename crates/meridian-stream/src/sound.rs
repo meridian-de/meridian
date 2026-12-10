@@ -1048,7 +1048,7 @@ mod tests {
         let bytes: [u8; 16] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
         assert_eq!(pcm_chunk(&bytes, 8, 4), &[8, 9, 10, 11]);
         assert_eq!(pcm_chunk(&bytes, 12, 64), &[12, 13, 14, 15]);
-        assert!(pcm_chunk(&bytes, 64, 8).is_empty());
-        assert!(pcm_chunk(&bytes, u32::MAX, 16).is_empty());
+        assert_eq!(pcm_chunk(&bytes, 64, 8), [] as [u8; 0]);
+        assert_eq!(pcm_chunk(&bytes, u32::MAX, 16), [] as [u8; 0]);
     }
 }

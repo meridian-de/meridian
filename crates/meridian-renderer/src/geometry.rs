@@ -1202,7 +1202,7 @@ mod tests {
         }
         let left =
             Rect::subtract_rects_many([base, rect(20, 20, 2, 2)], [cuts[1], rect(0, 0, 22, 22)]);
-        assert!(left.is_empty());
+        assert_eq!(left, []);
         let left = Rect::subtract_rects_many([base], [rect(3, 3, 2, 2), rect(5, 0, 2, 20)]);
         let mut expected = pixels(&[base]);
         expected.retain(|&(x, y)| !rect(3, 3, 2, 2).contains((x, y)) && !(5..7).contains(&x));
@@ -1353,7 +1353,7 @@ mod tests {
 
         let covered =
             Rectangle::subtract_rects_many([base], [rect(0, 0, 40, 40), rect(10, 10, 10, 10)]);
-        assert!(covered.is_empty());
+        assert_eq!(covered, []);
 
         let multi = Rectangle::subtract_rects_many(
             [base],

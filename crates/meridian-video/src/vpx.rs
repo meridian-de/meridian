@@ -823,13 +823,13 @@ mod tests {
             .encode_i420(&luma, &cb, &cr, width, width / 2, 0, true)
             .unwrap();
         assert!(key0, "first forced frame must be keyframe");
-        assert!(!pkt0.is_empty());
+        assert_ne!(pkt0, []);
 
         encoder.set_bitrate(500_000).unwrap();
         let (pkt1, _) = encoder
             .encode_i420(&luma, &cb, &cr, width, width / 2, 1, false)
             .unwrap();
-        assert!(!pkt1.is_empty());
+        assert_ne!(pkt1, []);
 
         let (pkt2, key2) = encoder
             .encode_i420(&luma, &cb, &cr, width, width / 2, 2, true)

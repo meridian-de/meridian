@@ -880,7 +880,7 @@ mod tests {
         assert!(!plain.holds.solid);
         let mut found = Vec::new();
         solid(&plain, Frame::SURFACE, &mut found);
-        assert!(found.is_empty());
+        assert_eq!(found, []);
 
         let nested: View<()> = crate::column![
             empty().min_size(200.0, 20.0),

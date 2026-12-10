@@ -1074,7 +1074,7 @@ fn a_sound_the_theme_lacks_plays_nothing() {
     let session = Session::with_sound();
     session.call("Play", &("meridian-nothing-of-the-sort",));
     thread::sleep(Duration::from_millis(500));
-    assert!(session.sounds_playing().is_empty());
+    assert_eq!(session.sounds_playing(), [""; 0]);
 }
 
 #[test]
@@ -1087,7 +1087,7 @@ fn a_sound_name_with_a_path_is_refused() {
     assert!(session.try_call("PlayIfQuiet", &("../outside",)).is_err());
     assert!(session.try_call("Play", &("../../outside",)).is_err());
     thread::sleep(Duration::from_millis(300));
-    assert!(session.sounds_playing().is_empty());
+    assert_eq!(session.sounds_playing(), [""; 0]);
 }
 
 #[test]
@@ -1115,7 +1115,7 @@ fn a_quiet_sound_waits_for_an_app_and_another_sound_but_not_for_itself() {
     wait_until("the app playing", || session.app_running("Player"));
     session.call("PlayIfQuiet", &("meridian-test",));
     thread::sleep(Duration::from_millis(500));
-    assert!(session.sounds_playing().is_empty());
+    assert_eq!(session.sounds_playing(), [""; 0]);
 
     session.processes.pop();
     wait_until("the app gone", || !session.app_running("Player"));

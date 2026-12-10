@@ -307,7 +307,7 @@ fn a_program_revoked_is_taken_off() {
         "Revoke",
     );
     wait_until("the weather revoked", || enabled(&settings).is_empty());
-    assert!(layout(&settings).is_empty());
+    assert_eq!(layout(&settings), []);
 }
 
 #[test]
@@ -585,7 +585,7 @@ fn an_unencrypted_repository_is_added_after_a_warning() {
     settings.session.compositor().type_text(ADDRESS);
     settings.keys(&["Return"]);
     settings.wait_still();
-    assert!(panel(&settings).applet_sources.is_empty());
+    assert_eq!(panel(&settings).applet_sources, BTreeMap::default());
     settings.click_on(Role::Button, "Add Anyway");
     wait_until("the repository added", || {
         let sources = panel(&settings).applet_sources;

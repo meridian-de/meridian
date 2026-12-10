@@ -207,7 +207,7 @@ fn no_app_no_secret() {
     let (_service, items) = keyring(&portal);
     let (response, secret) = retrieve(&portal, "");
     assert_eq!(response, 2);
-    assert!(secret.is_empty());
+    assert_eq!(secret, [] as [u8; 0]);
     assert!(items.lock().unwrap().is_empty());
 }
 
@@ -216,7 +216,7 @@ fn without_a_keyring_the_app_has_none() {
     let portal = Portal::start();
     let (response, secret) = retrieve(&portal, "org.example.App");
     assert_eq!(response, 2);
-    assert!(secret.is_empty());
+    assert_eq!(secret, [] as [u8; 0]);
 }
 
 #[test]
@@ -329,7 +329,7 @@ fn canceling_a_locked_secret_request_dismisses_prompt_and_closes_session() {
 
         let (response, secret) = worker.join().expect("RetrieveSecret finishes");
         assert_eq!(response, 1, "round {round} must report Cancelled");
-        assert!(secret.is_empty());
+        assert_eq!(secret, [] as [u8; 0]);
     }
 
     let state = counts.lock().expect("counts lock");

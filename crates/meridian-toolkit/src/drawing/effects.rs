@@ -272,6 +272,6 @@ mod tests {
                 (5, 12, 10, 1),
             ]
         );
-        assert!(strips(&shape(0, 6, [3; 4])).is_empty());
+        assert_eq!(strips(&shape(0, 6, [3; 4])), []);
     }
 }

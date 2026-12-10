@@ -159,7 +159,7 @@ mod tests {
         selection.all(3);
         assert_eq!(selection.len(), 3);
         selection.clear();
-        assert!(selection.is_empty());
+        assert_eq!(selection, Selection::default());
     }
 
     #[test]

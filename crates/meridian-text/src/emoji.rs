@@ -294,7 +294,7 @@ mod tests {
     fn detects_emoji_sequences_without_swallowing_plain_text() {
         assert_eq!(slices("hi \u{1F600} ok"), vec!["\u{1F600}"]);
         assert_eq!(slices("\u{2764}\u{FE0F}"), vec!["\u{2764}\u{FE0F}"]);
-        assert!(slices("\u{2764}\u{FE0E}").is_empty());
+        assert_eq!(slices("\u{2764}\u{FE0E}"), [""; 0]);
         assert_eq!(
             slices("1\u{FE0F}\u{20E3} #\u{20E3}"),
             vec!["1\u{FE0F}\u{20E3}", "#\u{20E3}"]
@@ -309,9 +309,9 @@ mod tests {
             vec!["\u{1F469}\u{200D}\u{2695}\u{FE0F}"]
         );
         assert_eq!(slices("\u{1F600}\u{200D}abc"), vec!["\u{1F600}"]);
-        assert!(slices("a\u{FE0F}").is_empty());
+        assert_eq!(slices("a\u{FE0F}"), [""; 0]);
         assert_eq!(slices("b\u{1F3FB}"), vec!["\u{1F3FB}"]);
-        assert!(slices("12345 # *").is_empty());
+        assert_eq!(slices("12345 # *"), [""; 0]);
     }
 
     #[test]

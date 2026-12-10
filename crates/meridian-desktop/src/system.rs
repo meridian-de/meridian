@@ -631,19 +631,19 @@ NAME=\"Overridden\"
 
     #[test]
     fn host_and_user_names_are_non_empty() {
-        assert!(!host_name().is_empty());
-        assert!(!user_name().is_empty());
-        assert!(!real_name().is_empty());
+        assert_ne!(host_name(), "");
+        assert_ne!(user_name(), "");
+        assert_ne!(real_name(), "");
         let uid = rustix::process::getuid().as_raw();
         let account = account_of(uid).expect("current uid exists in passwd");
-        assert!(!account.login.is_empty());
+        assert_ne!(account.login, "");
     }
 
     #[test]
     fn local_ipv4_addresses_filters_loopback_and_link_local() {
         let addresses = local_ipv4_addresses().expect("getifaddrs succeeds");
         for (name, ip) in addresses {
-            assert!(!name.is_empty());
+            assert_ne!(name, "");
             assert!(!ip.is_loopback());
             assert!(!ip.is_link_local());
         }

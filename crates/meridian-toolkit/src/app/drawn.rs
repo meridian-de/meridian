@@ -1316,7 +1316,7 @@ mod submenu_tests {
 
         // Hover non-direct right widget, then right-click direct left widget:
         // direct handler consumes it, so on_secondary_press(1) must NOT fire.
-        assert!(
+        assert_eq!(
             dispatch_input(
                 &mut drawn_state,
                 &mut root,
@@ -1327,33 +1327,33 @@ mod submenu_tests {
                     x: 75.0,
                     y: 25.0,
                 },
-            )
-            .is_empty()
+            ),
+            [] as [u8; 0]
         );
-        assert!(
+        assert_eq!(
             dispatch_input(
                 &mut drawn_state,
                 &mut root,
                 &mut typesetter,
                 now,
                 &Input::Secondary { x: 25.0, y: 25.0 },
-            )
-            .is_empty()
+            ),
+            [] as [u8; 0]
         );
-        assert!(
+        assert_eq!(
             dispatch_input(
                 &mut drawn_state,
                 &mut root,
                 &mut typesetter,
                 now,
                 &Input::SecondaryUp { x: 25.0, y: 25.0 },
-            )
-            .is_empty()
+            ),
+            [] as [u8; 0]
         );
 
         // Hover direct left widget (sets direct_consumed=true), then right-click
         // non-direct right widget: on_secondary_press(2) MUST fire.
-        assert!(
+        assert_eq!(
             dispatch_input(
                 &mut drawn_state,
                 &mut root,
@@ -1364,8 +1364,8 @@ mod submenu_tests {
                     x: 25.0,
                     y: 25.0,
                 },
-            )
-            .is_empty()
+            ),
+            [] as [u8; 0]
         );
         assert_eq!(
             dispatch_input(
@@ -1401,7 +1401,7 @@ mod submenu_tests {
 
         // Simulate a popup dismissed by an outside press, then finger lifts.
         drawn_state.closed_by_press = true;
-        assert!(
+        assert_eq!(
             dispatch_input(
                 &mut drawn_state,
                 &mut root,
@@ -1410,8 +1410,8 @@ mod submenu_tests {
                 &Input::Up {
                     by: Finger::Touch(0),
                 },
-            )
-            .is_empty()
+            ),
+            [] as [u8; 0]
         );
         assert!(!drawn_state.closed_by_press);
         assert!(
@@ -1428,15 +1428,15 @@ mod submenu_tests {
 
         // Canceled also clears closed_by_press.
         drawn_state.closed_by_press = true;
-        assert!(
+        assert_eq!(
             dispatch_input(
                 &mut drawn_state,
                 &mut root,
                 &mut typesetter,
                 now,
                 &Input::Cancelled,
-            )
-            .is_empty()
+            ),
+            [] as [u8; 0]
         );
         assert!(!drawn_state.closed_by_press);
     }
@@ -1863,7 +1863,7 @@ mod submenu_tests {
         assert!(!drawn_state.fingers.rests());
         anchors.clear();
         super::anchored(&root, Frame::SURFACE, &mut anchors);
-        assert!(anchors.is_empty());
+        assert_eq!(anchors, []);
 
         let moved = now + TOOLTIP_WAIT;
         hover_at(&mut drawn_state, &mut root, (100.0, 100.0), moved);

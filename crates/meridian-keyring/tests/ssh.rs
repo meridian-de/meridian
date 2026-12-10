@@ -91,7 +91,7 @@ fn every_key_is_offered_before_it_is_loaded() {
         let public = fs::read_to_string(key(&home, name).with_extension("pub")).unwrap();
         assert!(listed.contains(public.trim()), "{listed}");
     }
-    assert!(user.asked().is_empty());
+    assert_eq!(user.asked(), []);
     assert_eq!(loaded(&home), 0);
 }
 
@@ -106,7 +106,7 @@ fn the_passphrase_is_asked_once_when_ssh_signs() {
         "{:?}",
         user.asked()
     );
-    assert!(!user.text(0, "choice-label").is_empty());
+    assert_ne!(user.text(0, "choice-label"), "");
     assert!(sign(&home, "locked"));
     assert_eq!(user.asked().len(), 1);
     assert_eq!(loaded(&home), 1);
@@ -117,7 +117,7 @@ fn a_key_without_a_passphrase_loads_without_asking() {
     let home = ssh_home();
     let user = User::answering(&home, &[]);
     assert!(sign(&home, "open"));
-    assert!(user.asked().is_empty());
+    assert_eq!(user.asked(), []);
     assert_eq!(loaded(&home), 1);
 }
 
@@ -128,7 +128,7 @@ fn a_wrong_passphrase_is_asked_again() {
     assert!(sign(&home, "locked"));
     assert_eq!(user.asked().len(), 2);
     assert_eq!(user.text(0, "warning"), "");
-    assert!(!user.text(1, "warning").is_empty());
+    assert_ne!(user.text(1, "warning"), "");
 }
 
 #[test]
@@ -195,7 +195,7 @@ fn a_kept_passphrase_unlocks_the_key_without_asking() {
     assert_eq!(home.login("login password"), control::DONE);
     let user = User::answering(&home, &[]);
     assert!(sign(&home, "locked"));
-    assert!(user.asked().is_empty());
+    assert_eq!(user.asked(), []);
 }
 
 #[test]
@@ -228,8 +228,8 @@ fn an_askpass_the_daemon_did_not_run_is_refused() {
         .output()
         .unwrap();
     assert!(!asked.status.success());
-    assert!(asked.stdout.is_empty());
-    assert!(user.asked().is_empty());
+    assert_eq!(asked.stdout, [] as [u8; 0]);
+    assert_eq!(user.asked(), []);
 }
 
 #[test]

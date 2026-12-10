@@ -2112,7 +2112,7 @@ fn a_blocked_sim_is_opened_with_its_puk_and_given_a_new_pin() {
         sent::<(String, String)>(&modems, "SendPuk"),
         [(PUK.to_owned(), "4321".to_owned())]
     );
-    assert!(sent::<String>(&modems, "SendPin").is_empty());
+    assert_eq!(sent::<String>(&modems, "SendPin"), [""; 0]);
 }
 
 #[test]

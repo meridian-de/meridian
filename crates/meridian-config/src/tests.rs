@@ -87,7 +87,7 @@ fn a_group_without_a_file_is_its_defaults() {
     let (_root, store) = store();
     let read = store.read::<Dock>();
     assert_eq!(read.value, Dock::default());
-    assert!(read.faults.is_empty());
+    assert_eq!(read.faults, []);
 }
 
 #[test]
@@ -272,14 +272,14 @@ fn a_list_is_written_as_toml_and_read_back() {
 fn the_watcher_tells_the_groups_written() {
     let (_root, store) = store();
     let mut watcher = store.watch().expect("watching");
-    assert!(watcher.changed().is_empty());
+    assert_eq!(watcher.changed(), crate::Written::default());
     store
         .update::<Dock>(|dock| dock.autohide = true)
         .expect("written");
     assert_eq!(written(&mut watcher), ["dock"]);
     write(&store.file("panel"), "height = 40\n");
     assert_eq!(written(&mut watcher), ["panel"]);
-    assert!(watcher.changed().is_empty());
+    assert_eq!(watcher.changed(), crate::Written::default());
 }
 
 fn linked_dock(root: &std::path::Path, store: &Store, text: &str) -> std::path::PathBuf {
@@ -359,7 +359,7 @@ fn the_watcher_tells_a_linked_file_written_where_it_links_to() {
     write(&target, "autohide = false\n");
     assert_eq!(written(&mut watcher), ["dock"]);
     write(&root.path().join("dotfiles/other.toml"), "");
-    assert!(watcher.changed().is_empty());
+    assert_eq!(watcher.changed(), crate::Written::default());
     store
         .update::<Dock>(|dock| dock.icon_size = 32)
         .expect("written");
@@ -418,7 +418,7 @@ fn a_key_set_by_name_is_checked_against_its_group() {
     ));
     let (table, faults) = dock.read(&store);
     assert_eq!(table.get("icon-size"), Some(&toml::Value::Integer(48)));
-    assert!(faults.is_empty());
+    assert_eq!(faults, []);
 }
 
 #[test]

@@ -485,7 +485,7 @@ mod tests {
         assert_eq!(awaited, [0.6]);
         assert!(!came_back(&mut awaited, near(0.5)));
         assert!(came_back(&mut awaited, near(0.6)));
-        assert!(awaited.is_empty());
+        assert_eq!(awaited, [] as [f64; 0]);
     }
 
     #[test]

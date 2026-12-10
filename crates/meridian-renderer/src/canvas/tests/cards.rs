@@ -142,7 +142,7 @@ fn a_surface_moving_across_the_output_s_edge_moves_its_group_pictures_whole() {
     };
     let partly_off = at(-150.0);
     let further_off = at(-180.0);
-    assert!(!partly_off.is_empty());
+    assert_ne!(partly_off, []);
     let moved: Vec<_> = partly_off
         .iter()
         .map(|place| Rectangle::new((place.loc.x - 30, place.loc.y).into(), place.size))

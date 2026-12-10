@@ -94,7 +94,7 @@ fn secrets_last_and_wait_for_the_password_after_a_restart() {
     home.restart();
     let connection = home.bus.connect();
     let (unlocked, locked) = search(&connection, &[("user", "me")]);
-    assert!(unlocked.is_empty());
+    assert_eq!(unlocked, [""; 0]);
     assert_eq!(locked.len(), 1);
     assert_eq!(
         bool::try_from(property(&connection, &locked[0], ITEM, "Locked")).ok(),
