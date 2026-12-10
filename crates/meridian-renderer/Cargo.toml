@@ -12,7 +12,7 @@ exclude = ["tests/programs.rs"]
 [dependencies]
 drm-fourcc.workspace = true
 foldhash.workspace = true
-glam = "0.33"
+glam = "0.34"
 meridian-accent.workspace = true
 meridian-canvas.workspace = true
 meridian-icons.workspace = true
