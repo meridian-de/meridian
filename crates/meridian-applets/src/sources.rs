@@ -298,6 +298,48 @@ pub enum SourceError {
     NoFolder(PathBuf),
     #[error("{}: not checked out", .0.display())]
     NotCheckedOut(PathBuf),
+    #[error("invalid commit: {0}")]
+    InvalidCommit(String),
+}
+
+fn validate_commit(commit: &str) -> Result<(), SourceError> {
+    if is_commit(commit) {
+        Ok(())
+    } else {
+        Err(SourceError::InvalidCommit(commit.to_owned()))
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Transport {
+    None,
+    Remote,
+    Local,
+}
+
+impl Transport {
+    fn for_location(location: &str) -> Self {
+        if is_local_repository(location) {
+            Self::Local
+        } else {
+            Self::Remote
+        }
+    }
+
+    const fn allowed_protocols(self) -> &'static str {
+        match self {
+            Self::None => "",
+            Self::Remote => "git:http:https:ssh",
+            Self::Local => "file",
+        }
+    }
+}
+
+fn is_local_repository(location: &str) -> bool {
+    Path::new(location).is_absolute()
+        || location
+            .split_once("://")
+            .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("file"))
 }
 
 fn folder_error(path: &Path) -> impl FnOnce(std::io::Error) -> SourceError {
@@ -306,10 +348,20 @@ fn folder_error(path: &Path) -> impl FnOnce(std::io::Error) -> SourceError {
 }
 
 async fn git(folder: Option<&Path>, args: &[&OsStr]) -> Result<String, SourceError> {
+    git_with(folder, Transport::None, args).await
+}
+
+async fn git_with(
+    folder: Option<&Path>,
+    transport: Transport,
+    args: &[&OsStr],
+) -> Result<String, SourceError> {
     let mut launcher = async_process::Command::new("git");
     launcher.env("GIT_TERMINAL_PROMPT", "0");
     launcher.env("GIT_ASKPASS", "");
     launcher.env_remove("SSH_ASKPASS");
+    launcher.env("GIT_CONFIG_GLOBAL", "/dev/null");
+    launcher.env("GIT_CONFIG_NOSYSTEM", "1");
     // A remote that stops sending ends the fetch; one that is slow but
     // sends goes on, however long it takes.
     launcher.env("GIT_HTTP_LOW_SPEED_LIMIT", "1000");
@@ -319,8 +371,9 @@ async fn git(folder: Option<&Path>, args: &[&OsStr]) -> Result<String, SourceErr
         "ssh -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 \
          -o ServerAliveCountMax=4",
     );
-    // Nothing that runs a command of the address, as ext:: does.
-    launcher.env("GIT_ALLOW_PROTOCOL", "file:git:http:https:ssh");
+    // Nothing that runs a command of the address, as ext:: does, and file:
+    // only where the source itself is local.
+    launcher.env("GIT_ALLOW_PROTOCOL", transport.allowed_protocols());
     // What is fetched is only what the commit holds, from where it was
     // fetched.
     launcher.env("GIT_LFS_SKIP_SMUDGE", "1");
@@ -338,6 +391,10 @@ async fn git(folder: Option<&Path>, args: &[&OsStr]) -> Result<String, SourceErr
         OsStr::new("core.hooksPath=/dev/null"),
         OsStr::new("-c"),
         OsStr::new("core.fsmonitor=false"),
+        OsStr::new("-c"),
+        OsStr::new("submodule.recurse=false"),
+        OsStr::new("-c"),
+        OsStr::new("core.attributesFile=/dev/null"),
     ];
     // Read as bytes: `-z` lists end each path with a NUL, where a C string
     // would end, and a path need not be UTF-8.
@@ -369,8 +426,9 @@ pub async fn clone(url: &str, into: &Path) -> Result<String, SourceError> {
     if let Some(parent) = into.parent() {
         std::fs::create_dir_all(parent).map_err(folder_error(parent))?;
     }
-    git(
+    git_with(
         None,
+        Transport::for_location(url),
         &[
             "clone".as_ref(),
             "--quiet".as_ref(),
@@ -396,15 +454,45 @@ pub fn head(repository: &Path) -> Option<String> {
         .then(|| head.to_owned())
 }
 
+async fn origin_transport(repository: &Path) -> Result<Transport, SourceError> {
+    let origin = git(
+        Some(repository),
+        &["remote".as_ref(), "get-url".as_ref(), "origin".as_ref()],
+    )
+    .await?;
+    Ok(Transport::for_location(
+        origin.trim_end_matches(['\r', '\n']),
+    ))
+}
+
+fn parse_commits(log: &str) -> Vec<Commit> {
+    log.lines()
+        .filter_map(|line| {
+            let (id, subject) = line.split_once('\t')?;
+            Some(Commit {
+                id: id.to_owned(),
+                subject: cleaned(subject),
+            })
+        })
+        .collect()
+}
+
 /// Fetches what is new for the clone at `repository`, and tells what it
 /// brings.
 ///
 /// # Errors
 /// What git says when it cannot.
 pub async fn fetch(repository: &Path) -> Result<Update, SourceError> {
-    git(
+    let transport = origin_transport(repository).await?;
+    git_with(
         Some(repository),
-        &["fetch".as_ref(), "--quiet".as_ref(), "origin".as_ref()],
+        transport,
+        &[
+            "fetch".as_ref(),
+            "--quiet".as_ref(),
+            "--".as_ref(),
+            "origin".as_ref(),
+        ],
     )
     .await?;
     let log = git(
@@ -413,19 +501,11 @@ pub async fn fetch(repository: &Path) -> Result<Update, SourceError> {
             "log".as_ref(),
             "--format=%H%x09%s".as_ref(),
             "HEAD..origin/HEAD".as_ref(),
+            "--".as_ref(),
         ],
     )
     .await?;
-    let commits: Vec<Commit> = log
-        .lines()
-        .filter_map(|line| {
-            let (id, subject) = line.split_once('\t')?;
-            Some(Commit {
-                id: id.to_owned(),
-                subject: cleaned(subject),
-            })
-        })
-        .collect();
+    let commits = parse_commits(&log);
     let Some(newest) = commits.first() else {
         return Ok(Update::default());
     };
@@ -437,6 +517,7 @@ pub async fn fetch(repository: &Path) -> Result<Update, SourceError> {
             "rev-list".as_ref(),
             "--count".as_ref(),
             format!("{newest}..HEAD").as_ref(),
+            "--".as_ref(),
         ],
     )
     .await?;
@@ -448,6 +529,7 @@ pub async fn fetch(repository: &Path) -> Result<Update, SourceError> {
 }
 
 async fn changed_files(repository: &Path, commit: &str) -> Result<Vec<ChangedFile>, SourceError> {
+    validate_commit(commit)?;
     let between = |format: &'static str| {
         [
             "diff".as_ref(),
@@ -458,6 +540,7 @@ async fn changed_files(repository: &Path, commit: &str) -> Result<Vec<ChangedFil
             "--no-textconv".as_ref(),
             "HEAD".as_ref(),
             OsStr::new(commit),
+            "--".as_ref(),
         ]
     };
     let lines = git(Some(repository), &between("--numstat")).await?;
@@ -503,6 +586,7 @@ async fn changed_files(repository: &Path, commit: &str) -> Result<Vec<ChangedFil
 /// # Errors
 /// What git says when it cannot.
 pub async fn changes(repository: &Path, commit: &str) -> Result<String, SourceError> {
+    validate_commit(commit)?;
     git(
         Some(repository),
         &[
@@ -512,6 +596,7 @@ pub async fn changes(repository: &Path, commit: &str) -> Result<String, SourceEr
             "--no-textconv".as_ref(),
             "HEAD".as_ref(),
             commit.as_ref(),
+            "--".as_ref(),
         ],
     )
     .await
@@ -522,6 +607,7 @@ pub async fn changes(repository: &Path, commit: &str) -> Result<String, SourceEr
 /// # Errors
 /// What git says when it cannot.
 pub async fn move_to(repository: &Path, commit: &str) -> Result<(), SourceError> {
+    validate_commit(commit)?;
     git(
         Some(repository),
         &[
@@ -551,6 +637,51 @@ impl Drop for Making {
     }
 }
 
+async fn clone_detached(repository: &Path, commit: &str, into: &Path) -> Result<(), SourceError> {
+    let parent = into
+        .parent()
+        .ok_or_else(|| SourceError::NoFolder(into.to_owned()))?;
+    std::fs::create_dir_all(parent).map_err(folder_error(parent))?;
+    // Removed by itself where the clone or checkout fails.
+    let prefix = into
+        .file_name()
+        .map(|name| format!(".{}.", name.to_string_lossy()))
+        .unwrap_or_default();
+    let part = tempfile::Builder::new()
+        .prefix(&prefix)
+        .tempdir_in(parent)
+        .map_err(folder_error(parent))?;
+    git_with(
+        None,
+        Transport::Local,
+        &[
+            "clone".as_ref(),
+            "--quiet".as_ref(),
+            "--no-checkout".as_ref(),
+            "--".as_ref(),
+            repository.as_os_str(),
+            part.path().as_os_str(),
+        ],
+    )
+    .await?;
+    move_to(part.path(), commit).await?;
+    match std::fs::rename(part.path(), into) {
+        Ok(()) => {
+            let _ = part.keep();
+            Ok(())
+        }
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::AlreadyExists | std::io::ErrorKind::DirectoryNotEmpty
+            ) && into.is_dir() =>
+        {
+            Ok(())
+        }
+        Err(error) => Err(folder_error(into)(error)),
+    }
+}
+
 /// Checks `commit` of the clone at `repository` out into `into`, unless
 /// it is there already. One asked for while it is being made waits for
 /// it, as both would make it in the same place.
@@ -558,6 +689,7 @@ impl Drop for Making {
 /// # Errors
 /// What git says when it cannot.
 pub async fn check_out(repository: &Path, commit: &str, into: &Path) -> Result<(), SourceError> {
+    validate_commit(commit)?;
     if into.is_dir() {
         return Ok(());
     }
@@ -580,55 +712,7 @@ pub async fn check_out(repository: &Path, commit: &str, into: &Path) -> Result<(
         };
     }
     let _making = Making(into.to_owned());
-    let parent = into
-        .parent()
-        .ok_or_else(|| SourceError::NoFolder(into.to_owned()))?;
-    std::fs::create_dir_all(parent).map_err(folder_error(parent))?;
-    // Removed by itself where the clone or checkout fails.
-    let prefix = into
-        .file_name()
-        .map(|name| format!(".{}.", name.to_string_lossy()))
-        .unwrap_or_default();
-    let part = tempfile::Builder::new()
-        .prefix(&prefix)
-        .tempdir_in(parent)
-        .map_err(folder_error(parent))?;
-    git(
-        None,
-        &[
-            "clone".as_ref(),
-            "--quiet".as_ref(),
-            "--no-checkout".as_ref(),
-            repository.as_os_str(),
-            part.path().as_os_str(),
-        ],
-    )
-    .await?;
-    git(
-        Some(part.path()),
-        &[
-            "checkout".as_ref(),
-            "--quiet".as_ref(),
-            "--detach".as_ref(),
-            commit.as_ref(),
-        ],
-    )
-    .await?;
-    match std::fs::rename(part.path(), into) {
-        Ok(()) => {
-            let _ = part.keep();
-            Ok(())
-        }
-        Err(error)
-            if matches!(
-                error.kind(),
-                std::io::ErrorKind::AlreadyExists | std::io::ErrorKind::DirectoryNotEmpty
-            ) && into.is_dir() =>
-        {
-            Ok(())
-        }
-        Err(error) => Err(folder_error(into)(error)),
-    }
+    clone_detached(repository, commit, into).await
 }
 
 #[cfg(test)]
@@ -939,5 +1023,145 @@ mod tests {
                 .count(),
             1
         );
+    }
+
+    #[test]
+    fn invalid_commit_arguments_are_rejected() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let (clone_into, _first) = cloned_repo(folder.path());
+
+        let changes_out = folder.path().join("changes-out");
+        let changes_flag = format!("--output={}", changes_out.display());
+        assert!(matches!(
+            zbus::block_on(changes(&clone_into, &changes_flag)),
+            Err(SourceError::InvalidCommit(_))
+        ));
+        assert!(!changes_out.exists());
+
+        let files_out = folder.path().join("files-out");
+        let files_flag = format!("--output={}", files_out.display());
+        assert!(matches!(
+            zbus::block_on(changed_files(&clone_into, &files_flag)),
+            Err(SourceError::InvalidCommit(_))
+        ));
+        assert!(!files_out.exists());
+
+        assert!(matches!(
+            zbus::block_on(move_to(&clone_into, "HEAD")),
+            Err(SourceError::InvalidCommit(_))
+        ));
+        assert!(matches!(
+            zbus::block_on(move_to(&clone_into, "--detach")),
+            Err(SourceError::InvalidCommit(_))
+        ));
+
+        let target = folder.path().join("bad-checkout");
+        assert!(matches!(
+            zbus::block_on(check_out(&clone_into, "HEAD", &target)),
+            Err(SourceError::InvalidCommit(_))
+        ));
+        assert!(!target.exists());
+    }
+
+    #[test]
+    fn check_out_treats_flag_like_repository_as_path() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let (_clone_into, first) = cloned_repo(folder.path());
+        let target = folder.path().join("target");
+
+        let error = zbus::block_on(check_out(Path::new("--upload-pack=false"), &first, &target))
+            .expect_err("missing repository must fail");
+        assert!(error.to_string().contains("--upload-pack=false"), "{error}");
+    }
+
+    #[test]
+    fn git_isolates_config_and_blocks_file_protocol_by_default() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let origin = folder.path().join("origin");
+        std::fs::create_dir(&origin).expect("the origin");
+        run(&origin, &["init", "--quiet"]);
+        commit(&origin, "First");
+
+        let recurse = zbus::block_on(git(
+            None,
+            &[
+                "config".as_ref(),
+                "--get".as_ref(),
+                "submodule.recurse".as_ref(),
+            ],
+        ))
+        .expect("submodule.recurse is configured");
+        assert_eq!(recurse.trim(), "false");
+
+        let attributes = zbus::block_on(git(
+            None,
+            &[
+                "config".as_ref(),
+                "--get".as_ref(),
+                "core.attributesFile".as_ref(),
+            ],
+        ))
+        .expect("core.attributesFile is configured");
+        assert_eq!(attributes.trim(), "/dev/null");
+
+        let env = zbus::block_on(git(
+            None,
+            &[
+                "-c".as_ref(),
+                "alias.envcheck=!printf '%s|%s|%s' \"$GIT_CONFIG_GLOBAL\" \"$GIT_CONFIG_NOSYSTEM\" \"$GIT_ALLOW_PROTOCOL\""
+                    .as_ref(),
+                "envcheck".as_ref(),
+            ],
+        ))
+        .expect("git env check runs");
+        let mut parts = env.split('|');
+        assert_eq!(parts.next(), Some("/dev/null"));
+        assert_eq!(parts.next(), Some("1"));
+        let protocols = parts.next().expect("GIT_ALLOW_PROTOCOL is set");
+        assert!(
+            !protocols.split(':').any(|protocol| protocol == "file"),
+            "default git allows file protocol: {protocols}"
+        );
+
+        let error = zbus::block_on(git(
+            None,
+            &["ls-remote".as_ref(), "--".as_ref(), origin.as_os_str()],
+        ))
+        .expect_err("default git must reject file transport");
+        assert!(error.to_string().contains("not allowed"), "{error}");
+
+        let remote_error = zbus::block_on(git_with(
+            None,
+            Transport::Remote,
+            &["ls-remote".as_ref(), "--".as_ref(), origin.as_os_str()],
+        ))
+        .expect_err("remote transport must reject file protocol");
+        assert!(
+            remote_error.to_string().contains("not allowed"),
+            "{remote_error}"
+        );
+    }
+
+    #[test]
+    fn local_repository_classification_matches_only_local_locations() {
+        for location in [
+            "/home/someone/a",
+            "file:///home/someone/a",
+            "FILE:///home/someone/a",
+        ] {
+            assert!(is_local_repository(location), "{location}");
+        }
+        for location in [
+            "https://example.org/a",
+            "http://example.org/a",
+            "ssh://example.org/a",
+            "git://example.org/a",
+            "git@example.org:a",
+            "ext::sh -c id",
+            " file:///home/someone/a",
+            "--upload-pack=false",
+        ] {
+            assert!(!is_local_repository(location), "{location}");
+        }
     }
 }
