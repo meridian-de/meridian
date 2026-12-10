@@ -86,6 +86,12 @@ pub struct Took {
     pub encoded: Instant,
 }
 
+struct Prepared {
+    recording: vk::CommandBuffer,
+    kept: Option<OwnedFd>,
+    waits: Vec<vk::SemaphoreSubmitInfo<'static>>,
+}
+
 #[expect(
     clippy::large_enum_variant,
     reason = "one encoder lives per active stream"
@@ -413,15 +419,11 @@ impl Encoder {
         plan: Option<&Plan>,
         converted: impl FnOnce(),
     ) -> Result<Took, EncodeError> {
-        let imported = self.images.get(index).ok_or(EncodeError::NoImage(index))?;
-        let recording = self.commands.begin().map_err(EncodeError::Gpu)?;
-        self.converter
-            .record(recording, (imported.image(), imported.view()), &self.place)?;
-        let kept = fence
-            .as_ref()
-            .and_then(|fence| fence.as_fd().try_clone_to_owned().ok());
-        let waited = fence.map(|fence| self.fence.take(fence)).transpose()?;
-        let waits: Vec<_> = waited.into_iter().collect();
+        let Prepared {
+            recording,
+            kept,
+            waits,
+        } = self.begin_convert(index, fence)?;
         match &mut self.backend {
             Backend::Gpu {
                 converted: timeline,
@@ -429,32 +431,35 @@ impl Encoder {
                 encoder,
                 sets,
             } => {
-                self.converter.copy_to_image(
-                    recording,
-                    encoder.source(),
-                    vk::ImageLayout::VIDEO_ENCODE_SRC_KHR,
-                    vk::PipelineStageFlags2::NONE,
-                    vk::AccessFlags2::NONE,
-                );
-                if let Some(deltas) = self.converter.deltas() {
-                    encoder.record_deltas(recording, deltas.buffer);
-                }
-                *frames += 1;
-                self.commands.run(
-                    self.gpu.queue,
-                    &waits,
-                    &[timeline.at(*frames, vk::PipelineStageFlags2::ALL_COMMANDS)],
-                )?;
-                let ready = timeline.at(*frames, vk::PipelineStageFlags2::VIDEO_ENCODE_KHR);
-                let order = match plan {
-                    Some(plan) => encoder.encode_from(ready, plan.from, &plan.keep, at)?,
-                    None => encoder.encode_from_last(ready, at)?,
+                #[expect(unsafe_code, reason = "submits Vulkan copy and encode commands")]
+                // SAFETY: `recording` is active on `self.gpu`'s family, all handles
+                // belong to `self.gpu`, and prior encode flights finished via `encoder.finish()`.
+                let order = unsafe {
+                    self.converter.copy_to_image(
+                        recording,
+                        encoder.source(),
+                        vk::ImageLayout::VIDEO_ENCODE_SRC_KHR,
+                        vk::PipelineStageFlags2::NONE,
+                        vk::AccessFlags2::NONE,
+                    );
+                    if let Some(deltas) = self.converter.deltas() {
+                        encoder.record_deltas(recording, deltas.buffer);
+                    }
+                    *frames += 1;
+                    self.commands.run(
+                        self.gpu.queue,
+                        &waits,
+                        &[timeline.at(*frames, vk::PipelineStageFlags2::ALL_COMMANDS)],
+                    )?;
+                    let ready = timeline.at(*frames, vk::PipelineStageFlags2::VIDEO_ENCODE_KHR);
+                    match plan {
+                        Some(plan) => encoder.encode_from(ready, plan.from, &plan.keep, at)?,
+                        None => encoder.encode_from_last(ready, at)?,
+                    }
                 };
                 let key = order == 0;
-                self.commands.wait()?;
-                let converted_at = Instant::now();
-                converted();
-                let fenced = kept.and_then(|fence| meridian_vulkan::signalled_at(fence.as_fd()));
+                let (converted_at, fenced) =
+                    Self::wait_converted(&mut self.commands, kept, converted)?;
                 let mut stream = if key {
                     encoder.parameter_sets()
                 } else {
@@ -478,28 +483,22 @@ impl Encoder {
                 encoder,
                 order,
             } => {
-                self.converter.copy_to_buffer(recording, readable.buffer);
-                self.commands.run(self.gpu.queue, &waits, &[])?;
-                self.commands.wait()?;
-                let converted_at = Instant::now();
-                converted();
-                let fenced = kept.and_then(|fence| meridian_vulkan::signalled_at(fence.as_fd()));
+                #[expect(unsafe_code, reason = "submits Vulkan copy and reads mapped buffer")]
+                // SAFETY: `recording` is active on `self.gpu`'s family and `readable`
+                // belongs to `self.gpu`; `self.commands.wait()` finishes before readback.
+                unsafe {
+                    self.converter.copy_to_buffer(recording, readable.buffer);
+                    self.commands.run(self.gpu.queue, &waits, &[])?;
+                }
+                let (converted_at, fenced) =
+                    Self::wait_converted(&mut self.commands, kept, converted)?;
                 let coded = self.converter.coded;
                 let force_key = plan.is_some_and(|plan| plan.from.is_none());
-                let (stream, key) = encoder.encode_annex_b(
-                    readable.bytes(),
-                    coded.0 as usize,
-                    coded.1 as usize,
-                    at,
-                    force_key,
-                )?;
-                let current_order = if key {
-                    *order = 0;
-                    0
-                } else {
-                    *order = order.wrapping_add(1);
-                    *order
-                };
+                #[expect(unsafe_code, reason = "reads GPU buffer after commands.wait()")]
+                // SAFETY: `self.commands.wait()` completed above with no GPU write in flight.
+                let raw = unsafe { readable.bytes() };
+                let (stream, key, current_order) =
+                    Self::encode_cpu_frame(encoder, order, raw, coded, at, force_key)?;
                 Ok(Took {
                     quantizer: None,
                     stream,
@@ -511,6 +510,67 @@ impl Encoder {
                 })
             }
         }
+    }
+
+    fn begin_convert(
+        &mut self,
+        index: usize,
+        fence: Option<OwnedFd>,
+    ) -> Result<Prepared, EncodeError> {
+        let imported = self.images.get(index).ok_or(EncodeError::NoImage(index))?;
+        #[expect(
+            unsafe_code,
+            reason = "records Vulkan conversion, sync, and encode commands"
+        )]
+        // SAFETY: previous run completed via `self.commands.wait()`, `imported`
+        // and `self.converter` belong to `self.gpu`, and `fence` is a valid sync_file.
+        unsafe {
+            let recording = self.commands.begin().map_err(EncodeError::Gpu)?;
+            self.converter
+                .record(recording, (imported.image(), imported.view()), &self.place)?;
+            let kept = fence
+                .as_ref()
+                .and_then(|fence| fence.as_fd().try_clone_to_owned().ok());
+            let waited = fence.map(|fence| self.fence.take(fence)).transpose()?;
+            let waits: Vec<_> = waited.into_iter().collect();
+            Ok(Prepared {
+                recording,
+                kept,
+                waits,
+            })
+        }
+    }
+
+    fn wait_converted(
+        commands: &mut Commands,
+        kept: Option<OwnedFd>,
+        converted: impl FnOnce(),
+    ) -> Result<(Instant, Option<Instant>), EncodeError> {
+        commands.wait()?;
+        let converted_at = Instant::now();
+        converted();
+        let fenced = kept.and_then(|fence| meridian_vulkan::signalled_at(fence.as_fd()));
+        Ok((converted_at, fenced))
+    }
+
+    fn encode_cpu_frame(
+        encoder: &mut Openh264,
+        order: &mut u32,
+        raw: &[u8],
+        coded: (u32, u32),
+        at: Duration,
+        force_key: bool,
+    ) -> Result<(Vec<u8>, bool, u32), EncodeError> {
+        let (stream, key) =
+            encoder.encode_annex_b(raw, coded.0 as usize, coded.1 as usize, at, force_key)?;
+        let current_order = if key {
+            *order = 0;
+            0
+        } else {
+            *order = order.wrapping_add(1);
+            *order
+        };
+        Ok((stream, key, current_order))
     }
 }
 

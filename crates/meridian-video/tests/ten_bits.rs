@@ -68,28 +68,33 @@ fn encoded(gpu: &Rc<Gpu>) -> Option<Vec<u8>> {
         .in_range(Range::Full, encoder.depth);
     let commands = Commands::new(gpu, gpu.family).expect("commands");
     let timeline = Timeline::new(gpu).expect("a timeline");
-    let recording = commands.begin().expect("recording");
-    converter
-        .record(recording, (imported.image(), imported.view()), &place)
-        .expect("the conversion records");
-    converter.copy_to_image(
-        recording,
-        encoder.source(),
-        vk::ImageLayout::VIDEO_ENCODE_SRC_KHR,
-        vk::PipelineStageFlags2::NONE,
-        vk::AccessFlags2::NONE,
-    );
-    commands
-        .run(
-            gpu.queue,
-            &[],
-            &[timeline.at(1, vk::PipelineStageFlags2::ALL_COMMANDS)],
-        )
-        .expect("the conversion runs");
-    let ready = timeline.at(1, vk::PipelineStageFlags2::VIDEO_ENCODE_KHR);
-    encoder
-        .encode_from_last(ready, Duration::ZERO)
-        .expect("the picture encodes");
+    // SAFETY: `commands`, `imported`, `converter`, `encoder`, and `timeline`
+    // belong to `gpu`, remain alive until `commands.wait()` and `encoder.finish()`,
+    // and no prior run is in flight.
+    unsafe {
+        let recording = commands.begin().expect("recording");
+        converter
+            .record(recording, (imported.image(), imported.view()), &place)
+            .expect("the conversion records");
+        converter.copy_to_image(
+            recording,
+            encoder.source(),
+            vk::ImageLayout::VIDEO_ENCODE_SRC_KHR,
+            vk::PipelineStageFlags2::NONE,
+            vk::AccessFlags2::NONE,
+        );
+        commands
+            .run(
+                gpu.queue,
+                &[],
+                &[timeline.at(1, vk::PipelineStageFlags2::ALL_COMMANDS)],
+            )
+            .expect("the conversion runs");
+        let ready = timeline.at(1, vk::PipelineStageFlags2::VIDEO_ENCODE_KHR);
+        encoder
+            .encode_from_last(ready, Duration::ZERO)
+            .expect("the picture encodes");
+    }
     commands.wait().expect("the conversion ends");
     let mut stream = encoder.parameter_sets();
     for (_, picture) in encoder.finish().expect("the bits are read") {
@@ -165,7 +170,8 @@ fn read_back(gpu: &Rc<Gpu>, fd: &OwnedFd) -> Vec<u8> {
         device.destroy_buffer(buffer, None);
         device.free_memory(memory, None);
     }
-    readable.bytes().to_vec()
+    // SAFETY: `commands.wait()` completed above, so GPU copy finished.
+    unsafe { readable.bytes() }.to_vec()
 }
 
 #[test]

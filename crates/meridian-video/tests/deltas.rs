@@ -30,13 +30,18 @@ fn deltas_for(map: DeltaMap, depth: Depth) -> Vec<i32> {
         .by(Matrix::Bt601)
         .in_range(Range::Limited, depth);
     let commands = Commands::new(&gpu, gpu.family).expect("commands");
-    let recording = commands.begin().expect("recording");
-    converter
-        .record(recording, (imported.image(), imported.view()), &place)
-        .expect("the conversion records");
-    commands.run(gpu.queue, &[], &[]).expect("the commands run");
-    commands.wait().expect("the commands end");
-    let bytes = converter.deltas().expect("deltas").bytes();
+    #[expect(unsafe_code, reason = "records and reads back GPU conversion commands")]
+    // SAFETY: `commands`, `imported`, and `converter` belong to `gpu` and stay
+    // alive through `commands.wait()`; `deltas()` is read only after `wait()`.
+    let bytes = unsafe {
+        let recording = commands.begin().expect("recording");
+        converter
+            .record(recording, (imported.image(), imported.view()), &place)
+            .expect("the conversion records");
+        commands.run(gpu.queue, &[], &[]).expect("the commands run");
+        commands.wait().expect("the commands end");
+        converter.deltas().expect("deltas").bytes()
+    };
     let count = (map.blocks.0 * map.blocks.1) as usize;
     match map.bytes {
         1 => bytes[..count]

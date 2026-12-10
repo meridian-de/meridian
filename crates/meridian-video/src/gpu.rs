@@ -307,20 +307,28 @@ impl Image {
             .tiling(vk::ImageTiling::OPTIMAL)
             .usage(usage)
             .initial_layout(vk::ImageLayout::UNDEFINED);
-        Self::made(
-            gpu,
-            &info,
-            format,
-            vk::MemoryPropertyFlags::DEVICE_LOCAL,
-            what,
-        )
+        // SAFETY: `info` describes a valid 2D image with `format` matching `view_format`.
+        unsafe {
+            Self::made(
+                gpu,
+                &info,
+                format,
+                vk::MemoryPropertyFlags::DEVICE_LOCAL,
+                what,
+            )
+        }
     }
 
     /// An image as `info` describes it, in memory of its own.
     ///
+    /// # Safety
+    /// `info` and every struct reachable through its `p_next` chain must be
+    /// valid for `vkCreateImage` on `gpu.device`, and `view_format` must be
+    /// compatible with `info.format` for a 2D color image view.
+    ///
     /// # Errors
     /// When the GPU cannot make it.
-    pub fn made(
+    pub unsafe fn made(
         gpu: &Rc<Gpu>,
         info: &vk::ImageCreateInfo<'_>,
         view_format: vk::Format,
@@ -528,14 +536,19 @@ impl Readable {
             .size(size as u64)
             .usage(usage)
             .sharing_mode(vk::SharingMode::EXCLUSIVE);
-        Self::made(gpu, &info)
+        // SAFETY: `info` describes a valid exclusive buffer of `size` bytes.
+        unsafe { Self::made(gpu, &info) }
     }
 
     /// A buffer as `info` describes it.
     ///
+    /// # Safety
+    /// `info` and every struct reachable through its `p_next` chain must be
+    /// valid for `vkCreateBuffer` on `gpu.device`.
+    ///
     /// # Errors
     /// When the GPU has no such memory.
-    pub fn made(gpu: &Rc<Gpu>, info: &vk::BufferCreateInfo<'_>) -> Result<Self, GpuError> {
+    pub unsafe fn made(gpu: &Rc<Gpu>, info: &vk::BufferCreateInfo<'_>) -> Result<Self, GpuError> {
         let device = &gpu.device;
         let size = usize::try_from(info.size).unwrap_or(usize::MAX);
         // SAFETY: the info is valid for the call.
@@ -581,7 +594,12 @@ impl Readable {
     }
 
     /// What the GPU wrote, once it is done writing.
-    pub fn bytes(&self) -> &[u8] {
+    ///
+    /// # Safety
+    /// All GPU work writing to this buffer must have completed and been
+    /// synchronized with host reads before calling, and no GPU work may write
+    /// to this buffer while the returned slice is alive.
+    pub unsafe fn bytes(&self) -> &[u8] {
         let range = vk::MappedMemoryRange::default()
             .memory(self.memory)
             .size(vk::WHOLE_SIZE);
@@ -657,9 +675,13 @@ impl Commands {
 
     /// Starts recording anew.
     ///
+    /// # Safety
+    /// No prior submission of this command buffer may still be executing on
+    /// the GPU (wait for the previous run with [`Self::wait`] first).
+    ///
     /// # Errors
     /// When the GPU fails.
-    pub fn begin(&self) -> Result<vk::CommandBuffer, GpuError> {
+    pub unsafe fn begin(&self) -> Result<vk::CommandBuffer, GpuError> {
         let device = &self.gpu.device;
         // SAFETY: the buffer is not running: each run is waited for.
         unsafe {
@@ -679,9 +701,16 @@ impl Commands {
 
     /// Runs what was recorded on `queue`, after `wait` and before `signal`.
     ///
+    /// # Safety
+    /// This command buffer must currently be in the recording state from
+    /// [`Self::begin`], `queue` must belong to the same device and queue family
+    /// this pool was created for, every semaphore handle in `wait` and `signal`
+    /// must be valid on `gpu.device`, and all resources referenced by recorded
+    /// commands must remain alive until [`Self::wait`] completes.
+    ///
     /// # Errors
     /// When the GPU fails.
-    pub fn run(
+    pub unsafe fn run(
         &self,
         queue: vk::Queue,
         wait: &[vk::SemaphoreSubmitInfo<'_>],
@@ -771,9 +800,13 @@ impl SyncFile {
     /// Imports `file` into this semaphore and returns the submit wait info for
     /// the next run. The previous run waiting on it must finish first.
     ///
+    /// # Safety
+    /// No GPU queue operation may currently be waiting on or signaling this
+    /// semaphore, and `file` must be a valid Linux `sync_file` descriptor.
+    ///
     /// # Errors
     /// When the GPU does not take the sync file.
-    pub fn take(&self, file: OwnedFd) -> Result<vk::SemaphoreSubmitInfo<'static>, GpuError> {
+    pub unsafe fn take(&self, file: OwnedFd) -> Result<vk::SemaphoreSubmitInfo<'static>, GpuError> {
         let info = vk::ImportSemaphoreFdInfoKHR::default()
             .semaphore(self.semaphore)
             .flags(vk::SemaphoreImportFlags::TEMPORARY)

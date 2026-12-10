@@ -296,26 +296,32 @@ impl Recording {
                 Memory::Gpu(imported),
             ) => {
                 let encoded = encoder.make_room()?;
-                let recording = commands.begin()?;
-                converter.record(recording, (imported.image(), imported.view()), place)?;
-                converter.copy_to_image(
-                    recording,
-                    encoder.source(),
-                    vk::ImageLayout::VIDEO_ENCODE_SRC_KHR,
-                    vk::PipelineStageFlags2::NONE,
-                    vk::AccessFlags2::NONE,
-                );
-                *frames += 1;
-                commands.run(
-                    gpu.queue,
-                    &[],
-                    &[converted.at(*frames, vk::PipelineStageFlags2::ALL_COMMANDS)],
-                )?;
-                encoder.encode(
-                    converted.at(*frames, vk::PipelineStageFlags2::VIDEO_ENCODE_KHR),
-                    key,
-                    at,
-                )?;
+                #[expect(unsafe_code, reason = "records Vulkan conversion and encode commands")]
+                // SAFETY: `commands` was awaited on the previous frame, `imported`,
+                // `converter`, `converted`, and `encoder` belong to `gpu`, and
+                // `commands.wait()` completes before returning.
+                unsafe {
+                    let recording = commands.begin()?;
+                    converter.record(recording, (imported.image(), imported.view()), place)?;
+                    converter.copy_to_image(
+                        recording,
+                        encoder.source(),
+                        vk::ImageLayout::VIDEO_ENCODE_SRC_KHR,
+                        vk::PipelineStageFlags2::NONE,
+                        vk::AccessFlags2::NONE,
+                    );
+                    *frames += 1;
+                    commands.run(
+                        gpu.queue,
+                        &[],
+                        &[converted.at(*frames, vk::PipelineStageFlags2::ALL_COMMANDS)],
+                    )?;
+                    encoder.encode(
+                        converted.at(*frames, vk::PipelineStageFlags2::VIDEO_ENCODE_KHR),
+                        key,
+                        at,
+                    )?;
+                }
                 // Copied out of the buffer, which the compositor may then
                 // copy the frame after into.
                 commands.wait()?;
@@ -331,22 +337,28 @@ impl Recording {
                 }),
                 Memory::Gpu(imported),
             ) => {
-                let recording = commands.begin()?;
-                converter.record(recording, (imported.image(), imported.view()), place)?;
-                converter.copy_to_buffer(recording, readable.buffer);
-                commands.run(gpu.queue, &[], &[])?;
-                commands.wait()?;
-                let coded = converter.coded;
-                vec![(
-                    at,
+                #[expect(
+                    unsafe_code,
+                    reason = "records Vulkan conversion and reads mapped output"
+                )]
+                // SAFETY: `commands` is idle, all handles belong to `gpu`, and
+                // `readable.bytes()` is read only after `commands.wait()` completes.
+                let encoded = unsafe {
+                    let recording = commands.begin()?;
+                    converter.record(recording, (imported.image(), imported.view()), place)?;
+                    converter.copy_to_buffer(recording, readable.buffer);
+                    commands.run(gpu.queue, &[], &[])?;
+                    commands.wait()?;
+                    let coded = converter.coded;
                     encoder.encode(
                         readable.bytes(),
                         coded.0 as usize,
                         coded.1 as usize,
                         at,
                         key,
-                    )?,
-                )]
+                    )?
+                };
+                vec![(at, encoded)]
             }
             (Some(Encoding::Cpu { encoder, nv12 }), Memory::Shared(file)) => {
                 let coded = (

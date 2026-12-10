@@ -102,7 +102,7 @@ pub(crate) fn h265_profile(depth: Depth) -> native::StdVideoH265ProfileIdc {
 fn with_profile<R>(
     codec: Codec,
     depth: Depth,
-    then: impl FnOnce(&vk::VideoProfileInfoKHR<'_>) -> R,
+    then: impl FnOnce(&mut vk::VideoProfileInfoKHR<'_>) -> R,
 ) -> R {
     let mut h265 =
         vk::VideoEncodeH265ProfileInfoKHR::default().std_profile_idc(h265_profile(depth));
@@ -116,7 +116,7 @@ fn with_profile<R>(
         .chroma_subsampling(vk::VideoChromaSubsamplingFlagsKHR::TYPE_420)
         .luma_bit_depth(component_bits(depth))
         .chroma_bit_depth(component_bits(depth));
-    let profile = match codec {
+    let mut profile = match codec {
         Codec::H265 => profile
             .video_codec_operation(vk::VideoCodecOperationFlagsKHR::ENCODE_H265)
             .push_next(&mut h265),
@@ -125,7 +125,7 @@ fn with_profile<R>(
             .push_next(&mut h264),
     }
     .push_next(&mut usage);
-    then(&profile)
+    then(&mut profile)
 }
 
 fn capabilities(gpu: &Gpu, codec: Codec, depth: Depth) -> Result<Capabilities, GpuError> {
@@ -153,7 +153,9 @@ fn capabilities(gpu: &Gpu, codec: Codec, depth: Depth) -> Result<Capabilities, G
                 .video_instance
                 .fp()
                 .get_physical_device_video_capabilities_khr)(
-                gpu.physical, profile, &raw mut video
+                gpu.physical,
+                &raw const *profile,
+                &raw mut video,
             )
         }
         .result()
@@ -1063,7 +1065,13 @@ impl VideoEncoder {
     /// Records on `commands`, run on the queue the source image is copied
     /// on, copying `deltas`, laid out as `delta_map` says, into the next
     /// picture's map.
-    pub fn record_deltas(&mut self, commands: vk::CommandBuffer, deltas: vk::Buffer) {
+    ///
+    /// # Safety
+    /// `commands` must be a recording command buffer on `gpu`'s graphics/copy
+    /// queue family, and `deltas` must be a valid `vk::Buffer` on `gpu.device`
+    /// with `TRANSFER_SRC` usage large enough for `delta_map()` and alive until
+    /// the submission completes.
+    pub unsafe fn record_deltas(&mut self, commands: vk::CommandBuffer, deltas: vk::Buffer) {
         let Some((maps, (map, written))) = self.maps.zip(self.flights[self.next].deltas.as_mut())
         else {
             return;
@@ -1140,9 +1148,15 @@ impl VideoEncoder {
     /// `ready` is signaled, on its own when `key`, without waiting for it.
     /// Predicted otherwise from the picture before it.
     ///
+    /// # Safety
+    /// `ready.semaphore` must be a valid semaphore handle on `self.gpu.device`
+    /// that will be signaled once the source image (and any delta map) for the
+    /// next flight is ready, and any previous flight in this slot must have
+    /// been collected with [`Self::make_room`].
+    ///
     /// # Errors
     /// When the GPU fails.
-    pub fn encode(
+    pub unsafe fn encode(
         &mut self,
         ready: vk::SemaphoreSubmitInfo<'_>,
         key: bool,
@@ -1150,31 +1164,38 @@ impl VideoEncoder {
     ) -> Result<(), GpuError> {
         let from = self.kept.first().map(|picture| picture.order);
         let keep = from.as_slice().to_vec();
-        self.encode_from(ready, if key { None } else { from }, &keep, at)
-            .map(|_| ())
+        // SAFETY: caller upholds `encode_from`'s semaphore and flight invariants.
+        unsafe { self.encode_from(ready, if key { None } else { from }, &keep, at) }.map(|_| ())
     }
 
     /// As `encode`, on its own only when there is nothing before it: its order.
     ///
+    /// # Safety
+    /// Same requirements as [`Self::encode`].
+    ///
     /// # Errors
     /// When the GPU fails.
-    pub fn encode_from_last(
+    pub unsafe fn encode_from_last(
         &mut self,
         ready: vk::SemaphoreSubmitInfo<'_>,
         at: Duration,
     ) -> Result<u32, GpuError> {
         let from = self.kept.first().map(|picture| picture.order);
         let keep = from.as_slice().to_vec();
-        self.encode_from(ready, from, &keep, at)
+        // SAFETY: caller upholds `encode_from`'s semaphore and flight invariants.
+        unsafe { self.encode_from(ready, from, &keep, at) }
     }
 
     /// As `encode`, predicted from the kept picture numbered `from`, on its
     /// own when none or when that is not kept any more, and keeping only those
     /// in `keep`: its order since the last picture on its own.
     ///
+    /// # Safety
+    /// Same requirements as [`Self::encode`].
+    ///
     /// # Errors
     /// When the GPU fails.
-    pub fn encode_from(
+    pub unsafe fn encode_from(
         &mut self,
         ready: vk::SemaphoreSubmitInfo<'_>,
         from: Option<u32>,
@@ -1221,9 +1242,13 @@ impl VideoEncoder {
         }
         let queue = self.queue();
         let flight = &mut self.flights[self.next];
-        flight
-            .commands
-            .run(queue, std::slice::from_ref(&ready), &[])?;
+        // SAFETY: `flight.commands` was recorded for this encode queue and
+        // `ready` is guaranteed valid by `encode_from`'s caller.
+        unsafe {
+            flight
+                .commands
+                .run(queue, std::slice::from_ref(&ready), &[])?;
+        }
         flight.encoding = Some((at, reference.is_none()));
         if reference.is_none() {
             self.keys += 1;
@@ -1286,7 +1311,9 @@ impl VideoEncoder {
         if status.cast_signed() < 0 {
             return Err(GpuError::Encode(status.cast_signed()));
         }
-        let bytes = flight.bitstream.bytes();
+        // SAFETY: `flight.commands.wait()` completed above, so the GPU is done
+        // writing to `flight.bitstream`.
+        let bytes = unsafe { flight.bitstream.bytes() };
         let start = (offset as usize).min(bytes.len());
         let end = (start + written as usize).min(bytes.len());
         Ok(Some((
@@ -1532,7 +1559,8 @@ impl VideoEncoder {
         let device = &self.gpu.device;
         let flight = &self.flights[self.next];
         let query = u32::try_from(self.next).unwrap_or(0);
-        let commands = flight.commands.begin()?;
+        // SAFETY: previous run on this flight was awaited in `make_room`.
+        let commands = unsafe { flight.commands.begin()? };
         let own_picture = self.picture(slot);
         let source = vk::VideoPictureResourceInfoKHR::default()
             .coded_extent(vk::Extent2D {
@@ -1678,6 +1706,14 @@ impl VideoEncoder {
         .subresource_range(crate::gpu::color_range().layer_count(self.slot_views.len() as u32))
     }
 
+    /// Records video coding rate-control and initial reset commands inside an
+    /// active video coding scope.
+    ///
+    /// # Safety
+    /// `commands` must be a recording command buffer on the encode queue inside
+    /// an active `vkCmdBeginVideoCodingKHR` scope for `self.session`, `video`
+    /// must belong to `self.gpu.device`, and `asked_control` (with its `p_next`
+    /// chain) must remain valid for the duration of the command call.
     unsafe fn record_coding_control(
         &self,
         video: &ash::khr::video_queue::Device,
@@ -1827,14 +1863,17 @@ fn make_flight(
         let mut list = vk::VideoProfileListInfoKHR::default().profiles(profiles);
         let size = u64::from(extent.0 * extent.1 * 3 / 2 * depth.bytes())
             .next_multiple_of(capabilities.alignment.max(1));
-        Readable::made(
-            gpu,
-            &vk::BufferCreateInfo::default()
-                .size(size)
-                .usage(vk::BufferUsageFlags::VIDEO_ENCODE_DST_KHR)
-                .sharing_mode(vk::SharingMode::EXCLUSIVE)
-                .push_next(&mut list),
-        )
+        // SAFETY: `info` and `list` remain valid for `vkCreateBuffer`.
+        unsafe {
+            Readable::made(
+                gpu,
+                &vk::BufferCreateInfo::default()
+                    .size(size)
+                    .usage(vk::BufferUsageFlags::VIDEO_ENCODE_DST_KHR)
+                    .sharing_mode(vk::SharingMode::EXCLUSIVE)
+                    .push_next(&mut list),
+            )
+        }
     })?;
     Ok(Flight {
         source: video_image(gpu, (codec, depth), source_format, extent, 1, true)?,
@@ -1898,13 +1937,14 @@ fn create_feedback_pool(gpu: &Gpu, codec: Codec, depth: Depth) -> Result<vk::Que
                 vk::VideoEncodeFeedbackFlagsKHR::BITSTREAM_BUFFER_OFFSET
                     | vk::VideoEncodeFeedbackFlagsKHR::BITSTREAM_BYTES_WRITTEN,
             );
-        let mut profile = *profile;
+        // Push `profile` first while `info.p_next` is null so `profile`'s tail
+        // stays null and never points into `feedback`; then prepend `feedback`.
         let info = vk::QueryPoolCreateInfo::default()
             .query_type(vk::QueryType::VIDEO_ENCODE_FEEDBACK_KHR)
             .query_count(2)
-            .push_next(&mut feedback)
-            .push_next(&mut profile);
-        // SAFETY: the chain is valid for the call.
+            .push_next(profile)
+            .push_next(&mut feedback);
+        // SAFETY: the chain is valid for the call and `profile`'s tail stays null.
         unsafe { gpu.device.create_query_pool(&info, None) }.called("making the encoder's feedback")
     })
 }
@@ -1956,13 +1996,16 @@ fn map_image(
             info.sharing_mode(vk::SharingMode::CONCURRENT)
                 .queue_family_indices(&families)
         };
-        Image::made(
-            gpu,
-            &info,
-            maps.format,
-            vk::MemoryPropertyFlags::DEVICE_LOCAL,
-            "the encoder's quantizer map",
-        )
+        // SAFETY: `info` and `list` remain valid for `vkCreateImage`.
+        unsafe {
+            Image::made(
+                gpu,
+                &info,
+                maps.format,
+                vk::MemoryPropertyFlags::DEVICE_LOCAL,
+                "the encoder's quantizer map",
+            )
+        }
     })
 }
 
@@ -2009,17 +2052,20 @@ fn video_image(
         } else {
             info.sharing_mode(vk::SharingMode::EXCLUSIVE)
         };
-        Image::made(
-            gpu,
-            &info,
-            format.format,
-            vk::MemoryPropertyFlags::DEVICE_LOCAL,
-            if source {
-                "the encoder's source"
-            } else {
-                "the encoder's references"
-            },
-        )
+        // SAFETY: `info` and `list` remain valid for `vkCreateImage`.
+        unsafe {
+            Image::made(
+                gpu,
+                &info,
+                format.format,
+                vk::MemoryPropertyFlags::DEVICE_LOCAL,
+                if source {
+                    "the encoder's source"
+                } else {
+                    "the encoder's references"
+                },
+            )
+        }
     })
 }
 

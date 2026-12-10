@@ -448,9 +448,15 @@ impl Converter {
     /// until it is taken from it here and handed back after; luma and
     /// chroma are then ready to be copied from, as are the deltas.
     ///
+    /// # Safety
+    /// `commands` must be a recording command buffer on `gpu`'s graphics/compute
+    /// queue family, `source` must be a valid `(vk::Image, vk::ImageView)` pair
+    /// on `gpu.device` in `GENERAL` layout owned by `QUEUE_FAMILY_FOREIGN_EXT`,
+    /// and `source` must stay alive until the submitted command buffer finishes.
+    ///
     /// # Errors
     /// When the GPU cannot make the descriptors.
-    pub fn record(
+    pub unsafe fn record(
         &mut self,
         commands: vk::CommandBuffer,
         source: (vk::Image, vk::ImageView),
@@ -558,7 +564,13 @@ impl Converter {
 
     /// Records copying luma and chroma one after the other into `buffer`,
     /// each in rows as wide as the coded picture.
-    pub fn copy_to_buffer(&self, commands: vk::CommandBuffer, buffer: vk::Buffer) {
+    ///
+    /// # Safety
+    /// `commands` must be a recording command buffer on `gpu`'s queue family
+    /// after [`Self::record`], and `buffer` must be a valid `vk::Buffer` on
+    /// `gpu.device` with `TRANSFER_DST` usage large enough to hold both NV12
+    /// planes and alive until the submission completes.
+    pub unsafe fn copy_to_buffer(&self, commands: vk::CommandBuffer, buffer: vk::Buffer) {
         let (width, height) = self.coded;
         let region = |offset: u64, (width, height): (u32, u32)| {
             vk::BufferImageCopy::default()
@@ -609,7 +621,13 @@ impl Converter {
 
     /// Records copying luma and chroma into the planes of `image`, an NV12
     /// image in no layout yet, leaving it in `layout` for `stage`.
-    pub fn copy_to_image(
+    ///
+    /// # Safety
+    /// `commands` must be a recording command buffer on `gpu`'s queue family
+    /// after [`Self::record`], and `image` must be a valid 2-plane YCbCr
+    /// `vk::Image` on `gpu.device` with `TRANSFER_DST` usage matching
+    /// `self.coded` and alive until the submission completes.
+    pub unsafe fn copy_to_image(
         &self,
         commands: vk::CommandBuffer,
         image: vk::Image,

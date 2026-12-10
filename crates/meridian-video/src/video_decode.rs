@@ -258,13 +258,16 @@ fn video_image(
             info.sharing_mode(vk::SharingMode::CONCURRENT)
                 .queue_family_indices(&families)
         };
-        Image::made(
-            gpu,
-            &info,
-            format.format,
-            vk::MemoryPropertyFlags::DEVICE_LOCAL,
-            "the decoder's images",
-        )
+        // SAFETY: `info` and `list` remain valid for `vkCreateImage`.
+        unsafe {
+            Image::made(
+                gpu,
+                &info,
+                format.format,
+                vk::MemoryPropertyFlags::DEVICE_LOCAL,
+                "the decoder's images",
+            )
+        }
     })
 }
 
@@ -1088,7 +1091,8 @@ impl VideoDecoder {
         let size = exported.size;
         let readable = Readable::new(&self.gpu, size as usize, vk::BufferUsageFlags::TRANSFER_DST)?;
         let commands = Commands::new(&self.gpu, self.gpu.family)?;
-        let cmd = commands.begin()?;
+        // SAFETY: `commands` is freshly created and idle.
+        let cmd = unsafe { commands.begin()? };
         let region = vk::BufferCopy::default().size(size);
         let acquire = vk::BufferMemoryBarrier2::default()
             .src_stage_mask(vk::PipelineStageFlags2::TOP_OF_PIPE)
@@ -1129,9 +1133,11 @@ impl VideoDecoder {
                     .buffer_memory_barriers(std::slice::from_ref(&release)),
             );
         }
-        commands.run(self.gpu.queue, &[], &[])?;
+        // SAFETY: `cmd` was recorded for `self.gpu.queue` and resources outlive `wait()`.
+        unsafe { commands.run(self.gpu.queue, &[], &[])? };
         commands.wait()?;
-        Ok(readable.bytes().to_vec())
+        // SAFETY: `commands.wait()` completed above, so the copy finished.
+        Ok(unsafe { readable.bytes() }.to_vec())
     }
 
     /// The next buffer holding a decoded picture and its picture number.
@@ -1571,6 +1577,50 @@ impl VideoDecoder {
             .push_next(picture);
 
         let stage = vk::PipelineStageFlags2::VIDEO_DECODE_KHR;
+        let barriers = self.decode_barriers(stage);
+        // SAFETY: previous decode run was awaited before recording again.
+        let commands = unsafe { self.decoding.begin()? };
+        // SAFETY: the commands are recording on the decode family, and all they
+        // refer to lives through the run, waited for before anything changes.
+        unsafe {
+            device.cmd_pipeline_barrier2(
+                commands,
+                &vk::DependencyInfo::default().image_memory_barriers(&barriers),
+            );
+            (decoding.video.fp().cmd_begin_video_coding_khr)(commands, &raw const begin);
+            if !self.started {
+                let control = vk::VideoCodingControlInfoKHR::default()
+                    .flags(vk::VideoCodingControlFlagsKHR::RESET);
+                (decoding.video.fp().cmd_control_video_coding_khr)(commands, &raw const control);
+            }
+            (decoding.decode.fp().cmd_decode_video_khr)(commands, &raw const decode);
+            (decoding.video.fp().cmd_end_video_coding_khr)(
+                commands,
+                &vk::VideoEndCodingInfoKHR::default(),
+            );
+        }
+        self.started = true;
+        // What the last copy left in the slots is waited for, as a queue of
+        // another family it is no earlier run on this one.
+        let wait: Vec<_> = (self.value > 0)
+            .then(|| self.timeline.at(self.value, stage))
+            .into_iter()
+            .collect();
+        self.value += 1;
+        // SAFETY: `commands` was recorded for `decoding.queue` with valid timeline semaphores.
+        unsafe {
+            self.decoding.run(
+                decoding.queue,
+                &wait,
+                &[self.timeline.at(self.value, stage)],
+            )
+        }
+    }
+
+    fn decode_barriers(
+        &self,
+        stage: vk::PipelineStageFlags2,
+    ) -> Vec<vk::ImageMemoryBarrier2<'static>> {
         let mut barriers = Vec::new();
         if !self.started {
             let layers = if self.slots.images.len() == 1 {
@@ -1604,39 +1654,7 @@ impl VideoDecoder {
                     .subresource_range(color_range()),
             );
         }
-        let commands = self.decoding.begin()?;
-        // SAFETY: the commands are recording on the decode family, and all they
-        // refer to lives through the run, waited for before anything changes.
-        unsafe {
-            device.cmd_pipeline_barrier2(
-                commands,
-                &vk::DependencyInfo::default().image_memory_barriers(&barriers),
-            );
-            (decoding.video.fp().cmd_begin_video_coding_khr)(commands, &raw const begin);
-            if !self.started {
-                let control = vk::VideoCodingControlInfoKHR::default()
-                    .flags(vk::VideoCodingControlFlagsKHR::RESET);
-                (decoding.video.fp().cmd_control_video_coding_khr)(commands, &raw const control);
-            }
-            (decoding.decode.fp().cmd_decode_video_khr)(commands, &raw const decode);
-            (decoding.video.fp().cmd_end_video_coding_khr)(
-                commands,
-                &vk::VideoEndCodingInfoKHR::default(),
-            );
-        }
-        self.started = true;
-        // What the last copy left in the slots is waited for, as a queue of
-        // another family it is no earlier run on this one.
-        let wait: Vec<_> = (self.value > 0)
-            .then(|| self.timeline.at(self.value, stage))
-            .into_iter()
-            .collect();
-        self.value += 1;
-        self.decoding.run(
-            decoding.queue,
-            &wait,
-            &[self.timeline.at(self.value, stage)],
-        )
+        barriers
     }
 
     fn copy_source(&self, slot: usize) -> (vk::Image, u32, vk::ImageLayout) {
@@ -1697,7 +1715,8 @@ impl VideoDecoder {
             .new_layout(resting)
             .image(image)
             .subresource_range(picture_range);
-        let commands = self.copying.begin()?;
+        // SAFETY: previous copy run was awaited before recording again.
+        let commands = unsafe { self.copying.begin()? };
         // SAFETY: the commands are recording on the family that copies and
         // computes, and all they refer to lives through the run.
         unsafe {
@@ -1735,11 +1754,14 @@ impl VideoDecoder {
         let stage = vk::PipelineStageFlags2::ALL_COMMANDS;
         let wait = [self.timeline.at(self.value, stage)];
         self.value += 1;
-        self.copying.run(
-            self.gpu.queue,
-            &wait,
-            &[self.timeline.at(self.value, stage)],
-        )
+        // SAFETY: `commands` was recorded for `self.gpu.queue` with valid timeline semaphores.
+        unsafe {
+            self.copying.run(
+                self.gpu.queue,
+                &wait,
+                &[self.timeline.at(self.value, stage)],
+            )
+        }
     }
 }
 
