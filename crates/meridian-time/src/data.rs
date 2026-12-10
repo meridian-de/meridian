@@ -1,7 +1,7 @@
 //! The locale data file: `MERIDIAN_LOCALE_DATA` when it is set, for a build
 //! not installed, else `meridian/locale-data.postcard` in the data folders.
 
-use std::{path::PathBuf, sync::OnceLock};
+use std::{ffi::OsString, path::PathBuf, sync::OnceLock};
 
 use icu_datetime::{
     DateTimeFormatter, DateTimeFormatterLoadError, DateTimeFormatterPreferences,
@@ -13,38 +13,45 @@ use icu_provider_blob::BlobDataProvider;
 
 type Provider = LocaleFallbackProvider<BlobDataProvider>;
 
+fn load_provider(bytes: Vec<u8>) -> Result<Provider, icu_provider::DataError> {
+    let blob = BlobDataProvider::try_new_from_blob(bytes.into_boxed_slice())?;
+    let fallbacker = LocaleFallbacker::try_new_with_buffer_provider(&blob)?;
+    Ok(LocaleFallbackProvider::new(blob, fallbacker))
+}
+
 fn provider() -> Option<&'static Provider> {
     static PROVIDER: OnceLock<Option<Provider>> = OnceLock::new();
     PROVIDER
         .get_or_init(|| {
             let path = file()?;
-            let read = std::fs::read(&path)
-                .map_err(|error| error.to_string())
-                .and_then(|bytes| {
-                    // Kept for as long as the process runs, shared by its
-                    // threads.
-                    let bytes: &'static [u8] = Box::leak(bytes.into_boxed_slice());
-                    BlobDataProvider::try_new_from_static_blob(bytes)
-                        .map_err(|error| error.to_string())
+            let bytes = match std::fs::read(&path) {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    tracing::warn!(
+                        "the locale data in {} was not read: {error}",
+                        path.display()
+                    );
+                    return None;
+                }
+            };
+            load_provider(bytes)
+                .inspect_err(|error| {
+                    tracing::warn!(
+                        "the locale data in {} was not read: {error}",
+                        path.display()
+                    );
                 })
-                .and_then(|blob| {
-                    let fallbacker = LocaleFallbacker::try_new_with_buffer_provider(&blob)
-                        .map_err(|error| error.to_string())?;
-                    Ok(LocaleFallbackProvider::new(blob, fallbacker))
-                });
-            read.inspect_err(|error| {
-                tracing::warn!(
-                    "the locale data in {} was not read: {error}",
-                    path.display()
-                );
-            })
-            .ok()
+                .ok()
         })
         .as_ref()
 }
 
 fn file() -> Option<PathBuf> {
-    if let Some(path) = std::env::var_os("MERIDIAN_LOCALE_DATA") {
+    file_from(std::env::var_os("MERIDIAN_LOCALE_DATA"))
+}
+
+fn file_from(override_path: Option<OsString>) -> Option<PathBuf> {
+    if let Some(path) = override_path.filter(|value| !value.is_empty()) {
         return Some(PathBuf::from(path));
     }
     let found = meridian_dirs::data_folders()
@@ -92,5 +99,24 @@ pub(crate) fn first_weekday(locale: &Locale) -> jiff::civil::Weekday {
         Some(Day::Friday) => Weekday::Friday,
         Some(Day::Saturday) => Weekday::Saturday,
         Some(Day::Monday) | None => Weekday::Monday,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_override_falls_through_instead_of_returning_empty_path() {
+        assert_ne!(file_from(Some(OsString::new())), Some(PathBuf::new()));
+        assert_eq!(
+            file_from(Some(OsString::from("/tmp/locale.postcard"))),
+            Some(PathBuf::from("/tmp/locale.postcard"))
+        );
+    }
+
+    #[test]
+    fn corrupt_locale_blob_returns_error() {
+        assert!(load_provider(b"not a postcard blob".to_vec()).is_err());
     }
 }
