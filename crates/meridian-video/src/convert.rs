@@ -15,12 +15,10 @@ use crate::{
     video::DeltaMap,
 };
 
-const SHADER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shaders/convert.comp.spv"));
-const TEN_BIT_SHADER: &[u8] =
-    include_bytes!(concat!(env!("OUT_DIR"), "/shaders/convert_ten.comp.spv"));
-const DELTAS_SHADER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shaders/deltas.comp.spv"));
-const TEN_BIT_DELTAS_SHADER: &[u8] =
-    include_bytes!(concat!(env!("OUT_DIR"), "/shaders/deltas_ten.comp.spv"));
+const SHADER: &[u8] = include_bytes!("../shaders/convert.comp.spv");
+const TEN_BIT_SHADER: &[u8] = include_bytes!("../shaders/convert_ten.comp.spv");
+const DELTAS_SHADER: &[u8] = include_bytes!("../shaders/deltas.comp.spv");
+const TEN_BIT_DELTAS_SHADER: &[u8] = include_bytes!("../shaders/deltas_ten.comp.spv");
 const GROUP_PIXELS: u32 = 16;
 /// Bytes of what the delta pass is told: ten words.
 const DELTAS_TOLD: u32 = 40;

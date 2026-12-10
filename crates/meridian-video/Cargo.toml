@@ -27,8 +27,9 @@ thiserror.workspace = true
 tracing.workspace = true
 wayland-client.workspace = true
 
-[build-dependencies]
+[dev-dependencies]
 meridian-glsl.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true
@@ -39,3 +40,7 @@ workspace = true
 [[test]]
 name = "video"
 path = "tests/main.rs"
+
+[[test]]
+name = "compiled"
+path = "tests/compiled.rs"
