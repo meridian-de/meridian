@@ -533,7 +533,10 @@ impl Panel {
                 }
             }
         }
-        lines.iter().map(|(start, end)| (start + end) / 2).collect()
+        lines
+            .iter()
+            .map(|(start, end)| i32::midpoint(*start, *end))
+            .collect()
     }
 
     fn card_middle(&self, y: i32) -> i32 {

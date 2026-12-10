@@ -1059,7 +1059,7 @@ mod tests {
     }
 
     fn share(at: f64, (from, to): (f64, f64), deviation: f64) -> f64 {
-        let below = |edge: f64| 0.5 * (1.0 + erf((edge - at) / (deviation * 2_f64.sqrt())));
+        let below = |edge: f64| f64::midpoint(1.0, erf((edge - at) / (deviation * 2_f64.sqrt())));
         below(to) - below(from)
     }
 
