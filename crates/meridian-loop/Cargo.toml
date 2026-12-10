@@ -16,7 +16,7 @@ futures-util = { workspace = true, features = ["std"] }
 libc.workspace = true
 meridian-config.workspace = true
 ordered-stream.workspace = true
-rustix = { workspace = true, features = ["event"] }
+rustix = { workspace = true, features = ["event", "fs"] }
 serde.workspace = true
 tracing.workspace = true
 zbus.workspace = true

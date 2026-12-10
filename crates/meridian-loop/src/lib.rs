@@ -6,7 +6,7 @@ pub mod bus;
 
 use std::{
     any::Any,
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::HashMap,
     future::Future,
     io,
@@ -16,7 +16,8 @@ use std::{
     },
     process::Command,
     rc::Rc,
-    time::Duration,
+    sync::Arc,
+    time::{Duration, Instant},
 };
 
 use calloop::{
@@ -28,7 +29,11 @@ use calloop::{
     timer::{TimeoutAction, TimeoutFuture, Timer},
 };
 use futures_util::future::{AbortHandle, abortable};
-use rustix::event::{PollFd, PollFlags, Timespec};
+use rustix::{
+    event::{PollFd, PollFlags, Timespec},
+    fs::OFlags,
+    io::Errno,
+};
 
 struct Running {
     handle: LoopHandle<'static, ()>,
@@ -379,6 +384,134 @@ pub fn writable(fd: OwnedFd, ready: impl FnMut() -> bool + 'static) -> io::Resul
     watch(fd, Interest::WRITE, ready)
 }
 
+const WRITE_CHUNK: usize = 4096;
+/// Bounds concurrent non-blocking descriptor writes per thread so unread
+/// pipes cannot exhaust file descriptors.
+const MAX_WRITING: usize = 64;
+/// Stalled writes past this idle duration yield their slot to new writes.
+const STALLED_WRITE: Duration = Duration::from_secs(10);
+
+thread_local! {
+    static WRITING: RefCell<Vec<WritePlace>> = const { RefCell::new(Vec::new()) };
+}
+
+struct WritePlace {
+    moved: Rc<Cell<Instant>>,
+    source: Option<Source>,
+}
+
+/// Writes `bytes` to `fd` on this thread's loop as the peer reads them, then
+/// closes `fd`. Up to 64 writes stay active at once; past that limit, the
+/// write stalled longest past 10 seconds gives way, or `fd` is closed at once.
+pub fn write_fd(fd: OwnedFd, bytes: Arc<[u8]>) {
+    write_fd_within(fd, bytes, STALLED_WRITE);
+}
+
+fn write_fd_within(fd: OwnedFd, bytes: Arc<[u8]>, stalled: Duration) {
+    let Some(mut writing) = Writing::start(fd, bytes, stalled) else {
+        tracing::debug!("descriptor write past {MAX_WRITING} limit dropped");
+        return;
+    };
+    if let Err(error) = rustix::fs::fcntl_setfl(&writing.fd, OFlags::NONBLOCK) {
+        tracing::warn!("cannot set non-blocking mode for descriptor write: {error}");
+        return;
+    }
+    let waited = match writing.fd.try_clone() {
+        Ok(waited) => waited,
+        Err(error) => {
+            tracing::warn!("cannot clone descriptor for writing: {error}");
+            return;
+        }
+    };
+    let moved = Rc::clone(&writing.moved);
+    match writable(waited, move || writing.more()) {
+        Ok(source) => WRITING.with_borrow_mut(|places| {
+            if let Some(place) = places
+                .iter_mut()
+                .find(|place| Rc::ptr_eq(&place.moved, &moved))
+            {
+                place.source = Some(source);
+            }
+        }),
+        Err(error) => tracing::warn!("cannot watch descriptor for writing: {error}"),
+    }
+}
+
+struct Writing {
+    moved: Rc<Cell<Instant>>,
+    fd: OwnedFd,
+    bytes: Arc<[u8]>,
+    written: usize,
+}
+
+impl Writing {
+    fn start(fd: OwnedFd, bytes: Arc<[u8]>, stalled: Duration) -> Option<Self> {
+        let now = Instant::now();
+        let given_up = WRITING.with_borrow_mut(|places| {
+            if places.len() < MAX_WRITING {
+                return Some(None);
+            }
+            let longest = (0..places.len()).min_by_key(|&at| places[at].moved.get())?;
+            (now.duration_since(places[longest].moved.get()) > stalled)
+                .then(|| Some(places.swap_remove(longest)))
+        })?;
+        // Dropped outside the borrow because ending its write invokes Writing::drop.
+        drop(given_up);
+        let moved = Rc::new(Cell::new(now));
+        WRITING.with_borrow_mut(|places| {
+            places.push(WritePlace {
+                moved: Rc::clone(&moved),
+                source: None,
+            });
+        });
+        Some(Self {
+            moved,
+            fd,
+            bytes,
+            written: 0,
+        })
+    }
+
+    fn more(&mut self) -> bool {
+        while self.written < self.bytes.len() {
+            let end = self.bytes.len().min(self.written + WRITE_CHUNK);
+            match rustix::io::write(&self.fd, &self.bytes[self.written..end]) {
+                Ok(0) => break,
+                Ok(count) => {
+                    self.written += count;
+                    self.moved.set(Instant::now());
+                }
+                Err(Errno::AGAIN) => return true,
+                Err(Errno::INTR) => {}
+                Err(error) => {
+                    tracing::warn!("descriptor write failed: {error}");
+                    break;
+                }
+            }
+        }
+        false
+    }
+}
+
+impl Drop for Writing {
+    fn drop(&mut self) {
+        let place = WRITING
+            .try_with(|places| {
+                let mut places = places.borrow_mut();
+                let at = places
+                    .iter()
+                    .position(|place| Rc::ptr_eq(&place.moved, &self.moved))?;
+                Some(places.swap_remove(at))
+            })
+            .ok()
+            .flatten();
+        // A still-registered place means the loop is dropping this callback itself.
+        if let Some(source) = place.and_then(|place| place.source) {
+            source.keep();
+        }
+    }
+}
+
 /// Calls `ready` each time `fd` is flagged with an error or a hang-up,
 /// until it says to stop: how the mount table and other files of the
 /// kernel's tell of a change. That it can be read does not call it.
@@ -649,8 +782,6 @@ impl SettingsWriter {
 
 #[cfg(test)]
 mod tests {
-    use std::{cell::Cell, rc::Rc};
-
     use super::*;
 
     #[test]
@@ -932,5 +1063,107 @@ mod tests {
             drop(running);
         }
         quit();
+    }
+
+    fn nonblocking_pipe() -> (OwnedFd, OwnedFd) {
+        let (read, write) = std::io::pipe().expect("pipe");
+        let (read, write) = (OwnedFd::from(read), OwnedFd::from(write));
+        rustix::fs::fcntl_setfl(&read, OFlags::NONBLOCK).expect("nonblocking read");
+        rustix::fs::fcntl_setfl(&write, OFlags::NONBLOCK).expect("nonblocking write");
+        (read, write)
+    }
+
+    fn turn_for(looping: &mut Loop, long: Duration) {
+        let until = Instant::now() + long;
+        while Instant::now() < until {
+            looping.turn(Some(Duration::from_millis(5))).expect("turn");
+        }
+    }
+
+    fn drained(read: &OwnedFd, into: &mut Vec<u8>) -> bool {
+        let mut more = vec![0_u8; 1 << 16];
+        loop {
+            match rustix::io::read(read, &mut more) {
+                Ok(0) => return true,
+                Ok(count) => into.extend_from_slice(&more[..count]),
+                Err(Errno::AGAIN) => return false,
+                Err(Errno::INTR) => {}
+                Err(error) => panic!("read failed: {error}"),
+            }
+        }
+    }
+
+    fn write_pipe(bytes: &Arc<[u8]>, stalled: Duration) -> OwnedFd {
+        let (read, write) = nonblocking_pipe();
+        write_fd_within(write, Arc::clone(bytes), stalled);
+        read
+    }
+
+    #[test]
+    fn write_fd_delivers_payload_and_closes() {
+        let mut looping = Loop::new().expect("loop");
+        let (read, write) = nonblocking_pipe();
+        write_fd(write, Arc::from(&b"hello-fd"[..]));
+        let mut buf = Vec::new();
+        while !drained(&read, &mut buf) {
+            looping.turn(Some(Duration::from_millis(50))).expect("turn");
+        }
+        assert_eq!(buf, b"hello-fd");
+    }
+
+    #[test]
+    fn write_fd_caps_unread_descriptors_and_reuses_slots() {
+        let mut looping = Loop::new().expect("loop");
+        let bytes: Arc<[u8]> = (0..1 << 20).map(|at: u32| at.to_le_bytes()[0]).collect();
+        let readers: Vec<OwnedFd> = (0..100)
+            .map(|_| {
+                let (read, write) = nonblocking_pipe();
+                write_fd(write, Arc::clone(&bytes));
+                read
+            })
+            .collect();
+        looping.turn(Some(Duration::from_millis(10))).expect("turn");
+        let mut chunk = [0_u8; 64];
+        let ended: Vec<bool> = readers
+            .iter()
+            .map(|read| matches!(rustix::io::read(read, &mut chunk), Ok(0)))
+            .collect();
+        assert!(ended[..MAX_WRITING].iter().all(|ended| !ended));
+        assert!(ended[MAX_WRITING..].iter().all(|ended| *ended));
+
+        let mut read = chunk.to_vec();
+        while !drained(&readers[0], &mut read) {
+            looping.turn(Some(Duration::from_millis(10))).expect("turn");
+        }
+        assert_eq!(read, *bytes);
+
+        let (again, write) = nonblocking_pipe();
+        write_fd(write, Arc::clone(&bytes));
+        looping.turn(Some(Duration::from_millis(10))).expect("turn");
+        assert!(rustix::io::read(&again, &mut chunk).is_ok_and(|count| count > 0));
+    }
+
+    #[test]
+    fn write_fd_evicts_stalled_slot_and_keeps_slow_reader() {
+        let stalled = Duration::from_millis(200);
+        let mut looping = Loop::new().expect("loop");
+        let bytes: Arc<[u8]> = vec![7; 1 << 20].into();
+        let never_read: Vec<OwnedFd> = (0..MAX_WRITING)
+            .map(|_| write_pipe(&bytes, stalled))
+            .collect();
+        turn_for(&mut looping, Duration::from_millis(10));
+        let refused = write_pipe(&bytes, stalled);
+        assert!(drained(&refused, &mut Vec::new()), "slot given up early");
+
+        turn_for(&mut looping, stalled + Duration::from_millis(50));
+        let taken = write_pipe(&bytes, stalled);
+        turn_for(&mut looping, Duration::from_millis(10));
+        let mut read = Vec::new();
+        assert!(!drained(&taken, &mut read) && !read.is_empty());
+        let closed = never_read
+            .iter()
+            .filter(|read| drained(read, &mut Vec::new()))
+            .count();
+        assert_eq!(closed, 1);
     }
 }
