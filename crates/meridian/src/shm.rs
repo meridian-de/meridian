@@ -389,15 +389,24 @@ impl Requests<WlShmPool> for Pooled {
                 }
             },
             wl_shm_pool::Request::Resize { size } => {
-                let grown = usize::try_from(size).ok().filter(|&size| {
-                    self.pool
-                        .size
-                        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |old| {
-                            (size >= old).then_some(size)
-                        })
-                        .is_ok()
+                let grown = usize::try_from(size).is_ok_and(|target| {
+                    let mut old = self.pool.size.load(Ordering::Relaxed);
+                    loop {
+                        if target < old {
+                            return false;
+                        }
+                        match self.pool.size.compare_exchange_weak(
+                            old,
+                            target,
+                            Ordering::Relaxed,
+                            Ordering::Relaxed,
+                        ) {
+                            Ok(_) => return true,
+                            Err(current) => old = current,
+                        }
+                    }
                 });
-                if grown.is_none() {
+                if !grown {
                     resource.post_error(
                         wl_shm::Error::InvalidFd,
                         format!("a pool made smaller, to {size} bytes"),

@@ -129,11 +129,16 @@ fn admit(clients: &AtomicUsize, allowed: bool) -> bool {
         tracing::warn!("an ssh client of another user refused");
         return false;
     }
-    clients
-        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |count| {
-            (count < MAX_CLIENTS).then_some(count + 1)
-        })
-        .is_ok()
+    let mut count = clients.load(Ordering::SeqCst);
+    loop {
+        if count >= MAX_CLIENTS {
+            return false;
+        }
+        match clients.compare_exchange_weak(count, count + 1, Ordering::SeqCst, Ordering::SeqCst) {
+            Ok(_) => return true,
+            Err(current) => count = current,
+        }
+    }
 }
 
 enum Need {

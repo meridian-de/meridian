@@ -44,12 +44,23 @@ fn fake_rtkit(bus: &Bus, refusing: usize) -> (Service, mpsc::Receiver<Ask>) {
                 let (thread, nice) = call.args();
                 Ask::Nice(thread, nice)
             };
-            let refused = matches!(ask, Ask::Realtime(..))
-                && refusing
-                    .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
-                        left.checked_sub(1)
-                    })
-                    .is_ok();
+            let refused = matches!(ask, Ask::Realtime(..)) && {
+                let mut left = refusing.load(Ordering::Relaxed);
+                loop {
+                    let Some(next) = left.checked_sub(1) else {
+                        break false;
+                    };
+                    match refusing.compare_exchange_weak(
+                        left,
+                        next,
+                        Ordering::Relaxed,
+                        Ordering::Relaxed,
+                    ) {
+                        Ok(_) => break true,
+                        Err(current) => left = current,
+                    }
+                }
+            };
             let _ = told.send(ask);
             if refused {
                 Err((
