@@ -45,6 +45,10 @@ const NICE: i32 = 10;
 /// the last two frames.
 const MAX_BYTES: usize = 32 << 20;
 
+/// Cap on distinct missing icon lookups remembered for one-time debug warnings.
+#[cfg(debug_assertions)]
+const MAX_WARNED_MISSING_ICONS: usize = 256;
+
 /// How symbolic icons are colored as they are drawn: each part by the
 /// class symbolic icons mark it with, the rest as foreground as far as it
 /// is filled or stroked at all, over any color the icon gives. Rules are
@@ -182,6 +186,8 @@ struct Kept {
     sender: mpsc::Sender<Drawn>,
     drawing: bool,
     wake: Option<Wake>,
+    #[cfg(debug_assertions)]
+    warned_missing: std::collections::HashSet<Vec<String>>,
 }
 
 #[derive(Debug)]
@@ -217,6 +223,8 @@ impl Default for Icons {
             sender,
             drawing: false,
             wake: None,
+            #[cfg(debug_assertions)]
+            warned_missing: std::collections::HashSet::new(),
         }))
     }
 }
@@ -404,7 +412,11 @@ impl Icons {
                         }
                     }
                 }
-                None => None,
+                None => {
+                    #[cfg(debug_assertions)]
+                    kept.warn_missing(names);
+                    None
+                }
             };
             let used = kept.generation;
             let accented = drawn.accent.is_some();
@@ -440,6 +452,20 @@ impl Icons {
 }
 
 impl Kept {
+    #[cfg(debug_assertions)]
+    fn warn_missing(&mut self, names: &[String]) {
+        if self.warned_missing.len() >= MAX_WARNED_MISSING_ICONS {
+            return;
+        }
+        if self.warned_missing.insert(names.to_vec()) {
+            warn!(
+                "icon not found in theme {:?}: {}",
+                self.theme,
+                names.join(", ")
+            );
+        }
+    }
+
     fn follow(&mut self, theme: &str) {
         if self.theme == theme {
             return;
@@ -448,6 +474,8 @@ impl Kept {
         self.changes += 1;
         self.loaded.clear();
         self.coming.clear();
+        #[cfg(debug_assertions)]
+        self.warned_missing.clear();
         self.wanted
             .asked
             .lock()
