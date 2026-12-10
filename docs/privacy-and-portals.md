@@ -18,7 +18,7 @@ these for the Meridian session:
 | Access | Asking whether an app may do something |
 | Wallpaper | Setting the desktop wallpaper after asking for confirmation |
 
-File choosers are Spiral's where it is installed, else GTK's. The portals
+File choosers use a Meridian-compatible file manager portal where one is installed, else GTK's. The portals
 Meridian does not answer itself (notifications, opening links and files with
 another app, printing) are GTK's backend's, so
 sandboxed apps have them wherever `xdg-desktop-portal-gtk` is installed.

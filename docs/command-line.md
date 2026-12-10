@@ -69,7 +69,7 @@ keeps nothing, and `--dry-run` only checks it.
     meridian style                      # everything in use
     meridian style dark                 # light, dark or toggle
     meridian style icon                 # what can be picked, what is in use marked
-    meridian style icon Papirus         # pick one
+    meridian style icon Meridian        # pick one
 
 `gtk`, `icon`, `cursor`, `sound`, `accent` and `wallpaper` each list and pick the
 same way. `gtk` is the theme of GTK 3 apps; libadwaita apps have no theme to pick.

@@ -14,11 +14,12 @@ The computer has to be awake and logged in. Pair a Device shows the code to type
 device, with what the device can reach the computer at: its name, its address on the local
 network and, when it is on a tailnet, its Tailscale address.
 
-The computer's GPU has to encode H.265 through Vulkan Video, which depends on the GPU and
-on how its driver was built. A computer that cannot encode tells the client so, and its
-session stays as it was. Where the GPU takes a quantizer for each block of a
-picture, dark blocks are coded finer than the rest, as banding and blocking show
-most there.
+The computer encodes H.265 through Vulkan Video where the GPU and driver support
+it, else Vulkan Video H.264, falling back to H.264 on the CPU through openh264
+when openh264 is installed and the client accepts H.264. A computer with no
+matching encoder tells the client so, and its session stays as it was. Where the
+GPU takes a quantizer for each block of a picture, dark blocks are coded finer
+than the rest, as banding and blocking show most there.
 
 The stream uses UDP port 47990, and pairing port 47991. A firewall on the computer has to
 let both in from the network the client is on.
@@ -66,7 +67,9 @@ once. The computer's apps go on running. A connection lost leaves the last pictu
 with a Close button, which ends the stream, and a Connect button, which asks for the
 password again; the same ways lead out of it.
 
-Decoding uses Vulkan Video where the driver has it, and otherwise a V4L2 decoder.
+H.265 decoding uses Vulkan Video where the driver has it and otherwise a V4L2
+decoder. H.264 streams decode through V4L2 where available, falling back to
+openh264 on the CPU.
 
 ## What happens on the computer meanwhile
 
@@ -117,7 +120,7 @@ at the worst moments, and NetworkManager does not let a program change power sav
 for a connection in use; it can be turned off for good with `wifi.powersave = 2` in
 a file under `/etc/NetworkManager/conf.d/`, for the battery it costs.
 
-Over Wi-Fi to a tablet with a Snapdragon 870 at 90 Hz from a computer with an RX 5700 XT,
+Over Wi-Fi to a 90 Hz tablet from a desktop computer,
 at half the panel's pixels, input took 28 ms to reach the screen (median, 37 ms at
 the 95th percentile), from moving a mouse on the tablet to the frame it changed being
 shown.

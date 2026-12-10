@@ -220,7 +220,7 @@ The English is `locale/en-US/meridian.ftl` (the toolkit's under its crate),
 built into each program. A translation is `locale/<language>/meridian.ftl`,
 installed to `share/locale/<language>/`; a message it lacks is shown in
 English. A message kept in a constant to be translated where it is shown is
-marked with `tr_noop!`. The tests of meridian-i18n check that every id the
+marked with `tr_noop!`. The tests of meridian-locale check that every id the
 sources ask for is in its catalog with the variables they give, and that
 the catalog holds nothing else.
 
@@ -257,6 +257,11 @@ crate around them makes their client and server code:
 
 | Protocol | For |
 | --- | --- |
+| `meridian_canvas_v1` | Surfaces drawn by the compositor from a tree of nodes (rectangles, glass, shadows, text, icons, images and paths) |
+| `meridian_frames_v1` | Frames of a memory or virtual display delivered as they are drawn for encoding |
+| `meridian_haptics_v1` | Tactile feedback on the device's vibration motor for the shell, on-screen keyboard and Settings |
+| `meridian_idle_inhibit_v1` | Session-wide idle inhibition without a visible surface for privileged session components |
+| `meridian_stream_workspace_v1` | Dedicated workspaces showing another machine's streamed display |
 | `meridian_window_boxes_v1` | Where windows are, for the shell |
 | `meridian_window_icons_v1` | The icons windows set for themselves |
 | `meridian_shortcuts_v1` | Keys taken from the session for the global shortcuts portal |

@@ -7,13 +7,18 @@ releases or packages yet.
 
 - Rust 1.92 or newer, with Cargo
 - [`just`](https://github.com/casey/just)
-- clang, for the bindings some crates generate
-- the development packages of GLib 2.80, libinput, libseat, libdrm, GBM,
-  libdisplay-info, PipeWire, Opus, PAM, systemd's libudev, Wayland and
-  xkbcommon
+- clang, cmake, and pkg-config
+- `glslangValidator` (`glslang`) and `spirv-val` (`spirv-tools`), to compile and
+  validate shaders
+- the development packages of fontconfig, libinput, libseat, libdrm, GBM,
+  libdisplay-info, PipeWire, PAM, systemd's libudev, Wayland and xkbcommon
+  (Opus builds via cmake if system Opus headers are absent)
+- `desktop-file-utils` (for `just check`) and `libcap` (`setcap`, optional for
+  live `just install`)
 
-On Fedora these come from `dnf`; package names follow the libraries above
-(`glib2-devel`, `libinput-devel` and so on).
+On Fedora these come from `dnf`; package names follow the tools and libraries
+above (`fontconfig-devel`, `libinput-devel`, `glslang`, `spirv-tools`,
+`desktop-file-utils` and so on).
 
 At run time a few more things are used when they are there:
 
@@ -37,9 +42,10 @@ At run time a few more things are used when they are there:
 
     just build
 
-This is a release build of every program, `cargo build --release --locked`,
-told where the translations will be installed. It leaves everything in
-`target/release`.
+This runs a release build of every program (`cargo build --release --locked`)
+with `BINDIR` and `LIBEXECDIR` set for the target prefix, then generates the
+cursor themes (`meridian-cursor-theme`) and sound theme
+(`meridian-sound-theme`). It leaves everything in `target/release`.
 
 ## Installing
 
@@ -70,17 +76,28 @@ What gets installed:
   `xdg-desktop-portal-meridian` (`meridian-compositor` and
   `meridian-stream-serve` receive `cap_sys_nice=p` on live installs)
 - the portal configuration, the session's desktop entry
-  in `wayland-sessions`, the Settings app's desktop entry and the translations
+  in `wayland-sessions`, the Settings app's desktop entry,
+  `meridian-mimeapps.list`, file-manager desktop and item menu entries, and the
+  translations
 - the systemd units: `meridian-dm.service`, `meridian-dmem.service`,
   `meridian-ddc.socket`, `meridian-ddc.service`, `meridian-uinput.socket` and
   `meridian-uinput.service` for the system, and for each user the session
-  target, the parts of the session and the keyring's sockets
+  target, `meridian-.service.d/part.conf`,
+  `session-meridian\x2dapplets.slice`, the parts of the session and the
+  keyring's sockets
 - the PAM services `meridian-login`, `meridian-greeter`, `meridian-lock`,
   `meridian-pin` and `meridian-stream`, and the keyring's PAM module
   `pam_meridian_keyring.so`
 - the kernel module list that loads `i2c-dev` for `meridian-ddc-helper` (DDC/CI
   brightness of displays plugged in by cable)
 - shell completions for `meridian` in bash, zsh and fish
+- the Meridian icon theme (`share/icons/Meridian`) and hicolor desktop icons,
+  the four cursor themes (`Meridian`, `Meridian-Light`, `Meridian-Classic` and
+  `Meridian-Colour`), and the Meridian sound theme (`share/sounds/Meridian`)
+- the on-screen keyboard word lists with their license in
+  `share/meridian/words` (`eng.tsv`, `ukr.tsv`, `LICENSE.txt`) and the compiled
+  CLDR locale data with its license (`share/meridian/locale-data.postcard` and
+  `share/meridian/locale-data-LICENSE.txt`)
 - the interface's faces, Manrope and Roboto with their licenses, in
   `share/meridian/fonts`, and `/etc/fonts/conf.d/60-meridian-fonts.conf`,
   which adds that folder to the fonts every program finds

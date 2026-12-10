@@ -17,7 +17,7 @@ Before a change goes in:
 - Every string the user sees is a Fluent message, written by its id with `tr!`
   (`tr!("applet-stopped-working", applet = name)`) and given its English in
   `locale/en-US/meridian.ftl`, or the toolkit's own catalog for the toolkit.
-  The catalog tests in `crates/meridian-i18n` fail on a message asked for that
+  The catalog tests in `crates/meridian-locale` fail on a message asked for that
   the catalog lacks, or one it has that nothing asks for.
 
 ## Where things are
@@ -40,7 +40,8 @@ Before a change goes in:
     crates/meridian-accent/       the accent color, resolved alike by every part
     crates/meridian-media/        what MPRIS players play
     crates/meridian-motion/       the springs animations run on
-    crates/meridian-i18n/         the Fluent catalogs and the tr! macro
+    crates/meridian-i18n/         the Fluent catalog runtime and parameterized tr! macro
+    crates/meridian-locale/       the session's Fluent catalog, default tr! macro and catalog checks
     crates/meridian-testing/      a private session for tests: compositor, buses, settings
     crates/meridian-renderer/     draws scenes, canvases, text, icons and glass on the GPU
     crates/meridian-icon-theme/   draws the Meridian icon theme in data/icons

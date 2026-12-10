@@ -49,14 +49,19 @@ for work, with frame pacing and variable refresh rate handled in the compositor.
   the shot before taking it, screen recording encoded on the GPU, a color
   picker with a loupe, clipboard history and an emoji picker.
 - [Streaming](docs/streaming.md) the whole session to another machine running
-  Meridian, for games on a tablet from a computer: H.265 on the GPU at both ends, its
-  sound, and every key, finger and gamepad back the other way.
+  Meridian, for games on a tablet from a computer: H.265 or H.264 on the GPU
+  where available (falling back to H.264 on the CPU), its sound, and every key,
+  finger and gamepad back the other way.
 - A [settings app](docs/settings.md) covering displays, Wi-Fi, mobile
   networks, Bluetooth, Tailscale, sound per app, power, input, appearance and
   the rest.
 - [Touch](docs/tablet-and-touch.md) on the same desktop: the screen turns
   with the device, and an on-screen keyboard in your own layouts can float or
   split.
+
+Meridian draws its own cursors and makes its own sounds: a chunky, rounded
+cursor theme in four looks, and synthesized plucks and soft chimes. A Meridian
+session uses both by default.
 
 ### Windows
 
@@ -104,35 +109,13 @@ for work, with frame pacing and variable refresh rate handled in the compositor.
 - Settings are TOML files in `~/.config/meridian`, followed live, and
   `meridian settings` reads and writes them from a terminal.
 
-## Apps made alongside it
-
-Meridian has a family of apps written for it in Rust, each in its own
-repository: Spiral, Caret, Locus and Leyen are built with `meridian-toolkit`,
-while Blink, Machines, Rill and Mimebind use GTK 4 and libadwaita. None of
-them needs Meridian, so they run on other desktops too, but in a Meridian
-session they fit in without any setup.
-
-| App | |
-| --- | --- |
-| [Spiral](https://github.com/sachesi/spiral) | The file manager, and the file chooser other apps open and save in |
-| [Caret](https://github.com/sachesi/caret) | A terminal that draws its text on the GPU |
-| [Blink](https://github.com/sachesi/blink) | A Markdown editor, with source, rendered text or both side by side |
-| [Locus](https://github.com/sachesi/locus) | A system monitor, with graphs of the processor, memory, network, disks and graphics cards |
-| [Machines](https://github.com/sachesi/machines) | Virtual machines on libvirt, QEMU and KVM |
-| [Leyen](https://github.com/sachesi/leyen) | A launcher for Windows games, run with Proton through umu-launcher |
-| [Rill](https://github.com/sachesi/rill) | A small BitTorrent client |
-| [Mimebind](https://github.com/sachesi/mimebind) | Choosing which app opens which file type and link |
-
-Meridian draws its own cursors and makes its own sounds: a chunky, rounded
-cursor theme in four looks, and synthesized plucks and soft chimes. A Meridian
-session uses both by default.
-
 ## Building
 
-You need Rust 1.92 or newer, [`just`](https://github.com/casey/just) and
-clang, with the development packages for GLib 2.80, libinput, libseat,
-libdrm, GBM, libdisplay-info, PipeWire, Opus, PAM, libudev, Wayland and
-xkbcommon.
+You need Rust 1.92 or newer, [`just`](https://github.com/casey/just), clang,
+cmake, pkg-config, `glslangValidator`, `spirv-val`, and the development
+packages for fontconfig, libinput, libseat, libdrm, GBM, libdisplay-info,
+PipeWire, PAM, libudev, Wayland and xkbcommon (plus `desktop-file-utils` for
+`just check` and `libcap` for `setcap` during `just install`).
 
     just build
     sudo just install
@@ -177,18 +160,22 @@ as [SECURITY.md](SECURITY.md) explains instead of in the
 ## License
 
 Meridian is free software under the GNU General Public License, version 3 or
-later; see [LICENSE](LICENSE). The toolkit and the crates an app built on it
-needs (meridian-toolkit, -canvas, -motion, -style, -accent, -text, -i18n,
--icons, -vulkan, -renderer, -config, -config-derive, -desktop, -dirs, -files,
--loop, -device, -network, -picture, -picture-loader, -pipewire, and -time) are under the
-MIT license or the Apache License 2.0, at your option, in each crate's
-LICENSE-MIT and LICENSE-APACHE, so apps under any license can use them, as is
-meridian-video, which encodes and decodes video. The protocol definitions in
+later; see [LICENSE](LICENSE). The toolkit, its example crates, and the crates
+an app built on it needs (meridian-toolkit, -toolkit-book, -toolkit-demo,
+-canvas, -motion, -style, -accent, -text, -i18n, -icons, -vulkan, -renderer,
+-config, -config-derive, -desktop, -dirs, -files, -loop, -device, -network,
+-picture, -picture-loader, -pipewire, and -time) are under the MIT license or
+the Apache License 2.0, at your option, in each crate's LICENSE-MIT and
+LICENSE-APACHE, so apps under any license can use them, as is meridian-video,
+which encodes and decodes video. The protocol definitions in
 `crates/meridian-protocols/protocols/` are under the MIT license written in each,
 as is that crate, so any client or compositor can implement them.
 The word lists in `data/words/` are drawn from
 [wordfreq](https://github.com/rspeer/wordfreq) by Robyn Speer and are under
-[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), as its data is.
+[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) (see
+[data/words/LICENSE.txt](data/words/LICENSE.txt)), as its data is.
 Meridian keeps the words made of letters, takes their capitals from the hunspell
 dictionaries, and leaves out of the Ukrainian list the Russian words its sources
-mix in.
+mix in. The compiled locale date and time data in `data/locale-data.postcard`
+comes from Unicode CLDR via ICU4X and is under the Unicode License v3
+([Unicode-3.0](data/locale-data-LICENSE.txt)).
