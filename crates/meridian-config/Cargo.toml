@@ -6,6 +6,10 @@ rust-version.workspace = true
 license = "MIT OR Apache-2.0"
 description = "Meridian's settings as TOML files: typed groups, locked writes, watching"
 repository.workspace = true
+readme = "README.md"
+keywords = ["config", "toml", "settings", "linux", "meridian"]
+categories = ["config", "os::linux-apis"]
+include = ["src/**", "LICENSE-MIT", "LICENSE-APACHE", "README.md"]
 
 [dependencies]
 meridian-config-derive.workspace = true
@@ -23,3 +27,6 @@ tempfile.workspace = true
 
 [lints]
 workspace = true
+
+[package.metadata.docs.rs]
+targets = ["x86_64-unknown-linux-gnu"]

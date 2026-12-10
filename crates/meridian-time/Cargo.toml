@@ -6,6 +6,10 @@ rust-version.workspace = true
 license = "MIT OR Apache-2.0"
 description = "Dates and times as the session's locale writes them"
 repository.workspace = true
+readme = "README.md"
+keywords = ["time", "date", "locale", "icu", "meridian"]
+categories = ["date-and-time", "internationalization"]
+include = ["src/**", "LICENSE-MIT", "LICENSE-APACHE", "README.md"]
 
 [dependencies]
 icu_calendar = { workspace = true, features = ["serde"] }
@@ -22,3 +26,6 @@ tracing.workspace = true
 
 [lints]
 workspace = true
+
+[package.metadata.docs.rs]
+targets = ["x86_64-unknown-linux-gnu"]

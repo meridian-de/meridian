@@ -6,6 +6,10 @@ rust-version.workspace = true
 license = "MIT OR Apache-2.0"
 description = "Pictures read from files by Meridian's sandboxed picture loader"
 repository.workspace = true
+readme = "README.md"
+keywords = ["image", "sandbox", "loader", "async", "meridian"]
+categories = ["multimedia::images", "os::linux-apis"]
+include = ["src/**", "LICENSE-MIT", "LICENSE-APACHE", "README.md"]
 
 [dependencies]
 async-channel.workspace = true
@@ -16,3 +20,6 @@ thiserror.workspace = true
 
 [lints]
 workspace = true
+
+[package.metadata.docs.rs]
+targets = ["x86_64-unknown-linux-gnu"]

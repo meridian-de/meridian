@@ -6,14 +6,21 @@ rust-version.workspace = true
 license = "MIT OR Apache-2.0"
 description = "Icons found in the session's icon theme, and the widgets' own drawn for Meridian"
 repository.workspace = true
+readme = "README.md"
+keywords = ["icons", "icon-theme", "freedesktop", "svg", "meridian"]
+categories = ["gui", "graphics"]
+include = ["src/**", "LICENSE-MIT", "LICENSE-APACHE", "README.md"]
 
 [dependencies]
 meridian-dirs.workspace = true
 
 [dev-dependencies]
-meridian-accent.workspace = true
+meridian-accent = { path = "../meridian-accent" }
 resvg.workspace = true
 tempfile.workspace = true
 
 [lints]
 workspace = true
+
+[package.metadata.docs.rs]
+targets = ["x86_64-unknown-linux-gnu"]

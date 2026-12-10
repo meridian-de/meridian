@@ -6,8 +6,11 @@ rust-version.workspace = true
 license = "MIT OR Apache-2.0"
 description = "The GPU through Vulkan, as the compositor and the recorder draw and copy on it"
 repository.workspace = true
+readme = "README.md"
+keywords = ["vulkan", "gpu", "dmabuf", "graphics", "meridian"]
+categories = ["rendering::graphics-api", "os::linux-apis"]
+include = ["shaders/**", "src/**", "LICENSE-MIT", "LICENSE-APACHE", "README.md"]
 # It compiles the shaders, with tools of the repository's own.
-exclude = ["tests/compiled.rs"]
 autotests = false
 
 [dependencies]
@@ -31,3 +34,6 @@ workspace = true
 [[test]]
 name = "vulkan"
 path = "tests/main.rs"
+
+[package.metadata.docs.rs]
+targets = ["x86_64-unknown-linux-gnu"]

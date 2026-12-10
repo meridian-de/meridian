@@ -6,6 +6,10 @@ rust-version.workspace = true
 license = "MIT OR Apache-2.0"
 description = "Files on the user's side: following changes to them and the trash, as the freedesktop specifications have it"
 repository.workspace = true
+readme = "README.md"
+keywords = ["filesystem", "watch", "trash", "freedesktop", "meridian"]
+categories = ["filesystem", "os::linux-apis"]
+include = ["src/**", "LICENSE-MIT", "LICENSE-APACHE", "README.md"]
 
 [dependencies]
 async-io.workspace = true
@@ -19,3 +23,6 @@ tracing.workspace = true
 
 [lints]
 workspace = true
+
+[package.metadata.docs.rs]
+targets = ["x86_64-unknown-linux-gnu"]

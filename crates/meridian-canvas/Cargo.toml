@@ -6,6 +6,10 @@ rust-version.workspace = true
 license = "MIT OR Apache-2.0"
 description = "The nodes of a meridian-canvas-v1 surface, their edits and the tree they make"
 repository.workspace = true
+readme = "README.md"
+keywords = ["canvas", "scene-graph", "wayland", "gui", "meridian"]
+categories = ["gui", "rendering"]
+include = ["src/**", "LICENSE-MIT", "LICENSE-APACHE", "README.md"]
 autotests = false
 
 [dependencies]
@@ -22,3 +26,6 @@ workspace = true
 [[test]]
 name = "canvas"
 path = "tests/main.rs"
+
+[package.metadata.docs.rs]
+targets = ["x86_64-unknown-linux-gnu"]

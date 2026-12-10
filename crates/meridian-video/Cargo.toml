@@ -6,6 +6,10 @@ rust-version.workspace = true
 license = "MIT OR Apache-2.0"
 description = "Frames of the Meridian compositor converted and encoded on the GPU through Vulkan Video"
 repository.workspace = true
+readme = "README.md"
+keywords = ["video", "vulkan", "h264", "av1", "meridian"]
+categories = ["multimedia::video", "os::linux-apis"]
+include = ["shaders/*.spv", "shaders/*.comp", "src/**", "LICENSE-MIT", "LICENSE-APACHE", "README.md"]
 autotests = false
 
 [features]
@@ -43,3 +47,8 @@ path = "tests/main.rs"
 [[test]]
 name = "compiled"
 path = "tests/compiled.rs"
+
+[package.metadata.docs.rs]
+default-features = true
+targets = ["x86_64-unknown-linux-gnu"]
+rustdoc-args = ["--cfg", "docsrs"]

@@ -6,6 +6,10 @@ rust-version.workspace = true
 license = "MIT OR Apache-2.0"
 description = "Text shaped and laid out into glyph runs, with the session's fonts"
 repository.workspace = true
+readme = "README.md"
+keywords = ["text", "typography", "shaping", "fonts", "meridian"]
+categories = ["text-processing", "gui"]
+include = ["src/**", "LICENSE-MIT", "LICENSE-APACHE", "README.md"]
 
 [dependencies]
 parley.workspace = true
@@ -13,3 +17,6 @@ skrifa.workspace = true
 
 [lints]
 workspace = true
+
+[package.metadata.docs.rs]
+targets = ["x86_64-unknown-linux-gnu"]
