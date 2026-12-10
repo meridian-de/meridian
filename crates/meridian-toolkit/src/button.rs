@@ -268,7 +268,11 @@ impl<M> Widget for Button<M> {
 }
 
 #[cfg(test)]
-#[expect(clippy::float_cmp, reason = "sizes are compared as they were given")]
+#[expect(
+    clippy::allow_attributes,
+    reason = "float_cmp in tests differs across clippy versions"
+)]
+#[allow(clippy::float_cmp, reason = "sizes are compared as they were given")]
 mod tests {
     use meridian_style::{Choices, Style};
 

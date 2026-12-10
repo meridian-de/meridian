@@ -605,7 +605,11 @@ fn kept_setting(output: &Output, kept: &Kept) -> Setting {
 }
 
 #[cfg(test)]
-#[expect(clippy::float_cmp, reason = "the scales are whole numbers")]
+#[expect(
+    clippy::allow_attributes,
+    reason = "float_cmp in tests differs across clippy versions"
+)]
+#[allow(clippy::float_cmp, reason = "the scales are whole numbers")]
 mod tests {
     use super::starting_scale;
 

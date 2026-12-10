@@ -8,7 +8,11 @@ mod layer;
 mod look;
 mod scroll;
 #[cfg(test)]
-#[expect(clippy::float_cmp, reason = "colors are compared as they were given")]
+#[expect(
+    clippy::allow_attributes,
+    reason = "float_cmp in tests differs across clippy versions"
+)]
+#[allow(clippy::float_cmp, reason = "colors are compared as they were given")]
 mod tests;
 mod traverse;
 

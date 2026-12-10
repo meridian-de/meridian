@@ -987,7 +987,11 @@ fn strip_row<M: Clone + 'static>(
 }
 
 #[cfg(test)]
-#[expect(clippy::float_cmp, reason = "sizes laid out from whole numbers")]
+#[expect(
+    clippy::allow_attributes,
+    reason = "float_cmp in tests differs across clippy versions"
+)]
+#[allow(clippy::float_cmp, reason = "sizes laid out from whole numbers")]
 mod tests {
     use super::{
         CHECK, ITEM_SIDES, MenuItem, PADDING, SPACING, SWATCH, fitted, headed_menu, menu, submenu,
