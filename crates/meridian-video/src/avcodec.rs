@@ -659,7 +659,7 @@ mod tests {
 
     #[test]
     fn soname_list_pins_explicit_major_versions() {
-        assert!(!LIBRARIES.is_empty());
+        assert_ne!(LIBRARIES.as_slice(), [""; 0]);
         for name in LIBRARIES {
             let major = name
                 .strip_prefix("libavcodec.so.")
