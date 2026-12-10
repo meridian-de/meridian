@@ -9,7 +9,7 @@
 use std::{
     cell::Cell,
     collections::VecDeque,
-    ffi::CString,
+    ffi::{CString, c_void},
     ptr,
     rc::Rc,
     sync::{
@@ -372,9 +372,30 @@ impl Drop for AudioCapture {
 }
 
 struct EchoCancelModule {
-    raw: *mut pw_sys::pw_impl_module,
+    raw: Rc<Cell<*mut pw_sys::pw_impl_module>>,
+    hook: *mut spa_sys::spa_hook,
     source_name: String,
     sink_name: String,
+}
+
+static AEC_MODULE_EVENTS: pw_sys::pw_impl_module_events = pw_sys::pw_impl_module_events {
+    version: pw_sys::PW_VERSION_IMPL_MODULE_EVENTS,
+    destroy: Some(on_aec_module_destroy),
+    free: None,
+    initialized: None,
+    registered: None,
+};
+
+/// # Safety
+/// Must only be invoked by PipeWire with `data` either null or pointing to a
+/// live `Cell<*mut pw_sys::pw_impl_module>` registered via
+/// `pw_impl_module_add_listener`.
+unsafe extern "C" fn on_aec_module_destroy(data: *mut c_void) {
+    if !data.is_null() {
+        // SAFETY: `data` points to `EchoCancelModule::raw`, kept alive while
+        // the listener hook is registered on the PipeWire main-loop thread.
+        unsafe { &*data.cast::<Cell<*mut pw_sys::pw_impl_module>>() }.set(ptr::null_mut());
+    }
 }
 
 impl EchoCancelModule {
@@ -387,7 +408,7 @@ impl EchoCancelModule {
         let args_c = CString::new(args).ok()?;
         // SAFETY: `context.as_raw_ptr()` is a valid PipeWire context on the current
         // MainLoop thread; returned module is destroyed before the context drops.
-        let raw = unsafe {
+        let raw_ptr = unsafe {
             pw_sys::pw_context_load_module(
                 context.as_raw_ptr(),
                 name.as_ptr(),
@@ -395,14 +416,30 @@ impl EchoCancelModule {
                 ptr::null_mut(),
             )
         };
-        if raw.is_null() {
+        if raw_ptr.is_null() {
             tracing::warn!(
                 "PipeWire echo-cancel module unavailable; falling back to raw call streams"
             );
             return None;
         }
+        let raw = Rc::new(Cell::new(raw_ptr));
+        // SAFETY: `spa_hook` is an all-zero-initialized C struct filled by
+        // `pw_impl_module_add_listener` and heap-pinned via `Box::into_raw`.
+        let hook = Box::into_raw(Box::new(unsafe { std::mem::zeroed::<spa_sys::spa_hook>() }));
+        // SAFETY: `raw_ptr` is a live module on this PipeWire thread, `hook` is
+        // heap-pinned until `EchoCancelModule::drop`, `AEC_MODULE_EVENTS` is
+        // `'static`, and `raw`'s `Rc` allocation stays at a fixed address.
+        unsafe {
+            pw_sys::pw_impl_module_add_listener(
+                raw_ptr,
+                hook,
+                &raw const AEC_MODULE_EVENTS,
+                Rc::as_ptr(&raw).cast_mut().cast(),
+            );
+        }
         Some(Self {
             raw,
+            hook,
             source_name,
             sink_name,
         })
@@ -411,11 +448,20 @@ impl EchoCancelModule {
 
 impl Drop for EchoCancelModule {
     fn drop(&mut self) {
-        if !self.raw.is_null() {
-            // SAFETY: `self.raw` was returned by `pw_context_load_module` on this thread
-            // and is destroyed once before `ContextRc` drops.
-            unsafe { pw_sys::pw_impl_module_destroy(self.raw) };
-            self.raw = ptr::null_mut();
+        let module = self.raw.replace(ptr::null_mut());
+        if !module.is_null() {
+            // SAFETY: `module` is still live because `on_aec_module_destroy`
+            // has not run; unlink `self.hook` before destroying `module`.
+            unsafe {
+                spa_sys::spa_hook_remove(self.hook);
+                pw_sys::pw_impl_module_destroy(module);
+            }
+        }
+        // SAFETY: `self.hook` was allocated with `Box::into_raw` and is now
+        // detached (either by `spa_hook_remove` above or by PipeWire's
+        // `spa_hook_list_clean` during asynchronous module destruction).
+        unsafe {
+            drop(Box::from_raw(self.hook));
         }
     }
 }
@@ -528,13 +574,13 @@ fn attach_core_error_listener(core: &CoreRc, main_loop: &MainLoopRc) -> CoreList
 }
 
 struct CallSetup {
-    main_loop: MainLoopRc,
-    _context: ContextRc,
-    _core: CoreRc,
-    _core_listener: CoreListener,
-    aec_module: Option<EchoCancelModule>,
     capture: (StreamRc, StreamListener<()>),
     playback: (StreamRc, StreamListener<()>),
+    aec_module: Option<EchoCancelModule>,
+    _core_listener: CoreListener,
+    _core: CoreRc,
+    _context: ContextRc,
+    main_loop: MainLoopRc,
 }
 
 fn run_call_thread(
@@ -943,5 +989,17 @@ mod tests {
         assert!(args.contains("meridian-aec-playback-7"));
         assert!(args.contains("mic\\\"1\\nfoo"));
         assert!(args.contains("spk\\\\2\\r\\tbar"));
+    }
+
+    #[test]
+    fn aec_destroy_hook_clears_raw_pointer_and_ignores_null_data() {
+        let sentinel = std::ptr::dangling_mut::<pw_sys::pw_impl_module>();
+        let raw = Rc::new(Cell::new(sentinel));
+        // SAFETY: null data is ignored by `on_aec_module_destroy`.
+        unsafe { on_aec_module_destroy(ptr::null_mut()) };
+        assert_eq!(raw.get(), sentinel);
+        // SAFETY: `raw` is a live `Cell<*mut pw_impl_module>` for the call.
+        unsafe { on_aec_module_destroy(Rc::as_ptr(&raw).cast_mut().cast()) };
+        assert!(raw.get().is_null());
     }
 }

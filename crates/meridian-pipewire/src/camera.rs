@@ -539,6 +539,13 @@ fn setup_camera_stream(
     })
 }
 
+/// Returns the mutable slice of `spa_data` plane descriptors owned by a
+/// dequeued PipeWire buffer.
+///
+/// # Safety
+/// `raw` must point to a valid `pw_buffer` dequeued from an active PipeWire
+/// stream on the PipeWire main-loop thread, and no other reference to its
+/// `spa_data` array may exist for lifetime `'a`.
 #[expect(
     unsafe_code,
     reason = "reads spa_buffer plane descriptors from a dequeued PipeWire pw_buffer"
@@ -805,7 +812,7 @@ fn extract_frame(
     unsafe_code,
     reason = "issues Linux DMA_BUF_IOCTL_SYNC to synchronize CPU read access"
 )]
-fn dmabuf_sync(fd: BorrowedFd<'_>, flags: u64) -> io::Result<()> {
+fn dmabuf_sync(fd: BorrowedFd<'_>, flags: u64) -> io::Result<bool> {
     loop {
         // SAFETY: `DMA_BUF_IOCTL_SYNC` takes a `struct dma_buf_sync { __u64 flags; }`.
         let result = unsafe {
@@ -815,8 +822,9 @@ fn dmabuf_sync(fd: BorrowedFd<'_>, flags: u64) -> io::Result<()> {
             )
         };
         match result {
-            // Non-dmabuf fds (such as memfds in tests) do not implement DMA_BUF_IOCTL_SYNC.
-            Ok(()) | Err(rustix::io::Errno::NOTTY | rustix::io::Errno::INVAL) => return Ok(()),
+            Ok(()) => return Ok(true),
+            // Non-dmabuf fds (such as regular files or memfds) do not implement DMA_BUF_IOCTL_SYNC.
+            Err(rustix::io::Errno::NOTTY | rustix::io::Errno::INVAL) => return Ok(false),
             // Retry when interrupted waiting on an active GPU/ISP fence.
             Err(rustix::io::Errno::INTR) => {}
             Err(err) => return Err(io::Error::from(err)),
@@ -833,10 +841,11 @@ struct DmabufMap<'a> {
 impl<'a> DmabufMap<'a> {
     #[expect(
         unsafe_code,
-        reason = "maps a linear DMABUF fd read-only for CPU readback"
+        reason = "maps a synchronized linear DMABUF fd read-only for volatile CPU copy"
     )]
-    fn map(fd: BorrowedFd<'a>, len: usize) -> io::Result<Self> {
-        // SAFETY: `fd` is open and `len` is bounded by the fd's `fstat` size.
+    fn map_synced(fd: BorrowedFd<'a>, len: usize) -> io::Result<Self> {
+        // SAFETY: `fd` is an open dmabuf whose sync bracket started above, and
+        // `len` is bounded by `fstat` size.
         let ptr = unsafe {
             rustix::mm::mmap(
                 ptr::null_mut(),
@@ -847,22 +856,22 @@ impl<'a> DmabufMap<'a> {
                 0,
             )
         }
-        .map_err(io::Error::from)?;
-        if let Err(err) = dmabuf_sync(fd, DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ) {
-            // SAFETY: `ptr` and `len` just came from `rustix::mm::mmap`.
-            let _ = unsafe { rustix::mm::munmap(ptr, len) };
-            return Err(err);
-        }
+        .map_err(|err| {
+            let _ = dmabuf_sync(fd, DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ);
+            io::Error::from(err)
+        })?;
         Ok(Self { ptr, len, fd })
     }
 
     #[expect(
         unsafe_code,
-        reason = "reads the read-only mmap slice while Self is alive"
+        reason = "reads mapped DMABUF memory through raw pointers without creating &[u8]"
     )]
-    fn as_slice(&self) -> &[u8] {
-        // SAFETY: `self.ptr` is a valid read-only mapping of `self.len` bytes for `&self`.
-        unsafe { std::slice::from_raw_parts(self.ptr.cast::<u8>(), self.len) }
+    fn copy_range(&self, offset: usize) -> Vec<u8> {
+        let len = self.len.saturating_sub(offset);
+        // SAFETY: `self.ptr..self.ptr + self.len` is a valid read-only mapping
+        // held inside an active `DMA_BUF_SYNC_START..DMA_BUF_SYNC_END` bracket.
+        unsafe { copy_from_volatile(self.ptr.cast::<u8>().add(offset), len) }
     }
 }
 
@@ -878,13 +887,77 @@ impl Drop for DmabufMap<'_> {
     }
 }
 
+/// Copies `len` bytes from `src` using volatile reads without forming a shared
+/// Rust slice over memory that an external producer or device may alias.
+///
+/// # Safety
+/// `src` must be valid for reads of `len` contiguous bytes for the duration of
+/// this call.
+#[expect(
+    unsafe_code,
+    reason = "performs volatile reads over mapped DMABUF memory without &[u8] aliasing"
+)]
+unsafe fn copy_from_volatile(src: *const u8, len: usize) -> Vec<u8> {
+    let mut dst = vec![0u8; len];
+    let mut i = 0;
+    // SAFETY: caller guarantees `src..src + len` is readable; word reads are
+    // gated on `align_of::<u64>()` and `i + size_of::<u64>() <= len`.
+    unsafe {
+        while i < len && !(src.add(i) as usize).is_multiple_of(align_of::<u64>()) {
+            dst[i] = ptr::read_volatile(src.add(i));
+            i += 1;
+        }
+        while i + size_of::<u64>() <= len {
+            #[expect(
+                clippy::cast_ptr_alignment,
+                reason = "prefix loop advances src.add(i) to align_of::<u64>()"
+            )]
+            let word = ptr::read_volatile(src.add(i).cast::<u64>());
+            dst[i..i + size_of::<u64>()].copy_from_slice(&word.to_ne_bytes());
+            i += size_of::<u64>();
+        }
+        while i < len {
+            dst[i] = ptr::read_volatile(src.add(i));
+            i += 1;
+        }
+    }
+    dst
+}
+
+fn pread_plane_bytes(fd: BorrowedFd<'_>, offset: usize, len: usize) -> io::Result<Vec<u8>> {
+    let mut buf = vec![0u8; len];
+    let mut done = 0;
+    while done < len {
+        let at = u64::try_from(offset + done)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "plane offset overflow"))?;
+        match rustix::io::pread(fd, &mut buf[done..], at) {
+            Ok(0) => {
+                buf.truncate(done);
+                break;
+            }
+            Ok(read) => done += read,
+            Err(rustix::io::Errno::INTR) => {}
+            Err(err) => return Err(io::Error::from(err)),
+        }
+    }
+    Ok(buf)
+}
+
+fn read_plane_bytes(fd: BorrowedFd<'_>, offset: usize, file_len: usize) -> io::Result<Vec<u8>> {
+    if dmabuf_sync(fd, DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ)? {
+        let map = DmabufMap::map_synced(fd, file_len)?;
+        return Ok(map.copy_range(offset));
+    }
+    pread_plane_bytes(fd, offset, file_len - offset)
+}
+
 fn read_linear_dmabuf_planes(
     format: CameraPixelFormat,
     width: u32,
     height: u32,
     planes: &[CameraPlane],
 ) -> io::Result<Option<(u32, Vec<u8>)>> {
-    let mut maps = Vec::with_capacity(planes.len());
+    let mut owned = Vec::with_capacity(planes.len());
     for plane in planes {
         let stat = rustix::fs::fstat(&plane.fd).map_err(io::Error::from)?;
         let file_len = usize::try_from(stat.st_size).unwrap_or(0);
@@ -895,15 +968,14 @@ fn read_linear_dmabuf_planes(
         if offset >= file_len {
             return Ok(None);
         }
-        maps.push((
-            DmabufMap::map(plane.fd.as_fd(), file_len)?,
-            offset,
+        owned.push((
+            read_plane_bytes(plane.fd.as_fd(), offset, file_len)?,
             plane.stride,
         ));
     }
-    let raw_planes: Vec<(&[u8], u32)> = maps
+    let raw_planes: Vec<(&[u8], u32)> = owned
         .iter()
-        .map(|(map, offset, stride)| (&map.as_slice()[*offset..], *stride))
+        .map(|(bytes, stride)| (bytes.as_slice(), *stride))
         .collect();
     Ok(pack_cpu_planes(format, width, height, &raw_planes))
 }
@@ -1405,5 +1477,33 @@ mod tests {
 
         held.remove_matching(&202usize);
         assert_eq!(held.take(token_b), None);
+    }
+
+    #[test]
+    fn pread_plane_bytes_handles_short_reads_and_volatile_copy_matches_unaligned_slices() {
+        use rustix::fs::{MemfdFlags, memfd_create};
+        use std::io::Write;
+
+        let fd = memfd_create("cam-pread", MemfdFlags::CLOEXEC).expect("memfd");
+        let mut file = std::fs::File::from(fd);
+        let payload: Vec<u8> = (0..37u8).map(|i| i.wrapping_mul(7)).collect();
+        file.write_all(&payload).expect("write");
+        let fd = OwnedFd::from(file);
+
+        // Asking past EOF truncates cleanly via pread without SIGBUS.
+        let read = pread_plane_bytes(fd.as_fd(), 5, 64).expect("pread");
+        assert_eq!(read, payload[5..]);
+
+        for start in 0..9 {
+            for len in [0, 1, 7, 8, 9, 15, 16, 23] {
+                if start + len > payload.len() {
+                    continue;
+                }
+                #[expect(unsafe_code, reason = "tests volatile copy over in-bounds slice")]
+                // SAFETY: `start + len <= payload.len()`.
+                let copied = unsafe { copy_from_volatile(payload.as_ptr().add(start), len) };
+                assert_eq!(copied, payload[start..start + len]);
+            }
+        }
     }
 }
