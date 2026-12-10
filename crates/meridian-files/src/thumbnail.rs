@@ -2,6 +2,7 @@
 //! by whatever program made them: a PNG in the cache's `thumbnails`,
 //! named for the MD5 of the file's address, in a folder for its size.
 
+use std::fmt::Write;
 use std::path::PathBuf;
 
 use md5::{Digest, Md5};
@@ -17,7 +18,12 @@ pub fn of(uri: &str) -> Option<PathBuf> {
 }
 
 pub fn name_of(uri: &str) -> String {
-    format!("{:x}.png", Md5::digest(uri.as_bytes()))
+    let mut name = String::with_capacity(36);
+    for byte in Md5::digest(uri.as_bytes()) {
+        write!(name, "{byte:02x}").expect("writing hex digits to String cannot fail");
+    }
+    name.push_str(".png");
+    name
 }
 
 #[cfg(test)]
