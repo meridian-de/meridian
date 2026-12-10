@@ -22,7 +22,7 @@ bitflags = "2.13"
 blocking = "1.6"
 calloop = "0.14"
 clap = { version = "4.6", features = ["derive"] }
-drm = "0.14"
+drm = "0.15"
 drm-ffi = "0.9"
 drm-fourcc = "2.2"
 emojis = "0.9"
