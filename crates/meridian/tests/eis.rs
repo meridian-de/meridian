@@ -677,13 +677,7 @@ fn held_buttons_are_capped_per_device() {
 fn unshifted_keysyms() -> Vec<u32> {
     let mut syms: Vec<u32> = (b'c'..=b'z').map(u32::from).collect();
     syms.extend((b'0'..=b'9').map(u32::from));
-    syms.extend(
-        [
-            b'-', b'=', b'[', b']', b'\\', b';', b'\'', b'`', b',', b'.', b'/',
-        ]
-        .into_iter()
-        .map(u32::from),
-    );
+    syms.extend((*b"-=[]\\;'`,./").into_iter().map(u32::from));
     syms.extend(0xffbe..=0xffc9);
     syms.extend([0xff50, 0xff51, 0xff52, 0xff53, 0xff54, 0xff55, 0xff57]);
     assert_eq!(syms.len(), 64);
