@@ -703,10 +703,7 @@ impl State {
         let others = with_states(&surface, |states| {
             let data = &states.data_map;
             data.insert_if_missing(|| CursorOf(*tool));
-            if data.get::<CursorOf>().is_some_and(|of| of.0 != *tool) {
-                return true;
-            }
-            false
+            data.get::<CursorOf>().is_some_and(|of| of.0 != *tool)
         });
         if others {
             object.post_error(
