@@ -471,9 +471,7 @@ impl Store {
     }
 
     fn keep_earlier(&self, name: &str, path: &Path) -> Result<(), Error> {
-        let parses = fs::read_to_string(path)
-            .ok()
-            .is_some_and(|text| text.parse::<Table>().is_ok());
+        let parses = fs::read_to_string(path).is_ok_and(|text| text.parse::<Table>().is_ok());
         if !parses {
             return Ok(());
         }

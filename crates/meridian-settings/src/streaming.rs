@@ -291,8 +291,7 @@ async fn allowed() -> Option<bool> {
             .deserialize()?;
         let active = active
             .downcast_ref::<zbus::zvariant::Str<'_>>()
-            .ok()
-            .is_some_and(|state| state == "active" || state == "activating");
+            .is_ok_and(|state| state == "active" || state == "activating");
         Ok::<bool, zbus::Error>(file_state == "enabled" && active)
     };
     match read.await {
