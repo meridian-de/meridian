@@ -119,19 +119,18 @@ install:
     # package metadata.
     [ -n "{{destdir}}" ] || setcap cap_sys_nice=p {{libexecdir}}/meridian-compositor {{libexecdir}}/meridian-stream-serve || true
     # Shell completions, which ask meridian itself what to offer as they go.
-    install -d {{datadir}}/bash-completion/completions {{datadir}}/zsh/site-functions {{datadir}}/fish/vendor_completions.d
-    {{release}}/meridian completions bash > {{datadir}}/bash-completion/completions/meridian
-    {{release}}/meridian completions zsh > {{datadir}}/zsh/site-functions/_meridian
-    {{release}}/meridian completions fish > {{datadir}}/fish/vendor_completions.d/meridian.fish
+    {{release}}/meridian completions bash | install -Dm644 /dev/stdin {{datadir}}/bash-completion/completions/meridian
+    {{release}}/meridian completions zsh | install -Dm644 /dev/stdin {{datadir}}/zsh/site-functions/_meridian
+    {{release}}/meridian completions fish | install -Dm644 /dev/stdin {{datadir}}/fish/vendor_completions.d/meridian.fish
     install -Dm644 data/meridian.portal {{datadir}}/xdg-desktop-portal/portals/meridian.portal
     install -Dm644 data/meridian-portals.conf {{datadir}}/xdg-desktop-portal/meridian-portals.conf
-    install -Dm644 -t {{datadir}}/meridian/words data/words/*.tsv
+    install -Dm644 -t {{datadir}}/meridian/words data/words/*.tsv data/words/LICENSE.txt
     install -Dm644 data/locale-data.postcard {{datadir}}/meridian/locale-data.postcard
+    install -Dm644 data/locale-data-LICENSE.txt {{datadir}}/meridian/locale-data-LICENSE.txt
     # The interface's faces, in Meridian's own folder: not every distribution
     # packages them.
     install -Dm644 -t {{datadir}}/meridian/fonts data/fonts/*
-    mkdir -p {{sysconfdir}}/fonts/conf.d
-    {{paths}} data/meridian-fonts.conf.in > {{sysconfdir}}/fonts/conf.d/60-meridian-fonts.conf
+    {{paths}} data/meridian-fonts.conf.in | install -Dm644 /dev/stdin {{sysconfdir}}/fonts/conf.d/60-meridian-fonts.conf
     # Spiral opens folders in a Meridian session, below whatever the user chose.
     install -Dm644 data/meridian-mimeapps.list {{datadir}}/applications/meridian-mimeapps.list
     install -Dm644 data/meridian-lock.pam {{sysconfdir}}/pam.d/meridian-lock
@@ -145,36 +144,34 @@ install:
     install -Dm755 {{release}}/{{pam_module}} {{pamdir}}/pam_meridian_keyring.so
     install -Dm644 data/meridian-dm.sysusers {{sysusersdir}}/meridian-dm.conf
     install -Dm644 data/meridian-dm.tmpfiles {{tmpfilesdir}}/meridian-dm.conf
-    mkdir -p {{systemunitdir}}
-    {{paths}} data/meridian-dm.service.in > {{systemunitdir}}/meridian-dm.service
+    {{paths}} data/meridian-dm.service.in | install -Dm644 /dev/stdin {{systemunitdir}}/meridian-dm.service
     # Root's part of prioritizing VRAM for the focused app.
-    {{paths}} data/meridian-dmem.service.in > {{systemunitdir}}/meridian-dmem.service
+    {{paths}} data/meridian-dmem.service.in | install -Dm644 /dev/stdin {{systemunitdir}}/meridian-dmem.service
     # Scoped root helpers for DDC/CI brightness and streamed virtual gamepads.
     install -Dm644 data/meridian-ddc.socket {{systemunitdir}}/meridian-ddc.socket
-    {{paths}} data/meridian-ddc.service.in > {{systemunitdir}}/meridian-ddc.service
+    {{paths}} data/meridian-ddc.service.in | install -Dm644 /dev/stdin {{systemunitdir}}/meridian-ddc.service
     install -Dm644 data/meridian-uinput.socket {{systemunitdir}}/meridian-uinput.socket
-    {{paths}} data/meridian-uinput.service.in > {{systemunitdir}}/meridian-uinput.service
+    {{paths}} data/meridian-uinput.service.in | install -Dm644 /dev/stdin {{systemunitdir}}/meridian-uinput.service
     install -Dm644 data/meridian-i2c.conf {{sysconfdir}}/modules-load.d/meridian-i2c.conf
     # Remove legacy uaccess udev rules replaced by the scoped root helpers.
     rm -f {{sysconfdir}}/udev/rules.d/60-meridian-i2c.rules {{sysconfdir}}/udev/rules.d/60-meridian-uinput.rules
-    mkdir -p {{datadir}}/wayland-sessions {{datadir}}/applications {{datadir}}/dbus-1/services
     # Started with the session, binding graphical-session.target, and with it
     # the shell, the locker and the agent; the daemon and the portal when
     # D-Bus first asks for them. systemd watches every part and starts it again.
     install -Dm644 data/meridian-session.target {{userunitdir}}/meridian-session.target
     install -Dm644 data/meridian-.service.d/part.conf {{userunitdir}}/meridian-.service.d/part.conf
     install -Dm644 'data/session-meridian\x2dapplets.slice' '{{userunitdir}}/session-meridian\x2dapplets.slice'
-    for part in meridian-shell meridian-lock meridian-polkit-agent meridian-keyboard meridian-daemon meridian-portal meridian-stream; do {{paths}} data/$part.service.in > {{userunitdir}}/$part.service; done
+    for part in meridian-shell meridian-lock meridian-polkit-agent meridian-keyboard meridian-daemon meridian-portal meridian-stream; do {{paths}} data/$part.service.in | install -Dm644 /dev/stdin {{userunitdir}}/$part.service; done
     # Autostart entries an earlier install left would start them twice.
     rm -f {{sysconfdir}}/xdg/autostart/meridian-shell.desktop {{sysconfdir}}/xdg/autostart/meridian-lock.desktop {{sysconfdir}}/xdg/autostart/meridian-polkit-agent.desktop
     # The keyring, started by the session, by the login handing it the
     # password, or by ssh, over sockets every user's systemd listens on.
-    {{paths}} data/meridian-keyring.service.in > {{userunitdir}}/meridian-keyring.service
+    {{paths}} data/meridian-keyring.service.in | install -Dm644 /dev/stdin {{userunitdir}}/meridian-keyring.service
     install -d {{userunitdir}}/sockets.target.wants
     for socket in meridian-keyring meridian-keyring-ssh; do install -Dm644 data/$socket.socket {{userunitdir}}/$socket.socket; ln -sf ../$socket.socket {{userunitdir}}/sockets.target.wants/$socket.socket; done
     # Display managers list the sessions they can start from wayland-sessions.
-    {{paths}} data/meridian.desktop.in > {{datadir}}/wayland-sessions/meridian.desktop
-    {{paths}} data/org.meridian.Settings.desktop.in > {{datadir}}/applications/org.meridian.Settings.desktop
+    {{paths}} data/meridian.desktop.in | install -Dm644 /dev/stdin {{datadir}}/wayland-sessions/meridian.desktop
+    {{paths}} data/org.meridian.Settings.desktop.in | install -Dm644 /dev/stdin {{datadir}}/applications/org.meridian.Settings.desktop
     # A stream from a PC is started from the Control Center or Settings; the
     # entry an earlier install left runs a command that is no longer there.
     rm -f {{datadir}}/applications/org.meridian.Stream.desktop
@@ -197,15 +194,13 @@ install:
     for theme in Meridian {{cursor_themes}}; do chmod -R u=rwX,go=rX {{datadir}}/icons/$theme; done
     chmod -R u=rwX,go=rX {{datadir}}/sounds/Meridian
     # Spiral's desktop menu offers these two beside its own entries.
-    mkdir -p {{datadir}}/spiral/desktop-menu
-    for entry in meridian-background meridian-displays; do {{paths}} data/desktop-menu/$entry.desktop.in > {{datadir}}/spiral/desktop-menu/$entry.desktop; done
+    for entry in meridian-background meridian-displays; do {{paths}} data/desktop-menu/$entry.desktop.in | install -Dm644 /dev/stdin {{datadir}}/spiral/desktop-menu/$entry.desktop; done
     # Spiral's menu of a picture offers to set it as the wallpaper.
-    mkdir -p {{datadir}}/spiral/item-menu
-    {{paths}} data/item-menu/meridian-wallpaper.desktop.in > {{datadir}}/spiral/item-menu/meridian-wallpaper.desktop
+    {{paths}} data/item-menu/meridian-wallpaper.desktop.in | install -Dm644 /dev/stdin {{datadir}}/spiral/item-menu/meridian-wallpaper.desktop
     # The top bar's sound, the volume keys and the desktop's sounds go through
     # the daemon over D-Bus, which starts it when first asked.
-    {{paths}} data/org.meridian.Daemon.service.in > {{datadir}}/dbus-1/services/org.meridian.Daemon.service
-    {{paths}} data/org.freedesktop.impl.portal.desktop.meridian.service.in > {{datadir}}/dbus-1/services/org.freedesktop.impl.portal.desktop.meridian.service
+    {{paths}} data/org.meridian.Daemon.service.in | install -Dm644 /dev/stdin {{datadir}}/dbus-1/services/org.meridian.Daemon.service
+    {{paths}} data/org.freedesktop.impl.portal.desktop.meridian.service.in | install -Dm644 /dev/stdin {{datadir}}/dbus-1/services/org.freedesktop.impl.portal.desktop.meridian.service
     # The English is built in; each translation is a catalog in its language's folder.
     for file in {{translations}}; do install -Dm644 $file {{datadir}}/locale/$(basename $(dirname $file))/$(basename $file); done
     # A staged install (DESTDIR) leaves the caches to the package manager's triggers.
@@ -222,7 +217,7 @@ install:
 
 # Remove what `install` put in place, with the same prefix.
 uninstall:
-    systemctl disable --now meridian-dmem.service meridian-ddc.socket meridian-ddc.service meridian-uinput.socket meridian-uinput.service || true
+    [ -n "{{destdir}}" ] || systemctl disable --now meridian-dmem.service meridian-ddc.socket meridian-ddc.service meridian-uinput.socket meridian-uinput.service || true
     for program in {{programs}}; do rm -f {{bindir}}/$program; done
     for program in {{helpers}}; do rm -f {{libexecdir}}/$program; done
     rm -f {{datadir}}/bash-completion/completions/meridian {{datadir}}/zsh/site-functions/_meridian {{datadir}}/fish/vendor_completions.d/meridian.fish
@@ -235,8 +230,8 @@ uninstall:
     rm -f {{datadir}}/wayland-sessions/meridian.desktop {{datadir}}/applications/org.meridian.Settings.desktop {{datadir}}/applications/org.meridian.Stream.desktop {{datadir}}/applications/meridian-mimeapps.list
     rm -f {{datadir}}/spiral/desktop-menu/meridian-background.desktop {{datadir}}/spiral/desktop-menu/meridian-displays.desktop
     rm -f {{datadir}}/spiral/item-menu/meridian-wallpaper.desktop
-    rm -f {{datadir}}/meridian/locale-data.postcard
-    rm -rf {{datadir}}/meridian/fonts
+    rm -f {{datadir}}/meridian/locale-data.postcard {{datadir}}/meridian/locale-data-LICENSE.txt
+    rm -rf {{datadir}}/meridian/words {{datadir}}/meridian/fonts
     rm -f {{sysconfdir}}/fonts/conf.d/60-meridian-fonts.conf
     rm -f {{datadir}}/icons/hicolor/scalable/apps/screen-time-symbolic.svg
     for icon in data/icons/*.svg; do rm -f {{datadir}}/icons/hicolor/scalable/actions/$(basename $icon); done
@@ -252,6 +247,8 @@ uninstall:
     for socket in meridian-keyring meridian-keyring-ssh; do rm -f {{userunitdir}}/$socket.socket {{userunitdir}}/sockets.target.wants/$socket.socket; done
     rm -f {{datadir}}/dbus-1/services/org.meridian.Daemon.service {{datadir}}/dbus-1/services/org.freedesktop.impl.portal.desktop.meridian.service
     for file in {{translations}}; do rm -f {{datadir}}/locale/$(basename $(dirname $file))/$(basename $file); done
-    glib-compile-schemas {{datadir}}/glib-2.0/schemas || true
-    update-desktop-database -q {{datadir}}/applications || true
-    gtk-update-icon-cache -qtf {{datadir}}/icons/hicolor || true
+    [ -n "{{destdir}}" ] || glib-compile-schemas {{datadir}}/glib-2.0/schemas || true
+    [ -n "{{destdir}}" ] || update-desktop-database -q {{datadir}}/applications || true
+    [ -n "{{destdir}}" ] || gtk-update-icon-cache -qtf {{datadir}}/icons/hicolor || true
+    [ -n "{{destdir}}" ] || fc-cache -s || true
+    [ -n "{{destdir}}" ] || systemctl daemon-reload || true
