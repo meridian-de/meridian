@@ -42,7 +42,7 @@ meridian-themes.workspace = true
 meridian-time.workspace = true
 meridian-toolkit.workspace = true
 png.workspace = true
-qrcode = { version = "0.14", default-features = false }
+qrcode.workspace = true
 quick-xml.workspace = true
 rustix = { workspace = true, features = ["event", "fs", "pty", "termios"] }
 serde.workspace = true
