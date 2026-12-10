@@ -3394,7 +3394,7 @@ fn a_bending_window_pours_into_its_picture_as_the_dock_makes_room_for_it() {
         else {
             return false;
         };
-        poured = Some(((left + right) / 2, place.x + place.width / 2));
+        poured = Some((i32::midpoint(*left, *right), place.x + place.width / 2));
         true
     });
     let (neck, place) = poured.expect("the neck");

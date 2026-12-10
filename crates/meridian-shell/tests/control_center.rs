@@ -3685,7 +3685,7 @@ fn the_rotation_lock_holds_the_screen_as_it_is() {
 fn dark_style_at(center: &Center, y: i32) -> Option<i32> {
     let image = center.screenshot();
     let lit: Vec<i32> = (500..940).filter(|&x| lit(image.pixel(x, y))).collect();
-    Some((lit.first()? + lit.last()?) / 2)
+    Some(i32::midpoint(*lit.first()?, *lit.last()?))
 }
 
 #[test]
