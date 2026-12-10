@@ -3,8 +3,8 @@
 
 use std::{collections::HashMap, path::Path};
 
-/// Whether the process `pid` runs in a sandbox: Flatpak's leaves its
-/// description at the root of the app's own filesystem.
+/// Whether the process `pid` runs in a sandbox, failing closed when its
+/// `/proc` metadata cannot be read.
 #[must_use]
 pub fn sandboxed(pid: u32) -> bool {
     sandboxed_at(&Path::new("/proc").join(pid.to_string()))
@@ -38,18 +38,53 @@ fn app_id_at(process: &Path) -> Option<String> {
     })
 }
 
+fn has_child_pid_namespace(status: &str) -> bool {
+    status.lines().any(|line| {
+        line.strip_prefix("NSpid:")
+            .is_some_and(|pids| pids.split_whitespace().count() > 1)
+    })
+}
+
+fn has_flatpak_mount(mountinfo: &str) -> bool {
+    mountinfo
+        .lines()
+        .any(|line| line.split_whitespace().nth(4) == Some("/.flatpak-info"))
+}
+
+fn has_sandbox_cgroup(cgroup: &str) -> bool {
+    cgroup.lines().any(|line| {
+        line.split('/')
+            .any(|segment| segment.starts_with("app-flatpak-") || segment.starts_with("snap."))
+    })
+}
+
 fn sandboxed_at(process: &Path) -> bool {
-    match process.join("root").try_exists() {
-        Ok(true) => process.join("root/.flatpak-info").exists(),
-        // Its root cannot be looked into, as for a process that keeps
-        // itself from being inspected because it holds a password: the
-        // scope it runs in tells, Flatpak giving each app one of its own.
-        // An app reaching the bus itself, not through Flatpak's filtering
-        // proxy, has been given the whole session bus anyway. One gone is
-        // not taken for the session's.
-        _ => std::fs::read_to_string(process.join("cgroup"))
-            .map_or(true, |cgroup| cgroup.contains("/app-flatpak-")),
+    // World-readable /proc/<pid> metadata stays accessible even when
+    // /proc/<pid>/root fails with EACCES under PR_SET_DUMPABLE=0 or dropped
+    // CAP_SYS_PTRACE.
+    let Ok(status) = std::fs::read_to_string(process.join("status")) else {
+        return true;
+    };
+    if has_child_pid_namespace(&status) {
+        return true;
     }
+    let Ok(mountinfo) = std::fs::read_to_string(process.join("mountinfo")) else {
+        return true;
+    };
+    if has_flatpak_mount(&mountinfo) {
+        return true;
+    }
+    let Ok(cgroup) = std::fs::read_to_string(process.join("cgroup")) else {
+        return true;
+    };
+    if has_sandbox_cgroup(&cgroup) {
+        return true;
+    }
+    matches!(process.join("root").try_exists(), Ok(true))
+        && process
+            .join("root/.flatpak-info")
+            .try_exists()
+            .unwrap_or(true)
 }
 
 /// Whether `pid` (owned by `uid`) is an unsandboxed process belonging to root
@@ -130,10 +165,26 @@ impl Lookups {
 mod tests {
     use super::{Lookups, app_id_at, sandboxed, sandboxed_at, uid_owns_active_seat};
 
+    fn host_proc_dir() -> tempfile::TempDir {
+        let process = tempfile::tempdir().unwrap();
+        std::fs::write(process.path().join("status"), "Name:\tapp\nNSpid:\t100\n").unwrap();
+        std::fs::write(
+            process.path().join("mountinfo"),
+            "36 35 98:0 / / rw - ext4 /dev/sda1 rw\n",
+        )
+        .unwrap();
+        std::fs::write(
+            process.path().join("cgroup"),
+            "0::/user.slice/user-1000.slice/user@1000.service/session.slice/app.service\n",
+        )
+        .unwrap();
+        process
+    }
+
     #[test]
     fn this_test_is_not_sandboxed_and_a_flatpak_root_is() {
         assert!(!sandboxed(std::process::id()));
-        let process = tempfile::tempdir().unwrap();
+        let process = host_proc_dir();
         std::fs::create_dir(process.path().join("root")).unwrap();
         assert!(!sandboxed_at(process.path()));
         std::fs::write(process.path().join("root/.flatpak-info"), "[Application]\n").unwrap();
@@ -152,7 +203,7 @@ mod tests {
 
     #[test]
     fn a_process_not_to_be_looked_into_is_told_by_its_scope() {
-        let process = tempfile::tempdir().unwrap();
+        let process = host_proc_dir();
         let cgroup = process.path().join("cgroup");
         std::fs::write(
             &cgroup,
@@ -177,7 +228,7 @@ mod tests {
 
     #[test]
     fn nested_flatpak_cgroup_segments_resolve_app_id() {
-        let process = tempfile::tempdir().expect("temp dir");
+        let process = host_proc_dir();
         let cgroup = process.path().join("cgroup");
         std::fs::write(
             &cgroup,
@@ -237,5 +288,73 @@ mod tests {
         std::fs::write(sessions.join("c1"), "UID=970\nCLASS=greeter\n").unwrap();
         assert!(!uid_owns_active_seat(1000, &seats, &sessions));
         assert!(!uid_owns_active_seat(970, &seats, &sessions));
+    }
+
+    #[test]
+    fn child_pid_namespace_in_status_is_detected_without_root_access() {
+        let process = host_proc_dir();
+        assert!(!sandboxed_at(process.path()));
+
+        std::fs::write(
+            process.path().join("status"),
+            "Name:\tapp\nNSpid:\t100\t1\n",
+        )
+        .unwrap();
+        assert!(sandboxed_at(process.path()));
+    }
+
+    #[test]
+    fn flatpak_mountinfo_matches_mount_point_field_strictly() {
+        let process = host_proc_dir();
+        std::fs::write(
+            process.path().join("mountinfo"),
+            "36 35 98:0 /.flatpak-info /mnt/other rw - tmpfs tmpfs rw\n\
+             37 35 98:0 / /mnt/foo/.flatpak-info rw - tmpfs tmpfs rw\n",
+        )
+        .unwrap();
+        assert!(!sandboxed_at(process.path()));
+
+        std::fs::write(
+            process.path().join("mountinfo"),
+            "38 35 98:0 / /.flatpak-info ro,nosuid,nodev - tmpfs tmpfs rw\n",
+        )
+        .unwrap();
+        assert!(sandboxed_at(process.path()));
+    }
+
+    #[test]
+    fn snap_cgroup_is_detected_with_or_without_root_access() {
+        let process = host_proc_dir();
+        let cgroup = process.path().join("cgroup");
+        std::fs::write(
+            &cgroup,
+            "0::/user.slice/user-1000.slice/user@1000.service/app.slice/my-snap.service\n",
+        )
+        .unwrap();
+        assert!(!sandboxed_at(process.path()));
+
+        std::fs::write(
+            &cgroup,
+            "0::/user.slice/user-1000.slice/user@1000.service/app.slice/snap.example.app-42.scope\n",
+        )
+        .unwrap();
+        assert!(sandboxed_at(process.path()));
+
+        std::fs::create_dir(process.path().join("root")).unwrap();
+        assert!(sandboxed_at(process.path()));
+    }
+
+    #[test]
+    fn missing_or_unreadable_proc_metadata_fails_closed() {
+        for entry in ["status", "mountinfo", "cgroup"] {
+            let process = host_proc_dir();
+            std::fs::create_dir(process.path().join("root")).unwrap();
+            std::fs::remove_file(process.path().join(entry)).unwrap();
+            assert!(sandboxed_at(process.path()), "missing {entry}");
+        }
+        let process = host_proc_dir();
+        std::fs::remove_file(process.path().join("status")).unwrap();
+        std::fs::create_dir(process.path().join("status")).unwrap();
+        assert!(sandboxed_at(process.path()));
     }
 }
