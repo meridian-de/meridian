@@ -186,7 +186,11 @@ mod tests {
     }
 
     #[test]
-    #[expect(clippy::float_cmp, reason = "widths in quarters of a unit are exact")]
+    #[expect(
+        clippy::allow_attributes,
+        reason = "float_cmp in tests differs across clippy versions"
+    )]
+    #[allow(clippy::float_cmp, reason = "widths in quarters of a unit are exact")]
     fn from_24_pixels_strokes_are_as_wide_on_the_screen_as_on_a_24_grid() {
         // 1.5 pixels at 16; 1.5 at 24 and 2 at 32, not 2.25 and 3.
         let on_screen = |size: u32| width(size) * f32::from(u16::try_from(size).unwrap()) / GRID;
