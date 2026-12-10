@@ -84,7 +84,7 @@ wayland-protocols-misc = { workspace = true, features = ["server"] }
 wayland-protocols-wlr = { workspace = true, features = ["server"] }
 wayland-server.workspace = true
 zbus.workspace = true
-x11rb = { version = "0.13", features = ["composite", "render", "res", "xfixes"] }
+x11rb = { version = "0.14", features = ["composite", "render", "res", "xfixes"] }
 xcursor = "0.3"
 xkbcommon.workspace = true
 yeslogic-fontconfig-sys.workspace = true
