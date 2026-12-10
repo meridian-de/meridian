@@ -1,8 +1,3 @@
-#![expect(
-    clippy::float_cmp,
-    reason = "an animation at rest is exactly at its target"
-)]
-
 use std::{
     num::NonZeroU32,
     time::{Duration, Instant},
