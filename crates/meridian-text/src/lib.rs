@@ -241,12 +241,10 @@ mod tests {
         let mut typesetter = Typesetter::default();
         let font = sans();
         let is_color = |run: &Run| {
-            skrifa::FontRef::from_index(run.font.data.as_ref(), run.font.index)
-                .ok()
-                .is_some_and(|face| {
-                    use skrifa::raw::TableProvider;
-                    face.colr().is_ok() || face.cbdt().is_ok() || face.sbix().is_ok()
-                })
+            skrifa::FontRef::from_index(run.font.data.as_ref(), run.font.index).is_ok_and(|face| {
+                use skrifa::raw::TableProvider;
+                face.colr().is_ok() || face.cbdt().is_ok() || face.sbix().is_ok()
+            })
         };
         let emoji_present = typesetter.set("\u{1F600}", &font, None);
         if !emoji_present.runs.iter().any(is_color) {
