@@ -88,13 +88,14 @@ mod tests {
         let sender = connect(&path).expect("the journal reached");
         let log = ErrorLog::default();
         let start = Instant::now();
-        for line in 0..150 {
-            log.log_to(Some(&sender), "someone/x#2", &format!("line {line}"), start);
-        }
         let mut buffer = [0; 8192];
         let mut heard = Vec::new();
-        while let Ok(length) = journal.recv(&mut buffer) {
-            heard.push(String::from_utf8_lossy(&buffer[..length]).into_owned());
+        for line in 0..150 {
+            log.log_to(Some(&sender), "someone/x#2", &format!("line {line}"), start);
+            // Drain per send so kernels with a small net.unix.max_dgram_qlen do not drop datagrams before read.
+            while let Ok(length) = journal.recv(&mut buffer) {
+                heard.push(String::from_utf8_lossy(&buffer[..length]).into_owned());
+            }
         }
         assert_eq!(heard.len(), MAX_LINES + 1);
         assert_eq!(
