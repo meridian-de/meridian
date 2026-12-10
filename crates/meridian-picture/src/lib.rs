@@ -70,24 +70,34 @@ impl Picture {
 /// Why a picture was not read.
 #[derive(Debug, thiserror::Error)]
 pub enum LoadError {
-    #[error("not opened: {0}")]
+    #[error("cannot open picture file: {0}")]
     File(#[from] io::Error),
-    #[error("not a file")]
+    #[error("picture path is not a regular file")]
     NotFile,
-    #[error("the picture loader {} did not start: {error}", .program.display())]
+    #[error("cannot start picture loader {} ({error}); install meridian-picture-loader or set MERIDIAN_PICTURE_LOADER", .program.display())]
     Loader { program: PathBuf, error: io::Error },
-    #[error("{0}")]
+    #[error("picture decoding failed: {0}")]
     Refused(String),
-    #[error("the pixels cannot be handed over: {0}")]
+    #[error("failed to transfer picture data via shared memory: {0}")]
     Handover(io::Error),
-    #[error("the picture loader ended {0}")]
-    Ended(ExitStatus),
-    #[error("{width}x{height} pixels in {length} bytes")]
+    #[error("{}", format_ended(*status, detail))]
+    Ended { status: ExitStatus, detail: String },
+    #[error(
+        "picture loader returned truncated or invalid image data ({width}x{height} pixels, {length} bytes)"
+    )]
     Short {
         width: u32,
         height: u32,
         length: usize,
     },
+}
+
+fn format_ended(status: ExitStatus, detail: &str) -> String {
+    if detail.is_empty() {
+        format!("picture loader exited with {status}")
+    } else {
+        format!("picture loader exited with {status}: {detail}")
+    }
 }
 
 struct LoaderEnv<'a> {
@@ -316,9 +326,19 @@ async fn written_from_file(file: File, arguments: &[String]) -> Result<Vec<u8>, 
         .map_err(|error| LoadError::Loader { program, error })?;
     if !output.status.success() {
         let told = String::from_utf8_lossy(&output.stderr);
-        return Err(match told.lines().next() {
-            Some(line) if output.status.code() == Some(1) => LoadError::Refused(line.to_owned()),
-            _ => LoadError::Ended(output.status),
+        let detail = told
+            .lines()
+            .map(str::trim)
+            .find(|line| !line.is_empty())
+            .unwrap_or_default()
+            .to_owned();
+        return Err(if !detail.is_empty() && output.status.code() == Some(1) {
+            LoadError::Refused(detail)
+        } else {
+            LoadError::Ended {
+                status: output.status,
+                detail,
+            }
         });
     }
     meridian_loop::off_thread(move || {
@@ -544,6 +564,44 @@ mod tests {
         let Poll::Ready(Err(LoadError::Refused(_))) = fut.as_mut().poll(&mut cx) else {
             panic!("expected immediate LoadError::Refused for oversized input");
         };
+    }
+
+    #[test]
+    fn load_error_messages_include_recovery_and_stderr_detail() {
+        use std::{os::unix::process::ExitStatusExt, path::PathBuf};
+
+        let missing = LoadError::Loader {
+            program: PathBuf::from("/usr/libexec/meridian-picture-loader"),
+            error: std::io::Error::from(std::io::ErrorKind::NotFound),
+        }
+        .to_string();
+        assert!(missing.contains("/usr/libexec/meridian-picture-loader"));
+        assert!(missing.contains("install meridian-picture-loader"));
+        assert!(missing.contains("MERIDIAN_PICTURE_LOADER"));
+
+        let ended_with_detail = LoadError::Ended {
+            status: std::process::ExitStatus::from_raw(2 << 8),
+            detail: "seccomp blocked syscall".to_owned(),
+        }
+        .to_string();
+        assert!(ended_with_detail.contains("seccomp blocked syscall"));
+
+        let ended_plain = LoadError::Ended {
+            status: std::process::ExitStatus::from_raw(9),
+            detail: String::new(),
+        }
+        .to_string();
+        assert!(ended_plain.starts_with("picture loader exited with "));
+        assert!(!ended_plain.ends_with(": "));
+
+        let short = LoadError::Short {
+            width: 4,
+            height: 4,
+            length: 8,
+        }
+        .to_string();
+        assert!(short.contains("truncated or invalid image data"));
+        assert!(short.contains("4x4 pixels, 8 bytes"));
     }
 
     #[test]
