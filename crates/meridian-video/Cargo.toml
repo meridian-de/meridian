@@ -21,7 +21,7 @@ meridian-vulkan.workspace = true
 openh264.workspace = true
 opus = { workspace = true, optional = true }
 pipewire = { workspace = true, features = ["v1_2_0"], optional = true }
-libloading = "0.8"
+libloading = "0.9"
 rustix = { workspace = true, features = ["event", "fs"] }
 thiserror.workspace = true
 tracing.workspace = true
