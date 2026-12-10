@@ -145,8 +145,9 @@ mod export;
 pub mod files;
 mod focus;
 mod haptics;
-#[cfg(test)]
-mod hig;
+#[cfg(all(feature = "testing", feature = "own-drawing"))]
+#[doc(hidden)]
+pub mod hig;
 mod i18n;
 mod image;
 mod input;

@@ -5,8 +5,6 @@
 //! ([`drawn`]), which are found before the theme's.
 
 pub mod drawn;
-#[cfg(test)]
-mod hig;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -618,9 +616,24 @@ mod tests {
         assert_eq!(first(&["none", "neither"]), None);
     }
 
+    fn workspace_icons() -> Option<PathBuf> {
+        let icons = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/icons");
+        if icons.is_dir() {
+            return Some(icons);
+        }
+        assert!(
+            !Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.toml")).is_file(),
+            "missing workspace icon directory at {}",
+            icons.display()
+        );
+        None
+    }
+
     #[test]
     fn meridians_theme_has_icons_for_file_types_devices_and_its_own_names() {
-        let icons = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/icons");
+        let Some(icons) = workspace_icons() else {
+            return;
+        };
         let theme = IconTheme::load_in(vec![icons], "Meridian");
         // Names as a file's type gives them: its own, then a generic one.
         let shown = |names: &[&str], size| {
@@ -683,7 +696,9 @@ mod tests {
 
     #[test]
     fn meridians_theme_has_drawings_of_its_own_for_16_and_24_pixels_at_any_scale() {
-        let icons = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/icons");
+        let Some(icons) = workspace_icons() else {
+            return;
+        };
         let theme = IconTheme::load_in(vec![icons], "Meridian");
         let folder = |name, size, scale| {
             let (_, file) = theme.find_first(&[name], size, scale).unwrap();
@@ -714,7 +729,9 @@ mod tests {
 
     #[test]
     fn meridians_symbolic_icons_are_drawn_on_the_24_grid_from_24_pixels() {
-        let icons = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/icons");
+        let Some(icons) = workspace_icons() else {
+            return;
+        };
         let theme = IconTheme::load_in(vec![icons], "Meridian");
         let folder = |size, scale| {
             let (_, file) = theme.find_first(&["folder-symbolic"], size, scale).unwrap();

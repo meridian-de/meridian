@@ -16,7 +16,7 @@ use resvg::usvg::{
     },
 };
 
-use crate::drawn::{GRID, LARGE_GRID, Step, WIDGETS, WIDTH, strokes};
+use meridian_icons::drawn::{GRID, LARGE_GRID, Step, WIDGETS, WIDTH, strokes};
 
 const PAGES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/hig/src");
 const ICONS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/icons");
@@ -318,7 +318,7 @@ fn widget_svg(widget_strokes: &[&[Step]], stroke_width: f32) -> String {
                 }
                 PathSegment::Close => write!(d, "Z"),
             }
-            .unwrap();
+            .expect("write SVG path segment to String");
         }
         let _ = write!(body, "<path d=\"{d}\" fill=\"#2e3436\"/>");
     }

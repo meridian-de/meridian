@@ -798,12 +798,25 @@ fn written(resources: &mut Resources) -> (u32, NodeData) {
         env!("CARGO_MANIFEST_DIR"),
         "/../meridian-testing/fonts/InterVariable.ttf"
     );
-    let bytes = std::fs::read(SANS).expect("the tests' font");
-    let face = crate::face::Face::of(
-        &meridian_text::FontData::new(meridian_text::Blob::from(bytes), 0),
-        &[],
-    )
-    .expect("a face");
+    let font_data = if std::path::Path::new(SANS).is_file() {
+        let bytes = std::fs::read(SANS).expect("the tests' font");
+        meridian_text::FontData::new(meridian_text::Blob::from(bytes), 0)
+    } else {
+        assert!(
+            !std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.toml"))
+                .is_file(),
+            "missing workspace test font at {SANS}"
+        );
+        let mut typesetter = meridian_text::Typesetter::default();
+        typesetter
+            .set("Keyboard", &meridian_text::Font::BODY, None)
+            .runs
+            .into_iter()
+            .next()
+            .expect("a fallback system sans run")
+            .font
+    };
+    let face = crate::face::Face::of(&font_data, &[]).expect("a face");
     let glyphs = "Keyboard"
         .chars()
         .zip(0..)
