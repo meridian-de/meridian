@@ -1,1 +1,16 @@
 /target/
+*.swp
+*.swo
+*~
+.DS_Store
+*.orig
+*.rej
+.env
+.env.*
+!.env.example
+.direnv/
+result
+result-*
+*.log
+*.profraw
+*.profdata
