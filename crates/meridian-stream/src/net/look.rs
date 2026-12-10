@@ -141,7 +141,7 @@ mod tests {
             None
         );
         assert_eq!(gathering.take(1, (1, 1), (0, 0), false, &[0; 1200]), None);
-        assert!(gathering.bytes.is_empty());
+        assert_eq!(gathering.bytes, [] as [u8; 0]);
     }
 
     fn gather(messages: Vec<Message>) -> Option<(u64, Look)> {

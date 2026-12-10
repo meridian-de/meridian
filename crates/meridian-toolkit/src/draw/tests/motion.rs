@@ -566,7 +566,7 @@ fn attention_pulses_accent_overlay_on_counter_change_and_cleans_up_on_settle() {
 fn refused_reset_to_zero_does_not_shake() {
     let view = |count: u32| -> View<()> { empty().min_size(80.0, 32.0).refused(count) };
     let mut canvas = Canvas::new(view(0));
-    assert!(animations(&canvas.draw(None)).is_empty());
+    assert_eq!(animations(&canvas.draw(None)), []);
 
     let first = animations(&canvas.draw(Some(view(1))));
     assert!(
@@ -711,11 +711,11 @@ fn offset_velocity_and_on_settled_carry_velocity_and_deliver_cookie_message() {
 
     // Settling translation alone (e.g. under reduced motion) must not fire
     // on_settled while opacity is still fading.
-    assert!(canvas.settle(trans_cookie).is_empty());
+    assert_eq!(canvas.settle(trans_cookie), []);
     assert_eq!(canvas.settle(opacity_cookie), [()]);
     // Settling again with the same cookies does not fire a second time.
-    assert!(canvas.settle(opacity_cookie).is_empty());
-    assert!(canvas.tell_settled().is_empty());
+    assert_eq!(canvas.settle(opacity_cookie), []);
+    assert_eq!(canvas.tell_settled(), []);
 
     // Arming on_settled on a node drawn for the first time (no transition
     // starts) must report settled once without leaking the callback.
@@ -732,5 +732,5 @@ fn offset_velocity_and_on_settled_carry_velocity_and_deliver_cookie_message() {
     assert_eq!(never_drawn.tell_settled(), [()]);
     // Subsequent redraws with on_settled still attached do not re-fire.
     let _ = never_drawn.draw(None);
-    assert!(never_drawn.tell_settled().is_empty());
+    assert_eq!(never_drawn.tell_settled(), []);
 }

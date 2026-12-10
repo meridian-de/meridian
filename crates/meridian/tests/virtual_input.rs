@@ -128,5 +128,5 @@ fn a_virtual_pointer_extreme_discrete_scroll_does_not_crash_the_compositor() {
     devices.scroll_discrete(15.0, i32::MAX);
     devices.scroll_discrete(-15.0, i32::MIN);
     session.settle();
-    assert!(!session.outputs().is_empty());
+    assert_ne!(session.outputs(), []);
 }

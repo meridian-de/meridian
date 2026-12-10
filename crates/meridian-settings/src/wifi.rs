@@ -422,6 +422,9 @@ mod tests {
             Some("wpa-psk")
         );
 
-        assert!(join_settings(&point(WifiSecurity::Open), None).is_empty());
+        assert_eq!(
+            join_settings(&point(WifiSecurity::Open), None),
+            HashMap::default()
+        );
     }
 }

@@ -265,7 +265,7 @@ mod tests {
             stride: 0,
             bytes: vec![0xFF; 64],
         };
-        assert!(zero_stride.straight().is_empty());
+        assert_eq!(zero_stride.straight(), [] as [u8; 0]);
 
         let huge_empty = Pixels {
             width: u32::MAX,
@@ -273,7 +273,7 @@ mod tests {
             stride: 4,
             bytes: Vec::new(),
         };
-        assert!(huge_empty.straight().is_empty());
+        assert_eq!(huge_empty.straight(), [] as [u8; 0]);
     }
 
     #[test]

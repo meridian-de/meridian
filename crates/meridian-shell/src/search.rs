@@ -211,7 +211,7 @@ mod tests {
             found(&apps, "term", &Usage::default()),
             ["starts", "word", "holds", "keywords"]
         );
-        assert!(found(&apps, "nothing", &Usage::default()).is_empty());
+        assert_eq!(found(&apps, "nothing", &Usage::default()), [""; 0]);
     }
 
     #[test]
@@ -262,6 +262,6 @@ mod tests {
         assert_eq!(actions("suspend"), ["suspend"]);
         assert_eq!(actions("shut d"), ["power-off"]);
         assert_eq!(actions("off"), ["power-off"]);
-        assert!(actions("ower").is_empty());
+        assert_eq!(actions("ower"), [""; 0]);
     }
 }

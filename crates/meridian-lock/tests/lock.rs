@@ -286,7 +286,7 @@ fn the_right_password_ends_the_lock_and_a_wrong_one_does_not() {
     locking.enter("wrong");
     thread::sleep(Duration::from_millis(1500));
     assert_eq!(locking.screen(), Screen::Locked);
-    assert!(victim.keys().is_empty());
+    assert_eq!(victim.keys(), [] as [u32; 0]);
     assert!(first.running());
 
     let mut second = locking.lock(&[]);
@@ -730,7 +730,7 @@ fn idling_locks_and_input_keeps_it_away() {
     };
     daemon.keep_busy(Duration::from_millis(2500));
     assert_eq!(daemon.screen(), Screen::Desktop);
-    assert!(daemon.hints().is_empty());
+    assert_eq!(daemon.hints(), [] as [bool; 0]);
     daemon.wait_hint(true, 0);
     daemon.awake_screen(Screen::Locked);
     daemon.enter(PASSWORD);

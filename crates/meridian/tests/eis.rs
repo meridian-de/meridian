@@ -319,7 +319,7 @@ fn a_pointer_only_session_has_no_keyboard() {
     }));
     let mark = probe.client.heard().mark();
     assert!(!emulator.tap(KEY_A));
-    assert!(keys(&probe.heard_since(mark)).is_empty());
+    assert_eq!(keys(&probe.heard_since(mark)), []);
 }
 
 #[test]

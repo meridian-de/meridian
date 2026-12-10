@@ -161,6 +161,6 @@ mod tests {
         assert_eq!(state.current().0, [10, 20]);
         state.apply(3);
         assert_eq!(state.current().0, [10, 20, 30]);
-        assert!(state.pending().0.is_empty());
+        assert_eq!(state.pending().0, [] as [u32; 0]);
     }
 }

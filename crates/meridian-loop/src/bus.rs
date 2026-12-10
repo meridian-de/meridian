@@ -1767,7 +1767,7 @@ mod tests {
         );
         assert_eq!(step, WatchStep::Emit);
         assert!(!present);
-        assert!(now.is_empty());
+        assert_eq!(now, HashMap::default());
 
         let after_exit = step_signal(
             present,
@@ -1781,7 +1781,7 @@ mod tests {
             &mut now,
         );
         assert_eq!(after_exit, WatchStep::Skip);
-        assert!(now.is_empty());
+        assert_eq!(now, HashMap::default());
     }
 
     #[test]
@@ -1809,7 +1809,7 @@ mod tests {
             &mut objects,
         );
         assert_eq!(after_exit, WatchStep::Skip);
-        assert!(objects.is_empty());
+        assert_eq!(objects, HashMap::default());
 
         // Even after a service reappears at the same or later sequence, the
         // older overflow sequence remains cut out.

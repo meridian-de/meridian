@@ -206,7 +206,7 @@ mod tests {
         let mut watch = Watch::new().unwrap();
         watch.file(&picture).unwrap();
         fs::write(folder.path().join("other.png"), "x").unwrap();
-        assert!(watch.changes().is_empty());
+        assert_eq!(watch.changes(), [] as [String; 0]);
         fs::write(&picture, "two").unwrap();
         assert_eq!(watch.changes(), std::slice::from_ref(&picture));
         let written = folder.path().join(".picture.png.new");
@@ -249,7 +249,7 @@ mod tests {
         watch.forget(&b);
         assert!(watch.watched.is_empty());
         fs::write(&b, "b again").unwrap();
-        assert!(watch.changes().is_empty());
+        assert_eq!(watch.changes(), [] as [String; 0]);
         watch.folder(folder.path()).unwrap();
         watch.forget(folder.path());
         assert!(watch.watched.is_empty());

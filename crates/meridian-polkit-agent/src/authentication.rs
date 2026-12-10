@@ -544,7 +544,7 @@ mod tests {
             echo: false,
         });
         driver.settle();
-        assert!(auth.form.borrow().password.as_str().is_empty());
+        assert_eq!(auth.form.borrow().password.as_str(), "");
         assert!(!auth.form.borrow().revealed);
         driver.type_into("Password", "s3cr3t");
         assert_eq!(driver.value_of("Password"), None);
@@ -558,7 +558,7 @@ mod tests {
             echo: false,
         });
         driver.settle();
-        assert!(auth.form.borrow().password.as_str().is_empty());
+        assert_eq!(auth.form.borrow().password.as_str(), "");
         assert!(!auth.form.borrow().revealed);
         driver.type_into("PIN", "9999");
         assert_eq!(driver.value_of("PIN"), None);
@@ -568,7 +568,7 @@ mod tests {
             echo: true,
         });
         driver.settle();
-        assert!(auth.form.borrow().password.as_str().is_empty());
+        assert_eq!(auth.form.borrow().password.as_str(), "");
         driver.type_into("Challenge", "response");
         assert_eq!(driver.value_of("Challenge").as_deref(), Some("response"));
         assert!(!driver.shows(&tr!("show-text")));

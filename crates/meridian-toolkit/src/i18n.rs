@@ -34,7 +34,7 @@ mod tests {
     #[test]
     fn bundled_translations_cover_all_english_keys() {
         let english = keys(EN_US);
-        assert!(!english.is_empty());
+        assert_ne!(english, BTreeSet::default());
         assert_eq!(keys(RU), english, "ru keys match en-US");
         assert_eq!(keys(UK), english, "uk keys match en-US");
     }

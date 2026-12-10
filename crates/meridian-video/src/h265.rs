@@ -1346,7 +1346,7 @@ mod tests {
         references.picture(&header(1, false), 8, 2);
         let idr = references.picture(&header(0, true), 8, 2).unwrap();
         assert_eq!((idr.poc, idr.slot), (0, 0));
-        assert!(idr.kept.is_empty());
+        assert_eq!(idr.kept, []);
     }
 
     #[test]

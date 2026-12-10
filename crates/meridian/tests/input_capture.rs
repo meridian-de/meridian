@@ -27,7 +27,7 @@ fn set_up(session: &Session) -> (Running, Capturer) {
     let (width, height) = session.size;
     let mut capturer = Capturer::connect(session.connect(), Capability::all());
     let refused = capturer.set_barriers(&[(RIGHT_EDGE, (width, 0), (width, height - 1))]);
-    assert!(refused.is_empty());
+    assert_eq!(refused, [] as [u32; 0]);
     capturer.enable();
     capturer.listen(2);
     (client, capturer)

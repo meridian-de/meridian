@@ -173,7 +173,7 @@ fn an_instance_placed_is_started_again_through_the_shell() {
         .filter_map(|param| param.downcast_ref::<&str>().ok())
         .collect();
     assert_eq!(params, ["someone/x#2"]);
-    assert!(activated[0].2.is_empty());
+    assert_eq!(activated[0].2, std::collections::HashMap::default());
     assert_eq!(
         restart("someone/x"),
         (

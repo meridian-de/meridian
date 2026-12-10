@@ -97,7 +97,7 @@ fn a_shortcut_meridian_takes_is_recorded_and_moved_on_replace() {
     assert_eq!(of(&settings, "minimize"), ["<Super>h"]);
     settings.click_on(Role::Button, "Replace");
     wait_action(&settings, "minimize", &["<Alt>F4"]);
-    assert!(of(&settings, "close").is_empty());
+    assert_eq!(of(&settings, "close"), [""; 0]);
 }
 
 #[test]
@@ -203,7 +203,7 @@ fn a_custom_one_takes_a_shortcut_from_a_window_action_on_replace() {
             ("", "foot -e htop", "<Super>h"),
         ],
     );
-    assert!(of(&settings, "minimize").is_empty());
+    assert_eq!(of(&settings, "minimize"), [""; 0]);
 }
 
 #[test]

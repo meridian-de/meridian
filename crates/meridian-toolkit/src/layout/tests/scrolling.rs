@@ -319,7 +319,7 @@ fn scroll_bounds_reports_initial_state_end_detection_and_content_growth() {
     // No duplicate message when nothing changed.
     told.clear();
     node.tell_laid_out(&mut told);
-    assert!(told.is_empty());
+    assert_eq!(told, []);
 
     // Scrolling to the end reports at_end = true.
     if let crate::tree::Shown::Scroll(scrolled) = &mut node.shown {
@@ -739,7 +739,7 @@ fn preserve_anchor_ignores_offscreen_items_and_clears_on_axis_change() {
     let crate::tree::Shown::Scroll(scrolled) = &axis_switch.shown else {
         unreachable!("scroll");
     };
-    assert!(scrolled.anchors.is_empty());
+    assert_eq!(scrolled.anchors, []);
 }
 
 #[test]

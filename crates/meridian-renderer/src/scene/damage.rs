@@ -810,12 +810,12 @@ mod tests {
             &mut tracker,
             &[cover.clone(), solid(under, rect(10, 10, 10, 10), 1.0)],
         );
-        assert!(
+        assert_eq!(
             frame(
                 &mut tracker,
                 &[cover.clone(), solid(under, rect(10, 10, 10, 10), 0.2)]
-            )
-            .is_empty()
+            ),
+            []
         );
         let alone = [cover];
         let drawn = tracker.frame(alone.to_vec(), Size::from(SIZE), 0, CLEAR);
@@ -1201,7 +1201,7 @@ mod tests {
             frame(&mut tracker, std::slice::from_ref(&no_hole)),
             vec![rect(0, 0, 40, 40)]
         );
-        assert!(frame(&mut tracker, std::slice::from_ref(&no_hole)).is_empty());
+        assert_eq!(frame(&mut tracker, std::slice::from_ref(&no_hole)), []);
 
         let mut with_reach = no_hole.clone();
         with_reach.reach = 8;
@@ -1228,7 +1228,7 @@ mod tests {
         let first = tracker.frame(vec![rim.clone(), mid.clone(), bg.clone()], size, 0, CLEAR);
         assert_eq!(first.damage, whole());
         assert_eq!(first.draws.len(), 3);
-        assert!(first.clear.is_empty());
+        assert_eq!(first.clear, []);
         let bg_area: i32 = first.draws[0].1.iter().map(|r| r.size.w * r.size.h).sum();
         assert_eq!(bg_area, 100 * 100 - 30 * 30);
         let rim_area: i32 = first.draws[2].1.iter().map(|r| r.size.w * r.size.h).sum();
@@ -1246,7 +1246,7 @@ mod tests {
         }
 
         let swapped = tracker.frame(vec![mid.clone(), rim.clone(), bg.clone()], size, 1, CLEAR);
-        assert!(!swapped.damage.is_empty());
+        assert_ne!(swapped.damage, []);
         assert!(
             swapped
                 .damage
@@ -1255,7 +1255,7 @@ mod tests {
         );
 
         let removed = tracker.frame(vec![bg], size, 1, CLEAR);
-        assert!(!removed.damage.is_empty());
+        assert_ne!(removed.damage, []);
         assert_eq!(removed.draws.len(), 1);
         assert_eq!(tracker.visible_pool.len(), 1);
         assert_eq!(tracker.visible_pool.capacity(), pool_cap);

@@ -666,8 +666,8 @@ mod tests {
     #[test]
     fn about_macro_and_program_made_fill_defaults_and_preserve_overrides() {
         let info = crate::about!();
-        assert!(info.name.is_empty());
-        assert!(info.icon.is_empty());
+        assert_eq!(info.name, "");
+        assert_eq!(info.icon, "");
         assert_eq!(info.version, env!("CARGO_PKG_VERSION"));
 
         let filled = Program::<()>::new("org.example.Demo")

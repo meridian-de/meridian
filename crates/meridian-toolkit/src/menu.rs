@@ -1442,7 +1442,7 @@ mod tests {
             xkbcommon::xkb::Keysym::Right,
             &mut typesetter,
         );
-        assert!(told.is_empty());
+        assert_eq!(told, [0; 0]);
         assert_eq!(
             focus.pressed.switches.len(),
             1,

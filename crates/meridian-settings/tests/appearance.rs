@@ -465,7 +465,7 @@ fn a_picture_is_set_from_the_command_line_without_a_window() {
                 .display()
         )
     );
-    assert!(session.compositor().windows().is_empty());
+    assert_eq!(session.compositor().windows(), []);
     let mut missing = session.command(SETTINGS);
     missing.args(["--set-wallpaper", "/nonexistent/picture.png"]);
     assert!(!missing.status().unwrap().success());

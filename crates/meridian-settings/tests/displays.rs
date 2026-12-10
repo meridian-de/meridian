@@ -88,7 +88,10 @@ fn an_orientation_that_is_reverted() {
     settings.wait_output("HEADLESS-1", "turned back", |output| {
         (output.width, output.height) == (1600, 900)
     });
-    assert!(settings.layouts().is_empty());
+    assert_eq!(
+        settings.layouts(),
+        [] as [Vec<meridian_config::groups::KeptDisplay>; 0]
+    );
 }
 
 #[test]

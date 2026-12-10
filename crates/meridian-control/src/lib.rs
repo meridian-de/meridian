@@ -250,7 +250,7 @@ mod tests {
     #[test]
     fn lines_cut_across_reads_come_whole_after_the_answer() {
         let mut lines = Lines::default();
-        assert!(lines.push(b"ok\n{\"a\"").is_empty());
+        assert_eq!(lines.push(b"ok\n{\"a\""), [] as [Vec<u8>; 0]);
         assert_eq!(
             lines.push(b":1}\n{}\n{"),
             [b"{\"a\":1}".to_vec(), b"{}".to_vec()]

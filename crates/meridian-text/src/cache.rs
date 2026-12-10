@@ -203,7 +203,7 @@ mod tests {
 
         cache.clear();
         assert!(cache.entries.is_empty());
-        assert!(cache.order.is_empty());
+        assert_eq!(cache.order, []);
     }
 
     #[test]

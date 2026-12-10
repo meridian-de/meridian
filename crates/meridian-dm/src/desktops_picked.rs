@@ -43,7 +43,7 @@ mod tests {
     fn each_person_keeps_their_own_desktop() {
         let directory = tempfile::tempdir().unwrap();
         let file = directory.path().join("desktops");
-        assert!(read(&file).is_empty());
+        assert_eq!(read(&file), BTreeMap::default());
         remember(&file, "ada", "meridian").unwrap();
         remember(&file, "grace", "another").unwrap();
         remember(&file, "ada", "another").unwrap();
@@ -71,7 +71,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let file = directory.path().join("desktops");
         fs::write(&file, "{ada").unwrap();
-        assert!(read(&file).is_empty());
+        assert_eq!(read(&file), BTreeMap::default());
         remember(&file, "ada", "meridian").unwrap();
         assert_eq!(read(&file).len(), 1);
     }

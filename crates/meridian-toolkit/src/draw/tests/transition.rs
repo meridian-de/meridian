@@ -497,12 +497,12 @@ fn settled_transition_marks_subtree_clean_and_skips_redraw() {
 
     canvas.now += Duration::from_millis(Spring::QUICK.settled_millis() + 10);
     let edits = canvas.draw(None);
-    assert!(edits.is_empty());
+    assert_eq!(edits, []);
     assert!(
         canvas.root.sent.subtree_clean,
         "settled transition marks subtree clean"
     );
-    assert!(canvas.draw(None).is_empty());
+    assert_eq!(canvas.draw(None), []);
 }
 
 #[test]

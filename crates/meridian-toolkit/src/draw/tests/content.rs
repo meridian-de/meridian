@@ -14,7 +14,7 @@ fn a_label_is_drawn_from_the_file_its_font_was_read_from() {
     let text = text.expect("a text node");
     assert_eq!(text.font, FontId(7));
     assert_eq!(text.glyphs.len(), 4);
-    assert!(!canvas.fonts.0.is_empty());
+    assert_ne!(canvas.fonts.0, []);
     assert!(
         canvas
             .fonts
@@ -271,8 +271,11 @@ fn an_icon_draws_only_names_an_icon_theme_can_have() {
             })
             .collect()
     };
-    assert!(names(icon("", 16.0).into()).is_empty());
-    assert!(names(icon("Firefox Web Browser", 16.0).into()).is_empty());
+    assert_eq!(names(icon("", 16.0).into()), [] as [Vec<String>; 0]);
+    assert_eq!(
+        names(icon("Firefox Web Browser", 16.0).into()),
+        [] as [Vec<String>; 0]
+    );
     let names = names(
         themed_icon(
             [

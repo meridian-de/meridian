@@ -1746,7 +1746,7 @@ mod tests {
         };
         let quieter = drawn(0.75);
         assert_eq!(widths(&quieter, dark.accent.soft), [75.0]);
-        assert!(widths(&quieter, dark.destructive.soft).is_empty());
+        assert_eq!(widths(&quieter, dark.destructive.soft), [] as [f32; 0]);
         assert!(
             quieter
                 .iter()
@@ -1755,7 +1755,7 @@ mod tests {
         );
         let louder = drawn(1.2);
         assert_eq!(widths(&louder, dark.destructive.soft), [120.0]);
-        assert!(widths(&louder, dark.accent.soft).is_empty());
+        assert_eq!(widths(&louder, dark.accent.soft), [] as [f32; 0]);
         let silent: f32 = widths(&drawn(0.0), dark.accent.soft).iter().sum();
         assert_eq!(silent, 0.0, "nothing filled at none");
     }

@@ -165,8 +165,8 @@ mod tests {
         );
         assert_eq!(apns("26206", ""), ["internet.home", "plain.home"]);
         assert_eq!(apns("26202", ""), ["internet.elsewhere"]);
-        assert!(apns("26203", "").is_empty());
-        assert!(apns("26", "").is_empty());
+        assert_eq!(apns("26203", ""), [""; 0]);
+        assert_eq!(apns("26", ""), [""; 0]);
         assert_eq!(
             access_points(DATABASE, "26201", "")[0],
             AccessPoint {
@@ -189,6 +189,6 @@ mod tests {
 
     #[test]
     fn a_database_that_is_not_xml_gives_none() {
-        assert!(access_points("<serviceproviders", "26201", "").is_empty());
+        assert_eq!(access_points("<serviceproviders", "26201", ""), []);
     }
 }

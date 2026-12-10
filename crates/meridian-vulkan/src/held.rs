@@ -98,6 +98,6 @@ mod tests {
             }]
         );
         drop(second);
-        assert!(held.holdings().is_empty());
+        assert_eq!(held.holdings(), []);
     }
 }

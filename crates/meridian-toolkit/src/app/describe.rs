@@ -375,7 +375,7 @@ mod tests {
         let mut told = Vec::new();
 
         assert!(!leave(&mut shown, &mut told));
-        assert!(told.is_empty());
+        assert_eq!(told, []);
         assert_eq!(shown.as_ptr(), ptr);
         assert_eq!(shown.capacity(), cap);
     }

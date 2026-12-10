@@ -1465,7 +1465,7 @@ mod tests {
             }
             assert_eq!(told, [Told::Pressed(9)], "focused: {focused}");
         }
-        assert!(tap(&mut focus, &mut root, Keysym::w, false).is_empty());
+        assert_eq!(tap(&mut focus, &mut root, Keysym::w, false), []);
     }
 
     #[test]
@@ -1512,7 +1512,7 @@ mod tests {
         let mut root = drawn(buttons(), 10.0, 30.0);
         let mut focus = Focus::default();
         focus.keyboard(true);
-        assert!(tap(&mut focus, &mut root, Keysym::Return, false).is_empty());
+        assert_eq!(tap(&mut focus, &mut root, Keysym::Return, false), []);
         tap(&mut focus, &mut root, Keysym::Tab, false);
         assert_eq!(
             tap(&mut focus, &mut root, Keysym::Return, false),
@@ -1606,7 +1606,7 @@ mod tests {
         let mut focus = Focus::default();
         focus.keyboard(true);
         tap(&mut focus, &mut root, Keysym::Down, false);
-        assert!(tap(&mut focus, &mut root, Keysym::Return, false).is_empty());
+        assert_eq!(tap(&mut focus, &mut root, Keysym::Return, false), []);
     }
 
     #[test]
@@ -1733,7 +1733,7 @@ mod tests {
             [Told::Typed("escape".to_owned())]
         );
         tap(&mut focus, &mut root, Keysym::Tab, false);
-        assert!(tap(&mut focus, &mut root, Keysym::a, false).is_empty());
+        assert_eq!(tap(&mut focus, &mut root, Keysym::a, false), []);
         assert_eq!(
             focus.node,
             id_of(&root.children[1]),
@@ -1763,7 +1763,7 @@ mod tests {
         root.update(typed(false).into(), &mut Vec::new());
         focus.mark(&mut root);
         assert_eq!(focus.node, None);
-        assert!(tap(&mut focus, &mut root, Keysym::a, false).is_empty());
+        assert_eq!(tap(&mut focus, &mut root, Keysym::a, false), []);
         tap(&mut focus, &mut root, Keysym::Tab, false);
         assert_eq!(focus.node, None, "Tab skips it");
         root.update(typed(true).into(), &mut Vec::new());
@@ -2071,7 +2071,7 @@ mod tests {
         let told = tap(&mut focus, &mut root, Keysym::Tab, false);
         assert_eq!(told, [Told::Typed("/home/".into())]);
         assert_eq!(focus.node, id_of(&root.children[0]), "the focus stays");
-        assert!(tap(&mut focus, &mut root, Keysym::Tab, false).is_empty());
+        assert_eq!(tap(&mut focus, &mut root, Keysym::Tab, false), []);
         assert_eq!(focus.node, id_of(&root.children[1]), "then moves on");
     }
 
@@ -2239,7 +2239,7 @@ mod tests {
 
         // Right arrow on "More" opens its cascading submenu popover without telling the app.
         let told = tap(&mut menu_focus, &mut popover.root, Keysym::Right, false);
-        assert!(told.is_empty());
+        assert_eq!(told, []);
         assert_eq!(menu_focus.pressed.opened.len(), 1);
         let open_id = menu_focus.pressed.opened.remove(0);
         assert!(popover.root.open_popover(open_id, true));
@@ -2297,7 +2297,7 @@ mod tests {
             Keysym::Right,
             false,
         );
-        assert!(told.is_empty());
+        assert_eq!(told, []);
         assert_eq!(inline_menu_focus.pressed.switches.len(), 1);
         let (switch_id, page) = inline_menu_focus.pressed.switches.remove(0);
         assert!(inline_popover.root.switch_stack(switch_id, page));
@@ -2319,7 +2319,7 @@ mod tests {
             Keysym::Left,
             false,
         );
-        assert!(told.is_empty());
+        assert_eq!(told, []);
         assert_eq!(inline_menu_focus.pressed.switches.len(), 1);
         let (back_id, parent) = inline_menu_focus.pressed.switches.remove(0);
         assert!(inline_popover.root.switch_stack(back_id, parent));
@@ -2418,7 +2418,7 @@ mod tests {
         };
         let clip = focus.key(&mut root, &ctrl_c, &mut typesetter, &mut told);
         match clip {
-            Some(super::Clip::Copy(copied)) => assert!(!copied.is_empty()),
+            Some(super::Clip::Copy(copied)) => assert_ne!(copied, ""),
             other => panic!("expected selected text copied, got {other:?}"),
         }
 

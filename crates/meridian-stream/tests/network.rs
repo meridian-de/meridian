@@ -340,7 +340,7 @@ fn a_wrong_password_shows_nothing() {
     let mut connecting = connect(&client, port, &[], "wrong horse");
     let status = connecting.0.wait().unwrap();
     assert!(!status.success());
-    assert!(lines_with(&pc.data.join("serve.log"), "picture").is_empty());
+    assert_eq!(lines_with(&pc.data.join("serve.log"), "picture"), [""; 0]);
 }
 
 fn stream_comes_through(extra: &[&str], connect_extra: &[&str]) -> Option<Vec<String>> {

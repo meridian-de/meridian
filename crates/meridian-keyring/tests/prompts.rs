@@ -57,7 +57,7 @@ fn a_wrong_password_is_asked_again_with_a_warning() {
     assert_eq!(String::from_utf8_lossy(&output.stdout), "hunter2");
     assert_eq!(user.asked().len(), 2);
     assert_eq!(user.text(0, "warning"), "");
-    assert!(!user.text(1, "warning").is_empty());
+    assert_ne!(user.text(1, "warning"), "");
 }
 
 #[test]
@@ -65,7 +65,7 @@ fn giving_up_leaves_it_locked() {
     let home = locked_home("correct horse");
     let user = User::answering(&home, &[("no", None)]);
     let output = lookup(&home);
-    assert!(output.stdout.is_empty());
+    assert_eq!(output.stdout, [] as [u8; 0]);
     assert_eq!(user.asked().len(), 1);
     let connection = home.bus.connect();
     assert_eq!(
@@ -78,7 +78,7 @@ fn giving_up_leaves_it_locked() {
 fn without_a_prompter_the_prompt_is_dismissed() {
     let home = locked_home("correct horse");
     let output = lookup(&home);
-    assert!(output.stdout.is_empty());
+    assert_eq!(output.stdout, [] as [u8; 0]);
 }
 
 #[test]
@@ -100,7 +100,7 @@ fn an_empty_password_is_refused() {
     let user = User::answering(&home, &[("yes", Some("")), ("yes", Some("chosen"))]);
     home.secret_tool(&["store", "--label=Mail", "user", "me"], "hunter2");
     assert_eq!(user.asked().len(), 2);
-    assert!(!user.text(1, "warning").is_empty());
+    assert_ne!(user.text(1, "warning"), "");
 }
 
 #[test]
@@ -141,7 +141,7 @@ fn starting_over_keeps_the_old_keyring_aside() {
     let before = std::fs::read(home.keyrings().join("login.keyring")).unwrap();
     let _user = User::answering(&home, &[("other", None)]);
     let output = lookup(&home);
-    assert!(output.stdout.is_empty());
+    assert_eq!(output.stdout, [] as [u8; 0]);
     let aside: Vec<_> = std::fs::read_dir(home.keyrings())
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())

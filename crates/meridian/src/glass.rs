@@ -253,7 +253,7 @@ mod tests {
         let region = RegionAttributes::from_ops(ops);
         let surface = Rectangle::from_size((400, 300).into());
         let shapes = blurred(&region, surface.size);
-        assert!(!shapes.is_empty());
+        assert_ne!(shapes, []);
         assert!(
             shapes.len() <= MAX_BLUR_SHAPES,
             "{} blur shapes",

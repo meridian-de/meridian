@@ -611,7 +611,7 @@ mod tests {
             .encode_rgba(&rgba, 64 * 4, Duration::from_millis(0))
             .expect("first frame");
         assert!(f0.keyframe);
-        assert!(!f0.data.is_empty());
+        assert_ne!(f0.data, []);
 
         encoder.set_bitrate(450_000).expect("set_bitrate");
         encoder.request_keyframe();

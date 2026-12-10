@@ -977,7 +977,7 @@ mod tests {
             opaque_of(false, &attributes, (40, 30).into()),
             vec![logical(0, 0, 40, 30)]
         );
-        assert!(opaque_of(true, &attributes, (40, 30).into()).is_empty());
+        assert_eq!(opaque_of(true, &attributes, (40, 30).into()), []);
     }
 
     #[test]
@@ -1013,7 +1013,7 @@ mod tests {
             ..SurfaceAttributes::default()
         };
         let opaque = opaque_of(true, &attributes, (400, 300).into());
-        assert!(!opaque.is_empty());
+        assert_ne!(opaque, []);
         assert!(opaque.len() <= MAX_OPAQUE, "{} pieces", opaque.len());
         assert!(
             opaque

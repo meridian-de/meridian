@@ -856,7 +856,7 @@ fn restart_asks_first() {
     let panel = Panel::start();
     panel.ask("restart");
     // Over everything, not a window among the others on the bar and dock.
-    assert!(panel.session.compositor().windows().is_empty());
+    assert_eq!(panel.session.compositor().windows(), []);
     panel.session.compositor().key("Escape", KeyAction::Tap);
     panel.session.compositor().settle();
     assert!(panel.logind.calls_to("Reboot").is_empty());
@@ -2711,7 +2711,7 @@ fn a_tray_icon_goes_behind_the_chevron_and_back() {
     wait_until("the icon back in the bar", || {
         panel.red_icon(bar.clone()).is_some()
     });
-    assert!(panel.hidden_tray_items().is_empty());
+    assert_eq!(panel.hidden_tray_items(), [""; 0]);
 }
 
 #[test]
@@ -2852,7 +2852,7 @@ fn the_layout_s_name_is_in_the_middle_of_its_button() {
 fn a_single_keyboard_layout_is_not_shown() {
     let panel = Panel::start();
     std::thread::sleep(std::time::Duration::from_millis(500));
-    assert!(layout_name(&panel).is_empty());
+    assert_eq!(layout_name(&panel), []);
 }
 
 #[test]
@@ -2955,7 +2955,7 @@ fn an_app_recording_sound_shows_beside_the_clock_until_it_stops() {
     let panel = Panel::start();
     let daemon = privacy(&panel);
     std::thread::sleep(std::time::Duration::from_millis(500));
-    assert!(warning_columns(&panel).is_empty());
+    assert_eq!(warning_columns(&panel), [] as [i32; 0]);
     daemon
         .properties(PRIVACY_PATH)
         .set("Recording", value(vec!["Recorder"]));
@@ -3102,7 +3102,7 @@ fn only_a_streams_bar_shows_it_with_a_stop_in_a_menu() {
     let panel = Panel::start();
     let _daemon = privacy(&panel);
     std::thread::sleep(std::time::Duration::from_millis(500));
-    assert!(warning_columns(&panel).is_empty());
+    assert_eq!(warning_columns(&panel), [] as [i32; 0]);
     let compositor = panel.session.compositor();
     let display = compositor.plug("STREAM-1");
     let columns = || -> Vec<i32> {

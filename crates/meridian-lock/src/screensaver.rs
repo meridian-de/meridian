@@ -421,7 +421,7 @@ mod tests {
         assert_eq!(state.tracked_senders(), vec![":1.20".to_owned()]);
 
         assert!(state.prune_senders(&[":1.20".to_owned()]));
-        assert!(state.tracked_senders().is_empty());
+        assert_eq!(state.tracked_senders(), [""; 0]);
     }
 
     fn test_message(member: &str, sender: &str) -> zbus::Message {

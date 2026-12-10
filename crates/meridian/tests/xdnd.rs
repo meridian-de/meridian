@@ -282,7 +282,7 @@ fn excess_queued_reads_before_position_are_closed() {
     let excess_bytes = excess_rx
         .recv_timeout(Duration::from_secs(2))
         .expect("the 65th queued read should close immediately");
-    assert!(excess_bytes.is_empty());
+    assert_eq!(excess_bytes, [] as [u8; 0]);
     assert!(matches!(first_rx.try_recv(), Err(TryRecvError::Empty)));
 
     pointer(&session, PointerAction::Release(BTN_LEFT));

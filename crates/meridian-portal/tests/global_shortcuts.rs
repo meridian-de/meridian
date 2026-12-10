@@ -231,7 +231,7 @@ fn shortcuts_not_allowed_are_neither_bound_nor_kept() {
         Some(&["Escape"]),
     );
     assert_eq!(code, 1);
-    assert!(shortcuts.kept().is_empty());
+    assert_eq!(shortcuts.kept(), [""; 0]);
     compositor.chord(&["Control_L", "Alt_L", "m"]);
     compositor.settle();
     shortcuts.portal.version(INTERFACE);
@@ -315,7 +315,7 @@ fn closing_a_session_cancels_in_flight_bind_without_persisting() {
     wait_until("the Shortcuts dialog closed", || {
         shortcuts.portal.dialogs("Shortcuts") == 0
     });
-    assert!(shortcuts.kept().is_empty());
+    assert_eq!(shortcuts.kept(), [""; 0]);
 }
 
 #[test]

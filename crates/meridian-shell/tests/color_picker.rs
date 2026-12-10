@@ -95,5 +95,5 @@ fn escape_closes_it_with_nothing_copied() {
     let picking = Picking::pick();
     picking.keys(&["Escape"]);
     wait_until("the card closed", || !picking.shown());
-    assert!(picking.pasted().is_empty());
+    assert_eq!(picking.pasted(), [] as [u8; 0]);
 }

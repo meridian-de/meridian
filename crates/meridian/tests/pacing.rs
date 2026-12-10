@@ -246,7 +246,7 @@ fn a_frame_callback_carries_the_time_on_the_presentation_clock() {
             _ => None,
         })
         .collect();
-    assert!(!times.is_empty());
+    assert_ne!(times, [] as [u32; 0]);
     for time in times {
         let ago = now.wrapping_sub(time);
         assert!(ago <= 1000, "told {time} ms, {ago} ms before {now}");

@@ -670,7 +670,7 @@ mod tests {
             release: None,
         };
         let encoded_yuy2 = encode_frame(&mut encoder, &yuy2_frame).expect("encode yuy2");
-        assert!(!encoded_yuy2.data.is_empty());
+        assert_ne!(encoded_yuy2.data, []);
 
         // Linear NV12 DMABUF frame (memfd-backed)
         let mut nv12 = vec![120u8; 64 * 48];
@@ -697,7 +697,7 @@ mod tests {
         };
         let encoded_dmabuf =
             encode_frame(&mut encoder, &dmabuf_frame).expect("encode linear dmabuf");
-        assert!(!encoded_dmabuf.data.is_empty());
+        assert_ne!(encoded_dmabuf.data, []);
 
         // Dimension mismatch returns InvalidDimensions.
         let wrong_size = CameraFrame {
@@ -758,11 +758,9 @@ mod tests {
             vec![128u8; 64 * 48 * 3 / 2],
             100_000_000,
         );
-        assert!(
-            !encode_frame(&mut encoder, &i420_frame)
-                .expect("i420")
-                .data
-                .is_empty()
+        assert_ne!(
+            encode_frame(&mut encoder, &i420_frame).expect("i420").data,
+            []
         );
         let rgba_frame = pixel_frame(
             CameraPixelFormat::Rgba,
@@ -770,11 +768,9 @@ mod tests {
             vec![100u8; 64 * 48 * 4],
             133_000_000,
         );
-        assert!(
-            !encode_frame(&mut encoder, &rgba_frame)
-                .expect("rgba")
-                .data
-                .is_empty()
+        assert_ne!(
+            encode_frame(&mut encoder, &rgba_frame).expect("rgba").data,
+            []
         );
         let bgra_frame = pixel_frame(
             CameraPixelFormat::Bgra,
@@ -782,11 +778,9 @@ mod tests {
             vec![100u8; 64 * 48 * 4],
             166_000_000,
         );
-        assert!(
-            !encode_frame(&mut encoder, &bgra_frame)
-                .expect("bgra")
-                .data
-                .is_empty()
+        assert_ne!(
+            encode_frame(&mut encoder, &bgra_frame).expect("bgra").data,
+            []
         );
 
         // Short YUY2 input returns ShortInput.

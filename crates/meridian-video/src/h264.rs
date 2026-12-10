@@ -1428,7 +1428,7 @@ mod tests {
             .picture(&slice, &sps, sps.dpb_slots())
             .expect("dpb slot");
         assert_eq!(pic.poc, 0);
-        assert!(pic.kept.is_empty());
+        assert_eq!(pic.kept, []);
     }
 
     fn base_sps(poc_type: u8, max_refs: u8) -> Sps {

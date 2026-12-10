@@ -1146,7 +1146,7 @@ mod tests {
         assert_eq!(boxes.len(), 1);
         assert_eq!(boxes[0].label(), Some("Bold"));
         assert_eq!(boxes[0].toggled(), Some(Toggled::False));
-        assert!(with(&nodes, Kind::Button).is_empty());
+        assert_eq!(with(&nodes, Kind::Button), [] as [&Described; 0]);
     }
 
     #[test]
@@ -1611,7 +1611,7 @@ mod tests {
             .hidden_from_access()
             .into();
         let (hidden_root, hidden_nodes) = described(hidden.styled_in(&style()));
-        assert!(with(&hidden_nodes, Kind::Button).is_empty());
+        assert_eq!(with(&hidden_nodes, Kind::Button), [] as [&Described; 0]);
         let hidden_target = pressable_access_id(&hidden_root).expect("hidden button id");
         assert!(act(&hidden_root, &click(hidden_target)).is_none());
         assert!(super::view_of(&hidden_root, hidden_target).is_none());

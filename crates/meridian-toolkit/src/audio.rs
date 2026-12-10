@@ -316,7 +316,7 @@ mod tests {
         let mut dec = OpusDecoder::new(48_000, 1).expect("decoder");
         let pcm: Vec<f32> = (0..960).map(|i| (i as f32 * 0.05).sin() * 0.25).collect();
         let packet = enc.encode(&pcm).expect("encoded");
-        assert!(!packet.is_empty());
+        assert_ne!(packet, []);
 
         let mut decoded = Vec::new();
         let frames = dec.decode(&packet, &mut decoded).expect("decoded");

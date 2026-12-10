@@ -1912,7 +1912,7 @@ mod tests {
         };
         assert_eq!(names(dotted(&listed, true, &[])), ["chat", "news"]);
         assert_eq!(names(dotted(&listed, true, &["news".to_owned()])), ["chat"]);
-        assert!(dotted(&listed, false, &[]).is_empty());
+        assert_eq!(dotted(&listed, false, &[]), HashSet::default());
     }
 
     #[test]

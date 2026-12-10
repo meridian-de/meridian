@@ -787,8 +787,8 @@ mod tests {
         );
         assert_eq!(database.by_name("Makefile"), ["text/x-makefile"]);
         assert_eq!(database.by_name("makefile"), ["text/x-makefile"]);
-        assert!(database.by_name("Rakefile").is_empty());
-        assert!(database.by_name("x.old").is_empty());
+        assert_eq!(database.by_name("Rakefile"), [""; 0]);
+        assert_eq!(database.by_name("x.old"), [""; 0]);
         assert_eq!(database.by_name("x.amb").len(), 2);
     }
 

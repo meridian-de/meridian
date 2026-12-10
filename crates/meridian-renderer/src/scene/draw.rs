@@ -999,7 +999,7 @@ mod tests {
             1.0,
         )
         .element(crate::geometry::Scale::from(1.0));
-        assert!(!with_opaque.opaque.is_empty());
+        assert_ne!(with_opaque.opaque, []);
         let mut without_opaque = with_opaque.clone();
         without_opaque.opaque.clear();
 
@@ -1082,7 +1082,7 @@ mod tests {
             false,
             None,
         );
-        assert!(!tex_fast.opaque.is_empty());
+        assert_ne!(tex_fast.opaque, []);
         let mut tex_full = tex_fast.clone();
         tex_full.opaque.clear();
         let mut t1 = Tracker::default();
@@ -1139,7 +1139,7 @@ mod tests {
         };
         let uncut = rounded_texture_uncut(shader, params, &sampled, dst)
             .expect("translucent rounded_texture must expose an uncut interior");
-        assert!(!uncut.is_empty());
+        assert_ne!(uncut, []);
 
         let bg = Element::new(
             Id::new(),
@@ -1202,7 +1202,7 @@ mod tests {
             0.8,
         )
         .element(crate::geometry::Scale::from(1.0));
-        assert!(rect_elem.opaque.is_empty());
+        assert_eq!(rect_elem.opaque, []);
         let mut t2 = Tracker::default();
         gpu.frame(&mut t2, &[rect_elem.clone(), bg], 0);
         let split_rect = gpu.pixels();

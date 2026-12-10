@@ -261,7 +261,7 @@ mod tests {
         assert_eq!(lexicon.complete("hel", 3), ["hello", "help", "hell"]);
         assert_eq!(lexicon.complete("Hel", 1), ["Hello"]);
         assert_eq!(lexicon.complete("caf", 1), ["café"]);
-        assert!(lexicon.complete("zz", 3).is_empty());
+        assert_eq!(lexicon.complete("zz", 3), [""; 0]);
     }
 
     #[test]
