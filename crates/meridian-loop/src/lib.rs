@@ -696,10 +696,10 @@ impl SettingsWriter {
     /// to `on_done(group_name, last)`, where `last` is true once no more writes
     /// for that group remain queued.
     ///
-    /// # Panics
-    /// Panics if the writer thread cannot be spawned.
-    #[must_use]
-    pub fn start(on_done: impl Fn(&'static str, bool) + 'static) -> Self {
+    /// # Errors
+    /// Returns an error if the writer thread cannot be spawned.
+    pub fn start(on_done: impl Fn(&'static str, bool) + 'static) -> io::Result<Self> {
+        let writer = meridian_config::Writer::start()?;
         let (made, heard) = async_channel::unbounded::<(&'static str, Option<String>)>();
         let pending: Rc<RefCell<PendingGroups>> = Rc::default();
         let tracked = Rc::clone(&pending);
@@ -725,13 +725,11 @@ impl SettingsWriter {
                 on_done(name, last);
             }
         });
-        let writer = meridian_config::Writer::start()
-            .unwrap_or_else(|error| panic!("the settings writer's thread did not start: {error}"));
-        Self {
+        Ok(Self {
             writer,
             made,
             pending,
-        }
+        })
     }
 
     /// Returns the latest queued value for group `G`, while writes for it are
@@ -1011,7 +1009,8 @@ mod tests {
         let recorded = Rc::clone(&done);
         let writer = SettingsWriter::start(move |name, last| {
             recorded.borrow_mut().push((name, last));
-        });
+        })
+        .expect("settings writer starts");
         let initial: Dock = store.get();
         assert!(writer.change(store.clone(), &initial, |_| {}).is_none());
         let first = writer

@@ -58,14 +58,21 @@ pub fn get<G: Group>() -> G {
 /// once; the file is written after the shell's writes before it.
 pub fn change<G: Group + Send>(change: impl FnOnce(&mut G) + Clone + Send + 'static) {
     let was = get::<G>();
-    let changed = WRITER.with_borrow_mut(|writer| {
-        let writer = writer.get_or_insert_with(|| {
-            SettingsWriter::start(|name, last| {
+    let changed = WRITER.with_borrow_mut(|slot| {
+        let writer = match slot.as_ref() {
+            Some(writer) => writer,
+            None => match SettingsWriter::start(|name, last| {
                 if last {
                     forget(Some(&[name.to_owned()]));
                 }
-            })
-        });
+            }) {
+                Ok(writer) => slot.insert(writer),
+                Err(error) => {
+                    tracing::warn!("the settings writer's thread did not start: {error}");
+                    return None;
+                }
+            },
+        };
         writer.change(store(), &was, change)
     });
     if let Some(now) = changed {

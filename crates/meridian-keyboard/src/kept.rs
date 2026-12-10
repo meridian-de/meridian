@@ -178,13 +178,15 @@ impl Kept {
         }
     }
 
-    fn with_writer<T>(&self, use_writer: impl FnOnce(&SettingsWriter) -> T) -> T {
+    fn with_writer<T>(&self, use_writer: impl FnOnce(&SettingsWriter) -> Option<T>) -> Option<T> {
         let mut slot = self.writer.borrow_mut();
-        let writer = slot.get_or_insert_with(|| {
+        let writer = if let Some(writer) = slot.as_ref() {
+            writer
+        } else {
             let keyboard = Rc::clone(&self.keyboard);
             let toggles = Rc::clone(&self.toggles);
             let changed = Rc::clone(&self.changed);
-            SettingsWriter::start(move |name, last| {
+            let started = SettingsWriter::start(move |name, last| {
                 if !last {
                     return;
                 }
@@ -197,8 +199,15 @@ impl Kept {
                 if let Some(notify) = notify {
                     notify();
                 }
-            })
-        });
+            });
+            match started {
+                Ok(writer) => slot.insert(writer),
+                Err(error) => {
+                    tracing::warn!("the settings writer's thread did not start: {error}");
+                    return None;
+                }
+            }
+        };
         use_writer(writer)
     }
 
