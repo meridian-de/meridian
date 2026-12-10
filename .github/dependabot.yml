@@ -25,12 +25,15 @@ updates:
     # Hold direct 0.x lines at the version shared with transitive dependencies to avoid
     # duplicate copies in Cargo.lock until those upstream crates advance.
     ignore:
+      # gbm 0.18 depends on drm 0.14 and implements its PlanarBuffer trait.
+      - dependency-name: drm
+        versions: [">= 0.15.0"]
       # ash 0.38, clang-sys 1.9, dlib 0.5, and openh264-sys2 0.9 depend on libloading 0.8.
       - dependency-name: libloading
         versions: [">= 0.9.0"]
       # image 0.25 depends on moxcms 0.8.
       - dependency-name: moxcms
         versions: [">= 0.9.0"]
-      # parley_engine 0.13 depends on skrifa 0.49 (usvg 0.48 already pulls 0.44).
+      # parley_engine 0.13 depends on skrifa 0.49.
       - dependency-name: skrifa
         versions: [">= 0.50.0"]
