@@ -739,7 +739,12 @@ fn setup_pipewire(
                 .min(PLAYBACK_QUANTUM * 4);
             let samples = &mut scratch[..frames * channels];
             pulled.pull(samples);
-            for (dst, sample) in bytes.chunks_exact_mut(size_of::<f32>()).zip(samples.iter()) {
+            for (dst, sample) in bytes
+                .as_chunks_mut::<{ size_of::<f32>() }>()
+                .0
+                .iter_mut()
+                .zip(samples.iter())
+            {
                 dst.copy_from_slice(&sample.to_le_bytes());
             }
             let chunk = data.chunk_mut();
@@ -917,7 +922,7 @@ mod tests {
         assert_eq!(pcm.len(), 1024 * 2);
 
         let (mut max_left, mut max_right) = (0.0f32, 0.0f32);
-        for sample in pcm.chunks_exact(2) {
+        for sample in pcm.as_chunks::<2>().0 {
             max_left = max_left.max(sample[0].abs());
             max_right = max_right.max(sample[1].abs());
         }

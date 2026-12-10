@@ -506,9 +506,7 @@ impl Mirror {
                 let drained: Vec<u8> = rumble_buf
                     .drain(..complete * uinput_protocol::RUMBLE_BYTES)
                     .collect();
-                for chunk in drained.chunks_exact(uinput_protocol::RUMBLE_BYTES) {
-                    let packet: [u8; uinput_protocol::RUMBLE_BYTES] =
-                        chunk.try_into().expect("4-byte rumble");
+                for &packet in drained.as_chunks::<{ uinput_protocol::RUMBLE_BYTES }>().0 {
                     *rumble = uinput_protocol::decode_rumble(packet);
                 }
                 return Ok(());
@@ -1117,7 +1115,9 @@ mod tests {
             (sent_reports as usize) * 2 * uinput_protocol::EVENT_BYTES
         );
         for (index, pair) in received
-            .chunks_exact(2 * uinput_protocol::EVENT_BYTES)
+            .as_chunks::<{ 2 * uinput_protocol::EVENT_BYTES }>()
+            .0
+            .iter()
             .enumerate()
         {
             let first: [u8; uinput_protocol::EVENT_BYTES] =

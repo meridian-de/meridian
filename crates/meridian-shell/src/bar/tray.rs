@@ -1001,7 +1001,9 @@ fn pixels_of(pixmaps: &[Pixmap], size: u32) -> Option<Icon> {
         })?;
     let count = usize::try_from(width * height).ok()?;
     let premultiplied = pixels
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .take(count)
         .flat_map(|argb| {
             let [alpha, red, green, blue] = [argb[0], argb[1], argb[2], argb[3]];

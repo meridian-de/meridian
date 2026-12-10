@@ -178,7 +178,7 @@ fn dynamic_has_nodelete(dynamic: &[u8]) -> bool {
     const DT_FLAGS_1: u64 = 0x6fff_fffb;
     const DF_1_NODELETE: u64 = 0x0000_0008;
 
-    for entry in dynamic.chunks_exact(16) {
+    for entry in dynamic.as_chunks::<16>().0 {
         let tag = u64::from_le_bytes(entry[0..8].try_into().expect("8-byte dynamic tag"));
         let value = u64::from_le_bytes(entry[8..16].try_into().expect("8-byte dynamic value"));
         if tag == DT_NULL {

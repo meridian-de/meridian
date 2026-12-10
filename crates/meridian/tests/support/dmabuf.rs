@@ -284,7 +284,9 @@ pub fn feedback(stream: UnixStream, version: u32, of_surface: bool) -> Told {
     let mut bytes = vec![0; size as usize];
     file.read_exact_at(&mut bytes, 0).expect("the table read");
     let entries = bytes
-        .chunks_exact(16)
+        .as_chunks::<16>()
+        .0
+        .iter()
         .map(|entry| {
             (
                 u32::from_ne_bytes(entry[..4].try_into().expect("four bytes")),
@@ -355,7 +357,9 @@ impl Dispatch<ZwpLinuxDmabufFeedbackV1, ()> for Asking {
             }
             Event::TrancheFormats { indices } => asking.tranche.indices.extend(
                 indices
-                    .chunks_exact(2)
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
                     .map(|index| u16::from_ne_bytes([index[0], index[1]])),
             ),
             Event::TrancheDone => asking.tranches.push(std::mem::take(&mut asking.tranche)),

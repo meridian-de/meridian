@@ -89,8 +89,10 @@ fn same_as_picture<T>(name: &str, scene: Scene<T>) {
     assert_eq!((picture.width, picture.height), (width, height));
     let differences: Vec<u8> = picture
         .pixels
-        .chunks_exact(4)
-        .zip(drawn.pixels.chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(drawn.pixels.as_chunks::<4>().0.iter())
         .map(|(a, b)| {
             a[..3]
                 .iter()

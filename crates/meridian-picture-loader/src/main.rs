@@ -413,10 +413,10 @@ fn jpeg_xl(data: &[u8]) -> Result<Picture, LoaderError> {
             .iter()
             .flat_map(|&grey| [grey, grey, grey, 255])
             .collect(),
-        2 => (samples.chunks_exact(2))
+        2 => (samples.as_chunks::<2>().0.iter())
             .flat_map(|pixel| [pixel[0], pixel[0], pixel[0], pixel[1]])
             .collect(),
-        3 => (samples.chunks_exact(3))
+        3 => (samples.as_chunks::<3>().0.iter())
             .flat_map(|pixel| [pixel[0], pixel[1], pixel[2], 255])
             .collect(),
         4 => samples,

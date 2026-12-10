@@ -96,8 +96,10 @@ fn a_solid_fill_reads_back() {
     let pixels = read(&mut renderer, &target);
     assert!(
         pixels
-            .chunks_exact(4)
-            .all(|pixel| pixel == [255, 0, 0, 255])
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|&pixel| pixel == [255, 0, 0, 255])
     );
 }
 
@@ -163,8 +165,10 @@ fn a_texture_made_after_one_alike_was_let_go_draws_as_a_new_one() {
     let pixels = read(&mut renderer, &second);
     assert!(
         pixels
-            .chunks_exact(4)
-            .all(|pixel| pixel == [0, 255, 0, 255])
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|&pixel| pixel == [0, 255, 0, 255])
     );
 }
 
@@ -1415,8 +1419,10 @@ fn a_failed_shader_lookup_leaves_the_target_usable() {
     let pixels = read(&mut renderer, &target);
     assert!(
         pixels
-            .chunks_exact(4)
-            .all(|pixel| pixel == [0, 255, 0, 255])
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|&pixel| pixel == [0, 255, 0, 255])
     );
 }
 
@@ -1614,7 +1620,11 @@ fn failed_frame_wait_preserves_batched_open_recording_and_layouts() {
 
     let pixels = read(&mut renderer, &target);
     assert!(
-        pixels.chunks_exact(4).all(|p| p == [255, 0, 0, 255]),
+        pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|&p| p == [255, 0, 0, 255]),
         "batched draw in open recording was lost"
     );
     assert_eq!(read(&mut renderer, &uploaded), pattern_bytes(size));
@@ -1647,7 +1657,11 @@ fn failed_renderer_wait_preserves_batched_open_recording_and_layouts() {
 
     let pixels = read(&mut renderer, &target);
     assert!(
-        pixels.chunks_exact(4).all(|p| p == [0, 255, 0, 255]),
+        pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|&p| p == [0, 255, 0, 255]),
         "batched draw in open recording was lost"
     );
 }

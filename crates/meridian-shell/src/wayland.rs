@@ -761,7 +761,9 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, ()> for State {
             Event::AppId { app_id } => toplevel.window.app_id = app_id,
             Event::State { state: states } => {
                 let states: Vec<u32> = states
-                    .chunks_exact(4)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
                     .map(|bytes| u32::from_ne_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
                     .collect();
                 let has = |wanted: zwlr_foreign_toplevel_handle_v1::State| {

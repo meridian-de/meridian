@@ -79,7 +79,7 @@ pub fn paint(
         let start = (at.1 as usize + y) * row + at.0 as usize * 4;
         let line = &mut picture.pixels[start..start + shown.0 * 4];
         let Some((blue, red)) = &chromas else {
-            for (pixel, &luma) in line.chunks_exact_mut(4).zip(&lumas) {
+            for (pixel, &luma) in line.as_chunks_mut::<4>().0.iter_mut().zip(&lumas) {
                 let grey = byte(luma);
                 pixel.copy_from_slice(&[grey, grey, grey, 255]);
             }
@@ -91,7 +91,13 @@ pub fn paint(
         };
         blue.blended(&rows, (middle, spread), &mut blues);
         red.blended(&rows, (middle, spread), &mut reds);
-        for ((pixel, column), &luma) in line.chunks_exact_mut(4).zip(&columns).zip(&lumas) {
+        for ((pixel, column), &luma) in line
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(&columns)
+            .zip(&lumas)
+        {
             let at = |values: &[f32]| {
                 let first = values[column.first];
                 first + (values[column.second] - first) * column.share
@@ -125,7 +131,7 @@ impl<'a> Samples<'a> {
             return;
         };
         if self.wide {
-            for (level, pair) in levels.iter_mut().zip(samples.chunks_exact(2)) {
+            for (level, pair) in levels.iter_mut().zip(samples.as_chunks::<2>().0.iter()) {
                 *level = (f32::from(u16::from_le_bytes([pair[0], pair[1]])) - middle) / spread;
             }
         } else {

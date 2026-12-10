@@ -57,7 +57,7 @@ impl Picture {
     /// Has each pixel's color multiplied by its alpha, as Wayland's
     /// buffers and most drawing take it.
     pub fn premultiply(&mut self) {
-        for pixel in self.pixels.chunks_exact_mut(4) {
+        for pixel in self.pixels.as_chunks_mut::<4>().0 {
             let alpha = u16::from(pixel[3]);
             for channel in &mut pixel[..3] {
                 *channel =

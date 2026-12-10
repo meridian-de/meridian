@@ -885,8 +885,10 @@ mod tests {
         assert!(
             image
                 .pixels
-                .chunks_exact(4)
-                .all(|pixel| pixel == [0, 0, 255, 255]),
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|&pixel| pixel == [0, 0, 255, 255]),
             "{:?}",
             &image.pixels[..8]
         );

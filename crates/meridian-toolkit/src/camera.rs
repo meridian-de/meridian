@@ -371,7 +371,7 @@ pub fn pixels_to_argb8888_with_color(
                 let src = &bytes[row * src_stride..row * src_stride + w * 4];
                 let dst = &mut out[row * w * 4..(row + 1) * w * 4];
                 dst.copy_from_slice(src);
-                for px in dst.chunks_exact_mut(4) {
+                for px in dst.as_chunks_mut::<4>().0 {
                     px[3] = 0xff;
                 }
             }
@@ -383,7 +383,12 @@ pub fn pixels_to_argb8888_with_color(
             for row in 0..h {
                 let src = &bytes[row * src_stride..row * src_stride + w * 4];
                 let dst = &mut out[row * w * 4..(row + 1) * w * 4];
-                for (s, d) in src.chunks_exact(4).zip(dst.chunks_exact_mut(4)) {
+                for (s, d) in src
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .zip(dst.as_chunks_mut::<4>().0.iter_mut())
+                {
                     d[0] = s[2];
                     d[1] = s[1];
                     d[2] = s[0];

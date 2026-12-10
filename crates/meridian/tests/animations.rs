@@ -75,8 +75,10 @@ fn animations_end_where_they_would_have_without() {
     let still = play(&Session::start());
     let differing = animated
         .pixels
-        .chunks_exact(4)
-        .zip(still.pixels.chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(still.pixels.as_chunks::<4>().0.iter())
         .filter(|(a, b)| a[..3] != b[..3])
         .count();
     assert_eq!(differing, 0);

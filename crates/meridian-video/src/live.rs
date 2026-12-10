@@ -470,7 +470,7 @@ impl LiveVideoDecoder {
             let total = (shm.stride as usize).saturating_mul(shm.height as usize);
             let mut pixels = vec![0u8; total];
             shm.read_into(&mut pixels)?;
-            for px in pixels.chunks_exact_mut(4) {
+            for px in pixels.as_chunks_mut::<4>().0 {
                 px[3] = 0xff;
             }
             Ok(Some(DecodedFrame {
@@ -603,7 +603,7 @@ mod tests {
         let mut decoder = LiveVideoDecoder::open(codec, 64, 48).expect("decoder opens");
 
         let mut rgba = vec![0u8; 64 * 48 * 4];
-        for px in rgba.chunks_exact_mut(4) {
+        for px in rgba.as_chunks_mut::<4>().0 {
             px.copy_from_slice(&[80, 140, 200, 255]);
         }
 

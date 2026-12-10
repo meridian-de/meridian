@@ -731,7 +731,7 @@ impl Readback {
         }
         self.ended.wait(None)?;
         let mut pixels = self.mapped.bytes()[..self.bytes].to_vec();
-        for pixel in pixels.chunks_exact_mut(4) {
+        for pixel in pixels.as_chunks_mut::<4>().0 {
             if self.swapped {
                 pixel.swap(0, 2);
             }
@@ -771,7 +771,9 @@ impl Readback {
         }
         self.ended.wait(None)?;
         Ok(self.mapped.bytes()[..self.bytes]
-            .chunks_exact(8)
+            .as_chunks::<8>()
+            .0
+            .iter()
             .map(|texel| {
                 let channel = |at: usize| half(u16::from_le_bytes([texel[at], texel[at + 1]]));
                 [channel(0), channel(2), channel(4), channel(6)]

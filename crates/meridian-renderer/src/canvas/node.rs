@@ -407,7 +407,13 @@ mod tests {
             Rectangle::from_size(Size::from(SIZE)),
         )
         .expect("read back");
-        image.pixels.chunks_exact(4).map(|pixel| pixel[3]).collect()
+        image
+            .pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|pixel| pixel[3])
+            .collect()
     }
 
     fn within(

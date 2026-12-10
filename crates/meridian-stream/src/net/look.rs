@@ -57,7 +57,7 @@ impl Look {
 
 fn pack(pixels: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
-    let mut chunks = pixels.chunks_exact(PIXEL).peekable();
+    let mut chunks = pixels.as_chunks::<PIXEL>().0.iter().peekable();
     while let Some(pixel) = chunks.next() {
         let mut run: u16 = 1;
         while run < u16::MAX && chunks.peek() == Some(&pixel) {
@@ -72,7 +72,7 @@ fn pack(pixels: &[u8]) -> Vec<u8> {
 
 fn unpack(packed: &[u8], expected: usize) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(expected);
-    for run in packed.chunks_exact(2 + PIXEL) {
+    for run in packed.as_chunks::<{ 2 + PIXEL }>().0 {
         let count = usize::from(u16::from_le_bytes([run[0], run[1]]));
         if out.len() + count * PIXEL > expected {
             return None;

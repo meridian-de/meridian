@@ -675,7 +675,7 @@ fn drawn(
     );
     if symbolic {
         // A symbolic picture is all foreground, as far as it covers.
-        for pixel in pixmap.data_mut().chunks_exact_mut(4) {
+        for pixel in pixmap.data_mut().as_chunks_mut::<4>().0 {
             pixel[..3].fill(0);
         }
     }

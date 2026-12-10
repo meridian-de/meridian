@@ -30,7 +30,9 @@ const BLACK: [u8; 3] = [0x00, 0x00, 0x00];
 fn share(image: &Image, color: [u8; 3]) -> usize {
     image
         .pixels
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .filter(|pixel| close_to([pixel[0], pixel[1], pixel[2]], color))
         .count()
 }
@@ -136,8 +138,10 @@ fn a_turned_output_is_captured_as_it_is_drawn() {
     assert_eq!((image.width, image.height), (drawn.width, drawn.height));
     let differ = image
         .pixels
-        .chunks_exact(4)
-        .zip(drawn.pixels.chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(drawn.pixels.as_chunks::<4>().0.iter())
         .filter(|(captured, drawn)| captured[..3] != drawn[..3])
         .count();
     assert_eq!(differ, 0, "pixels unlike those drawn");

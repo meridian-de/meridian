@@ -879,7 +879,7 @@ mod tests {
         let mut gpu = gpu();
         // Four by two, black but for the texel at (3, 0).
         let mut data = vec![0u8; 4 * 2 * 4];
-        for pixel in data.chunks_exact_mut(4) {
+        for pixel in data.as_chunks_mut::<4>().0 {
             pixel[3] = 255;
         }
         data[12..16].copy_from_slice(&[255, 255, 255, 255]);
@@ -1055,7 +1055,7 @@ mod tests {
             .register(&rounded_texture::SHADER)
             .expect("rounded_texture registered");
         let mut tex_data = vec![0u8; 40 * 32 * 4];
-        for (i, px) in tex_data.chunks_exact_mut(4).enumerate() {
+        for (i, px) in tex_data.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             px.copy_from_slice(&[(i % 251) as u8, ((i * 7) % 251) as u8, 200, 255]);
         }
         let image = gpu
@@ -1107,7 +1107,7 @@ mod tests {
             .register(&rounded_texture::SHADER)
             .expect("rounded_texture registered");
         let mut tex_data = vec![0u8; 40 * 32 * 4];
-        for (i, px) in tex_data.chunks_exact_mut(4).enumerate() {
+        for (i, px) in tex_data.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             px.copy_from_slice(&[((i * 3) % 128) as u8, ((i * 5) % 128) as u8, 100, 160]);
         }
         let image = gpu

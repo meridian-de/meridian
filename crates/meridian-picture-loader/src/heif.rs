@@ -91,9 +91,9 @@ pub fn is_heif(data: &[u8]) -> bool {
         return false;
     };
     ftyp.kind == *b"ftyp"
-        && (ftyp.body.chunks_exact(4))
+        && (ftyp.body.as_chunks::<4>().0.iter())
             .enumerate()
-            .any(|(at, brand)| at != 1 && BRANDS.iter().any(|known| known.as_slice() == brand))
+            .any(|(at, brand)| at != 1 && BRANDS.contains(&brand))
 }
 
 /// Why decoding a HEIF file failed at the container or codec stage.
@@ -514,8 +514,10 @@ impl<'a> File<'a> {
             let clear = self.painted(&alpha_tiles, range, blank((width, height))?, threads)?;
             for (pixel, grey) in picture
                 .pixels
-                .chunks_exact_mut(4)
-                .zip(clear.pixels.chunks_exact(4))
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .zip(clear.pixels.as_chunks::<4>().0.iter())
             {
                 pixel[3] = grey[0];
             }
@@ -790,7 +792,7 @@ fn blank((width, height): (u32, u32)) -> Result<Picture, HeifError> {
 }
 
 fn straightened(picture: &mut Picture) {
-    for pixel in picture.pixels.chunks_exact_mut(4) {
+    for pixel in picture.pixels.as_chunks_mut::<4>().0 {
         let alpha = u16::from(pixel[3]);
         for channel in &mut pixel[..3] {
             if let Some(straight) = (u16::from(*channel) * 255 + alpha / 2).checked_div(alpha) {
@@ -955,11 +957,7 @@ fn mirrored(mut picture: Picture, top_to_bottom: bool) -> Picture {
         picture.pixels = rows.concat();
     } else {
         for line in picture.pixels.chunks_exact_mut(row) {
-            let pixels: Vec<[u8; 4]> = line
-                .chunks_exact(4)
-                .rev()
-                .map(|pixel| pixel.try_into().expect("four bytes"))
-                .collect();
+            let pixels: Vec<[u8; 4]> = line.as_chunks::<4>().0.iter().rev().copied().collect();
             line.copy_from_slice(pixels.as_flattened());
         }
     }

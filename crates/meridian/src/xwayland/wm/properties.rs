@@ -310,10 +310,8 @@ fn extents(reply: &GetPropertyReply) -> Extents {
 
 fn region(reply: &GetPropertyReply) -> Option<Vec<Geometry>> {
     let values: Vec<u32> = reply.value32()?.collect();
-    let rects = values.chunks_exact(4).filter_map(|rect| {
-        let [x, y, width, height] = *rect else {
-            return None;
-        };
+    let rects = values.as_chunks::<4>().0.iter().filter_map(|rect| {
+        let [x, y, width, height] = *rect;
         (width > 0 && height > 0).then(|| Geometry {
             x: x.cast_signed(),
             y: y.cast_signed(),

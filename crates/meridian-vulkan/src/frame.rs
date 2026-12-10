@@ -217,7 +217,7 @@ impl Frame<'_> {
     ) -> Result<(), VulkanError> {
         let (luma, chroma) = (self.sample(luma)?, self.sample(chroma)?);
         let params = self.uniform(size_of_val(&block), |into| {
-            for (into, value) in into.chunks_exact_mut(4).zip(block) {
+            for (into, value) in into.as_chunks_mut::<4>().0.iter_mut().zip(block) {
                 into.copy_from_slice(&value.to_ne_bytes());
             }
         });

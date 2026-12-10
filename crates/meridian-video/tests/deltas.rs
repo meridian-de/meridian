@@ -49,9 +49,11 @@ fn deltas_for(map: DeltaMap, depth: Depth) -> Vec<i32> {
             .map(|&byte| i32::from(byte.cast_signed()))
             .collect(),
         _ => bytes
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .take(count)
-            .map(|word| i32::from_ne_bytes(word.try_into().expect("a word")))
+            .map(|&word| i32::from_ne_bytes(word))
             .collect(),
     }
 }

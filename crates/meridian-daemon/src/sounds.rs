@@ -357,7 +357,9 @@ impl Place {
             frames = frames.min(requested);
         }
         for (index, (to, sample)) in bytes
-            .chunks_exact_mut(BYTES_PER_SAMPLE)
+            .as_chunks_mut::<BYTES_PER_SAMPLE>()
+            .0
+            .iter_mut()
             .zip(&left[..frames * channels])
             .enumerate()
         {
@@ -745,8 +747,10 @@ mod tests {
         let frames = place.fill(&mut bytes, 1024);
         assert_eq!(frames, 48000 / CUT_FADE_PER_SECOND);
         let written: Vec<f32> = bytes[..frames * BYTES_PER_SAMPLE]
-            .chunks_exact(BYTES_PER_SAMPLE)
-            .map(|sample| f32::from_le_bytes(sample.try_into().unwrap()))
+            .as_chunks::<BYTES_PER_SAMPLE>()
+            .0
+            .iter()
+            .map(|&sample| f32::from_le_bytes(sample))
             .collect();
         assert!((written[0] - 1.0).abs() < 1e-6);
         assert!(written.windows(2).all(|pair| pair[1] < pair[0]));

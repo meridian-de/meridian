@@ -483,7 +483,13 @@ mod tests {
             Rectangle::from_size((side, side).into()),
         )
         .expect("the shadow reads back");
-        let alpha = image.pixels.chunks_exact(4).map(|pixel| pixel[3]).collect();
+        let alpha = image
+            .pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|pixel| pixel[3])
+            .collect();
         (baked, side, alpha)
     }
 

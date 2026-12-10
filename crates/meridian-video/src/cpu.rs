@@ -175,7 +175,7 @@ impl Openh264 {
             .enumerate()
         {
             let pairs = &chroma[row * stride..row * stride + width];
-            for (index, pair) in pairs.chunks_exact(2).enumerate() {
+            for (index, pair) in pairs.as_chunks::<2>().0.iter().enumerate() {
                 u[index] = pair[0];
                 v[index] = pair[1];
             }
