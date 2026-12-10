@@ -417,11 +417,11 @@ fn device_icon(device: &Device) -> View<Shown> {
 /// Pairs the device at `path`, trusts it, so that it connects again by
 /// itself from then on, and connects it; pairing waits on a PIN typed,
 /// however long that takes, until `BlueZ`'s own timeout ends it.
-async fn pair(connection: &Connection, path: &str) -> Result<(), (&'static str, zbus::Error)> {
+async fn pair(connection: &Connection, path: &str) -> Result<(), (&'static str, Box<zbus::Error>)> {
     connection
         .call_method(Some(SERVICE), path, Some(DEVICE), "Pair", &())
         .await
-        .map_err(|error| ("Pair", error))?;
+        .map_err(|error| ("Pair", Box::new(error)))?;
     connection
         .call_method(
             Some(SERVICE),
@@ -431,11 +431,11 @@ async fn pair(connection: &Connection, path: &str) -> Result<(), (&'static str, 
             &(DEVICE, "Trusted", owned(true)),
         )
         .await
-        .map_err(|error| ("Set", error))?;
+        .map_err(|error| ("Set", Box::new(error)))?;
     connection
         .call_method(Some(SERVICE), path, Some(DEVICE), "Connect", &())
         .await
-        .map_err(|error| ("Connect", error))?;
+        .map_err(|error| ("Connect", Box::new(error)))?;
     Ok(())
 }
 
