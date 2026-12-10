@@ -3,11 +3,14 @@
 
 mod pages;
 
+use std::io::{self, IsTerminal as _};
+
 use meridian_toolkit::{
     About, Align, Answer, App, Body, Context, DragPhase, Font, Insets, PillAction, Program, Secret,
     Sorted, View, Widget, WidgetInput, WidgetLayout, WidgetLook, alert, button, column, dialog,
     icon, label, sidebar, sidebar_item, sidebar_title, toast,
 };
+use tracing_subscriber::{EnvFilter, filter::LevelFilter};
 
 const ID: &str = "org.meridian.ToolkitDemo";
 const SIDES: f32 = 16.0;
@@ -15,7 +18,7 @@ const PARTS: [Page; 4] = [Page::Buttons, Page::Controls, Page::Lists, Page::Text
 const PATTERNS: [Page; 3] = [Page::Navigation, Page::Feedback, Page::Tables];
 
 fn main() -> std::process::ExitCode {
-    meridian_log::init();
+    init_logging();
     let about = About {
         icon: "applications-engineering-symbolic".to_owned(),
         name: "Toolkit Demo".to_owned(),
@@ -30,6 +33,18 @@ fn main() -> std::process::ExitCode {
         .min_size(360, 480)
         .about(about)
         .run(|_| Demo::new())
+}
+
+fn init_logging() {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::builder()
+                .with_default_directive(LevelFilter::WARN.into())
+                .from_env_lossy(),
+        )
+        .with_writer(io::stderr)
+        .with_ansi(io::stderr().is_terminal())
+        .init();
 }
 
 /// A page of the demo, of one kind of widget.

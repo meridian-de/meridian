@@ -3,7 +3,7 @@ name = "meridian-toolkit-demo"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+license = "MIT OR Apache-2.0"
 description = "Every widget and pattern of the Meridian toolkit, to try and to copy from"
 repository.workspace = true
 publish = false
@@ -13,8 +13,8 @@ name = "meridian-toolkit-demo"
 path = "src/main.rs"
 
 [dependencies]
-meridian-log.workspace = true
 meridian-toolkit.workspace = true
+tracing-subscriber.workspace = true
 
 [lints]
 workspace = true

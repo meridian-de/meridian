@@ -3850,8 +3850,8 @@ dependencies = [
 name = "meridian-toolkit-demo"
 version = "0.1.0"
 dependencies = [
- "meridian-log",
  "meridian-toolkit",
+ "tracing-subscriber",
 ]
 
 [[package]]
