@@ -781,6 +781,15 @@ fn every_group_s_defaults_read_back_as_written() {
 #[test]
 fn every_key_the_documentation_names_is_known() {
     let docs = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs");
+    if !docs.is_dir() {
+        assert!(
+            !std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.toml"))
+                .is_file(),
+            "missing workspace docs directory at {}",
+            docs.display()
+        );
+        return;
+    }
     let mut pages: Vec<_> = fs::read_dir(&docs)
         .expect("the documentation")
         .map(|entry| entry.expect("a page").path())

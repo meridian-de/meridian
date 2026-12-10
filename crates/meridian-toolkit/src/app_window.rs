@@ -51,7 +51,7 @@ use self::{
 /// How tall the toolbar over a page is at the default corner size.
 pub const TOOLBAR: f32 = navigation::CAPSULE + 2.0 * INSET;
 pub(crate) const SPLIT_WIDTH: f32 = 600.0;
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 pub(crate) const TOOLBAR_SIDES: f32 = INSET;
 pub(crate) const TOOLBAR_SPACING: f32 = 8.0;
 /// How narrow the middle of the toolbar, a title or a path with what is

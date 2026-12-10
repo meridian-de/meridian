@@ -32,7 +32,7 @@ pub(crate) const ALERT_TOP: f32 = 32.0;
 pub(crate) const ANSWER_SPACING: f32 = 12.0;
 pub(crate) const DIALOG_ROOM: f32 = 24.0;
 pub(crate) const BOTTOM_INSET: f32 = crate::app_window::INSET;
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 pub(crate) const BOTTOM_RADIUS: f32 =
     meridian_style::WINDOW_RADIUS - BOTTOM_INSET / meridian_style::CONTINUOUS;
 pub(crate) const BOTTOM_ANSWER: f32 = 50.0;

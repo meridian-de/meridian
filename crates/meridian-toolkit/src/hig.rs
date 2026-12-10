@@ -4,9 +4,38 @@
 //! while either file differs from what the code holds; run it with
 //! `MERIDIAN_HIG_WRITE=1` to write them again.
 
-use meridian_testing::hig::{self, Cited, number};
 use meridian_text::Font;
 use std::fs;
+
+#[doc(hidden)]
+pub enum Entry {
+    Value(&'static str, &'static str, String),
+    Table(&'static str, &'static [&'static str], Vec<Vec<String>>),
+}
+
+#[derive(Default)]
+struct Cited(Vec<Entry>);
+
+impl Cited {
+    fn value(&mut self, name: &'static str, what: &'static str, shown: String) {
+        self.0.push(Entry::Value(name, what, shown));
+    }
+
+    fn table(&mut self, name: &'static str, head: &'static [&'static str], rows: &[Vec<String>]) {
+        self.0.push(Entry::Table(name, head, rows.to_vec()));
+    }
+}
+
+fn number(value: f32) -> String {
+    let rounded = (value * 100.0).round() / 100.0;
+    format!("{rounded}")
+}
+
+#[doc(hidden)]
+#[must_use]
+pub fn entries(accents: &[(&str, u32)], max_surface_tint: f32) -> Vec<Entry> {
+    cited(accents, max_surface_tint).0
+}
 
 use meridian_motion::{SHAKE, SPRING_LOADING, Spring};
 use meridian_style::{
@@ -67,10 +96,10 @@ fn style(scheme: Scheme) -> Style {
     })
 }
 
-fn cited() -> Cited {
+fn cited(accents: &[(&str, u32)], max_surface_tint: f32) -> Cited {
     let (light, dark) = (style(Scheme::Light), style(Scheme::Dark));
     let mut cited = Cited::default();
-    colour(&mut cited, &light, &dark);
+    colour(&mut cited, &light, &dark, accents, max_surface_tint);
     glass(&mut cited, &light, &dark);
     type_and_motion(&mut cited);
     layout(&mut cited);
@@ -678,13 +707,19 @@ fn room(cited: &mut Cited) {
     );
 }
 
-fn colour(cited: &mut Cited, light: &Style, dark: &Style) {
-    let accents: Vec<Vec<String>> = meridian_accent::NAMED
+fn colour(
+    cited: &mut Cited,
+    light: &Style,
+    dark: &Style,
+    presets: &[(&str, u32)],
+    max_surface_tint: f32,
+) {
+    let accents: Vec<Vec<String>> = presets
         .iter()
-        .map(|preset| {
-            let mut name = preset.name.to_owned();
+        .map(|&(preset_name, color)| {
+            let mut name = preset_name.to_owned();
             name[..1].make_ascii_uppercase();
-            vec![name, hex(rgb(preset.color))]
+            vec![name, hex(rgb(color))]
         })
         .collect();
     cited.table("accents", &["Accent", "Colour"], &accents);
@@ -704,11 +739,11 @@ fn colour(cited: &mut Cited, light: &Style, dark: &Style) {
             form("Standing alone", light.accent.color, dark.accent.color),
         ],
     );
-    signals_and_surfaces(cited, light, dark);
+    signals_and_surfaces(cited, light, dark, max_surface_tint);
     shades(cited, light, dark);
 }
 
-fn signals_and_surfaces(cited: &mut Cited, light: &Style, dark: &Style) {
+fn signals_and_surfaces(cited: &mut Cited, light: &Style, dark: &Style, max_surface_tint: f32) {
     let signals = [
         ("Destructive", light.destructive, dark.destructive),
         ("Success", light.success, dark.success),
@@ -748,7 +783,7 @@ fn signals_and_surfaces(cited: &mut Cited, light: &Style, dark: &Style) {
     cited.value(
         "surface-tint",
         "How much of the accent tinted surfaces take at most",
-        share(meridian_accent::surface_tint(1.0)),
+        share(max_surface_tint),
     );
     cited.table(
         "surfaces",
@@ -1018,17 +1053,4 @@ fn type_and_motion(cited: &mut Cited) {
 fn rgb(color: u32) -> Color {
     let channel = |shift: u32| ((color >> shift) & 0xff) as f32 / 255.0;
     [channel(16), channel(8), channel(0), 1.0]
-}
-
-#[test]
-fn the_guidelines_give_the_values_the_widgets_use() {
-    hig::check(
-        &cited(),
-        "values",
-        "# Values\n\n\
-         Every number these pages give is one of these, written from the values\n\
-         Meridian's widgets are drawn with, so the two never differ.",
-        "what the widgets use",
-        "MERIDIAN_HIG_WRITE=1 cargo test -p meridian-toolkit --lib hig",
-    );
 }

@@ -6,6 +6,7 @@ mod dialogs;
 mod driving;
 mod entry;
 mod files;
+mod hig;
 mod looping;
 mod navigation;
 mod notifications;

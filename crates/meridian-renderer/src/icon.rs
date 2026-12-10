@@ -782,6 +782,19 @@ mod tests {
         assert_eq!(pixel(4, 15), [0; 4], "nothing where nothing is painted");
     }
 
+    fn workspace_icons(relative: &str) -> Option<std::path::PathBuf> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(relative);
+        if path.is_dir() {
+            return Some(path);
+        }
+        assert!(
+            !Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.toml")).is_file(),
+            "missing workspace icon directory at {}",
+            path.display()
+        );
+        None
+    }
+
     #[test]
     fn meridians_symbolic_icons_cover_in_one_colour_what_they_cover_drawn_as_they_are() {
         fn symbolic(directory: &Path, found: &mut Vec<std::path::PathBuf>) {
@@ -794,9 +807,11 @@ mod tests {
                 }
             }
         }
-        let icons = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/icons"));
+        let Some(icons) = workspace_icons("../../data/icons") else {
+            return;
+        };
         let mut files = Vec::new();
-        symbolic(icons, &mut files);
+        symbolic(&icons, &mut files);
         assert!(files.len() > 150, "{} icons", files.len());
         for file in files {
             let data = std::fs::read(&file).expect("an icon");
@@ -838,12 +853,11 @@ mod tests {
                 }
             }
         }
-        let theme = Path::new(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../data/icons/Meridian"
-        ));
+        let Some(theme) = workspace_icons("../../data/icons/Meridian") else {
+            return;
+        };
         let mut files = Vec::new();
-        full_colour(theme, &mut files);
+        full_colour(&theme, &mut files);
         assert!(files.len() > 300, "{} icons", files.len());
         let options = usvg::Options {
             style_sheet: Some(accent_sheet(0xe62d42)),
