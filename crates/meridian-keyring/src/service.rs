@@ -465,13 +465,12 @@ impl Daemon {
                 .split_once('/')
                 .map_or((rest, None), |(id, item)| (id, Some(item)));
             (id.to_owned(), rest)
-        } else if let Some(rest) = path.strip_prefix(&format!("{ROOT}/aliases/")) {
+        } else {
+            let rest = path.strip_prefix(&format!("{ROOT}/aliases/"))?;
             let (name, rest) = rest
                 .split_once('/')
                 .map_or((rest, None), |(name, item)| (name, Some(item)));
             (self.alias(name)?, rest)
-        } else {
-            return None;
         };
         match rest {
             None => self.has_keyring(&id).then_some(Target::Collection(id)),

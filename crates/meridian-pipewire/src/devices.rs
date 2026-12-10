@@ -319,11 +319,7 @@ fn parse_default_node_name(json: &str) -> Option<String> {
             return Some(value);
         }
         rest = skip_json_value(rest)?.trim_start();
-        if let Some(next) = rest.strip_prefix(',') {
-            rest = next;
-        } else {
-            return None;
-        }
+        rest = rest.strip_prefix(',')?;
     }
 }
 
