@@ -159,7 +159,7 @@ impl Backdrop {
     }
 
     /// The blur, in light, as large as the area, or half as large from
-    /// [`HALVED_FROM`] halvings.
+    /// `HALVED_FROM` halvings.
     pub fn blurred(&self) -> &Texture {
         self.chain.blurred()
     }

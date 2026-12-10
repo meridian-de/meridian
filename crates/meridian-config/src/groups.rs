@@ -1621,7 +1621,7 @@ pub struct HdrPeak {
 #[serde(default, rename_all = "kebab-case")]
 pub struct Shortcuts {
     /// The accelerators of each action set by hand, by its name, as
-    /// "<Super>Return"; an action not listed has its defaults, one listed
+    /// `"<Super>Return"`; an action not listed has its defaults, one listed
     /// with none has no shortcut.
     pub actions: BTreeMap<String, Vec<String>>,
     /// Commands of one's own, each on its accelerator.
