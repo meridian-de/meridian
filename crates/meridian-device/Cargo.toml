@@ -6,9 +6,16 @@ rust-version.workspace = true
 license = "MIT OR Apache-2.0"
 description = "The kind of device Meridian runs on"
 repository.workspace = true
+readme = "README.md"
+keywords = ["chassis", "device", "linux", "meridian"]
+categories = ["os::linux-apis"]
+include = ["src/**", "LICENSE-MIT", "LICENSE-APACHE", "README.md"]
 
 [dependencies]
 meridian-config.workspace = true
 
 [lints]
 workspace = true
+
+[package.metadata.docs.rs]
+targets = ["x86_64-unknown-linux-gnu"]

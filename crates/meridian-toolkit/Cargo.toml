@@ -6,6 +6,9 @@ rust-version.workspace = true
 license = "MIT OR Apache-2.0"
 description = "Apps written as views over their state, drawn by Meridian or by themselves on any Wayland compositor"
 readme = "README.md"
+keywords = ["gui", "wayland", "toolkit", "vulkan", "meridian"]
+categories = ["gui", "os::linux-apis"]
+include = ["examples/**", "locale/**", "src/**", "LICENSE-MIT", "LICENSE-APACHE", "README.md"]
 repository.workspace = true
 autotests = false
 
@@ -71,3 +74,9 @@ workspace = true
 name = "toolkit"
 path = "tests/main.rs"
 required-features = ["testing"]
+
+[package.metadata.docs.rs]
+default-features = true
+features = ["testing"]
+targets = ["x86_64-unknown-linux-gnu"]
+rustdoc-args = ["--cfg", "docsrs"]

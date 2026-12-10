@@ -6,6 +6,10 @@ rust-version.workspace = true
 license = "MIT OR Apache-2.0"
 description = "Fluent message catalogs with POSIX locale lookup and English fallback"
 repository.workspace = true
+readme = "README.md"
+keywords = ["i18n", "fluent", "localization", "locale", "meridian"]
+categories = ["internationalization"]
+include = ["src/**", "LICENSE-MIT", "LICENSE-APACHE", "README.md"]
 
 [dependencies]
 fluent-bundle = "0.16"
@@ -18,3 +22,6 @@ tempfile.workspace = true
 
 [lints]
 workspace = true
+
+[package.metadata.docs.rs]
+targets = ["x86_64-unknown-linux-gnu"]

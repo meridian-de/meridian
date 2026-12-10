@@ -6,6 +6,13 @@ rust-version.workspace = true
 license = "MIT OR Apache-2.0"
 description = "The springs everything in Meridian moves on"
 repository.workspace = true
+readme = "README.md"
+keywords = ["spring", "animation", "physics", "motion", "meridian"]
+categories = ["gui"]
+include = ["src/**", "LICENSE-MIT", "LICENSE-APACHE", "README.md"]
 
 [lints]
 workspace = true
+
+[package.metadata.docs.rs]
+targets = ["x86_64-unknown-linux-gnu"]

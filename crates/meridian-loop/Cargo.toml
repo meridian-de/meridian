@@ -6,6 +6,10 @@ rust-version.workspace = true
 license = "MIT OR Apache-2.0"
 description = "The main loop of a Meridian session service, and how it answers on D-Bus"
 repository.workspace = true
+readme = "README.md"
+keywords = ["event-loop", "calloop", "dbus", "async", "meridian"]
+categories = ["asynchronous", "os::linux-apis"]
+include = ["src/**", "LICENSE-MIT", "LICENSE-APACHE", "README.md"]
 
 [dependencies]
 async-channel.workspace = true
@@ -26,3 +30,6 @@ tempfile.workspace = true
 
 [lints]
 workspace = true
+
+[package.metadata.docs.rs]
+targets = ["x86_64-unknown-linux-gnu"]
