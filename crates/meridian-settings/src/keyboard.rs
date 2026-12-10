@@ -172,7 +172,7 @@ impl Keyboard {
                 ),
             ],
         )
-        .expanded(expanded, Shown::Expand(REPEAT.to_owned(), !expanded))
+        .on_expand(expanded, Shown::Expand(REPEAT.to_owned(), !expanded))
         .subtitle(tr!("a-held-key-types-again-and"))
         .enable_switch(repeat, enable)
         .key(REPEAT);

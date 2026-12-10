@@ -189,7 +189,7 @@ impl Dispatch<ExtDataControlSourceV1, Arc<[u8]>> for State {
     ) {
         match event {
             ext_data_control_source_v1::Event::Send { fd, .. } => {
-                meridian_toolkit::clipboard::write_out(fd, Arc::clone(bytes));
+                meridian_loop::write_fd(fd, Arc::clone(bytes));
             }
             ext_data_control_source_v1::Event::Cancelled => source.destroy(),
             _ => {}

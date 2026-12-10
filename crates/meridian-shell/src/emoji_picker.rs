@@ -10,9 +10,10 @@ use std::{rc::Rc, time::Duration};
 
 use meridian_emoji::Group;
 use meridian_toolkit::{
-    Align, Axis, Component, Context, Font, Insets, Keysym, Running, Sender, Surface, View,
-    WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, column, entry, icon,
-    label, lazy_grid, overlay, row, scroll, style::Choices,
+    Align, Axis, Context, Font, Insets, Keysym, Sender, View, WidgetAccess, WidgetInput,
+    WidgetLayout, WidgetLook, column, entry, icon, label, lazy_grid, overlay, row, scroll,
+    style::Choices,
+    surface::{Component, Running, Surface, WidgetMaterial},
 };
 
 use crate::{

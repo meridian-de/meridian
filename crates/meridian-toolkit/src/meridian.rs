@@ -1,9 +1,18 @@
-//! What only Meridian's canvas global serves, for the desktop's own parts:
-//! a layer told when a window covers it, how light what is behind it is
-//! and the color of the window below it; and pictures of what outputs show.
-//! Where there is no canvas global, on another compositor or sandboxed on
-//! Meridian, the app draws itself and none of this happens: a layer is never
-//! told and an output pictured comes back as none.
+//! Desktop-specific Wayland canvas extensions used by shell components:
+//! layer occlusion, background luminance, top-edge window tint, and output
+//! capture.
+//!
+//! On compositors without the canvas protocol (or inside a sandbox where the
+//! app renders in-process with `own-drawing`), [`available`] returns `false`
+//! and these hooks emit no events.
+//!
+//! ```no_run
+//! use meridian_toolkit::{Display, meridian};
+//!
+//! fn check(display: &Display) -> bool {
+//!     meridian::available(display)
+//! }
+//! ```
 
 use crate::{Display, Image};
 

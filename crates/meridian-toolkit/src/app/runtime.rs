@@ -16,9 +16,28 @@ use crate::{
     haptics::Haptic,
     input::Lift,
     sender::Command,
+    subscription::{Subscribed, Subscription},
     surface::Showing,
     view::Key,
 };
+
+struct RenderPhase1<M> {
+    style: Style,
+    more: bool,
+    wakes: Vec<Instant>,
+    told: Vec<M>,
+    pending_subscriptions: Option<(Subscribed, Vec<Subscription<M>>)>,
+}
+
+struct RenderPhase2 {
+    again: bool,
+    hid: bool,
+    telling: bool,
+    needs_flush: bool,
+    wake_at: Option<Instant>,
+    activate_surface: Option<WlSurface>,
+    showing: bool,
+}
 
 #[derive(Default)]
 pub(super) struct WakeSlot {
@@ -119,8 +138,26 @@ impl<C: Component + 'static> Runtime<C> {
         }
         self.rendering.set(true);
         let _rendering = Rendering(Rc::clone(&self.rendering));
-        let state = &mut *self.state.borrow_mut();
         let now = Instant::now();
+        let phase1 = self.update_and_describe(now);
+        if let Some((mut subscribed, listed)) = phase1.pending_subscriptions {
+            subscribed.follow(listed, &self.sender);
+            self.state.borrow_mut().subscribed = subscribed;
+        }
+        let phase2 = self.draw_and_collect(&phase1.style, now, phase1.wakes, phase1.told);
+        self.sync_wake(phase2.wake_at);
+        if phase2.needs_flush {
+            self.display.flush();
+        }
+        self.display.redraw_due();
+        self.finish_drawn(phase2.activate_surface, phase2.showing);
+        if phase2.again || phase1.more || phase2.hid || phase2.telling {
+            schedule(self);
+        }
+    }
+
+    fn update_and_describe(&self, now: Instant) -> RenderPhase1<C::Message> {
+        let state = &mut *self.state.borrow_mut();
         let (messages, wakes, more, used_by_touch) = self.take_input_turn(state, now);
         let active_press = state
             .shown
@@ -143,30 +180,57 @@ impl<C: Component + 'static> Runtime<C> {
         }
         let style = self.style.get();
         let mut told = Vec::new();
-        if !state.described {
-            self.describe_and_bind(state, &style, &mut told);
+        let pending_subscriptions = if state.described {
+            None
+        } else {
+            let listed = self.describe_and_bind(state, &style, &mut told);
+            let subscribed = std::mem::replace(&mut state.subscribed, Subscribed::new());
+            Some((subscribed, listed))
+        };
+        RenderPhase1 {
+            style,
+            more,
+            wakes,
+            told,
+            pending_subscriptions,
         }
-        self.command(state);
+    }
+
+    fn draw_and_collect(
+        &self,
+        style: &Style,
+        now: Instant,
+        wakes: Vec<Instant>,
+        mut told: Vec<C::Message>,
+    ) -> RenderPhase2 {
+        let state = &mut *self.state.borrow_mut();
+        let mut needs_flush = self.command(state);
         for carrying in state
             .carrying
             .iter_mut()
             .filter(|carrying| carrying.lifted.answered())
         {
             carrying.follow();
-            carrying.draw(&self.display, &mut state.typesetter, &style);
+            carrying.draw(&self.display, &mut state.typesetter, style);
         }
-        let again = self.draw_due(state, &style, &mut told);
+        let (again, draw_flush) = self.draw_due(state, style, &mut told);
+        needs_flush |= draw_flush;
         // After drawing, which marks what the pointer is on, and with the
         // views as the component last described them.
         let expiry = expire(state, now, &mut told);
-        self.sync_wake(wakes.into_iter().chain(expiry).min());
-        self.display.redraw_due();
+        let wake_at = wakes.into_iter().chain(expiry).min();
         let hid = leave(&mut state.shown, &mut told);
-        self.drawn(&state.shown);
+        let (activate_surface, showing) = drawn_snapshot(&state.shown);
         let telling = !told.is_empty();
         state.told.append(&mut told);
-        if again || more || hid || telling {
-            schedule(self);
+        RenderPhase2 {
+            again,
+            hid,
+            telling,
+            needs_flush,
+            wake_at,
+            activate_surface,
+            showing,
         }
     }
 
@@ -226,7 +290,12 @@ impl<C: Component + 'static> Runtime<C> {
         (messages, wakes, more, used_by_touch)
     }
 
-    fn describe_and_bind(&self, state: &mut State<C>, style: &Style, told: &mut Vec<C::Message>) {
+    fn describe_and_bind(
+        &self,
+        state: &mut State<C>,
+        style: &Style,
+        told: &mut Vec<C::Message>,
+    ) -> Vec<Subscription<C::Message>> {
         state.described = true;
         crate::density::describing(state.touch);
         let cx = Context::of(style);
@@ -270,11 +339,11 @@ impl<C: Component + 'static> Runtime<C> {
             });
             access::bind_handles(&shown.root, &on_access, &on_widget);
         }
-        let listed = state.component.subscriptions(&cx);
-        state.subscribed.follow(listed, &self.sender);
+        state.component.subscriptions(&cx)
     }
 
-    fn command(&self, state: &mut State<C>) {
+    fn command(&self, state: &mut State<C>) -> bool {
+        let mut needs_flush = false;
         let commands = std::mem::take(&mut *self.sender.asks().commands.borrow_mut());
         for command in commands {
             let mut shown = state
@@ -314,7 +383,7 @@ impl<C: Component + 'static> Runtime<C> {
                             .lifted
                             .carry(window.toplevel(), (x.round() as i32, y.round() as i32));
                         carrying.carried_window = Some(key);
-                        self.display.flush();
+                        needs_flush = true;
                     }
                 }
                 Command::Fullscreen(fullscreen) => {
@@ -324,7 +393,7 @@ impl<C: Component + 'static> Runtime<C> {
                     });
                     if let Some(window) = window {
                         window.set_fullscreen(fullscreen);
-                        self.display.flush();
+                        needs_flush = true;
                     } else {
                         tracing::warn!("a component has no window to make fullscreen");
                     }
@@ -362,14 +431,21 @@ impl<C: Component + 'static> Runtime<C> {
                 Command::ReadClipboardFiles(done) => self.display.read_clipboard_files(done),
             }
         }
+        needs_flush
     }
 
     /// Draws each surface the compositor showed what it last committed, the
     /// rest once it has, telling the component in `told` what came of it:
     /// whether input is to be taken again, the focus moved since it was
     /// marked or keys held for drawing.
-    fn draw_due(&self, state: &mut State<C>, style: &Style, told: &mut Vec<C::Message>) -> bool {
+    fn draw_due(
+        &self,
+        state: &mut State<C>,
+        style: &Style,
+        told: &mut Vec<C::Message>,
+    ) -> (bool, bool) {
         let mut again = false;
+        let mut needs_flush = false;
         for shown in &mut state.shown {
             let held = shown.drawn.keys_held();
             let draws = shown.draws_now();
@@ -408,7 +484,7 @@ impl<C: Component + 'static> Runtime<C> {
                             &shown.drawn.focus,
                             &mut state.typesetter,
                         ) {
-                            self.display.flush();
+                            needs_flush = true;
                         }
                     }
                     if shown.access_pushed.replace(false) {
@@ -418,29 +494,25 @@ impl<C: Component + 'static> Runtime<C> {
                 }
             }
         }
-        again
+        (again, needs_flush)
     }
 
-    fn drawn(&self, shown: &[Shown<C::Message>]) {
+    fn finish_drawn(&self, activate_surface: Option<WlSurface>, showing: bool) {
         self.display.show_cursors();
-        let window = shown.iter().find(|shown| {
-            shown.leaving.is_none()
-                && !shown.hidden
-                && matches!(shown.surface, Shell::Window { .. })
-        });
-        if let Some(window) = window
+        if let Some(surface) = activate_surface
             && let Some(present) = self.presenting.take()
         {
-            self.display
-                .activate(present.token, window.surface.showing().wl_surface());
+            self.display.activate(present.token, &surface);
         }
-        let showing = shown
-            .iter()
-            .any(|shown| shown.leaving.is_none() && !shown.hidden);
-        if self.showing.replace(showing) != showing
-            && let Some(changed) = &*self.on_showing.borrow()
-        {
-            changed(showing);
+        if self.showing.replace(showing) != showing {
+            let callback = self.on_showing.borrow_mut().take();
+            if let Some(changed) = callback {
+                changed(showing);
+                let mut slot = self.on_showing.borrow_mut();
+                if slot.is_none() {
+                    *slot = Some(changed);
+                }
+            }
         }
     }
 
@@ -584,6 +656,21 @@ impl<C: Component + 'static> Runtime<C> {
             }
         });
     }
+}
+
+fn drawn_snapshot<M>(shown: &[Shown<M>]) -> (Option<WlSurface>, bool) {
+    let activate = shown
+        .iter()
+        .find(|shown| {
+            shown.leaving.is_none()
+                && !shown.hidden
+                && matches!(shown.surface, Shell::Window { .. })
+        })
+        .map(|window| window.surface.showing().wl_surface().clone());
+    let showing = shown
+        .iter()
+        .any(|shown| shown.leaving.is_none() && !shown.hidden);
+    (activate, showing)
 }
 
 fn expire<C: Component>(
@@ -752,20 +839,23 @@ mod tests {
     #[cfg(feature = "own-drawing")]
     #[test]
     fn own_drawing_copy_surface_delivers_on_idle_display() {
-        use crate::{WidgetLayout, WidgetLook};
+        use crate::{
+            WidgetLayout, WidgetLook,
+            surface::{Component, CopyError, Running, Surface, copy},
+        };
 
         #[derive(Clone)]
         enum Msg {
             Start,
-            Copied(Result<crate::Pixels, crate::CopyError>),
+            Copied(Result<crate::Pixels, CopyError>),
         }
 
         struct CopyOnly {
             want_copy: bool,
-            copied: Option<Result<crate::Pixels, crate::CopyError>>,
+            copied: Option<Result<crate::Pixels, CopyError>>,
         }
 
-        impl crate::Component for CopyOnly {
+        impl Component for CopyOnly {
             type Message = Msg;
 
             fn update(&mut self, message: Self::Message) {
@@ -775,11 +865,11 @@ mod tests {
                 }
             }
 
-            fn view(&self, _: &crate::Context) -> Vec<crate::Surface<Self::Message>> {
+            fn view(&self, _: &crate::Context) -> Vec<Surface<Self::Message>> {
                 if !self.want_copy || self.copied.is_some() {
                     return Vec::new();
                 }
-                vec![crate::copy(
+                vec![copy(
                     "idle-copy",
                     (10, 10),
                     1.0,
@@ -797,7 +887,7 @@ mod tests {
         let display = crate::Display::from_socket(client).expect("own-drawing display");
         assert!(display.draws_itself(), "test display must use OwnDrawing");
 
-        let app = crate::Running::new(&display, |_| CopyOnly {
+        let app = Running::new(&display, |_| CopyOnly {
             want_copy: false,
             copied: None,
         });
@@ -861,11 +951,13 @@ mod tests {
     fn follow_choices_reuses_cached_style_when_unchanged_and_updates_when_flipped() {
         use meridian_style::{Choices, Scheme, Style};
 
+        use crate::surface::{Component, Running, Surface};
+
         struct ChoiceSwitch {
             dark: bool,
         }
 
-        impl crate::Component for ChoiceSwitch {
+        impl Component for ChoiceSwitch {
             type Message = ();
 
             fn choices(&self, mut session: Choices) -> Choices {
@@ -879,7 +971,7 @@ mod tests {
 
             fn update(&mut self, (): Self::Message) {}
 
-            fn view(&self, _: &crate::Context) -> Vec<crate::Surface<Self::Message>> {
+            fn view(&self, _: &crate::Context) -> Vec<Surface<Self::Message>> {
                 Vec::new()
             }
         }
@@ -889,7 +981,7 @@ mod tests {
         let server_thread = std::thread::spawn(move || run_idle_own_drawing_server(server));
         let display = crate::Display::from_socket(client).expect("own-drawing display");
 
-        let app = crate::Running::new(&display, |_| ChoiceSwitch { dark: false });
+        let app = Running::new(&display, |_| ChoiceSwitch { dark: false });
         assert_eq!(app.0.applied_choices.get().scheme, Scheme::Light);
         assert_eq!(app.0.style.get().scheme, Scheme::Light);
 
@@ -922,5 +1014,90 @@ mod tests {
         drop(display);
         server_thread.join().expect("server thread");
         drop(event_loop);
+    }
+
+    #[cfg(feature = "own-drawing")]
+    #[test]
+    fn subscription_start_and_on_showing_may_read_running_without_borrow_panic() {
+        use crate::surface::{Component, Running, Surface, copy};
+
+        #[derive(Clone)]
+        struct Handle {
+            app: Rc<RefCell<Option<Running<Reenter>>>>,
+            read: Rc<Cell<bool>>,
+        }
+
+        impl PartialEq for Handle {
+            fn eq(&self, other: &Self) -> bool {
+                Rc::ptr_eq(&self.app, &other.app)
+            }
+        }
+
+        struct Reenter {
+            marker: u32,
+            app: Rc<RefCell<Option<Running<Reenter>>>>,
+            sub_read: Rc<Cell<bool>>,
+        }
+
+        impl Component for Reenter {
+            type Message = ();
+
+            fn update(&mut self, (): Self::Message) {}
+
+            fn view(&self, _: &crate::Context) -> Vec<Surface<Self::Message>> {
+                vec![copy("reenter", (8, 8), 1.0, crate::empty(), |_| ())]
+            }
+
+            fn subscriptions(&self, _: &crate::Context) -> Vec<crate::Subscription<Self::Message>> {
+                let handle = Handle {
+                    app: Rc::clone(&self.app),
+                    read: Rc::clone(&self.sub_read),
+                };
+                vec![crate::Subscription::new(handle, |handle, _| {
+                    if let Some(running) = handle.app.borrow().as_ref() {
+                        assert_eq!(running.with(|c| c.marker), 42);
+                        let _ = running.wl_surface("reenter");
+                        handle.read.set(true);
+                    }
+                })]
+            }
+        }
+
+        let mut event_loop = meridian_loop::Loop::new().expect("event loop");
+        let (client, server) = std::os::unix::net::UnixStream::pair().expect("socket pair");
+        let server_thread = std::thread::spawn(move || run_idle_own_drawing_server(server));
+        let display = crate::Display::from_socket(client).expect("own-drawing display");
+
+        let slot: Rc<RefCell<Option<Running<Reenter>>>> = Rc::default();
+        let sub_read = Rc::new(Cell::new(false));
+        let showing_read = Rc::new(Cell::new(false));
+
+        let app = Running::new(&display, |_| Reenter {
+            marker: 42,
+            app: Rc::clone(&slot),
+            sub_read: Rc::clone(&sub_read),
+        });
+        let slot_for_showing = Rc::clone(&slot);
+        let flag_for_showing = Rc::clone(&showing_read);
+        app.on_showing(move |showing| {
+            assert!(showing);
+            if let Some(running) = slot_for_showing.borrow().as_ref() {
+                assert_eq!(running.with(|c| c.marker), 42);
+                let _ = running.wl_surface("reenter");
+                flag_for_showing.set(true);
+            }
+        });
+        *slot.borrow_mut() = Some(app);
+
+        event_loop
+            .turn(Some(Duration::from_millis(50)))
+            .expect("render turn");
+
+        *slot.borrow_mut() = None;
+        drop(display);
+        server_thread.join().expect("server thread");
+
+        assert!(sub_read.get(), "Subscription::start must read Running");
+        assert!(showing_read.get(), "on_showing must read Running");
     }
 }

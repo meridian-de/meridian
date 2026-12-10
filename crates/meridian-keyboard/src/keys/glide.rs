@@ -180,7 +180,7 @@ impl Keys {
                 if to <= from {
                     return None;
                 }
-                let segments = (from..=to)
+                let segments: Vec<_> = (from..=to)
                     .map(|at| {
                         let (x, y) = (points[at].0 / width, points[at].1 / height);
                         if at == from {
@@ -195,7 +195,8 @@ impl Keys {
                 Some(
                     path(segments, Trace::Line(TRAIL_WIDTH * share, paint))
                         .key(("trail", piece))
-                        .animate(Spring::QUICK),
+                        .animate(Spring::QUICK)
+                        .into(),
                 )
             })
             .collect()

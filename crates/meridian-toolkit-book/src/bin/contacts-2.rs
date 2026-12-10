@@ -1,15 +1,9 @@
-// ANCHOR: all
 use meridian_toolkit::prelude::*;
-use meridian_toolkit::{
-    Align, App, Axis, Body, Context, Insets, Page, Program, Sender, View, avatar, column,
-    empty_state, index_bar, list_row, overlay, scroll, section, sections,
-};
 
 const ID: &str = "com.example.AddressBook";
 /// Room kept clear beside the list for its index of letters.
 const INDEX_ROOM: f32 = 24.0;
 
-// ANCHOR: contact
 struct Contact {
     name: String,
     phone: String,
@@ -62,7 +56,6 @@ fn initial(name: &str) -> String {
         .map_or_else(|| "#".to_owned(), |letter| letter.to_uppercase().collect())
 }
 // ANCHOR_END: initial
-// ANCHOR_END: contact
 
 // ANCHOR: message
 #[derive(Clone)]
@@ -73,7 +66,6 @@ enum Message {
 }
 // ANCHOR_END: message
 
-// ANCHOR: state
 struct AddressBook {
     contacts: Vec<Contact>,
     open: Option<usize>,
@@ -89,7 +81,6 @@ impl AddressBook {
         }
     }
 }
-// ANCHOR_END: state
 
 // ANCHOR: list
 impl AddressBook {
@@ -102,7 +93,7 @@ impl AddressBook {
             }
             let row = list_row(contact.name.clone())
                 .subtitle(contact.phone.clone())
-                .prefix(avatar(36.0, &contact.name))
+                .prefix(avatar(&contact.name, 36.0))
                 .on_press(Message::Open(at))
                 .list_item(self.open == Some(at))
                 .key(at);
@@ -111,42 +102,31 @@ impl AddressBook {
             }
         }
         let letters: Vec<String> = sections.iter().map(|(letter, _)| letter.clone()).collect();
-        // ANCHOR: groups
         let groups = column(
             sections
                 .into_iter()
                 .map(|(letter, rows)| section(letter.clone()).rows(rows).key(letter)),
         )
         .spacing(18.0)
-        .margin(Insets {
-            top: 0.0,
-            right: INDEX_ROOM,
-            bottom: 12.0,
-            left: 12.0,
-        });
-        // ANCHOR_END: groups
-        // ANCHOR: index
+        .margin(Insets::new(0.0, INDEX_ROOM, 12.0, 12.0));
         let list = scroll(Axis::Down, groups).expand();
         let index = index_bar(letters.clone(), move |at| {
             Message::Jump(letters[at].clone())
         })
         .align(Align::End, Align::Center);
         overlay![list, index].expand().into()
-        // ANCHOR_END: index
     }
 }
 // ANCHOR_END: list
 
-// ANCHOR: details
 fn details(contact: &Contact) -> Page<Message> {
     let phone = list_row(contact.phone.clone()).subtitle("Mobile");
     let content = sections([
-        View::from(avatar(96.0, &contact.name).align(Align::Center, Align::Start)),
+        View::from(avatar(&contact.name, 96.0).align(Align::Center, Align::Start)),
         section("Phone").rows([phone]).into(),
     ]);
     Page::scrolled(content).title(contact.name.clone())
 }
-// ANCHOR_END: details
 
 impl App for AddressBook {
     type Message = Message;
@@ -161,7 +141,6 @@ impl App for AddressBook {
     }
     // ANCHOR_END: update
 
-    // ANCHOR: view
     fn body(&self, cx: &Context) -> Body<Message> {
         let chosen = self.open.and_then(|at| self.contacts.get(at));
         let open = match chosen {
@@ -174,7 +153,6 @@ impl App for AddressBook {
         };
         Body::list(self.list(), open, Message::Back)
     }
-    // ANCHOR_END: view
 }
 
 fn main() -> std::process::ExitCode {
@@ -184,4 +162,3 @@ fn main() -> std::process::ExitCode {
         .min_size(360, 480)
         .run(|sender| AddressBook::new(&sender))
 }
-// ANCHOR_END: all

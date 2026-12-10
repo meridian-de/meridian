@@ -39,9 +39,10 @@ in it as child processes, and the tests talk to them as a user or an app would:
 through Wayland, D-Bus, the control socket, or synthetic input.
 
 What an app on the toolkit does when it is pressed and typed into is tested
-without any of that, with the toolkit's driver (`meridian_toolkit::testing`):
+without any of that, with the toolkit's driver (`meridian_toolkit::testing`,
+enabled via the `testing` feature in `[dev-dependencies]`):
 it runs the app in the test's process with no compositor and no GPU, and acts
-on its views as assistive technology does. The toolkit book's last chapter
+on its views as assistive technology does. The toolkit book's testing chapter
 shows it.
 
 The session tests need a GPU and its render node. Each test stops every client it

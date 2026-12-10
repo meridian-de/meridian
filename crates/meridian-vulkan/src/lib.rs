@@ -15,15 +15,14 @@ mod renderer;
 mod shader;
 mod sync;
 
-pub use commands::{Commands, Pass, Semaphore, Timeline, Took};
+pub(crate) use commands::{Commands, Semaphore, Timeline};
+pub use commands::{Pass, Took};
 pub use device::{Device, Priority, Queue, VideoDecode, VideoEncode};
 pub use format::{Encoding, FOURCCS, Format, Matrix, format_of};
 pub use frame::{Affine, Frame};
 pub use held::Holding;
-pub use image::{
-    Dmabuf, Exported, Host, Image, Imported, Mapped, Plane, Views, color_range, importable,
-    modifiers,
-};
+pub use image::{Dmabuf, Exported, Plane, color_range, importable, modifiers};
+pub(crate) use image::{Host, Image, Imported, Mapped, Views};
 pub use pipeline::Standard;
 pub use pixels::{Pixels, Row};
 pub use renderer::{

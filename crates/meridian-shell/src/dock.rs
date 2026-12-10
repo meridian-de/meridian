@@ -21,7 +21,9 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
 use meridian_applets::Placement;
 use meridian_config::groups;
 use meridian_toolkit::{
-    Component, Context, Output, Running, Sender, Surface, Timer, style::Choices,
+    Context, Sender, Timer,
+    style::Choices,
+    surface::{Component, Output, Running, Surface},
 };
 use wayland_client::protocol::wl_surface::WlSurface;
 

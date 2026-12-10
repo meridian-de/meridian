@@ -17,12 +17,13 @@ use meridian_text::{FontData, Typesetter};
 
 use super::{Drawing, Fonts, Framed, Ids, Leaving, Pictures, Unnamed, curve, drawn, drawn_edits};
 use crate::{
-    Widget, WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion,
+    Widget, WidgetLayout, WidgetLook, WidgetMotion,
     entry::Secret,
     tree::{Node, Place, Shown},
     view::{
-        Align, BoxShadow, Fill, Glass, Insets, Paint, Segment, Trace, View, column, empty, entry,
-        icon, label, marquee, overlay, password_entry, path, picture, spinner, stack, themed_icon,
+        Align, BoxShadow, Fill, Glass, Insets, Paint, Segment, Trace, View, WidgetMaterial, column,
+        empty, entry, icon, label, marquee, overlay, password_entry, path, picture, spinner, stack,
+        themed_icon,
     },
 };
 

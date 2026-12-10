@@ -6,14 +6,14 @@ use meridian_text::Font;
 use std::{hash::Hash, panic::Location, rc::Rc};
 
 use crate::{
-    Selection, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion,
+    Selection, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMotion,
     access::Role,
     i18n::tr,
     view::{
-        Align, Axis, Band, Cursor, DragPhase, Insets, IntoView, Keysym, Modifiers, Paint, View,
-        Widget, empty, icon, label, lazy_grid, scroll,
+        Align, Axis, Band, Cursor, DragPhase, Insets, IntoView, Keysym, Kind, Length, Modifiers,
+        Paint, ScrollBounds, View, Widget, empty, icon, label, lazy_grid, scroll,
     },
-    widgets::LazyGrid,
+    widgets::{LazyGrid, Scroll},
 };
 
 pub(crate) const ROW: f32 = 36.0;
@@ -34,6 +34,7 @@ fn row_height() -> f32 {
 /// alignment for both header and cells, sort behavior, and optional custom
 /// header or cell padding.
 #[must_use]
+#[non_exhaustive]
 pub struct TableColumn<M = ()> {
     pub title: String,
     pub width: Option<f32>,
@@ -71,8 +72,8 @@ impl<M> TableColumn<M> {
     }
 
     /// Fixes the column to `width` logical pixels.
-    pub fn width(mut self, width: f32) -> Self {
-        self.width = Some(width);
+    pub fn width(mut self, width: impl Into<Length>) -> Self {
+        self.width = Some(width.into().0);
         self
     }
 
@@ -131,6 +132,8 @@ impl<M> TableColumn<M> {
 }
 
 /// Tree hierarchy metadata for a row in column 0 of a [`Table`].
+#[must_use]
+#[non_exhaustive]
 pub struct TreeRow<M> {
     /// Nesting level (`0` for top-level rows).
     pub depth: usize,
@@ -164,6 +167,7 @@ impl<M> TreeRow<M> {
 
 /// A column of a table resized by the edge of its title: how much wider
 /// than as the drag began it is to be, and whether it was let go of.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ColumnResize {
     pub column: usize,
@@ -189,7 +193,7 @@ struct CellSpec {
 /// Rows under the titles of columns, from [`table()`].
 #[must_use]
 pub struct Table<M> {
-    site: &'static Location<'static>,
+    shell: View<M>,
     columns: Vec<TableColumn<M>>,
     rows: usize,
     sorted: Option<(Option<Sorted>, SortHandler<M>)>,
@@ -199,6 +203,7 @@ pub struct Table<M> {
     cell: Rc<dyn Fn(usize, usize) -> View<M>>,
     each_row: Option<EachRow<M>>,
     body: Vec<BodyChange<M>>,
+    scroller: Vec<ScrollChange<M>>,
     step_at: Option<usize>,
     row: f32,
     washed: bool,
@@ -214,28 +219,35 @@ type RowTree<M> = Rc<dyn Fn(usize) -> TreeRow<M>>;
 type Resized<M> = Rc<dyn Fn(ColumnResize) -> M>;
 type EachRow<M> = Rc<dyn Fn(usize, View<M>) -> View<M>>;
 type BodyChange<M> = Box<dyn FnOnce(LazyGrid<M>) -> LazyGrid<M>>;
+type ScrollChange<M> = Box<dyn FnOnce(Scroll<M>) -> Scroll<M>>;
 
 /// `rows` rows under the titles of `columns`, the cell of each row and
 /// column made by `cell` only as it comes into sight, in a view that
 /// scrolls them. Configure sorting, selection, row presses, resizing, and
 /// tree hierarchy with the builder methods on [`Table`].
 #[track_caller]
-pub fn table<M: 'static>(
+pub fn table<M: 'static, W: IntoView<M>>(
     columns: impl IntoIterator<Item = TableColumn<M>>,
     rows: usize,
-    cell: impl Fn(usize, usize) -> View<M> + 'static,
+    cell: impl Fn(usize, usize) -> W + 'static,
 ) -> Table<M> {
+    let mut shell: View<M> = crate::column(Vec::<View<M>>::new())
+        .spacing(2.0)
+        .role(Role::List)
+        .into();
+    shell.site = Location::caller();
     Table {
-        site: Location::caller(),
+        shell,
         columns: columns.into_iter().collect(),
         rows,
         sorted: None,
         pressed: None,
         chosen: None,
         tree: None,
-        cell: Rc::new(cell),
+        cell: Rc::new(move |r, c| cell(r, c).into()),
         each_row: None,
         body: Vec::new(),
+        scroller: Vec::new(),
         step_at: None,
         row: row_height(),
         washed: false,
@@ -265,7 +277,7 @@ impl<M: 'static> Table<M> {
     }
 
     /// Highlights rows where `chosen` returns true.
-    pub fn selected(self, chosen: impl Fn(usize) -> bool + 'static) -> Self {
+    pub fn row_selected(self, chosen: impl Fn(usize) -> bool + 'static) -> Self {
         Self {
             chosen: Some(Rc::new(chosen)),
             ..self
@@ -275,7 +287,7 @@ impl<M: 'static> Table<M> {
     /// Highlights every row marked chosen in `selection`.
     pub fn selection(self, selection: &Selection) -> Self {
         let selection = selection.clone();
-        self.selected(move |at| selection.is_chosen(at))
+        self.row_selected(move |at| selection.is_chosen(at))
     }
 
     /// Renders column 0 as a tree hierarchy with depth indentation, disclosure
@@ -299,20 +311,21 @@ impl<M: 'static> Table<M> {
 
     /// Rows `height` tall, for cells holding a larger icon or more than a
     /// line; never shorter than a table's rows are.
-    pub fn row_height(self, height: f32) -> Self {
+    pub fn row_height(self, height: impl Into<Length>) -> Self {
         Self {
-            row: height.max(row_height()),
+            row: height.into().0.max(row_height()),
             ..self
         }
     }
 
     /// `spacing` between its rows.
-    pub fn row_spacing(self, spacing: f32) -> Self {
+    pub fn row_spacing(self, spacing: impl Into<Length>) -> Self {
+        let spacing = spacing.into().0;
         self.body(move |rows| rows.spacing(spacing))
     }
 
     /// Its rows chosen washed in the accent's soft tint, as
-    /// [`WidgetMaterial::washed_item`] has them, for files and other items
+    /// [`WidgetLook::washed_item`] has them, for files and other items
     /// many are chosen of at once.
     pub fn washed(self) -> Self {
         Self {
@@ -324,9 +337,9 @@ impl<M: 'static> Table<M> {
     /// Its columns of a set width leave from its end, in its header and
     /// every row, while the column taking what they leave would be less
     /// than `least` wide, and come back as the table widens.
-    pub fn fill_min_width(self, least: f32) -> Self {
+    pub fn fill_min_width(self, least: impl Into<Length>) -> Self {
         Self {
-            fill_min_width: Some(least),
+            fill_min_width: Some(least.into().0),
             ..self
         }
     }
@@ -371,6 +384,22 @@ impl<M: 'static> Table<M> {
         self.body(move |rows| rows.scroll_into_view(first, last, generation))
     }
 
+    /// Tells what `scrolled` makes of the table scroll position and bounds
+    /// whenever scrolling settles or moves.
+    pub fn on_scrolled_bounds(self, scrolled: impl Fn(ScrollBounds) -> M + 'static) -> Self {
+        self.scroll_body(move |s| s.on_scrolled_bounds(scrolled))
+    }
+
+    /// Tells `pulled` when the table is pulled past its top edge by at least `at`.
+    pub fn on_pulled(self, at: f32, pulled: M) -> Self {
+        self.scroll_body(move |s| s.on_pulled(at, pulled))
+    }
+
+    /// Scrolls smoothly to `offset` each time `generation` changes.
+    pub fn scroll_to(self, offset: f32, generation: impl Hash + 'static) -> Self {
+        self.scroll_body(move |s| s.scroll_to(offset, generation))
+    }
+
     /// Takes the keyboard's focus as it is first shown.
     pub fn autofocus(self) -> Self {
         self.body(WidgetInput::autofocus)
@@ -378,13 +407,18 @@ impl<M: 'static> Table<M> {
 
     /// Keeps table rows clear of `top` and `bottom` floating chrome, aligning
     /// the scrollbar ends and top fade to those insets.
-    pub fn scroll_insets(mut self, top: f32, bottom: f32) -> Self {
-        self.scroll_insets = (top, bottom);
+    pub fn scroll_insets(mut self, top: impl Into<Length>, bottom: impl Into<Length>) -> Self {
+        self.scroll_insets = (top.into().0, bottom.into().0);
         self
     }
 
     fn body(mut self, change: impl FnOnce(LazyGrid<M>) -> LazyGrid<M> + 'static) -> Self {
         self.body.push(Box::new(change));
+        self
+    }
+
+    fn scroll_body(mut self, change: impl FnOnce(Scroll<M>) -> Scroll<M> + 'static) -> Self {
+        self.scroller.push(Box::new(change));
         self
     }
 }
@@ -478,7 +512,7 @@ fn tree_cell<M: 'static>(content: View<M>, info: TreeRow<M>) -> View<M> {
 impl<M: 'static> From<Table<M>> for View<M> {
     fn from(table: Table<M>) -> Self {
         let Table {
-            site,
+            mut shell,
             columns,
             rows: row_count,
             sorted,
@@ -488,6 +522,7 @@ impl<M: 'static> From<Table<M>> for View<M> {
             cell,
             each_row,
             body,
+            scroller: scroll_changes,
             step_at,
             row: height,
             washed,
@@ -557,12 +592,13 @@ impl<M: 'static> From<Table<M>> for View<M> {
         } else {
             scroll(Axis::Down, rows).scroll_insets(scroll_insets.0, scroll_insets.1)
         };
-        let mut table: View<M> = crate::column![header, scroller.expand()]
-            .spacing(2.0)
-            .role(Role::List)
-            .into();
-        table.site = site;
-        table
+        let scroller = scroll_changes
+            .into_iter()
+            .fold(scroller, |scroller, change| change(scroller));
+        if let Kind::Boxed(boxed) = &mut shell.kind {
+            boxed.children = vec![header, scroller.expand().into()];
+        }
+        shell
     }
 }
 
@@ -659,6 +695,17 @@ fn attach_tree_step_keys<M: 'static>(
 }
 
 impl<M: 'static> IntoView<M> for Table<M> {}
+
+impl<M: 'static> Widget for Table<M> {
+    type Message = M;
+
+    fn with_view(self, change: impl FnOnce(View<M>) -> View<M>) -> Self {
+        Self {
+            shell: change(self.shell),
+            ..self
+        }
+    }
+}
 
 fn giving_way<M>(
     view: View<M>,
@@ -871,7 +918,7 @@ mod tests {
         }
         let make = |expanded: bool| {
             table([TableColumn::new("Process")], 2, |row, _| {
-                label(if row == 0 { "systemd" } else { "child" }).into()
+                label(if row == 0 { "systemd" } else { "child" })
             })
             .on_press(|row, _| Msg::Press(row))
             .on_step(Some(0), |row, _| Msg::Step(row))
@@ -984,7 +1031,7 @@ mod tests {
             let items: Vec<&str> = vec!["row"; count];
             let items_for_tree = items.clone();
             let view = table([TableColumn::new("Process")], count, move |row, _| {
-                label(items[row]).into()
+                label(items[row])
             })
             .on_step(Some(step_at), |row, _| Msg::Step(row))
             .tree(move |row| {
@@ -1111,7 +1158,7 @@ mod tests {
         use crate::access::{self, Role};
 
         let view = table([TableColumn::new("Name")], 2, |row, _| {
-            crate::view::label(format!("Row {row}")).into()
+            crate::view::label(format!("Row {row}"))
         })
         .tree(|row| TreeRow {
             depth: 0,

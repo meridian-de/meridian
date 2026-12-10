@@ -8,6 +8,10 @@ use crate::view::{
 };
 
 /// How a widget is sized and placed, and where its popover goes.
+///
+/// See also [`Widget`], [`WidgetLook`](crate::WidgetLook),
+/// [`WidgetInput`](crate::WidgetInput), [`WidgetAccess`](crate::WidgetAccess),
+/// and [`WidgetMotion`](crate::WidgetMotion).
 pub trait WidgetLayout: Widget {
     /// Puts it in a grid at `column` and `row`, spanning `columns` and
     /// `rows`.
@@ -22,8 +26,13 @@ pub trait WidgetLayout: Widget {
         })
     }
 
-    /// Room around it, inside what it is laid out in: `margin(12)` on
-    /// every side, `margin(Insets::x(12).bottom(6))` on some.
+    /// Outer spacing around the widget, inside its parent container:
+    /// `margin(12)` on every side, or `margin(Insets::x(12).bottom(6))`.
+    /// For inner spacing inside a container, use `.padding(...)` on
+    /// [`Row`](crate::Row), [`Column`](crate::Column), [`Grid`](crate::Grid),
+    /// [`Overlay`](crate::Overlay), or [`WrapBox`](crate::WrapBox).
+    #[doc(alias = "insets")]
+    #[doc(alias = "outer_spacing")]
     #[must_use]
     fn margin(self, margin: impl Into<Insets>) -> Self {
         let margin = margin.into();
@@ -33,6 +42,8 @@ pub trait WidgetLayout: Widget {
         })
     }
 
+    /// Places the widget horizontally (`across`) and vertically (`down`)
+    /// within the space allocated by its parent.
     #[must_use]
     fn align(self, across: Align, down: Align) -> Self {
         self.with_view(move |mut view| {
@@ -50,6 +61,9 @@ pub trait WidgetLayout: Widget {
 
     /// Takes the room its siblings leave over, both ways, whatever its
     /// children take.
+    #[doc(alias = "fill")]
+    #[doc(alias = "flex")]
+    #[doc(alias = "grow")]
     #[must_use]
     fn expand(self) -> Self {
         self.with_view(move |mut view| {
@@ -58,9 +72,11 @@ pub trait WidgetLayout: Widget {
         })
     }
 
-    /// Takes the room its siblings leave over across. Down it takes none,
-    /// whatever its children take, unless [`WidgetLayout::expand_height`] says
-    /// otherwise.
+    /// Expands horizontally to take leftover width from siblings.
+    ///
+    /// Cross-axis rule: this explicitly clears vertical expansion unless
+    /// [`WidgetLayout::expand_height`] is also called (or [`WidgetLayout::expand`]
+    /// is used for both axes).
     #[must_use]
     fn expand_width(self) -> Self {
         self.with_view(move |mut view| {
@@ -69,9 +85,11 @@ pub trait WidgetLayout: Widget {
         })
     }
 
-    /// Takes the room its siblings leave over down. Across it takes none,
-    /// whatever its children take, unless [`WidgetLayout::expand_width`] says
-    /// otherwise.
+    /// Expands vertically to take leftover height from siblings.
+    ///
+    /// Cross-axis rule: this explicitly clears horizontal expansion unless
+    /// [`WidgetLayout::expand_width`] is also called (or [`WidgetLayout::expand`]
+    /// is used for both axes).
     #[must_use]
     fn expand_height(self) -> Self {
         self.with_view(move |mut view| {
@@ -204,6 +222,7 @@ pub trait WidgetLayout: Widget {
     /// and less of what is past that, up to `most`, centered unless aligned
     /// to its start: a page's content, which a wide window does not
     /// stretch out.
+    #[doc(alias = "max_width_centered")]
     #[must_use]
     fn clamp(self, most: impl Into<Length>, tightening: impl Into<Length>) -> Self {
         let most = most.into().0;

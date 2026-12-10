@@ -65,6 +65,7 @@ path = "tests/mark.rs"
 
 [dev-dependencies]
 meridian-testing.workspace = true
+meridian-toolkit = { workspace = true, features = ["testing"] }
 rustix = { workspace = true, features = ["process"] }
 tempfile.workspace = true
 

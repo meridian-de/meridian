@@ -8,9 +8,14 @@ use meridian_locale::tr;
 use std::rc::Rc;
 
 use meridian_toolkit::{
-    Align, Anchor, Component, Context, Font, KeyboardInteractivity, Keysym, Layer, LayerOptions,
-    Running, Sender, Spring, Surface, View, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial,
-    column, label, layer, overlay, row, style::Choices, symbol,
+    Align, Context, Font, Keysym, Sender, Spring, View, WidgetInput, WidgetLayout, WidgetLook,
+    column, label, overlay, row,
+    style::Choices,
+    surface::{
+        Anchor, Component, KeyboardInteractivity, Layer, LayerOptions, Running, Surface,
+        WidgetMaterial, layer,
+    },
+    symbol,
 };
 
 use crate::{Shell, session};
@@ -171,14 +176,12 @@ impl Component for Menu {
         vec![
             layer(
                 ("power-menu", self.opened),
-                LayerOptions {
-                    layer: Layer::Overlay,
-                    anchor: Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right,
-                    exclusive_zone: -1,
-                    keyboard: KeyboardInteractivity::Exclusive,
-                    namespace: ACTION.to_owned(),
-                    ..LayerOptions::default()
-                },
+                LayerOptions::new()
+                    .layer(Layer::Overlay)
+                    .anchor(Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right)
+                    .exclusive_zone(-1)
+                    .keyboard(KeyboardInteractivity::Exclusive)
+                    .namespace(ACTION),
                 dimmed,
             )
             .fading_out(Spring::SWIFT),

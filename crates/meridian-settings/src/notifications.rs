@@ -118,7 +118,7 @@ impl Page for Notifications {
                     list_row(tr!("until")).suffix(until.key("do-not-disturb-until")),
                 ],
             )
-            .expanded(expanded, Message::Expand(SCHEDULE.to_owned(), !expanded))
+            .on_expand(expanded, Message::Expand(SCHEDULE.to_owned(), !expanded))
             .subtitle(schedule_subtitle(
                 scheduled,
                 own.do_not_disturb_from,
@@ -210,7 +210,7 @@ fn app_row(ui: &Ui, app: &App, own: &groups::Notifications) -> View<Message> {
         .key("apps-without-dots"),
     );
     expander_row(app.name.clone(), switches)
-        .expanded(expanded, Message::Expand(id.clone(), !expanded))
+        .on_expand(expanded, Message::Expand(id.clone(), !expanded))
         .subtitle(subtitle)
         .prefix(icon)
         .key(id)

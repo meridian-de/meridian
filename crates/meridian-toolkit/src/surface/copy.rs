@@ -18,6 +18,8 @@ use wayland_client::{
 #[cfg(feature = "own-drawing")]
 use super::Canvas;
 use super::{CopyError, CopySurface, CopyTold, Painted, Showing};
+#[cfg(feature = "own-drawing")]
+use crate::error::ArcError;
 use crate::{
     display::{Display, Heard},
     image::Pixels,
@@ -87,7 +89,7 @@ impl CopySurface {
         if let Some(Canvas::Own(canvas)) = &self.painted.canvas {
             let drawn = canvas
                 .pixels(self.scale, self.size)
-                .map_err(|error| CopyError::Undrawn(error.to_string()));
+                .map_err(|error| CopyError::Undrawn(ArcError::new(error)));
             self.copying = Some(Copying::Drawn(Some(drawn)));
             return Ok(());
         }

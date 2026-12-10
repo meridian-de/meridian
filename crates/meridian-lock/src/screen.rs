@@ -11,11 +11,11 @@ use meridian_config::{Group, Store, groups};
 use meridian_dm::pin;
 use meridian_face::{Face, Line, Parts, Power, Said};
 use meridian_toolkit::{
-    Component, Context, Display, KeptPicture, Locking, Output, Secret, Sender, SessionLock, Spring,
-    Surface, Timer, View, WidgetLook, WidgetMotion,
+    Context, Display, KeptPicture, Secret, Sender, Spring, Timer, View, WidgetLook, WidgetMotion,
     canvas::Filter,
-    lock_surface, picture,
+    picture,
     style::{Choices, Scheme},
+    surface::{Component, Locking, Output, SessionLock, Surface, lock_surface},
 };
 use zeroize::Zeroizing;
 

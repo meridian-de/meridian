@@ -185,12 +185,20 @@ impl OwnCanvas {
             return Ok(None);
         };
         let fourcc = DrmFourcc::Argb8888 as u32;
-        let (texture, exported) = renderer.export_dmabuf(
-            fourcc,
-            (width.cast_unsigned(), height.cast_unsigned()),
-            &shareable,
-            reusing,
-        )?;
+        #[expect(
+            unsafe_code,
+            reason = "reusing memory from an idle buffer removed from the pool"
+        )]
+        // SAFETY: `reusing` was removed from `buffers` only after `CanvasBuffer::free`
+        // confirmed compositor release and is dropped without further GPU access.
+        let (texture, exported) = unsafe {
+            renderer.export_dmabuf(
+                fourcc,
+                (width.cast_unsigned(), height.cast_unsigned()),
+                &shareable,
+                reusing,
+            )?
+        };
         let params = dmabuf.create_params(&drawing.handle, ());
         for (plane, &(offset, stride)) in (0..).zip(&exported.planes) {
             params.add(

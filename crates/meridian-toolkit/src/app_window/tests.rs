@@ -50,7 +50,7 @@ fn page_new_clears_toolbar_pinned_and_action_pill() {
         Page::new(empty().expand().key("content"))
             .title("Processes")
             .subtitle("142 running")
-            .pinned(Some(empty().min_size(0.0, 40.0).key("pinned")))
+            .pinned(empty().min_size(0.0, 40.0).key("pinned"))
             .action_pill([PillAction::new("user-trash-symbolic", "End", Some(()))]),
     );
     let surface = win.managed_window(
@@ -92,7 +92,7 @@ fn page_scrolled_offsets_content_below_pinned_header() {
     let body = Body::page(
         Page::scrolled(empty::<()>().min_size(0.0, 1200.0).key("content"))
             .title("Library")
-            .pinned(Some(empty().min_size(0.0, 44.0).key("pinned"))),
+            .pinned(empty().min_size(0.0, 44.0).key("pinned")),
     );
     let surface = win.managed_window(
         "main",
@@ -244,7 +244,7 @@ fn resize_skips_rebuild_when_layout_facts_are_unchanged() {
 
     // Plain page without sidebars: initial size triggers rebuild, later resizes do not
     // until narrow threshold is crossed or size() is read.
-    let _: crate::Surface<()> = win.managed_window(
+    let _: crate::surface::Surface<()> = win.managed_window(
         "plain",
         WindowOptions::default(),
         Body::page(Page::new(label("Body"))),
@@ -268,7 +268,7 @@ fn resize_skips_rebuild_when_layout_facts_are_unchanged() {
 
     // Sidebar window rebuilds only when rounded sidebar width changes (or breakpoint crosses).
     win.reset_size_read();
-    let _: crate::Surface<()> = win.managed_window(
+    let _: crate::surface::Surface<()> = win.managed_window(
         "sidebar",
         WindowOptions::default(),
         Body::sidebar(label("Nav"), Page::new(label("Main"))),
@@ -359,7 +359,7 @@ fn component_update_changed_skips_view_rebuild_on_same_breakpoint_resize() {
         views: Cell<usize>,
     }
 
-    impl crate::Component for Host {
+    impl crate::surface::Component for Host {
         type Message = Msg;
 
         fn update(&mut self, message: Msg) {
@@ -373,7 +373,7 @@ fn component_update_changed_skips_view_rebuild_on_same_breakpoint_resize() {
             }
         }
 
-        fn view(&self, cx: &crate::Context) -> Vec<crate::Surface<Msg>> {
+        fn view(&self, cx: &crate::Context) -> Vec<crate::surface::Surface<Msg>> {
             self.views.set(self.views.get() + 1);
             vec![self.window.window(
                 "main",
@@ -492,7 +492,7 @@ fn page_subtitle_pill_and_toolbar_clear_pinned_and_content_across_text_scales() 
         Body::page(
             Page::new(empty::<()>().expand().key("content"))
                 .title("Processes")
-                .pinned(Some(empty().min_size(0.0, 40.0).key("pinned"))),
+                .pinned(empty().min_size(0.0, 40.0).key("pinned")),
         ),
         Rc::clone(&run),
         Rc::new(|| {}),
@@ -514,7 +514,7 @@ fn page_subtitle_pill_and_toolbar_clear_pinned_and_content_across_text_scales() 
                 }
                 .title("Processes")
                 .subtitle("142 running")
-                .pinned(Some(empty().min_size(0.0, 40.0).key("pinned")));
+                .pinned(empty().min_size(0.0, 40.0).key("pinned"));
                 win.managed_window(
                     "sub",
                     WindowOptions::default(),

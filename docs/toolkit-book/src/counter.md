@@ -57,14 +57,16 @@ a new body.
 
 Going through it from the top:
 
-- `column!` puts views one under another. In it, `label` shows the count in
+- `col!` puts views one under another. In it, `label` shows the count in
   the title font, and `button` makes a button: `suggested` fills it with the
   accent, as the one thing the window asks for, and `on_press` names the
-  message it tells.
-- `spacing` and `align` are methods every widget has. They come from the
-  toolkit's widget traits, which `meridian_toolkit::prelude` brings in.
-  Because Rust's built-in `std::column!` macro collides with a glob-imported
-  `column!`, import `column` explicitly alongside `prelude::*`.
+  message it tells. `meridian_toolkit::prelude::*` brings in `col!` and the
+  `column()` function while omitting `column!` so it never collides with
+  Rust's built-in `std::column!`.
+- `spacing` is a method on stack containers (`Column`, `Row`, and `Grid`),
+  putting space between their children. `align` comes from `WidgetLayout`, one
+  of the widget traits that `meridian_toolkit::prelude::*` brings in for every
+  widget.
 - `Body::page` makes the window show one page, and `Page::new` makes that
   page of the column. A page that is all an app shows has no title of its
   own.

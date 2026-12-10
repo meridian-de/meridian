@@ -131,7 +131,7 @@ fn gaps_row(ui: &Ui) -> View<Shown> {
             ),
         ],
     )
-    .expanded(expanded, Shown::Expand(GAPS.to_owned(), !expanded))
+    .on_expand(expanded, Shown::Expand(GAPS.to_owned(), !expanded))
     .enable_switch(on, enable)
     .key(GAPS)
     .into()
@@ -477,13 +477,7 @@ fn folder_row(folder: Folder, reset: &str) -> View<Shown> {
 
 fn choose_folder(folder: Folder) {
     meridian_loop::spawn(async move {
-        let chosen = files::open(Asked {
-            title: &tr!("choose-a-folder"),
-            folder: true,
-            multiple: false,
-            filters: &[],
-        })
-        .await;
+        let chosen = files::open(Asked::new(tr!("choose-a-folder")).folder(true)).await;
         match chosen {
             Ok(chosen) => {
                 if let Some(path) = chosen.first() {

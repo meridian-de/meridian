@@ -5,6 +5,20 @@
 //! `/MenuBar`, registers with `org.kde.StatusNotifierWatcher`, automatically
 //! re-registers if the watcher restarts, and surfaces clicks, scrolls, and
 //! menu item activations through [`Tray::events`].
+//!
+//! ```
+//! use meridian_toolkit::tray::{TrayMenuItem, TraySpec, TrayStatus};
+//!
+//! let spec = TraySpec::new("org.example.Sync", "Sync")
+//!     .status(TrayStatus::Active)
+//!     .icon_name("emblem-synchronizing-symbolic")
+//!     .menu([
+//!         TrayMenuItem::item("open", "Open"),
+//!         TrayMenuItem::separator(),
+//!         TrayMenuItem::item("quit", "Quit"),
+//!     ]);
+//! assert_eq!(spec.menu.len(), 3);
+//! ```
 
 use std::{
     any::Any,
@@ -137,6 +151,7 @@ const MENU_INTROSPECTION: &str = r#"<node>
 </node>"#;
 
 /// Visibility and attention state of a tray icon.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TrayStatus {
     /// Icon is hidden behind the overflow chevron until the user reveals it.
@@ -159,6 +174,7 @@ impl TrayStatus {
 }
 
 /// Functional category reported on `org.kde.StatusNotifierItem.Category`.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TrayCategory {
     #[default]
@@ -222,6 +238,7 @@ impl TrayPixmap {
 }
 
 /// Tooltip shown when hovering the tray icon.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[must_use]
 pub struct TrayToolTip {
@@ -232,6 +249,7 @@ pub struct TrayToolTip {
 }
 
 impl TrayToolTip {
+    /// Creates a tooltip headed by `title`.
     pub fn new(title: impl Into<String>) -> Self {
         Self {
             title: title.into(),
@@ -239,13 +257,21 @@ impl TrayToolTip {
         }
     }
 
+    /// Sets secondary body text shown under the tooltip title.
     pub fn description(mut self, description: impl Into<String>) -> Self {
         self.description = description.into();
         self
     }
 
+    /// Sets the themed icon name shown in the tooltip.
     pub fn icon_name(mut self, name: impl Into<String>) -> Self {
         self.icon_name = name.into();
+        self
+    }
+
+    /// Sets explicit ARGB32 pixmap icons shown in the tooltip.
+    pub fn icon_pixmap(mut self, pixmaps: Vec<TrayPixmap>) -> Self {
+        self.icon_pixmap = pixmaps;
         self
     }
 
@@ -359,16 +385,19 @@ impl TrayMenuItem {
         }
     }
 
+    /// Enables or disables interaction on this menu item.
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
         self
     }
 
+    /// Shows or hides this menu item without removing it from the layout.
     pub fn visible(mut self, visible: bool) -> Self {
         self.visible = visible;
         self
     }
 
+    /// Sets the themed icon name displayed beside this menu item.
     pub fn icon_name(mut self, name: impl Into<String>) -> Self {
         self.icon_name = Some(name.into());
         self
@@ -376,6 +405,7 @@ impl TrayMenuItem {
 }
 
 /// Complete state of a system tray icon and its menu.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[must_use]
 pub struct TraySpec {
@@ -394,6 +424,7 @@ pub struct TraySpec {
 }
 
 impl TraySpec {
+    /// Creates a tray specification with stable `id` and display `title`.
     pub fn new(id: impl Into<String>, title: impl Into<String>) -> Self {
         let title = title.into();
         Self {
@@ -412,51 +443,61 @@ impl TraySpec {
         }
     }
 
+    /// Sets the `StatusNotifierItem` functional category.
     pub fn category(mut self, category: TrayCategory) -> Self {
         self.category = category;
         self
     }
 
+    /// Sets whether the tray icon is passive, active, or requesting attention.
     pub fn status(mut self, status: TrayStatus) -> Self {
         self.status = status;
         self
     }
 
+    /// Sets the themed icon name shown in the tray.
     pub fn icon_name(mut self, name: impl Into<String>) -> Self {
         self.icon_name = name.into();
         self
     }
 
+    /// Sets an extra icon theme directory searched for custom tray icon names.
     pub fn icon_theme_path(mut self, path: impl Into<String>) -> Self {
         self.icon_theme_path = path.into();
         self
     }
 
+    /// Sets explicit ARGB32 icon pixmaps used when no themed icon name is set.
     pub fn icon_pixmap(mut self, pixmaps: Vec<TrayPixmap>) -> Self {
         self.icon_pixmap = pixmaps;
         self
     }
 
+    /// Sets the themed icon name shown while status is [`TrayStatus::NeedsAttention`].
     pub fn attention_icon_name(mut self, name: impl Into<String>) -> Self {
         self.attention_icon_name = name.into();
         self
     }
 
+    /// Sets explicit ARGB32 pixmaps shown while status is [`TrayStatus::NeedsAttention`].
     pub fn attention_icon_pixmap(mut self, pixmaps: Vec<TrayPixmap>) -> Self {
         self.attention_icon_pixmap = pixmaps;
         self
     }
 
+    /// Sets the hover tooltip displayed by the tray host.
     pub fn tooltip(mut self, tooltip: TrayToolTip) -> Self {
         self.tooltip = tooltip;
         self
     }
 
+    /// Tells the tray host that primary clicks open the menu directly.
     pub fn item_is_menu(mut self, is_menu: bool) -> Self {
         self.item_is_menu = is_menu;
         self
     }
 
+    /// Sets the declarative `dbusmenu` items exposed by this tray icon.
     pub fn menu(mut self, items: impl IntoIterator<Item = TrayMenuItem>) -> Self {
         self.menu = items.into_iter().collect();
         self
@@ -464,6 +505,7 @@ impl TraySpec {
 }
 
 /// Interaction delivered from the desktop tray host.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TrayEvent {
     /// Primary click on the tray icon.
@@ -741,6 +783,12 @@ impl Eq for Tray {}
 impl Hash for Tray {
     fn hash<H: Hasher>(&self, state: &mut H) {
         Rc::as_ptr(&self.0).hash(state);
+    }
+}
+
+impl std::fmt::Debug for Tray {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Tray").finish_non_exhaustive()
     }
 }
 

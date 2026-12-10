@@ -514,12 +514,10 @@ async fn snapshot(connection: &Connection) -> Snapshot {
 fn import_vpn(sender: &Sender<Shown>) {
     let sender = sender.clone();
     meridian_loop::spawn(async move {
-        let chosen = files::open(files::Asked {
-            title: &tr!("import-a-vpn"),
-            folder: false,
-            multiple: false,
-            filters: &[(&tr!("vpn-configurations"), &["*.conf", "*.ovpn"])],
-        })
+        let chosen = files::open(
+            files::Asked::new(tr!("import-a-vpn"))
+                .filter(tr!("vpn-configurations"), ["*.conf", "*.ovpn"]),
+        )
         .await;
         let path = match chosen {
             Ok(paths) => match paths.into_iter().next() {

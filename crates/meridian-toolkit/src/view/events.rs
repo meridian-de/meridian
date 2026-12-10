@@ -1,6 +1,6 @@
 //! What a view is told of the pointer, fingers, keys and drags.
 
-use std::{cell::RefCell, ops::Range, rc::Rc};
+use std::{cell::RefCell, fmt, ops::Range, rc::Rc};
 
 use xkbcommon::xkb::Keysym;
 
@@ -8,6 +8,7 @@ use super::Placed;
 
 /// What points at a view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Finger {
     /// The pointer, with its first button.
     Pointer,
@@ -16,7 +17,8 @@ pub enum Finger {
 }
 
 /// A key pressed or let go of on a surface that has the keyboard.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct Keystroke {
     pub keysym: Keysym,
     /// The key's symbol with no modifier held, in the layout in use: `q`
@@ -36,7 +38,7 @@ pub struct Keystroke {
 }
 
 /// The modifiers held as a key is pressed.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct Modifiers {
     pub shift: bool,
     pub control: bool,
@@ -48,7 +50,8 @@ pub struct Modifiers {
 }
 
 /// A pointer button.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum PointerButton {
     Primary,
     Secondary,
@@ -60,6 +63,7 @@ pub enum PointerButton {
 
 /// Pointer event delivered directly to custom widgets without rebuilding views.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub enum PointerEvent {
     Enter {
         x: f32,
@@ -89,6 +93,7 @@ pub enum PointerEvent {
 
 /// Input source for a scroll event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum ScrollSource {
     #[default]
     Wheel,
@@ -104,13 +109,14 @@ pub enum Phase {
     Moved,
     Up,
     /// Taken by the compositor, as for a gesture of its own.
-    Cancelled,
+    Canceled,
 }
 
 /// A finger on a view that reads fingers, at a point in the view's
 /// logical pixels, where on the view it came down, and how large the view
 /// is.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct Touch {
     pub finger: Finger,
     pub phase: Phase,
@@ -140,6 +146,7 @@ impl Touch {
 /// how many times as far apart as they came down they are, and where on
 /// the surface their middle is, or the pointer is for a touchpad's.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct Pinch {
     pub phase: Phase,
     pub scale: f32,
@@ -151,6 +158,7 @@ pub struct Pinch {
 /// notches of a wheel, else by logical pixels, with the modifiers held,
 /// and where on the surface the pointer is.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct ScrollDelta {
     pub dx: f32,
     pub dy: f32,
@@ -176,6 +184,7 @@ pub enum DragPhase {
 /// The cells of a lazy grid a band the pointer draws over it covers, the
 /// modifiers held as its press came down, and whether it was let go of.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Band {
     pub cells: Vec<usize>,
     pub keys: Modifiers,
@@ -186,6 +195,7 @@ pub struct Band {
 /// the surface, where on the surface it is now, its current velocity in
 /// logical pixels per second, and the modifiers held as it came down.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct Drag {
     pub finger: Finger,
     pub phase: DragPhase,
@@ -202,6 +212,7 @@ pub struct Drag {
 /// wherever: what they are, what happens to them there, and where on the
 /// view's surface.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct DropEvent {
     pub carried: DragData,
     pub phase: DropPhase,
@@ -228,6 +239,7 @@ pub(crate) struct Carry {
 /// view to do; asked, it offers the choice once it is let go of, and its
 /// source is told it was copied, so that one moving it leaves it be.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum DropAction {
     #[default]
     Copy,
@@ -237,6 +249,7 @@ pub enum DropAction {
 
 /// What a drag carries.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum DragData {
     /// Text, known on the way when the drag is of a view of this program's.
     Text(Option<String>),
@@ -247,6 +260,7 @@ pub enum DragData {
     Internal(String),
 }
 
+/// Stage of a drag-and-drop operation over a target view.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DropPhase {
     /// Carried onto the view, or on over it.
@@ -259,6 +273,7 @@ pub enum DropPhase {
 
 /// What was let go of over a view.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum DropData {
     Text(String),
     /// The files' URIs.
@@ -273,6 +288,7 @@ pub enum DropData {
 /// drawn that say they are selected, as chosen files go along with the one
 /// dragged.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct DragPreview {
     pub taken: bool,
     pub from: (f32, f32),
@@ -294,6 +310,7 @@ pub struct Fellow {
 
 /// Content purpose reported to the compositor's input method (`zwp_text_input_v3`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum TextPurpose {
     #[default]
     Normal,
@@ -305,6 +322,7 @@ pub enum TextPurpose {
 
 /// Input method event delivered directly to a custom widget without view rebuilds.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ImeEvent {
     Preedit {
         text: String,
@@ -329,7 +347,16 @@ struct ImeHandleInner {
 #[derive(Clone, Default)]
 pub struct ImeHandle(Rc<RefCell<ImeHandleInner>>);
 
+impl fmt::Debug for ImeHandle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ImeHandle")
+            .field("cursor_rect", &self.cursor_rect())
+            .finish()
+    }
+}
+
 impl ImeHandle {
+    /// Creates an unbound [`ImeHandle`] with no caret rectangle set.
     #[must_use]
     pub fn new() -> Self {
         Self::default()

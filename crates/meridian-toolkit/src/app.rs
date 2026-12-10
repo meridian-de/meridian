@@ -1,5 +1,9 @@
-//! A component shown: its views kept on its surfaces, drawn again after
-//! what changes them, and what is pressed on them told to it.
+//! Runtime state and low-level surface lifecycle for [`App`](crate::App) and
+//! [`Component`](crate::surface::Component).
+//!
+//! Most applications implement [`App`](crate::App) and launch with
+//! [`Program`](crate::Program). Implement [`Component`](crate::surface::Component)
+//! when managing layer surfaces, session locks, or custom window chrome directly.
 
 mod describe;
 mod drawn;
@@ -8,6 +12,7 @@ mod shown;
 
 use std::{
     cell::{Cell, RefCell},
+    fmt,
     hash::Hash,
     rc::{Rc, Weak},
     time::Instant,
@@ -20,6 +25,7 @@ use meridian_text::Typesetter;
 
 use wayland_client::protocol::wl_surface::WlSurface;
 
+#[cfg(any(test, feature = "testing"))]
 pub(crate) use self::drawn::anchor_of;
 use self::{
     describe::{least, sized, whole},
@@ -51,12 +57,13 @@ use crate::{
     view::{Axis, DragPreview, Key, MakesIcon, Modifiers, View},
 };
 
-/// What a part of the desktop shows, described anew from its state each
-/// time a message changes it.
+/// Low-level multi-surface component for custom shells, panels, overlays, and
+/// session locks; regular desktop applications implement [`App`](crate::App).
 pub trait Component {
     /// What its views tell it, as they are used.
     type Message: Clone + 'static;
 
+    /// Applies `message` to update the component's state.
     fn update(&mut self, message: Self::Message);
 
     /// Applies `message` and reports whether [`Self::view`] needs to run again.
@@ -95,6 +102,16 @@ pub struct Context {
     pub(crate) style: Style,
     pub(crate) window: Option<WindowFacts>,
     pub(crate) size_read: Cell<bool>,
+}
+
+impl fmt::Debug for Context {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Context")
+            .field("narrow", &self.narrow())
+            .field("scale", &self.scale())
+            .field("window_state", &self.window_state())
+            .finish()
+    }
 }
 
 #[derive(Clone, Default)]
@@ -217,6 +234,7 @@ struct SurfaceRuns {
 }
 
 /// A surface showing `root`.
+#[must_use]
 pub struct Surface<M> {
     key: Key,
     role: Role,
@@ -269,7 +287,6 @@ impl<M> Surface<M> {
     /// Fading in on `spring` as it first shows. A layer surface no longer
     /// described lets go of the keyboard, the pointer and fingers at once,
     /// and fades out on `spring` before it goes.
-    #[must_use]
     pub fn fading(mut self, spring: Spring) -> Self {
         self.fading = Some(Fading {
             spring,
@@ -281,7 +298,6 @@ impl<M> Surface<M> {
 
     /// Fading in on `spring` as it first shows, from `zoom` times its size,
     /// and out to it once no longer described, as [`Surface::fading`].
-    #[must_use]
     pub fn zooming(mut self, spring: Spring, zoom: f32) -> Self {
         self.fading = Some(Fading {
             spring,
@@ -293,7 +309,6 @@ impl<M> Surface<M> {
 
     /// There at once as it first shows, and going as [`Surface::fading`]
     /// goes.
-    #[must_use]
     pub fn fading_out(mut self, spring: Spring) -> Self {
         self.fading = Some(Fading {
             spring,
@@ -307,7 +322,6 @@ impl<M> Surface<M> {
     /// view drawn and what it shows asked for all the same: shown again,
     /// it is there complete at once. As it hides, a fading one fades out,
     /// and is told gone once out; it fades in again as it shows.
-    #[must_use]
     pub fn hidden(mut self, hidden: bool) -> Self {
         self.hidden = hidden;
         self
@@ -315,7 +329,6 @@ impl<M> Surface<M> {
 
     /// Has the component told `message` once it is first drawn, for what
     /// is to change on it from how it first showed.
-    #[must_use]
     pub fn on_shown(mut self, message: M) -> Self {
         self.shown = Some(message);
         self
@@ -324,7 +337,6 @@ impl<M> Surface<M> {
     /// Has the component told `message` once it is gone, no longer
     /// described: when it fades, after it faded out, by when the compositor
     /// has given the keyboard back to what had it.
-    #[must_use]
     pub fn on_gone(mut self, message: M) -> Self {
         self.gone = Some(message);
         self
@@ -333,7 +345,6 @@ impl<M> Surface<M> {
     /// Has the component told what `made` makes of its Wayland surface,
     /// each time one is made for it: for what the compositor is told of
     /// a surface by protocols of its own.
-    #[must_use]
     pub fn on_made(mut self, made: impl Fn(WlSurface) -> M + 'static) -> Self {
         self.made = Some(Box::new(made));
         self
@@ -341,7 +352,6 @@ impl<M> Surface<M> {
 
     /// Has the component told what `went` makes of the name of the
     /// output a layer surface shows on, each time it goes on another.
-    #[must_use]
     pub fn on_output(mut self, went: impl Fn(String) -> M + 'static) -> Self {
         self.output = Some(Rc::new(went));
         self
@@ -349,7 +359,6 @@ impl<M> Surface<M> {
 
     /// Has the component told what `changed` makes of the window's active
     /// [`Output`], whenever it enters another output or that output changes.
-    #[must_use]
     pub fn on_output_info(mut self, changed: impl Fn(Option<Output>) -> M + 'static) -> Self {
         self.output_info = Some(Rc::new(changed));
         self
@@ -357,7 +366,6 @@ impl<M> Surface<M> {
 
     /// Has the component told how many of its buffers' pixels a logical
     /// pixel of the surface is, once it shows and each time that changes.
-    #[must_use]
     pub fn on_scale(mut self, changed: impl Fn(f32) -> M + 'static) -> Self {
         self.scale = Some(Rc::new(changed));
         self
@@ -366,7 +374,6 @@ impl<M> Surface<M> {
     /// Has the component told `message` when a window is asked to close,
     /// by the compositor or as the window it is a dialog of goes: it
     /// closes once no longer described.
-    #[must_use]
     pub fn on_close(mut self, message: M) -> Self {
         self.close = Some(message);
         self
@@ -376,7 +383,6 @@ impl<M> Surface<M> {
     /// component told what `taken_back` makes of the modifiers held as the
     /// compositor takes them back, which it does on a shortcut of its own
     /// until the window is focused again.
-    #[must_use]
     pub fn keeps_shortcuts(mut self, taken_back: impl Fn(Modifiers) -> M + 'static) -> Self {
         self.shortcuts = Some(Rc::new(taken_back));
         self
@@ -384,7 +390,6 @@ impl<M> Surface<M> {
 
     /// Has the component told what `changed` makes of how a window is,
     /// each time that changes.
-    #[must_use]
     pub fn on_window_state(mut self, changed: impl Fn(WindowState) -> M + 'static) -> Self {
         self.state = Some(Rc::new(changed));
         self
@@ -488,6 +493,7 @@ pub fn copy<M>(
     }
 }
 
+#[cfg(any(test, feature = "testing"))]
 pub(crate) struct LaidSurface<M> {
     pub(crate) key: Key,
     pub(crate) size: Option<(f32, f32)>,
@@ -496,6 +502,7 @@ pub(crate) struct LaidSurface<M> {
 }
 
 impl<M: 'static> Surface<M> {
+    #[cfg(any(test, feature = "testing"))]
     pub(crate) fn laid_out(mut self, style: &Style) -> LaidSurface<M> {
         self.in_style(style);
         let (size, title) = match &self.role {
@@ -591,6 +598,7 @@ pub fn lock_surface<M>(
 }
 
 /// A component running on the thread's loop, for as long as this is kept.
+#[must_use]
 pub struct Running<C: Component>(Rc<Runtime<C>>);
 
 struct Runtime<C: Component> {
@@ -1016,6 +1024,53 @@ struct ClosingPopup {
     surface: PopupSurface,
 }
 
+fn find_window<C: Component>(state: &State<C>, key: Key) -> Option<&WindowSurface> {
+    state.shown.iter().find_map(|shown| match &shown.surface {
+        Shell::Window { surface, .. } if shown.leaving.is_none() && shown.key == key => {
+            Some(surface.as_ref())
+        }
+        _ => None,
+    })
+}
+
+fn install_fullscreen_handler<C: Component + 'static>(
+    sender: &Sender<C::Message>,
+    weak: &Weak<Runtime<C>>,
+    display: &Display,
+) {
+    let weak_fs = Weak::clone(weak);
+    let display_fs = display.clone();
+    sender
+        .asks()
+        .fullscreen_window
+        .replace(Some(Rc::new(move |key, fullscreen| {
+            let Some(runtime) = weak_fs.upgrade() else {
+                return;
+            };
+            if let Ok(state) = runtime.state.try_borrow()
+                && let Some(window) = find_window(&state, key)
+            {
+                window.set_fullscreen(fullscreen);
+                display_fs.flush();
+                return;
+            }
+            let weak_idle = Weak::clone(&weak_fs);
+            let display_idle = display_fs.clone();
+            meridian_loop::idle(move || {
+                let Some(runtime) = weak_idle.upgrade() else {
+                    return;
+                };
+                let state = runtime.state.borrow();
+                if let Some(window) = find_window(&state, key) {
+                    window.set_fullscreen(fullscreen);
+                    display_idle.flush();
+                } else {
+                    tracing::warn!("no window keyed {key:?} to make fullscreen");
+                }
+            });
+        })));
+}
+
 impl<C: Component + 'static> Running<C> {
     /// Shows the component `build` makes, given what tells it messages,
     /// once the thread-default main context runs.
@@ -1032,6 +1087,7 @@ impl<C: Component + 'static> Running<C> {
                 Session::open()
             };
             sender.asks().display.replace(Some(display.clone()));
+            install_fullscreen_handler(&sender, weak, display);
             let component = build(sender.clone());
             let (asked, heard) = async_channel::unbounded();
             let weak = weak.clone();

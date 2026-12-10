@@ -2,9 +2,16 @@
 
 use meridian_canvas::{DropShadow, Filter, Point};
 
-use crate::view::{BoxShadow, Cursor, CursorHandle, Fill, Glass, Length, Paint, Widget};
+use crate::{
+    controls,
+    view::{BoxShadow, Cursor, CursorHandle, Fill, Glass, Length, Paint, Widget},
+};
 
-/// How a widget is painted: its colors, corners, border, shadows and where it is drawn.
+/// How a widget is painted: its colors, corners, border, shadows, and transforms.
+///
+/// See also [`Widget`], [`WidgetLayout`](crate::WidgetLayout),
+/// [`WidgetInput`](crate::WidgetInput), [`WidgetAccess`](crate::WidgetAccess),
+/// and [`WidgetMotion`](crate::WidgetMotion).
 pub trait WidgetLook: Widget {
     /// What its labels and symbolic icons are drawn in, and what is in it
     /// that says none of its own.
@@ -16,6 +23,7 @@ pub trait WidgetLook: Widget {
         })
     }
 
+    /// Paints the widget's background rectangle with `fill`.
     #[must_use]
     fn background(self, fill: impl Into<Fill>) -> Self {
         self.with_view(move |view| {
@@ -98,6 +106,10 @@ pub trait WidgetLook: Widget {
         })
     }
 
+    /// Rounds all four corners to `radius` logical pixels.
+    #[doc(alias = "border_radius")]
+    #[doc(alias = "corner_radius")]
+    #[doc(alias = "rounded")]
     #[must_use]
     fn radius(self, radius: impl Into<Length>) -> Self {
         let radius = radius.into().0;
@@ -161,6 +173,9 @@ pub trait WidgetLook: Widget {
         })
     }
 
+    /// Multiplies the widget's opacity (`0.0` transparent to `1.0` opaque).
+    #[doc(alias = "alpha")]
+    #[doc(alias = "transparency")]
     #[must_use]
     fn opacity(self, opacity: f32) -> Self {
         self.with_view(move |mut view| {
@@ -190,7 +205,8 @@ pub trait WidgetLook: Widget {
         })
     }
 
-    /// Cuts what is in it to its rounded rectangle.
+    /// Clips children to the widget's rounded rectangle bounds.
+    #[doc(alias = "overflow_hidden")]
     #[must_use]
     fn clip(self) -> Self {
         self.with_view(move |mut view| {
@@ -274,6 +290,9 @@ pub trait WidgetLook: Widget {
 
     /// Applies an orthogonal GPU [`meridian_canvas::Transform`] when sampling a
     /// live [`crate::FrameSink`] view, without an offscreen pass.
+    ///
+    /// Only affects [`crate::frame_sink`] views; calling this on other widgets
+    /// is a no-op.
     #[must_use]
     fn image_transform(self, transform: meridian_canvas::Transform) -> Self {
         self.with_view(move |mut view| {
@@ -289,6 +308,9 @@ pub trait WidgetLook: Widget {
     }
 
     /// Sets how a live [`crate::FrameSink`] view maps its buffer into bounds.
+    ///
+    /// Only affects [`crate::frame_sink`] views; calling this on other widgets
+    /// is a no-op.
     #[must_use]
     fn frame_fit(self, fit: super::super::FrameFit) -> Self {
         self.with_view(move |mut view| {
@@ -298,6 +320,35 @@ pub trait WidgetLook: Widget {
                 *slot = fit;
             }
             view
+        })
+    }
+    /// A row of a list on a card: filled under the pointer, and in the
+    /// accent while `chosen`, set into the card's glass then. Being chosen
+    /// is how it shows the focus, so it has no ring.
+    #[must_use]
+    fn list_item(self, chosen: bool) -> Self {
+        self.with_view(move |view| {
+            view.styled(move |look, style| {
+                if chosen {
+                    controls::chosen(look, style, true);
+                    controls::inset(look, style);
+                } else {
+                    look.hovered = Some(Paint::Foreground(style.row_hover()).into());
+                }
+                look.ringless = true;
+            })
+        })
+    }
+
+    /// An item of a view of many, as a file is: washed in the accent's
+    /// soft tint while `chosen`, and in a fainter one under the pointer,
+    /// what is on it keeping its colors, so that many chosen together
+    /// still read. Being chosen is how it shows the focus, so it has no
+    /// ring.
+    #[must_use]
+    fn washed_item(self, chosen: bool) -> Self {
+        self.with_view(move |view| {
+            view.styled(move |look, style| controls::washed(look, style, chosen))
         })
     }
 }

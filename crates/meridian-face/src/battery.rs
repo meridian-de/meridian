@@ -99,17 +99,15 @@ fn level(device: &Properties, profiles: &Properties) -> Option<Level> {
     let power = Store::desktop().get::<Power>();
     Some(Level {
         percentage,
-        charge: Charge {
-            level: (percentage / 100.0) as f32,
-            charging: state == CHARGING,
-            tint: Tint::of(
+        charge: Charge::new((percentage / 100.0) as f32)
+            .charging(state == CHARGING)
+            .tint(Tint::of(
                 percentage,
                 matches!(state, CHARGING | FULLY_CHARGED | PENDING_CHARGE),
                 saving,
                 f64::from(power.low_battery_level),
                 f64::from(power.critical_battery_level),
-            ),
-            written: false,
-        },
+            ))
+            .written(false),
     })
 }

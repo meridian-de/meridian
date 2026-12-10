@@ -6,10 +6,11 @@
 
 use meridian_toolkit::{
     Align, BoxShadow, Insets, Paint, Segment, Spring, Trace, View, Widget, WidgetInput,
-    WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion,
+    WidgetLayout, WidgetLook, WidgetMotion,
     canvas::{Color, Point},
     empty, overlay, path, stack,
     style::{Style, Tier},
+    surface::WidgetMaterial,
 };
 
 /// How far an attached part's free corners round, and flare into the edge.
@@ -279,7 +280,9 @@ fn flare_view<M>(width: f32, fill: Color, edge: Edge, start: bool) -> View<M> {
         segments.push(Segment::Line(x, y));
     }
     segments.push(Segment::Close);
-    path(segments, Trace::Fill(Paint::Color(fill))).min_size(width, width)
+    path(segments, Trace::Fill(Paint::Color(fill)))
+        .min_size(width, width)
+        .into()
 }
 
 /// The bar tier's shadow.

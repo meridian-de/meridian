@@ -12,8 +12,8 @@ use std::{
 
 use meridian_config::groups;
 use meridian_toolkit::{
-    Align, View, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial,
-    column, icon, level_slider, overlay, style::Style, symbol,
+    Align, View, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, column, icon,
+    level_slider, overlay, style::Style, surface::WidgetMaterial, symbol,
 };
 
 use super::{

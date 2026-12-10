@@ -6,9 +6,10 @@
 use meridian_applets::{Lane, Placement};
 use meridian_toolkit::meridian::LayerEvents;
 use meridian_toolkit::{
-    Align, Anchor, Insets, KeyboardInteractivity, Layer, LayerOptions, Output, Spring, Surface,
-    View, WidgetInput, WidgetLayout, WidgetLook, WidgetMotion, centered_row, empty, layer, overlay,
+    Align, Insets, Spring, View, WidgetInput, WidgetLayout, WidgetLook, WidgetMotion, centered_row,
+    empty, overlay,
     style::Style,
+    surface::{Anchor, KeyboardInteractivity, Layer, LayerOptions, Output, Surface, layer},
 };
 
 use super::{Bars, Message};
@@ -64,19 +65,17 @@ impl Bars {
     pub(super) fn strip(&self, style: &Style, output: &Output) -> Surface<Message> {
         let look = Self::look();
         let exclusive_zone = zone(look, Self::height());
-        let options = LayerOptions {
-            layer: Layer::Top,
-            anchor: Anchor::Top | Anchor::Left | Anchor::Right,
-            exclusive_zone,
+        let options = LayerOptions::new()
+            .layer(Layer::Top)
+            .anchor(Anchor::Top | Anchor::Left | Anchor::Right)
+            .exclusive_zone(exclusive_zone)
             // The app menu is for the window that has the focus, so clicking
             // the bar must leave it there.
-            keyboard: KeyboardInteractivity::None,
-            output: Some(output.name.clone()),
-            namespace: "panel".to_owned(),
+            .keyboard(KeyboardInteractivity::None)
+            .output(&output.name)
+            .namespace("panel")
             // The strip its shadow fades out in lets clicks through.
-            passive: true,
-            ..LayerOptions::default()
-        };
+            .passive(true);
         let placed: &[Placement] = self.placed.get(&output.name).map_or(&[], Vec::as_slice);
         let lanes = Lane::ALL.map(|lane| self.lane(style, look, output, lane, placed));
         let bar = self.body(style, look, output, lanes);

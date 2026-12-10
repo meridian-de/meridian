@@ -5,8 +5,8 @@
 use futures_channel::oneshot;
 use meridian_toolkit::meridian::OutputPictures;
 use meridian_toolkit::{
-    Align, Component, Context, CopyError, Display, Image, Output, Pixels, Running, Surface,
-    WidgetLayout, WidgetLook, copy, image, overlay,
+    Align, Context, Display, Image, Pixels, WidgetLayout, WidgetLook, image, overlay,
+    surface::{Component, CopyError, Output, Running, Surface, copy},
 };
 
 /// Why the desktop could not be pictured.

@@ -10,7 +10,8 @@ use meridian_desktop::DesktopEntry;
 use meridian_locale::tr;
 use meridian_toolkit::{
     Align, Axis, Font, Insets, Keysym, MenuItem, Side, View, Widget, WidgetAccess, WidgetInput,
-    WidgetLayout, WidgetLook, WidgetMaterial, column, label, lazy_grid, menu, overlay, row, scroll,
+    WidgetLayout, WidgetLook, column, label, lazy_grid, menu, overlay, row, scroll,
+    surface::WidgetMaterial,
 };
 
 use super::{

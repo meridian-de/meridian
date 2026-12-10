@@ -126,14 +126,15 @@ pub struct EmptyState<M> {
 
 /// `icon_name` large and dim over `title`, in place of what a page has
 /// none of.
+#[doc(alias = "placeholder")]
 #[track_caller]
-pub fn empty_state<M>(icon_name: &str, title: impl Into<String>) -> EmptyState<M> {
+pub fn empty_state<M>(icon_name: impl Into<String>, title: impl Into<String>) -> EmptyState<M> {
     EmptyState {
         column: crate::column(Vec::<View<M>>::new())
             .align(Align::Center, Align::Center)
             .expand()
             .into(),
-        icon_name: icon_name.to_owned(),
+        icon_name: icon_name.into(),
         title: title.into(),
         description: String::new(),
         action: None,
@@ -298,7 +299,7 @@ pub fn capsule<M>(buttons: impl IntoIterator<Item = impl IntoView<M>>) -> View<M
 /// in from its edges: a field on the toolbar, as tall as its other parts
 /// and never narrower than a circle.
 #[track_caller]
-pub fn pill<M>(content: impl IntoView<M>, room: Insets) -> View<M> {
+pub fn pill<M>(content: impl IntoView<M>, room: impl Into<Insets>) -> View<M> {
     let size = capsule_height();
     over_page(crate::overlay![content.into().margin(room)])
         .min_size(size, size)
@@ -306,6 +307,7 @@ pub fn pill<M>(content: impl IntoView<M>, room: Insets) -> View<M> {
 }
 
 /// An action on what is chosen in a list, on its [`action_pill`].
+#[must_use]
 pub struct PillAction<M> {
     symbol: String,
     name: String,
@@ -326,7 +328,6 @@ impl<M> PillAction<M> {
     }
 
     /// One that loses what is chosen, in red.
-    #[must_use]
     pub fn destructive(self) -> Self {
         Self {
             destructive: true,
@@ -458,6 +459,8 @@ pub(crate) fn switcher_capsule<M: 'static>(tabs: Vec<View<M>>) -> View<M> {
 }
 
 /// A rich tab item for [`tab_bar_items`].
+#[must_use]
+#[non_exhaustive]
 pub struct TabItem<M> {
     pub title: String,
     pub leading: Option<View<M>>,
@@ -468,7 +471,7 @@ pub struct TabItem<M> {
 }
 
 impl<M> TabItem<M> {
-    #[must_use]
+    /// Creates a closable tab titled `title`.
     pub fn new(title: impl Into<String>) -> Self {
         Self {
             title: title.into(),
@@ -480,25 +483,25 @@ impl<M> TabItem<M> {
         }
     }
 
-    #[must_use]
+    /// Places a leading widget (such as an icon or spinner) before the title.
     pub fn leading(mut self, view: impl IntoView<M>) -> Self {
         self.leading = Some(view.into());
         self
     }
 
-    #[must_use]
+    /// Sets the hover tooltip text shown over this tab.
     pub fn tooltip(mut self, tooltip: impl Into<String>) -> Self {
         self.tooltip = Some(tooltip.into());
         self
     }
 
-    #[must_use]
+    /// Displays a leading color dot identifying this tab.
     pub fn accent(mut self, color: Color) -> Self {
         self.accent = Some(color);
         self
     }
 
-    #[must_use]
+    /// Controls whether this tab displays a close button and closes on middle click.
     pub fn closable(mut self, closable: bool) -> Self {
         self.closable = closable;
         self
@@ -507,7 +510,6 @@ impl<M> TabItem<M> {
     /// Stable key matching this tab across reorders, insertions, and closes so
     /// neighboring tabs glide on [`Spring::SWIFT`] instead of swapping labels
     /// in place. Defaults to the tab's positional index when unset.
-    #[must_use]
     pub fn key(mut self, key: impl Hash) -> Self {
         self.key = Some(Key::of(key));
         self
@@ -585,20 +587,20 @@ const TAB: &str = "meridian-toolkit-tab";
 impl<M: Clone + 'static> TabBar<M> {
     /// Has a secondary press on a tab tell what `menu` makes of its index
     /// and the place pressed, for the menu to open there.
-    pub fn menu(mut self, menu: impl Fn(usize, f32, f32) -> M + 'static) -> Self {
+    pub fn on_context_menu(mut self, menu: impl Fn(usize, f32, f32) -> M + 'static) -> Self {
         self.menu = Some(Rc::new(menu));
         self
     }
 
     /// Shows a button for a new tab on a capsule of its own at the bar's
     /// end, telling `new_tab`.
-    pub fn new_tab(mut self, new_tab: M) -> Self {
+    pub fn on_new_tab(mut self, new_tab: M) -> Self {
         self.new_tab = Some(new_tab);
         self
     }
 
     /// Attaches a secondary-click menu handler to the new-tab button.
-    pub fn new_tab_menu(mut self, menu: impl Fn(f32, f32) -> M + 'static) -> Self {
+    pub fn on_new_tab_menu(mut self, menu: impl Fn(f32, f32) -> M + 'static) -> Self {
         self.new_tab_menu = Some(Rc::new(menu));
         self
     }
@@ -622,7 +624,7 @@ impl<M: Clone + 'static> TabBar<M> {
     /// a tab of any of the program's bars is carried, before the tab at an
     /// index or, at the count of tabs, after the last. The index `dragged`
     /// tells is the tab's as its drag began.
-    pub fn movable(
+    pub fn on_move(
         mut self,
         dragged: impl Fn(usize, DragPhase) -> M + 'static,
         over: impl Fn(usize) -> M + 'static,
@@ -645,7 +647,7 @@ impl<M: Clone + 'static> TabBar<M> {
     /// Has a movable tab carried off every window of the program tell what
     /// `detach` makes of its index, for the component to show it in a
     /// window of its own ([`WidgetInput::detaches`]).
-    pub fn detach(mut self, detach: impl Fn(usize) -> M + 'static) -> Self {
+    pub fn on_detach(mut self, detach: impl Fn(usize) -> M + 'static) -> Self {
         self.detach = Some(Rc::new(detach));
         self
     }
@@ -896,18 +898,38 @@ fn bar_shadow_room() -> Insets {
 
 /// A step of a path bar: its name, shown with its icon when it has one,
 /// and what a press on it tells.
+#[must_use]
+#[non_exhaustive]
 pub struct Crumb<M> {
     pub icon: Option<String>,
     pub name: String,
     pub open: M,
 }
 
+impl<M> Crumb<M> {
+    /// A path bar step labeled `name`, sending `open` when pressed.
+    pub fn new(name: impl Into<String>, open: M) -> Self {
+        Self {
+            icon: None,
+            name: name.into(),
+            open,
+        }
+    }
+
+    /// Shows the symbolic icon `icon` for this step when it is not the last.
+    pub fn icon(mut self, icon: impl Into<String>) -> Self {
+        self.icon = Some(icon.into());
+        self
+    }
+}
+
 /// Where a page is, as the steps leading to it on a capsule, the last
 /// the page itself; short of room its middle steps fold into a menu, and
 /// shorter still it scrolls across to its end.
+#[doc(alias = "breadcrumbs")]
 #[track_caller]
-pub fn path_bar<M: Clone + 'static>(crumbs: Vec<Crumb<M>>) -> View<M> {
-    steps(crumbs, None, None)
+pub fn path_bar<M: Clone + 'static>(crumbs: impl IntoIterator<Item = Crumb<M>>) -> View<M> {
+    steps(crumbs.into_iter().collect(), None, None)
 }
 
 /// A [`path_bar`] whose steps have a menu: a secondary press on one tells
@@ -915,11 +937,11 @@ pub fn path_bar<M: Clone + 'static>(crumbs: Vec<Crumb<M>>) -> View<M> {
 /// open there.
 #[track_caller]
 pub fn path_bar_with_menu<M: Clone + 'static>(
-    crumbs: Vec<Crumb<M>>,
+    crumbs: impl IntoIterator<Item = Crumb<M>>,
     menu: impl Fn(usize, f32, f32) -> M + 'static,
 ) -> View<M> {
     let menu: MenuAt<M> = Rc::new(menu);
-    steps(crumbs, Some(&menu), None)
+    steps(crumbs.into_iter().collect(), Some(&menu), None)
 }
 
 type StepWith<M> = Rc<dyn Fn(usize, View<M>) -> View<M>>;
@@ -929,13 +951,13 @@ type StepWith<M> = Rc<dyn Fn(usize, View<M>) -> View<M>>;
 /// files dropped on them, or open under a drag resting on them.
 #[track_caller]
 pub fn path_bar_with<M: Clone + 'static>(
-    crumbs: Vec<Crumb<M>>,
+    crumbs: impl IntoIterator<Item = Crumb<M>>,
     menu: impl Fn(usize, f32, f32) -> M + 'static,
     step: impl Fn(usize, View<M>) -> View<M> + 'static,
 ) -> View<M> {
     let menu: MenuAt<M> = Rc::new(menu);
     let step: StepWith<M> = Rc::new(step);
-    steps(crumbs, Some(&menu), Some(&step))
+    steps(crumbs.into_iter().collect(), Some(&menu), Some(&step))
 }
 
 const KEPT_AT_END: usize = 2;
@@ -1076,10 +1098,11 @@ mod tests {
     use meridian_text::Typesetter;
 
     use super::{CAPSULE, Crumb, capsule, path_bar, path_bar_with};
+    use crate::surface::{Component, LayerOptions, Surface, layer};
     use crate::testing::Driver;
     use crate::tree::Node;
     use crate::view::{Axis, View, WidgetInput, empty};
-    use crate::{Component, Context, DropPhase, LayerOptions, Surface, layer};
+    use crate::{Context, DropPhase};
 
     #[derive(Default)]
     struct Dropping {
@@ -1094,7 +1117,7 @@ mod tests {
         }
 
         fn view(&self, _: &Context) -> Vec<Surface<Option<usize>>> {
-            let crumbs = ["Home", "Documents", "Notes"]
+            let crumbs: Vec<Crumb<Option<usize>>> = ["Home", "Documents", "Notes"]
                 .into_iter()
                 .map(|name| Crumb {
                     icon: None,
@@ -1192,7 +1215,7 @@ mod tests {
             }
         }
         let folded_at = |width: f32| {
-            let crumbs = ["Home", "Projects", "Spiral", "Source", "Views", "Grid"]
+            let crumbs: Vec<_> = ["Home", "Projects", "Spiral", "Source", "Views", "Grid"]
                 .into_iter()
                 .map(|name| Crumb {
                     icon: None,
@@ -1235,7 +1258,7 @@ mod tests {
             }
         }
         let shown_at = |width: f32| {
-            let crumbs = ["Home", "A folder whose name goes on", LAST]
+            let crumbs: Vec<_> = ["Home", "A folder whose name goes on", LAST]
                 .into_iter()
                 .map(|name| Crumb {
                     icon: None,
@@ -1287,8 +1310,8 @@ mod tests {
             |i| i32::try_from(i).unwrap_or(0),
             |i| 10 + i32::try_from(i).unwrap_or(0),
         )
-        .new_tab(99)
-        .new_tab_menu(|_, _| 100)
+        .on_new_tab(99)
+        .on_new_tab_menu(|_, _| 100)
         .on_wheel(|dx, dy| (dx + dy) as i32)
         .into();
         let node = Node::new(bar);
@@ -1311,7 +1334,7 @@ mod tests {
                 |i| i32::try_from(i).unwrap_or(0),
                 |i| 10 + i32::try_from(i).unwrap_or(0),
             )
-            .new_tab(99)
+            .on_new_tab(99)
             .on_wheel(|_, dy| if dy > 0.0 { 1 } else { -1 })
             .focusable(false)
             .into()
@@ -1399,7 +1422,7 @@ mod tests {
             |i| i,
             |i| 100 + i,
         )
-        .new_tab(99)
+        .on_new_tab(99)
         .into();
         let node = drawn(overflowing, 260.0, 60.0);
         let scrolled = find_scroll(&node).expect("tab list scroll");
@@ -1439,11 +1462,11 @@ mod tests {
         let noop: std::rc::Rc<dyn Fn(crate::app_window::AppWindowMessage)> =
             std::rc::Rc::new(|_| {});
         let window = AppWindow::on_run(None, crate::About::default(), &noop);
-        let bar = tab_bar_items([TabItem::new("First")], 0, |_| 1_u8, |_| 2_u8).new_tab(3);
+        let bar = tab_bar_items([TabItem::new("First")], 0, |_| 1_u8, |_| 2_u8).on_new_tab(3);
         let body = Body::page(Page::new(empty::<u8>().expand()).middle(bar));
         let surface = window.managed_window(
             "main",
-            crate::WindowOptions::default(),
+            crate::surface::WindowOptions::default(),
             body,
             noop,
             std::rc::Rc::new(|| {}),
@@ -1891,7 +1914,7 @@ mod tests {
         let make = |order: &[(&str, u64)], dragged: Option<usize>| -> crate::View<usize> {
             let items = order.iter().map(|&(title, id)| TabItem::new(title).key(id));
             tab_bar_items(items, 0, |i| i, |i| 100 + i)
-                .movable(|i, _| 200 + i, |i| 300 + i)
+                .on_move(|i, _| 200 + i, |i| 300 + i)
                 .dragged(dragged)
                 .into()
         };

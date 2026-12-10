@@ -3,9 +3,10 @@
 
 use meridian_locale::tr;
 use meridian_toolkit::{
-    Align, Insets, Paint, View, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook,
-    WidgetMaterial, empty, entry, icon, label, overlay, row,
+    Align, Insets, Paint, View, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, empty, entry,
+    icon, label, overlay, row,
     style::{Style, Tier},
+    surface::WidgetMaterial,
 };
 
 use super::{

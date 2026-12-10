@@ -4,7 +4,32 @@
 //! them, so a test finds what it presses by its role and name or the text
 //! it shows:
 //!
-//! ```ignore
+//! ```
+//! use meridian_toolkit::{prelude::*, testing::AppDriver};
+//!
+//! #[derive(Default)]
+//! struct Counter {
+//!     count: u32,
+//! }
+//!
+//! impl App for Counter {
+//!     type Message = ();
+//!
+//!     fn update(&mut self, (): ()) {
+//!         self.count += 1;
+//!     }
+//!
+//!     fn body(&self, _: &Context) -> Body<()> {
+//!         Body::page(
+//!             Page::new(col![
+//!                 label(self.count.to_string()),
+//!                 button("Add One").on_press(()),
+//!             ])
+//!             .title("Counter"),
+//!         )
+//!     }
+//! }
+//!
 //! let mut counter = AppDriver::new(|_| Counter::default());
 //! counter.press("Add One");
 //! assert!(counter.shows("1"));
@@ -17,6 +42,8 @@
 
 use std::{
     cell::{Cell, RefCell},
+    fmt::Write as _,
+    hash::Hash,
     ops::{Deref, DerefMut},
     rc::Rc,
     time::{Duration, Instant},
@@ -25,18 +52,24 @@ use std::{
 use accesskit::{Action, ActionData, ActionRequest, Node as Described, NodeId as AccessId, TreeId};
 use meridian_style::{Choices, Style};
 use meridian_text::Typesetter;
+use xkbcommon::xkb;
 
 use crate::{
     about::About,
     access::{self, Asked, Role},
     app::{Component, Context},
+    app_window::AppWindowMessage,
     clipboard::{ClipboardFiles, ClipboardImage},
     draw::{Ids, unseen},
+    focus::{Clip, Focus},
     sender::{Command, Sender, Wake},
     subscription::Subscribed,
     surface::WindowOptions,
-    tree::{Node, Place},
-    view::{DragData, DropData, DropEvent, DropPhase, Key, Placed},
+    tree::{Node, Place, Shown},
+    view::{
+        DragData, DropData, DropEvent, DropPhase, Key, Keystroke, Keysym, Modifiers, Placed,
+        ScrollBounds,
+    },
     windowed::{App, Made, Windowed},
 };
 
@@ -55,6 +88,7 @@ pub struct Driver<C: Component> {
     _woken: Rc<Unwoken>,
     style: Style,
     typesetter: Typesetter,
+    default_size: (f32, f32),
     surfaces: Vec<Laid<C::Message>>,
     subscribed: Subscribed,
     described: bool,
@@ -74,6 +108,7 @@ struct Laid<M> {
     title: Option<String>,
     root: Node<M>,
     ids: Ids,
+    focus: Focus,
 }
 
 /// Settling is what the driver does after each message, so nothing waits
@@ -92,6 +127,16 @@ impl<C: Component + 'static> Driver<C> {
     ///
     /// The thread's loop cannot be made.
     pub fn new(build: impl FnOnce(Sender<C::Message>) -> C) -> Self {
+        Self::with_size(ROOM.0, ROOM.1, build)
+    }
+
+    /// Runs the component `build` makes in surfaces defaulting to `width` by
+    /// `height` logical pixels, settled once described.
+    ///
+    /// # Panics
+    ///
+    /// The thread's loop cannot be made.
+    pub fn with_size(width: f32, height: f32, build: impl FnOnce(Sender<C::Message>) -> C) -> Self {
         let looping = meridian_loop::Loop::new().expect("a loop for the test");
         let inbox = Rc::new(RefCell::new(Vec::new()));
         let woken = Rc::new(Unwoken);
@@ -112,6 +157,7 @@ impl<C: Component + 'static> Driver<C> {
             _woken: woken,
             style,
             typesetter: Typesetter::default(),
+            default_size: (width.max(1.0), height.max(1.0)),
             surfaces: Vec::new(),
             subscribed: Subscribed::new(),
             described: false,
@@ -198,7 +244,7 @@ impl<C: Component + 'static> Driver<C> {
     ///
     /// No view, or more than one, is called so and can be pressed.
     pub fn press(&mut self, name: &str) {
-        self.act(name, None, Action::Click, None);
+        self.act("press", name, None, Action::Click, None);
     }
 
     /// Presses the one view of `role` called `name`, and settles.
@@ -207,20 +253,48 @@ impl<C: Component + 'static> Driver<C> {
     ///
     /// No view of `role`, or more than one, is called so.
     pub fn press_as(&mut self, role: Role, name: &str) {
-        self.act(name, Some(role), Action::Click, None);
+        self.act("press_as", name, Some(role), Action::Click, None);
+    }
+
+    /// Presses the `index`-th (0-based) pressable view called `name`, and
+    /// settles.
+    ///
+    /// # Panics
+    ///
+    /// Fewer than `index + 1` pressable views are called `name`.
+    pub fn press_nth(&mut self, name: &str, index: usize) {
+        let (at, target, _) = self.nth("press_nth", name, index, Action::Click);
+        self.dispatch_action(at, target, Action::Click, None);
+    }
+
+    /// Presses the one pressable view keyed `key` (or inside a subtree keyed
+    /// `key`), and settles.
+    ///
+    /// # Panics
+    ///
+    /// No pressable view, or more than one, matches `key`.
+    pub fn press_key(&mut self, key: impl Hash) {
+        let (at, target, _) = self.by_key("press_key", Key::of(key), Action::Click);
+        self.dispatch_action(at, target, Action::Click, None);
     }
 
     /// Carries the files at `uris` from another program over the one view
     /// called `name` and lets go of them there with no keys held, and
-    /// settles. The view is told of the drop only if it takes them while
-    /// they are over it.
+    /// settles.
     ///
     /// # Panics
     ///
-    /// No view, or more than one, is called so.
+    /// No view, or more than one, is called `name`, or the target does not
+    /// handle or accept the drop.
     pub fn drop_files(&mut self, name: &str, uris: &[&str]) {
         let uris = uris.iter().map(|&uri| uri.to_owned()).collect();
-        self.carry(name, &DragData::Files, DropData::Files(uris), (0.5, 0.5));
+        self.carry(
+            "drop_files",
+            name,
+            &DragData::Files,
+            DropData::Files(uris),
+            (0.5, 0.5),
+        );
     }
 
     /// Carries `text` from a view of this program's over the one view
@@ -230,25 +304,44 @@ impl<C: Component + 'static> Driver<C> {
     ///
     /// # Panics
     ///
-    /// No view, or more than one, is called so.
+    /// No view, or more than one, is called `name`, or the target does not
+    /// handle or accept the drop.
     pub fn drop_text(&mut self, name: &str, text: &str, within: (f32, f32)) {
         let carried = DragData::Text(Some(text.to_owned()));
-        self.carry(name, &carried, DropData::Text(text.to_owned()), within);
+        self.carry(
+            "drop_text",
+            name,
+            &carried,
+            DropData::Text(text.to_owned()),
+            within,
+        );
     }
 
-    fn carry(&mut self, name: &str, carried: &DragData, dropped: DropData, within: (f32, f32)) {
-        let (at, target, _) = self.only(name, None, None);
+    fn carry(
+        &mut self,
+        caller: &str,
+        name: &str,
+        carried: &DragData,
+        dropped: DropData,
+        within: (f32, f32),
+    ) {
+        let (at, target, _) = self.only(caller, name, None, None);
         let laid = &self.surfaces[at];
-        let Some(view) = access::view_of(&laid.root, target) else {
-            return;
-        };
-        let Some(taker) = view.handlers.get().and_then(|h| h.carried.clone()) else {
-            return;
-        };
+        let view = access::view_of(&laid.root, target)
+            .unwrap_or_else(|| panic!("{caller}: view {name:?} is not in the laid-out tree"));
         let (x, y) = (
             view.place.x + view.place.width * within.0,
             view.place.y + view.place.height * within.1,
         );
+        let taker = view
+            .handlers
+            .get()
+            .and_then(|h| h.carried.clone())
+            .unwrap_or_else(|| {
+                panic!(
+                    "{caller}: view {name:?} at ({x:.1}, {y:.1}) has no drop handler (attach WidgetInput::on_drop)"
+                )
+            });
         let action = view.handlers.drop_action().unwrap_or_default();
         let place = Placed {
             x: view.place.x,
@@ -264,9 +357,9 @@ impl<C: Component + 'static> Driver<C> {
             y,
             place,
         };
-        let Some(over) = taker(event(DropPhase::Over)) else {
-            return;
-        };
+        let over = taker(event(DropPhase::Over)).unwrap_or_else(|| {
+            panic!("{caller}: view {name:?} at ({x:.1}, {y:.1}) rejected the drop on hover")
+        });
         let dropped = taker(event(DropPhase::Dropped(dropped)));
         self.inbox
             .borrow_mut()
@@ -283,7 +376,203 @@ impl<C: Component + 'static> Driver<C> {
     /// No field, or more than one, is called so.
     pub fn type_into(&mut self, name: &str, text: &str) {
         let data = ActionData::Value(text.into());
-        self.act(name, None, Action::SetValue, Some(data));
+        self.act("type_into", name, None, Action::SetValue, Some(data));
+    }
+
+    /// Sets the text of the `index`-th (0-based) field called `name`, and
+    /// settles.
+    ///
+    /// # Panics
+    ///
+    /// Fewer than `index + 1` fields are called `name`.
+    pub fn type_into_nth(&mut self, name: &str, index: usize, text: &str) {
+        let (at, target, _) = self.nth("type_into_nth", name, index, Action::SetValue);
+        let data = ActionData::Value(text.into());
+        self.dispatch_action(at, target, Action::SetValue, Some(data));
+    }
+
+    /// Sets the text of the one field keyed `key` (or inside a subtree keyed
+    /// `key`), and settles.
+    ///
+    /// # Panics
+    ///
+    /// No field, or more than one, matches `key`.
+    pub fn type_into_key(&mut self, key: impl Hash, text: &str) {
+        let (at, target, _) = self.by_key("type_into_key", Key::of(key), Action::SetValue);
+        let data = ActionData::Value(text.into());
+        self.dispatch_action(at, target, Action::SetValue, Some(data));
+    }
+
+    /// Sets the numeric value of a slider or spin control called `name`, and
+    /// settles.
+    ///
+    /// # Panics
+    ///
+    /// No numeric control, or more than one, is called `name`.
+    pub fn set_value(&mut self, name: &str, value: f64) {
+        let data = ActionData::NumericValue(value);
+        self.act("set_value", name, None, Action::SetValue, Some(data));
+    }
+
+    /// Increments a slider or spin control called `name` by one step, and
+    /// settles.
+    ///
+    /// # Panics
+    ///
+    /// No steppable control, or more than one, is called `name`.
+    pub fn increment(&mut self, name: &str) {
+        self.step_control("increment", name, Action::Increment);
+    }
+
+    /// Decrements a slider or spin control called `name` by one step, and
+    /// settles.
+    ///
+    /// # Panics
+    ///
+    /// No steppable control, or more than one, is called `name`.
+    pub fn decrement(&mut self, name: &str) {
+        self.step_control("decrement", name, Action::Decrement);
+    }
+
+    /// Returns the numeric value reported by the view called `name`, if any.
+    ///
+    /// # Panics
+    ///
+    /// No view, or more than one, is called `name`.
+    pub fn numeric_value_of(&self, name: &str) -> Option<f64> {
+        let (_, _, described) = self.only("numeric_value_of", name, None, None);
+        described.numeric_value()
+    }
+
+    /// Moves keyboard focus onto the view called `name`, and settles.
+    ///
+    /// # Panics
+    ///
+    /// No focusable view, or more than one, is called `name`.
+    pub fn focus(&mut self, name: &str) {
+        self.act("focus", name, None, Action::Focus, None);
+    }
+
+    /// Returns the accessible label (or text value) of the currently focused
+    /// view on the active surface, if any.
+    pub fn focused(&self) -> Option<String> {
+        for laid in &self.surfaces {
+            let Some(node_id) = laid.focus.focused() else {
+                continue;
+            };
+            let focus = access::focus_of(Some(node_id), std::iter::empty());
+            let update = access::tree(&laid.root, (Role::Window, ""), focus, &[]);
+            if update.focus != AccessId(0)
+                && let Some((_, described)) =
+                    update.nodes.iter().find(|(id, _)| *id == update.focus)
+            {
+                return described
+                    .label()
+                    .or_else(|| described.value())
+                    .map(str::to_owned);
+            }
+            for (id, described) in &update.nodes {
+                if *id != AccessId(0)
+                    && access::view_of(&laid.root, *id).and_then(crate::input::id_of)
+                        == Some(node_id)
+                {
+                    return described
+                        .label()
+                        .or_else(|| described.value())
+                        .map(str::to_owned);
+                }
+            }
+        }
+        None
+    }
+
+    /// Dispatches a keyboard shortcut or key press written in accelerator
+    /// syntax (such as `"<Control>s"`, `"<Primary>n"`, `"Tab"`, or `"Escape"`)
+    /// on the active surface, and settles.
+    ///
+    /// # Panics
+    ///
+    /// No surface is open, or `accelerator` is not a valid accelerator string.
+    pub fn shortcut(&mut self, accelerator: &str) {
+        assert!(!self.surfaces.is_empty(), "shortcut: no open surface");
+        let keystroke = parse_shortcut(accelerator);
+        let at = self
+            .surfaces
+            .iter()
+            .position(|laid| laid.focus.focused().is_some())
+            .unwrap_or(0);
+        let mut told = Vec::new();
+        let clip = {
+            let laid = &mut self.surfaces[at];
+            laid.focus
+                .key(&mut laid.root, &keystroke, &mut self.typesetter, &mut told)
+        };
+        match clip {
+            Some(Clip::Copy(text)) => self.clipboard_text = Some(text),
+            Some(Clip::Paste(id)) => {
+                if let Some(text) = self.clipboard_text.clone() {
+                    let laid = &mut self.surfaces[at];
+                    let pasted = crate::entry::Secret::from(text.as_str());
+                    laid.focus.paste(&mut laid.root, id, &pasted, &mut told);
+                }
+            }
+            None => {}
+        }
+        let changed = self.apply_focus_pressed(at);
+        if changed {
+            self.relayout(at);
+        }
+        self.inbox.borrow_mut().extend(told);
+        self.settle();
+    }
+
+    /// Scrolls the first scrollable view on the active surface by `by` logical
+    /// pixels (positive scrolls forward, negative scrolls back), re-lays out,
+    /// and settles.
+    ///
+    /// # Panics
+    ///
+    /// No scrollable view exists in the current tree.
+    pub fn scroll(&mut self, by: f32) {
+        let mut told = Vec::new();
+        let mut scrolled_at = None;
+        for (at, laid) in self.surfaces.iter_mut().enumerate() {
+            if apply_first_scroll(&mut laid.root, by, &mut told) {
+                scrolled_at = Some(at);
+                break;
+            }
+        }
+        let Some(at) = scrolled_at else {
+            panic!("scroll: no scrollable view in the current tree");
+        };
+        self.relayout(at);
+        self.inbox.borrow_mut().extend(told);
+        self.settle();
+    }
+
+    /// Scrolls the scrollable view associated with `name` (either `name`
+    /// itself, a scrollable descendant inside it, or its nearest scrollable
+    /// ancestor) by `by` logical pixels, re-lays out, and settles.
+    ///
+    /// # Panics
+    ///
+    /// No view, or more than one, is called `name`, or no scrollable view
+    /// encloses or lies inside it.
+    pub fn scroll_in(&mut self, name: &str, by: f32) {
+        let (at, target, _) = self.only("scroll_in", name, None, None);
+        let target_ptr = access::view_of(&self.surfaces[at].root, target).map_or_else(
+            || panic!("scroll_in: view {name:?} is not in the laid-out tree"),
+            std::ptr::from_ref,
+        );
+        let mut told = Vec::new();
+        let ok = apply_scroll_for_target(&mut self.surfaces[at].root, target_ptr, by, &mut told);
+        assert!(
+            ok,
+            "scroll_in: view {name:?} has no enclosing or nested scrollable view"
+        );
+        self.relayout(at);
+        self.inbox.borrow_mut().extend(told);
+        self.settle();
     }
 
     /// Whether a view shows `text`, or is called it.
@@ -308,7 +597,7 @@ impl<C: Component + 'static> Driver<C> {
     ///
     /// No view, or more than one, is called so.
     pub fn value_of(&self, name: &str) -> Option<String> {
-        let (_, _, described) = self.only(name, None, None);
+        let (_, _, described) = self.only("value_of", name, None, None);
         described.value().map(str::to_owned)
     }
 
@@ -369,11 +658,11 @@ impl<C: Component + 'static> Driver<C> {
     ///
     /// No view, or more than one, is called `name`, or none has a context menu.
     pub fn open_context_menu(&mut self, name: &str) {
-        let (at, target, _) = self.only(name, None, None);
+        let (at, target, _) = self.only("open_context_menu", name, None, None);
         let Some(id) =
             access::view_of(&self.surfaces[at].root, target).and_then(crate::input::id_of)
         else {
-            panic!("view {name:?} has no canvas id");
+            panic!("open_context_menu: view {name:?} has no canvas id");
         };
         assert!(
             self.surfaces[at].root.open_context_menu(
@@ -385,15 +674,37 @@ impl<C: Component + 'static> Driver<C> {
                 },
                 false,
             ),
-            "view {name:?} has no context menu"
+            "open_context_menu: view {name:?} has no context menu"
         );
         self.relayout(at);
+    }
+
+    fn apply_focus_pressed(&mut self, at: usize) -> bool {
+        let laid = &mut self.surfaces[at];
+        let mut any = false;
+        for id in std::mem::take(&mut laid.focus.pressed.opened) {
+            any |= laid.root.open_popover(id, true);
+        }
+        for (id, page) in std::mem::take(&mut laid.focus.pressed.switches) {
+            any |= laid.root.switch_stack(id, page);
+        }
+        for id in std::mem::take(&mut laid.focus.pressed.toggles_reveal) {
+            any |= laid.root.toggle_reveal(id);
+        }
+        for id in std::mem::take(&mut laid.focus.pressed.toggles_expand) {
+            any |= laid.root.toggle_expand(id);
+        }
+        for menu in std::mem::take(&mut laid.focus.pressed.context_menus) {
+            any |= laid.root.open_context_menu(menu, false);
+        }
+        any
     }
 
     fn relayout(&mut self, at: usize) {
         let laid = &mut self.surfaces[at];
         let (width, height) = laid.size;
-        laid.root.allocate_root(
+        laid.focus.allocate(
+            &mut laid.root,
             Place {
                 x: 0.0,
                 y: 0.0,
@@ -404,13 +715,18 @@ impl<C: Component + 'static> Driver<C> {
         );
         unseen(&mut laid.root, &mut self.typesetter, &mut laid.ids);
         layout_popovers(&mut laid.root, &mut self.typesetter, &mut laid.ids);
+        let mut focus_told = Vec::new();
+        laid.focus.tell(&mut laid.root, &mut focus_told);
+        laid.focus.mark(&mut laid.root);
+        self.inbox.borrow_mut().extend(focus_told);
     }
 
     /// Lays each surface out at `width` by `height`, as a window resized
     /// is, and settles.
     pub fn resize(&mut self, width: f32, height: f32) {
+        self.default_size = (width.max(1.0), height.max(1.0));
         for laid in &mut self.surfaces {
-            laid.size = (width, height);
+            laid.size = self.default_size;
         }
         self.described = false;
         self.settle();
@@ -418,7 +734,8 @@ impl<C: Component + 'static> Driver<C> {
 
     fn described(&self) -> impl Iterator<Item = (usize, AccessId, Described)> + '_ {
         self.surfaces.iter().enumerate().flat_map(|(at, laid)| {
-            let update = access::tree(&laid.root, (Role::Window, ""), None, &[]);
+            let focus = access::focus_of(laid.focus.focused(), std::iter::empty());
+            let update = access::tree(&laid.root, (Role::Window, ""), focus, &[]);
             update
                 .nodes
                 .into_iter()
@@ -426,35 +743,195 @@ impl<C: Component + 'static> Driver<C> {
         })
     }
 
-    fn only(
+    fn matching(
         &self,
         name: &str,
         role: Option<Role>,
         action: Option<Action>,
+    ) -> Vec<(usize, AccessId, Described)> {
+        let matches_role_action = |described: &Described| {
+            role.is_none_or(|role| described.role() == role.kind())
+                && action.is_none_or(|action| described.supports_action(action))
+        };
+        let by_label: Vec<_> = self
+            .described()
+            .filter(|(_, _, described)| {
+                described.label() == Some(name) && matches_role_action(described)
+            })
+            .collect();
+        if !by_label.is_empty() {
+            return by_label;
+        }
+        self.described()
+            .filter(|(_, _, described)| {
+                described.label().is_none()
+                    && described.value() == Some(name)
+                    && matches_role_action(described)
+            })
+            .collect()
+    }
+
+    fn step_control(&mut self, caller: &str, name: &str, action: Action) {
+        let mut found = self.matching(name, None, Some(action));
+        if found.len() == 1 {
+            let (at, target, _) = found.remove(0);
+            self.dispatch_action(at, target, action, None);
+            return;
+        }
+        if found.is_empty()
+            && let Some((at, button)) = self.find_spin_step_button(name, action)
+        {
+            self.dispatch_action(at, button, Action::Click, None);
+            return;
+        }
+        let (at, target, _) = self.only(caller, name, None, Some(action));
+        self.dispatch_action(at, target, action, None);
+    }
+
+    fn find_spin_step_button(&self, name: &str, action: Action) -> Option<(usize, AccessId)> {
+        let step_label = match action {
+            Action::Increment => crate::i18n::tr!("increase"),
+            Action::Decrement => crate::i18n::tr!("decrease"),
+            _ => return None,
+        };
+        let groups = self.matching(name, Some(Role::Group), None);
+        if groups.len() != 1 {
+            return None;
+        }
+        let (at, group_id, _) = &groups[0];
+        let laid = &self.surfaces[*at];
+        let focus = access::focus_of(laid.focus.focused(), std::iter::empty());
+        let update = access::tree(&laid.root, (Role::Window, ""), focus, &[]);
+        let mut stack = vec![*group_id];
+        let mut found = None;
+        while let Some(id) = stack.pop() {
+            let Some((_, described)) = update.nodes.iter().find(|(listed, _)| *listed == id) else {
+                continue;
+            };
+            if described.role() == accesskit::Role::Button
+                && described.supports_action(Action::Click)
+                && described.label() == Some(step_label.as_str())
+            {
+                if found.is_some() {
+                    return None;
+                }
+                found = Some((*at, id));
+            }
+            stack.extend(described.children().iter().copied());
+        }
+        found
+    }
+
+    fn only(
+        &self,
+        caller: &str,
+        name: &str,
+        role: Option<Role>,
+        action: Option<Action>,
     ) -> (usize, AccessId, Described) {
+        let mut found = self.matching(name, role, action);
+        match found.len() {
+            1 => found.remove(0),
+            0 => {
+                let candidates: Vec<String> = self
+                    .described()
+                    .filter(|(_, _, described)| {
+                        described.label().is_some()
+                            || described.value().is_some()
+                            || described.numeric_value().is_some()
+                    })
+                    .map(|(_, _, described)| describe_candidate(&described))
+                    .collect();
+                let role_note = role.map_or(String::new(), |r| format!(" of role {r:?}"));
+                let action_note = action.map_or(String::new(), |a| format!(" supporting {a:?}"));
+                panic!(
+                    "{caller}: no view called {name:?}{role_note}{action_note}; visible views: {candidates:?}"
+                );
+            }
+            many => {
+                let matches: Vec<String> = found
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, (_, _, described))| {
+                        format!("[{idx}] {}", describe_candidate(described))
+                    })
+                    .collect();
+                panic!(
+                    "{caller}: {many} views called {name:?} (disambiguate with press_as, press_nth, or press_key): {matches:?}"
+                );
+            }
+        }
+    }
+
+    fn nth(
+        &self,
+        caller: &str,
+        name: &str,
+        index: usize,
+        action: Action,
+    ) -> (usize, AccessId, Described) {
+        let mut found = self.matching(name, None, Some(action));
+        if index < found.len() {
+            return found.swap_remove(index);
+        }
+        let matches: Vec<String> = found
+            .iter()
+            .enumerate()
+            .map(|(idx, (_, _, described))| format!("[{idx}] {}", describe_candidate(described)))
+            .collect();
+        panic!(
+            "{caller}: index {index} out of range for {name:?} ({} matching views: {matches:?})",
+            found.len()
+        );
+    }
+
+    fn by_key(&self, caller: &str, key: Key, action: Action) -> (usize, AccessId, Described) {
         let mut found: Vec<_> = self
             .described()
-            .filter(|(_, _, described)| described.label() == Some(name))
-            .filter(|(_, _, described)| role.is_none_or(|role| described.role() == role.kind()))
-            .filter(|(_, _, described)| {
-                action.is_none_or(|action| described.supports_action(action))
+            .filter(|(_, _, described)| described.supports_action(action))
+            .filter(|(at, id, _)| {
+                access::view_of(&self.surfaces[*at].root, *id).is_some_and(|target| {
+                    subtree_has_key(&self.surfaces[*at].root, key, false, target)
+                })
             })
             .collect();
         match found.len() {
             1 => found.remove(0),
-            0 => panic!(
-                "no view called {name:?}{}; the views called something: {:?}",
-                action.map_or(String::new(), |action| format!(" that takes {action:?}")),
-                self.described()
-                    .filter_map(|(_, _, described)| described.label().map(str::to_owned))
-                    .collect::<Vec<_>>()
-            ),
-            many => panic!("{many} views called {name:?}: tell them apart with press_as"),
+            0 => panic!("{caller}: no view supporting {action:?} matches key {key:?}"),
+            many => {
+                let matches: Vec<String> = found
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, (_, _, described))| {
+                        format!("[{idx}] {}", describe_candidate(described))
+                    })
+                    .collect();
+                panic!(
+                    "{caller}: {many} views supporting {action:?} match key {key:?}: {matches:?}"
+                );
+            }
         }
     }
 
-    fn act(&mut self, name: &str, role: Option<Role>, action: Action, data: Option<ActionData>) {
-        let (at, target, _) = self.only(name, role, Some(action));
+    fn act(
+        &mut self,
+        caller: &str,
+        name: &str,
+        role: Option<Role>,
+        action: Action,
+        data: Option<ActionData>,
+    ) {
+        let (at, target, _) = self.only(caller, name, role, Some(action));
+        self.dispatch_action(at, target, action, data);
+    }
+
+    fn dispatch_action(
+        &mut self,
+        at: usize,
+        target: AccessId,
+        action: Action,
+        data: Option<ActionData>,
+    ) {
         let request = ActionRequest {
             action,
             target_tree: TreeId::ROOT,
@@ -497,7 +974,12 @@ impl<C: Component + 'static> Driver<C> {
                 }
                 self.described = false;
             }
-            Some(Asked::Focus(_)) | None => {}
+            Some(Asked::Focus(id)) => {
+                laid.focus.focus_on(id);
+                laid.focus.tell(&mut laid.root, &mut told);
+                laid.focus.mark(&mut laid.root);
+            }
+            None => {}
         }
         self.inbox.borrow_mut().extend(told);
         self.settle();
@@ -523,16 +1005,20 @@ impl<C: Component + 'static> Driver<C> {
                 laid
             } else {
                 let root = Node::new(view);
+                let mut focus = Focus::default();
+                focus.keyboard(true);
                 Laid {
                     key,
-                    size: size.unwrap_or(ROOM),
+                    size: size.unwrap_or(self.default_size),
                     title,
                     root,
                     ids: Ids::default(),
+                    focus,
                 }
             };
             let (width, height) = laid.size;
-            laid.root.allocate_root(
+            laid.focus.allocate(
+                &mut laid.root,
                 Place {
                     x: 0.0,
                     y: 0.0,
@@ -544,6 +1030,8 @@ impl<C: Component + 'static> Driver<C> {
             unseen(&mut laid.root, &mut self.typesetter, &mut laid.ids);
             layout_popovers(&mut laid.root, &mut self.typesetter, &mut laid.ids);
             let mut told = Vec::new();
+            laid.focus.tell(&mut laid.root, &mut told);
+            laid.focus.mark(&mut laid.root);
             laid.root.tell_laid_out(&mut told);
             self.inbox.borrow_mut().extend(told);
             laid_out.push(laid);
@@ -555,9 +1043,14 @@ impl<C: Component + 'static> Driver<C> {
         for command in commands {
             match command {
                 Command::Focus(key, typing) => {
+                    let mut focus_told = Vec::new();
                     for laid in &mut self.surfaces {
-                        laid.root.ask_focus_keyed(key, typing);
+                        if laid.root.ask_focus_keyed(key, typing) {
+                            laid.focus.tell(&mut laid.root, &mut focus_told);
+                            laid.focus.mark(&mut laid.root);
+                        }
                     }
+                    self.inbox.borrow_mut().extend(focus_told);
                 }
                 Command::Reveal(key, centered) => {
                     for laid in &mut self.surfaces {
@@ -591,6 +1084,153 @@ impl<C: Component + 'static> Driver<C> {
             }
         }
     }
+}
+
+fn describe_candidate(described: &Described) -> String {
+    let mut out = format!("{:?}", described.role());
+    if let Some(label) = described.label() {
+        let _ = write!(out, " {label:?}");
+    }
+    if let Some(value) = described.value() {
+        let _ = write!(out, " value={value:?}");
+    } else if let Some(num) = described.numeric_value() {
+        let _ = write!(out, " value={num}");
+    }
+    if described.is_disabled() {
+        out.push_str(" (disabled)");
+    }
+    out
+}
+
+fn subtree_has_key<M>(node: &Node<M>, key: Key, in_keyed: bool, target: &Node<M>) -> bool {
+    let matched = in_keyed || node.key == Some(key);
+    if std::ptr::eq(node, target) {
+        return matched;
+    }
+    for child in &node.children {
+        if node.shown.shows(child) && subtree_has_key(child, key, matched, target) {
+            return true;
+        }
+    }
+    node.popover
+        .as_ref()
+        .is_some_and(|popover| subtree_has_key(&popover.root, key, matched, target))
+}
+
+fn parse_shortcut(accelerator: &str) -> Keystroke {
+    let parsed = meridian_desktop::accelerator::parse(accelerator)
+        .unwrap_or_else(|| panic!("shortcut: invalid accelerator {accelerator:?}"));
+    let keysym = xkb::keysym_from_name(parsed.key, xkb::KEYSYM_CASE_INSENSITIVE);
+    assert!(
+        keysym != Keysym::NoSymbol,
+        "shortcut: unknown key {:?} in accelerator {accelerator:?}",
+        parsed.key
+    );
+    let modifiers = Modifiers {
+        shift: parsed.shift,
+        control: parsed.control,
+        alt: parsed.alt,
+        logo: parsed.super_key,
+        ..Modifiers::default()
+    };
+    Keystroke {
+        keysym,
+        plain: keysym,
+        text: String::new(),
+        modifiers,
+        pressed: true,
+        repeat: false,
+        keycode: 0,
+        latin_keysym: None,
+    }
+}
+
+fn scroll_node<M>(node: &mut Node<M>, by: f32, told: &mut Vec<M>) -> bool {
+    let Shown::Scroll(scrolled) = &mut node.shown else {
+        return false;
+    };
+    scrolled.cancel_glide();
+    scrolled.overscroll = 0.0;
+    scrolled.offset = (scrolled.offset + by).clamp(0.0, scrolled.most);
+    if let Some(on_scrolled) = node.handlers.get().and_then(|h| h.scrolled.as_ref()) {
+        told.push(on_scrolled(scrolled.offset));
+    }
+    if let Some(on_bounds) = node.handlers.get().and_then(|h| h.scrolled_bounds.as_ref()) {
+        told.push(on_bounds(ScrollBounds {
+            offset: scrolled.offset,
+            viewport: scrolled.shown,
+            content: scrolled.most + scrolled.shown,
+            max_offset: scrolled.most,
+            at_end: scrolled.offset >= scrolled.most - 0.5,
+        }));
+    }
+    true
+}
+
+fn apply_first_scroll<M>(node: &mut Node<M>, by: f32, told: &mut Vec<M>) -> bool {
+    if scroll_node(node, by, told) {
+        return true;
+    }
+    for child in &mut node.children {
+        if node.shown.shows(child) && apply_first_scroll(child, by, told) {
+            return true;
+        }
+    }
+    node.popover
+        .as_mut()
+        .is_some_and(|popover| apply_first_scroll(&mut popover.root, by, told))
+}
+
+enum TargetScroll {
+    NotFound,
+    NeedAncestor,
+    Done,
+}
+
+fn apply_scroll_for_target<M>(
+    node: &mut Node<M>,
+    target: *const Node<M>,
+    by: f32,
+    told: &mut Vec<M>,
+) -> bool {
+    matches!(
+        scroll_for_target(node, target, by, told),
+        TargetScroll::Done
+    )
+}
+
+fn scroll_for_target<M>(
+    node: &mut Node<M>,
+    target: *const Node<M>,
+    by: f32,
+    told: &mut Vec<M>,
+) -> TargetScroll {
+    if std::ptr::eq(node, target) {
+        return if apply_first_scroll(node, by, told) {
+            TargetScroll::Done
+        } else {
+            TargetScroll::NeedAncestor
+        };
+    }
+    let mut state = TargetScroll::NotFound;
+    for child in &mut node.children {
+        if !node.shown.shows(child) {
+            continue;
+        }
+        state = scroll_for_target(child, target, by, told);
+        if !matches!(state, TargetScroll::NotFound) {
+            break;
+        }
+    }
+    if matches!(state, TargetScroll::NotFound)
+        && let Some(popover) = &mut node.popover
+    {
+        state = scroll_for_target(&mut popover.root, target, by, told);
+    }
+    if matches!(state, TargetScroll::NeedAncestor) && scroll_node(node, by, told) {
+        return TargetScroll::Done;
+    }
+    state
 }
 
 fn layout_popovers<M>(node: &mut Node<M>, typesetter: &mut Typesetter, ids: &mut Ids) {
@@ -631,13 +1271,21 @@ impl<A: App> AppDriver<A> {
     /// Runs the app `build` makes, given what tells it messages, in a
     /// main window 800 by 600.
     pub fn new(build: impl FnOnce(Sender<A::Message>) -> A) -> Self {
+        Self::with_size(ROOM.0, ROOM.1, build)
+    }
+
+    /// Runs the app `build` makes in a main window sized `width` by `height`
+    /// logical pixels.
+    pub fn with_size(width: f32, height: f32, build: impl FnOnce(Sender<A::Message>) -> A) -> Self {
+        let width = width.max(1.0);
+        let height = height.max(1.0);
         let made = Made {
-            options: WindowOptions::default(),
+            options: WindowOptions::default().size(width.round() as u32, height.round() as u32),
             about: About::default(),
             shortcuts: Vec::new(),
             keeps_running: false,
         };
-        Self(Driver::new(|sender| {
+        Self(Driver::with_size(width, height, |sender| {
             Windowed::new(&sender, None, made, build)
         }))
     }
@@ -686,7 +1334,7 @@ impl<A: App> AppDriver<A> {
     pub fn set_window_state(&mut self, state: crate::WindowState) {
         self.0
             .component
-            .send_window_message(crate::AppWindowMessage::State(state));
+            .send_window_message(AppWindowMessage::State(state));
         self.0.settle();
     }
 
@@ -732,10 +1380,14 @@ impl<A: App> DerefMut for AppDriver<A> {
 mod tests {
     use std::rc::Rc;
 
-    use super::Driver;
+    use super::{AppDriver, Driver};
     use crate::{
-        Component, Context, Surface, View, WidgetLayout, WindowOptions, empty, sender::Sender,
-        window,
+        App, Body, Context, Page, Steps, View, Widget, WidgetAccess, WidgetInput, WidgetLayout,
+        button, empty, entry, label,
+        sender::Sender,
+        slider, spin_row,
+        surface::{Component, Surface, WindowOptions, window},
+        view::{Axis, lazy_list, scroll},
     };
 
     #[derive(Debug, Clone, PartialEq)]
@@ -779,10 +1431,7 @@ mod tests {
             }));
             vec![window(
                 "main",
-                WindowOptions {
-                    size: (120, 40),
-                    ..WindowOptions::default()
-                },
+                WindowOptions::default().size(120, 40),
                 content,
             )]
         }
@@ -800,5 +1449,155 @@ mod tests {
             assert!(component.received.contains(&Msg::SizedSent(120.0, 40.0)));
             assert!(component.received.contains(&Msg::LeftOutSent(vec![1])));
         });
+    }
+
+    #[derive(Clone, Debug, PartialEq)]
+    enum RichMsg {
+        Delete(usize),
+        Volume(f32),
+        Copies(f64),
+        Saved,
+        FirstText(String),
+        SecondText(String),
+        Scrolled(f32),
+    }
+
+    struct RichApp {
+        deleted: Vec<usize>,
+        volume: f32,
+        copies: f64,
+        saves: usize,
+        first_text: String,
+        second_text: String,
+        last_scroll: f32,
+    }
+
+    impl Default for RichApp {
+        fn default() -> Self {
+            Self {
+                deleted: Vec::new(),
+                volume: 0.5,
+                copies: 2.0,
+                saves: 0,
+                first_text: String::new(),
+                second_text: String::new(),
+                last_scroll: 0.0,
+            }
+        }
+    }
+
+    impl App for RichApp {
+        type Message = RichMsg;
+
+        fn update(&mut self, message: RichMsg) {
+            match message {
+                RichMsg::Delete(idx) => self.deleted.push(idx),
+                RichMsg::Volume(v) => self.volume = v,
+                RichMsg::Copies(v) => self.copies = v,
+                RichMsg::Saved => self.saves += 1,
+                RichMsg::FirstText(text) => self.first_text = text,
+                RichMsg::SecondText(text) => self.second_text = text,
+                RichMsg::Scrolled(at) => self.last_scroll = at,
+            }
+        }
+
+        fn body(&self, _: &Context) -> Body<RichMsg> {
+            let content = crate::col![
+                button("Delete").on_press(RichMsg::Delete(0)).key("del-0"),
+                button("Delete").on_press(RichMsg::Delete(1)).key("del-1"),
+                slider(self.volume, |value, _| RichMsg::Volume(value)).accessible_name("Volume"),
+                spin_row(
+                    "Copies",
+                    self.copies,
+                    Steps::new(1.0, 10.0, 1.0),
+                    RichMsg::Copies,
+                ),
+                entry(&self.first_text)
+                    .placeholder("Note")
+                    .on_input(RichMsg::FirstText)
+                    .autofocus()
+                    .key("note-0"),
+                entry(&self.second_text)
+                    .placeholder("Note")
+                    .on_input(RichMsg::SecondText)
+                    .key("note-1"),
+                scroll(
+                    Axis::Down,
+                    lazy_list(60, 40.0, |at| {
+                        label(format!("Row {at}")).min_height(40.0).key(at)
+                    }),
+                )
+                .min_height(120.0)
+                .on_scrolled(RichMsg::Scrolled),
+            ]
+            .shortcut("<Control>s", RichMsg::Saved);
+            Body::page(Page::new(content).title("Rich"))
+        }
+    }
+
+    #[test]
+    fn driver_supports_with_size_disambiguation_numeric_focus_shortcut_and_scroll() {
+        let mut driver = AppDriver::with_size(640.0, 480.0, |_| RichApp::default());
+        assert_eq!(driver.focused().as_deref(), Some("Note"));
+
+        driver.press_nth("Delete", 1);
+        driver.press_key("del-0");
+        assert_eq!(driver.with(|app| app.deleted.clone()), vec![1, 0]);
+
+        driver.type_into_nth("Note", 1, "second");
+        driver.type_into_key("note-0", "first");
+        assert_eq!(driver.with(|app| app.first_text.clone()), "first");
+        assert_eq!(driver.with(|app| app.second_text.clone()), "second");
+
+        driver.set_value("Volume", 75.0);
+        assert_eq!(driver.numeric_value_of("Volume"), Some(75.0));
+        driver.increment("Volume");
+        assert!((driver.with(|app| app.volume) - 0.80).abs() < 1e-4);
+        driver.decrement("Copies");
+        assert!((driver.with(|app| app.copies) - 1.0).abs() < 1e-4);
+
+        driver.focus("Volume");
+        assert_eq!(driver.focused().as_deref(), Some("Volume"));
+
+        driver.shortcut("<Control>s");
+        assert_eq!(driver.with(|app| app.saves), 1);
+
+        driver.scroll(200.0);
+        assert!(driver.with(|app| app.last_scroll) >= 199.0);
+        driver.scroll_in("Row 5", 100.0);
+        assert!(driver.with(|app| app.last_scroll) >= 299.0);
+    }
+
+    #[test]
+    fn only_and_drop_diagnostics_name_caller_and_candidates() {
+        let mut driver = AppDriver::new(|_| RichApp::default());
+
+        let missing = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            driver.type_into("MissingField", "abc");
+        }))
+        .expect_err("missing field must panic");
+        let missing_msg = missing.downcast_ref::<String>().map_or("", String::as_str);
+        assert!(missing_msg.contains("type_into:"), "got: {missing_msg}");
+        assert!(missing_msg.contains("visible views:"), "got: {missing_msg}");
+
+        let dup = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            driver.press("Delete");
+        }))
+        .expect_err("duplicate button must panic");
+        let dup_msg = dup.downcast_ref::<String>().map_or("", String::as_str);
+        assert!(dup_msg.contains("press: 2 views"), "got: {dup_msg}");
+        assert!(dup_msg.contains("press_nth"), "got: {dup_msg}");
+
+        let unhandled_drop = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            driver.drop_files("Volume", &["file:///tmp/x"]);
+        }))
+        .expect_err("unhandled drop must panic");
+        let drop_msg = unhandled_drop
+            .downcast_ref::<String>()
+            .map_or("", String::as_str);
+        assert!(
+            drop_msg.contains("drop_files:") && drop_msg.contains("no drop handler"),
+            "got: {drop_msg}"
+        );
     }
 }

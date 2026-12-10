@@ -19,6 +19,8 @@ const DIALOG_MOST: f32 = 560.0;
 
 /// The app an about dialog tells of.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[must_use]
+#[non_exhaustive]
 pub struct About {
     /// The icon's name in the icon theme, as the app id.
     pub icon: String,
@@ -37,61 +39,61 @@ pub struct About {
 }
 
 impl About {
-    #[must_use]
+    /// Sets the themed icon name shown at the top of the about dialog.
     pub fn icon(mut self, icon: impl Into<String>) -> Self {
         self.icon = icon.into();
         self
     }
 
-    #[must_use]
+    /// Sets the application display name.
     pub fn name(mut self, name: impl Into<String>) -> Self {
         self.name = name.into();
         self
     }
 
-    #[must_use]
+    /// Sets the application version string.
     pub fn version(mut self, version: impl Into<String>) -> Self {
         self.version = version.into();
         self
     }
 
-    #[must_use]
+    /// Sets the author or developer name.
     pub fn developer(mut self, developer: impl Into<String>) -> Self {
         self.developer = developer.into();
         self
     }
 
-    #[must_use]
+    /// Sets the homepage URL shown in the about dialog.
     pub fn website(mut self, website: impl Into<String>) -> Self {
         self.website = Some(website.into());
         self
     }
 
-    #[must_use]
+    /// Sets the issue-tracker URL shown in the about dialog.
     pub fn issues(mut self, issues: impl Into<String>) -> Self {
         self.issues = Some(issues.into());
         self
     }
 
-    #[must_use]
+    /// Sets the SPDX license identifier (for example `"MIT OR Apache-2.0"`).
     pub fn license(mut self, license: impl Into<String>) -> Self {
         self.license = license.into();
         self
     }
 
-    #[must_use]
+    /// Sets the copyright line shown in the about dialog.
     pub fn copyright(mut self, copyright: impl Into<String>) -> Self {
         self.copyright = copyright.into();
         self
     }
 
-    #[must_use]
+    /// Sets the short description displayed below the version.
     pub fn comments(mut self, comments: impl Into<String>) -> Self {
         self.comments = comments.into();
         self
     }
 
-    #[must_use]
+    /// Sets translator credits shown in the credits section when non-empty.
     pub fn translators(mut self, translators: impl Into<String>) -> Self {
         self.translators = translators.into();
         self
@@ -99,38 +101,36 @@ impl About {
 }
 
 /// Builds an [`About`] populated from the calling crate's Cargo package
-/// metadata (`CARGO_PKG_NAME`, `CARGO_PKG_VERSION`, `CARGO_PKG_AUTHORS`,
+/// metadata (`CARGO_PKG_VERSION`, `CARGO_PKG_AUTHORS`, `CARGO_PKG_DESCRIPTION`,
 /// `CARGO_PKG_LICENSE`, `CARGO_PKG_HOMEPAGE` / `CARGO_PKG_REPOSITORY`).
+///
+/// Leaves `name` and `icon` empty so [`crate::Program::about`] fills them from
+/// [`crate::Program::name`] and [`crate::Program::new`]; chain `.name(...)` or
+/// `.icon(...)` to override either.
 #[macro_export]
 macro_rules! about {
     () => {{
-        $crate::About {
-            icon: ::std::string::String::new(),
-            name: ::core::env!("CARGO_PKG_NAME").to_owned(),
-            version: ::core::env!("CARGO_PKG_VERSION").to_owned(),
-            developer: ::core::option_env!("CARGO_PKG_AUTHORS")
-                .unwrap_or("")
-                .split(':')
-                .next()
-                .unwrap_or("")
-                .trim()
-                .to_owned(),
-            website: ::core::option_env!("CARGO_PKG_HOMEPAGE")
-                .filter(|s| !s.is_empty())
-                .map(::std::string::ToOwned::to_owned)
-                .or_else(|| {
-                    ::core::option_env!("CARGO_PKG_REPOSITORY")
-                        .filter(|s| !s.is_empty())
-                        .map(::std::string::ToOwned::to_owned)
-                }),
-            issues: None,
-            license: ::core::option_env!("CARGO_PKG_LICENSE")
-                .unwrap_or("")
-                .to_owned(),
-            copyright: ::std::string::String::new(),
-            comments: ::std::string::String::new(),
-            translators: ::std::string::String::new(),
+        let raw_author = ::core::option_env!("CARGO_PKG_AUTHORS")
+            .unwrap_or("")
+            .split(':')
+            .next()
+            .unwrap_or("");
+        let developer = match raw_author.split_once('<') {
+            ::core::option::Option::Some((person, _)) => person.trim(),
+            ::core::option::Option::None => raw_author.trim(),
+        };
+        let mut about = $crate::About::default()
+            .version(::core::env!("CARGO_PKG_VERSION"))
+            .developer(developer)
+            .license(::core::option_env!("CARGO_PKG_LICENSE").unwrap_or(""))
+            .comments(::core::option_env!("CARGO_PKG_DESCRIPTION").unwrap_or(""));
+        if let ::core::option::Option::Some(url) = ::core::option_env!("CARGO_PKG_HOMEPAGE")
+            .filter(|s| !s.is_empty())
+            .or_else(|| ::core::option_env!("CARGO_PKG_REPOSITORY").filter(|s| !s.is_empty()))
+        {
+            about = about.website(url);
         }
+        about
     }};
 }
 

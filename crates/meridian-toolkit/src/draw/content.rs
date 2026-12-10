@@ -1,8 +1,8 @@
 //! What a node shows itself, its paths, text, fields and glyphs.
 
 use meridian_canvas::{
-    Cap, Color, FillRule, Glyph, Icon, Image, ImageId, Join, NodeData, PathElement, Point, Rect,
-    Rectangle, Spinner, Stroke, Text, Transform,
+    Color, Glyph, Icon, Image, ImageId, NodeData, PathElement, Point, Rect, Rectangle, Spinner,
+    Stroke, Text, Transform,
 };
 use meridian_style::alpha;
 use meridian_text::{Set, Spot};
@@ -252,9 +252,15 @@ impl Drawing<'_> {
     }
 
     fn path(&self, path: &view::Path, place: Place) -> NodeData {
-        let at = |x: f32, y: f32| Point {
-            x: x * place.width,
-            y: y * place.height,
+        let at = |x: f32, y: f32| {
+            if path.pixels {
+                Point { x, y }
+            } else {
+                Point {
+                    x: x * place.width,
+                    y: y * place.height,
+                }
+            }
         };
         let elements = path
             .segments
@@ -262,21 +268,25 @@ impl Drawing<'_> {
             .map(|segment| match *segment {
                 Segment::Move(x, y) => PathElement::Move(at(x, y)),
                 Segment::Line(x, y) => PathElement::Line(at(x, y)),
+                Segment::Quad(cx, cy, x, y) => PathElement::Quadratic(at(cx, cy), at(x, y)),
+                Segment::Cubic(c1x, c1y, c2x, c2y, x, y) => {
+                    PathElement::Cubic(at(c1x, c1y), at(c2x, c2y), at(x, y))
+                }
                 Segment::Close => PathElement::Close,
             })
             .collect();
         let paint = match path.trace {
             Trace::Fill(paint) => meridian_canvas::Paint::Fill {
-                rule: FillRule::NonZero,
+                rule: path.fill_rule,
                 color: paint.over(self.foreground),
             },
             Trace::Line(width, paint) => meridian_canvas::Paint::Stroke(Stroke {
                 width,
-                cap: Cap::Round,
-                join: Join::Round,
-                miter_limit: 4.0,
-                dashes: Vec::new(),
-                dash_offset: 0.0,
+                cap: path.cap,
+                join: path.join,
+                miter_limit: path.miter_limit,
+                dashes: path.dashes.clone(),
+                dash_offset: path.dash_offset,
                 color: paint.over(self.foreground),
             }),
         };

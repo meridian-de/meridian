@@ -22,7 +22,10 @@ use meridian_video::{
 };
 use rustix::event::{PollFd, PollFlags, poll};
 
-use crate::image::{ColorEncoding, FramePusher, OwnedDmabuf, OwnedDmabufPlane};
+use crate::{
+    error::ArcError,
+    image::{ColorEncoding, FramePusher, OwnedDmabuf, OwnedDmabufPlane},
+};
 
 use super::VideoError;
 
@@ -77,6 +80,7 @@ pub(super) struct SharedState {
     pub duration_ms: AtomicU64,
     pub error: Mutex<Option<String>>,
     pub notify: Option<Box<dyn Fn() + Send + Sync>>,
+    pub watchers: Mutex<Vec<async_channel::Sender<()>>>,
 }
 
 impl SharedState {
@@ -137,6 +141,11 @@ impl SharedState {
     pub(super) fn signal(&self) {
         if let Some(notify) = &self.notify {
             notify();
+        }
+        let mut watchers = self.watchers.lock().unwrap_or_else(PoisonError::into_inner);
+        watchers.retain(|tx| !tx.is_closed());
+        for tx in watchers.iter() {
+            let _ = tx.try_send(());
         }
     }
 }
@@ -245,7 +254,10 @@ pub(super) fn open_hardware_first(
             return Ok(Box::new(vulkan));
         }
     }
-    Ok(Box::new(CpuDecoder::open(video.codec, size)?))
+    Ok(Box::new(
+        CpuDecoder::open(video.codec, size)
+            .map_err(|err| VideoError::Decode(ArcError::new(err)))?,
+    ))
 }
 
 pub(super) fn open_vulkan_decoder(

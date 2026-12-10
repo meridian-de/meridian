@@ -1,7 +1,9 @@
 use meridian_testing::{Session, wait_until};
 use meridian_toolkit::{
-    Align, Anchor, Band, Component, Context, Display, Insets, KeyboardInteractivity, Layer,
-    LayerOptions, Running, Sorted, Surface, TableColumn, View, WidgetLayout, label, layer, overlay,
+    Align, Band, Context, Display, Insets, Sorted, TableColumn, View, WidgetLayout, label, overlay,
+    surface::{
+        Anchor, Component, KeyboardInteractivity, Layer, LayerOptions, Running, Surface, layer,
+    },
     table,
 };
 
@@ -51,21 +53,19 @@ impl Component for Files {
                 1 => format!("{} KB", row * 3),
                 _ => "Text".to_owned(),
             };
-            label(text).into()
+            label(text)
         })
         .sorted(Some(sorted), Told::Sort)
         .on_press(|row, _| Told::Open(row))
-        .selected(move |row| chosen == Some(row));
+        .row_selected(move |row| chosen == Some(row));
         vec![layer(
             "files",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                keyboard: KeyboardInteractivity::Exclusive,
-                size: (400, 300),
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .keyboard(KeyboardInteractivity::Exclusive)
+                .size(400, 300)
+                .namespace("test"),
             files,
         )]
     }
@@ -182,19 +182,17 @@ impl Component for Few {
 
     fn view(&self, _: &Context) -> Vec<Surface<Option<Band>>> {
         let files = table([TableColumn::new("Name")], 3, |row, _| {
-            label(format!("notes-{row}.txt")).into()
+            label(format!("notes-{row}.txt"))
         })
         .on_band(Some);
         vec![layer(
             "files",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                keyboard: KeyboardInteractivity::Exclusive,
-                size: (400, 300),
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .keyboard(KeyboardInteractivity::Exclusive)
+                .size(400, 300)
+                .namespace("test"),
             overlay![View::from(files).margin(Insets::all(8.0))].expand(),
         )]
     }

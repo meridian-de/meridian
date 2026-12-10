@@ -6,10 +6,13 @@ use meridian_locale::tr;
 use std::{cell::Cell, hash::Hash, rc::Rc};
 
 use meridian_toolkit::{
-    Align, Anchor, Component, Context, Entry, Font, Insets, KeyboardInteractivity, Keysym, Label,
-    Layer, LayerOptions, Secret, Sender, Spring, Surface, View, Widget, WidgetAccess, WidgetInput,
-    WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion, entry, entry_row, icon, label, layer,
-    overlay, password_entry, row, suffix,
+    Align, Context, Entry, Font, Insets, Keysym, Label, Secret, Sender, Spring, View, Widget,
+    WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMotion, entry, entry_row, icon,
+    label, overlay, password_entry, row, suffix,
+    surface::{
+        Anchor, Component, KeyboardInteractivity, Layer, LayerOptions, Surface, WidgetMaterial,
+        layer,
+    },
 };
 
 /// Total card width including padding; long text wraps inside this width.
@@ -186,14 +189,12 @@ impl Component for Overlay {
         vec![
             layer(
                 shown,
-                LayerOptions {
-                    layer: Layer::Overlay,
-                    anchor: Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right,
-                    exclusive_zone: -1,
-                    keyboard: KeyboardInteractivity::Exclusive,
-                    namespace: "authentication".to_owned(),
-                    ..LayerOptions::default()
-                },
+                LayerOptions::new()
+                    .layer(Layer::Overlay)
+                    .anchor(Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right)
+                    .exclusive_zone(-1)
+                    .keyboard(KeyboardInteractivity::Exclusive)
+                    .namespace("authentication"),
                 dimmed,
             )
             .fading(Spring::SWIFT),

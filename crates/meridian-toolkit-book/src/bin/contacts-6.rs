@@ -1,12 +1,6 @@
-// ANCHOR: all
-use meridian_toolkit::prelude::*;
 use std::{fs, io, path::PathBuf, time::Duration};
 
-use meridian_toolkit::{
-    Align, App, Axis, Body, Context, Insets, Page, Program, Sender, Task, View, avatar, banner,
-    button, card_list, column, empty_state, entry, entry_row, icon_button, index_bar, list_row,
-    overlay, scroll, search_entry, section, sections, toast,
-};
+use meridian_toolkit::prelude::*;
 
 const ID: &str = "com.example.AddressBook";
 /// How long a removed contact can be brought back.
@@ -14,7 +8,6 @@ const UNDO_FOR: Duration = Duration::from_secs(5);
 /// Room kept clear beside the list for its index of letters.
 const INDEX_ROOM: f32 = 24.0;
 
-// ANCHOR: contact
 #[derive(Clone, PartialEq)]
 struct Contact {
     name: String,
@@ -75,16 +68,13 @@ fn write(lines: &str) -> io::Result<()> {
 }
 // ANCHOR_END: file
 
-// ANCHOR: initial
 fn initial(name: &str) -> String {
     name.chars()
         .find(|character| !character.is_whitespace())
         .filter(|character| character.is_alphabetic())
         .map_or_else(|| "#".to_owned(), |letter| letter.to_uppercase().collect())
 }
-// ANCHOR_END: initial
 
-// ANCHOR: matches
 /// Whether `contact` is one searched for with `wanted`, in lower case: by
 /// their name, or by the digits of their number.
 fn matches(contact: &Contact, wanted: &str) -> bool {
@@ -93,10 +83,7 @@ fn matches(contact: &Contact, wanted: &str) -> bool {
     contact.name.to_lowercase().contains(wanted)
         || (!wanted_digits.is_empty() && digits(&contact.phone).contains(&wanted_digits))
 }
-// ANCHOR_END: matches
-// ANCHOR_END: contact
 
-// ANCHOR: message
 #[derive(Clone)]
 enum Message {
     Open(usize),
@@ -114,9 +101,7 @@ enum Message {
     Read(Option<Vec<Contact>>),
     Written(bool),
 }
-// ANCHOR_END: message
 
-// ANCHOR: draft
 #[derive(Clone, Copy, PartialEq)]
 enum Field {
     Name,
@@ -130,9 +115,7 @@ struct Draft {
     name: String,
     phone: String,
 }
-// ANCHOR_END: draft
 
-// ANCHOR: state
 struct AddressBook {
     contacts: Vec<Contact>,
     open: Option<usize>,
@@ -170,9 +153,7 @@ impl AddressBook {
         }
     }
 }
-// ANCHOR_END: state
 
-// ANCHOR: list
 impl AddressBook {
     // ANCHOR: search
     fn list(&self) -> View<Message> {
@@ -184,14 +165,9 @@ impl AddressBook {
             .filter(|(_, contact)| matches(contact, &wanted))
             .collect();
         let search =
-            search_entry(&self.search, "Search contacts", Message::Search).margin(Insets {
-                top: 0.0,
-                right: 12.0,
-                bottom: 0.0,
-                left: 12.0,
-            });
+            search_entry(&self.search, "Search contacts", Message::Search).margin(Insets::x(12.0));
         let shown = if self.reading.is_some() {
-            column![].into()
+            col![].into()
         } else if self.contacts.is_empty() {
             empty_state("avatar-default-symbolic", "No Contacts")
                 .description("Contacts you add show here.")
@@ -203,18 +179,8 @@ impl AddressBook {
         } else {
             self.sections(&found)
         };
-        let failed = self.failed.map(|text| {
-            banner(text).margin(Insets {
-                top: 0.0,
-                right: 12.0,
-                bottom: 0.0,
-                left: 12.0,
-            })
-        });
-        column![..failed, search, shown]
-            .spacing(12.0)
-            .expand()
-            .into()
+        let failed = self.failed.map(|text| banner(text).margin(Insets::x(12.0)));
+        col![..failed, search, shown].spacing(12.0).expand().into()
     }
     // ANCHOR_END: search
 
@@ -227,7 +193,7 @@ impl AddressBook {
             }
             let row = list_row(contact.name.clone())
                 .subtitle(contact.phone.clone())
-                .prefix(avatar(36.0, &contact.name))
+                .prefix(avatar(&contact.name, 36.0))
                 .on_press(Message::Open(at))
                 .list_item(self.open == Some(at))
                 .key(at);
@@ -236,21 +202,13 @@ impl AddressBook {
             }
         }
         let letters: Vec<String> = sections.iter().map(|(letter, _)| letter.clone()).collect();
-        // ANCHOR: groups
         let groups = column(
             sections
                 .into_iter()
                 .map(|(letter, rows)| section(letter.clone()).rows(rows).key(letter)),
         )
         .spacing(18.0)
-        .margin(Insets {
-            top: 0.0,
-            right: INDEX_ROOM,
-            bottom: 12.0,
-            left: 12.0,
-        });
-        // ANCHOR_END: groups
-        // ANCHOR: index
+        .margin(Insets::new(0.0, INDEX_ROOM, 12.0, 12.0));
         let list = scroll(Axis::Down, groups).expand();
         // One section needs no index to jump around in.
         if letters.len() < 2 {
@@ -261,16 +219,13 @@ impl AddressBook {
         })
         .align(Align::End, Align::Center);
         overlay![list, index].expand().into()
-        // ANCHOR_END: index
     }
 }
-// ANCHOR_END: list
 
-// ANCHOR: details
 fn details(contact: &Contact) -> Page<Message> {
     let phone = list_row(contact.phone.clone()).subtitle("Mobile");
     let content = sections([
-        View::from(avatar(96.0, &contact.name).align(Align::Center, Align::Start)),
+        View::from(avatar(&contact.name, 96.0).align(Align::Center, Align::Start)),
         section("Phone").rows([phone]).into(),
     ]);
     Page::scrolled(content)
@@ -278,9 +233,7 @@ fn details(contact: &Contact) -> Page<Message> {
         .action(button("Remove").destructive().on_press(Message::Remove))
         .action(button("Edit").on_press(Message::Edit))
 }
-// ANCHOR_END: details
 
-// ANCHOR: save
 impl AddressBook {
     fn save(&mut self) {
         let Some(draft) = self.draft.take() else {
@@ -299,9 +252,7 @@ impl AddressBook {
         self.open = self.contacts.iter().position(|contact| *contact == saved);
     }
 }
-// ANCHOR_END: save
 
-// ANCHOR: remove
 impl AddressBook {
     fn remove(&mut self) {
         let Some(at) = self.open.take() else {
@@ -321,7 +272,6 @@ impl AddressBook {
         self.open = self.contacts.iter().position(|known| *known == contact);
     }
 }
-// ANCHOR_END: remove
 
 // ANCHOR: store
 impl AddressBook {
@@ -344,7 +294,6 @@ impl AddressBook {
 }
 // ANCHOR_END: store
 
-// ANCHOR: form
 impl Draft {
     fn page(&self, narrow: bool) -> Page<Message> {
         let field = |title: &str, field: Field, text: &str| {
@@ -379,12 +328,10 @@ impl Draft {
         page.action(save)
     }
 }
-// ANCHOR_END: form
 
 impl App for AddressBook {
     type Message = Message;
 
-    // ANCHOR: update
     fn update(&mut self, message: Message) {
         match message {
             Message::Open(at) => self.open = Some(at),
@@ -449,9 +396,7 @@ impl App for AddressBook {
             Message::Cancel => self.draft = None,
         }
     }
-    // ANCHOR_END: update
 
-    // ANCHOR: view
     fn body(&self, cx: &Context) -> Body<Message> {
         let narrow = cx.narrow();
         let chosen = self.open.and_then(|at| self.contacts.get(at));
@@ -465,7 +410,6 @@ impl App for AddressBook {
             )),
         };
         let new = icon_button("list-add-symbolic", "New Contact").on_press(Message::New);
-        // ANCHOR: toast
         let told = self.removed.as_ref().map(|contact| {
             toast(format!("{} was removed", contact.name), Message::Forget)
                 .action("Undo", Message::Undo)
@@ -475,9 +419,7 @@ impl App for AddressBook {
             .action(new)
             .shortcut("<Control>n", Message::New)
             .over(told)
-        // ANCHOR_END: toast
     }
-    // ANCHOR_END: view
 }
 
 fn main() -> std::process::ExitCode {
@@ -487,4 +429,3 @@ fn main() -> std::process::ExitCode {
         .min_size(360, 480)
         .run(|sender| AddressBook::new(&sender))
 }
-// ANCHOR_END: all

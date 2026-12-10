@@ -2,7 +2,8 @@ use std::process::Command;
 
 use meridian_testing::{Session, wait_until};
 use meridian_toolkit::{
-    App, Body, Component, Context, Page, Program, Sender, Surface, WindowOptions, label, window,
+    App, Body, Context, Page, Program, Sender, label,
+    surface::{Component, Surface, WindowOptions, window},
 };
 
 const AS_PROGRAM: &str = "MERIDIAN_TOOLKIT_PROGRAM";
@@ -33,11 +34,7 @@ impl Component for Closing {
         vec![
             window(
                 "main",
-                WindowOptions {
-                    title: "Closing".to_owned(),
-                    app_id: ID.to_owned(),
-                    ..WindowOptions::default()
-                },
+                WindowOptions::new().title("Closing").app_id(ID),
                 label("Open"),
             )
             .on_close(Told::Close),

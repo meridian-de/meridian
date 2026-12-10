@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
+    fmt,
     fs::File,
     os::unix::{fs::FileExt, net::UnixStream},
     path::PathBuf,
@@ -70,7 +71,9 @@ use crate::drawing::{self, OwnDrawing};
 use crate::{
     carry::Taking,
     clipboard::Clipboard,
-    draw, lock,
+    draw,
+    error::ArcError,
+    lock,
     outputs::{Output, Outputs},
     picture::Pictures,
     protocol::{
@@ -85,6 +88,7 @@ use crate::{
 
 /// Hardware-preferred dmabuf formats and target device for a tranche.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct DmabufTranche {
     pub target_device: u64,
     pub formats: Vec<(u32, u64)>,
@@ -93,6 +97,7 @@ pub struct DmabufTranche {
 
 /// Default dmabuf feedback advertised by the compositor.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct DmabufFeedback {
     pub main_device: u64,
     pub tranches: Vec<DmabufTranche>,
@@ -106,32 +111,49 @@ pub struct SharedVulkan {
 }
 
 #[cfg(feature = "own-drawing")]
+impl fmt::Debug for SharedVulkan {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SharedVulkan").finish_non_exhaustive()
+    }
+}
+
+#[cfg(feature = "own-drawing")]
 impl SharedVulkan {
+    /// Returns the shared Vulkan logical device used for in-process drawing.
     pub fn device(&self) -> &Arc<meridian_vulkan::Device> {
         &self.device
     }
 }
 
 /// Why there is no connection to Meridian.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, thiserror::Error)]
+#[non_exhaustive]
 pub enum Error {
     #[error("cannot reach the compositor: {0}")]
-    Connect(#[from] wayland_client::ConnectError),
+    Connect(#[source] ArcError),
     #[error("cannot list the compositor's globals: {0}")]
-    Globals(#[from] wayland_client::globals::GlobalError),
+    Globals(#[source] ArcError),
     #[error("the compositor has no {0}")]
     Missing(&'static str),
     #[error("the compositor did not answer: {0}")]
-    Unanswered(#[from] DispatchError),
-    #[cfg(feature = "own-drawing")]
+    Unanswered(#[source] ArcError),
     #[error("cannot draw: {0}")]
-    Drawing(#[from] meridian_vulkan::VulkanError),
+    Drawing(#[source] ArcError),
 }
 
 /// A connection to Meridian. Its events are read on the thread's loop,
 /// which has to run for anything to show.
 #[derive(Clone)]
 pub struct Display(pub(crate) Rc<Shared>);
+
+impl fmt::Debug for Display {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Display")
+            .field("lost", &self.0.lost.get())
+            .field("draws_itself", &self.draws_itself())
+            .finish()
+    }
+}
 
 pub(crate) struct Shared {
     pub(crate) connection: Connection,
@@ -283,7 +305,9 @@ impl Display {
     /// # Errors
     /// When there is none, or it lacks a global the toolkit needs.
     pub fn connect() -> Result<Self, Error> {
-        Self::on(Connection::connect_to_env()?)
+        Self::on(
+            Connection::connect_to_env().map_err(|error| Error::Connect(ArcError::new(error)))?,
+        )
     }
 
     /// Talks to the compositor over `stream`.
@@ -291,7 +315,10 @@ impl Display {
     /// # Errors
     /// When it lacks a global the toolkit needs.
     pub fn from_socket(stream: UnixStream) -> Result<Self, Error> {
-        Self::on(Connection::from_socket(stream)?)
+        Self::on(
+            Connection::from_socket(stream)
+                .map_err(|error| Error::Connect(ArcError::new(error)))?,
+        )
     }
 
     fn on(connection: Connection) -> Result<Self, Error> {
@@ -299,18 +326,23 @@ impl Display {
             not(feature = "own-drawing"),
             expect(unused_mut, reason = "mut needed only by own_drawing")
         )]
-        let (globals, mut queue) = registry_queue_init::<Heard>(&connection)?;
+        let (globals, mut queue) = registry_queue_init::<Heard>(&connection)
+            .map_err(|error| Error::Globals(ArcError::new(error)))?;
         let handle = queue.handle();
         let compositor = globals
             .bind(&handle, 4..=6, ())
-            .map_err(|_| Error::Missing("wl_compositor"))?;
+            .map_err(|_| Error::Missing("wl_compositor (v4..=6)"))?;
         let layer_shell = globals.bind(&handle, 1..=4, ()).ok();
         let wm_base = globals
             .bind(&handle, 3..=7, ())
-            .map_err(|_| Error::Missing("xdg_wm_base"))?;
+            .map_err(|_| Error::Missing("xdg_wm_base (v3..=7)"))?;
         let manager: Option<MeridianCanvasManagerV1> = globals.bind(&handle, 1..=10, ()).ok();
         let shm: Option<WlShm> = globals.bind(&handle, 1..=1, ()).ok();
         let dmabuf: Option<ZwpLinuxDmabufV1> = globals.bind(&handle, 3..=5, ()).ok();
+        #[cfg_attr(
+            not(feature = "own-drawing"),
+            expect(unused_mut, reason = "mut needed only by own_drawing")
+        )]
         let mut heard = bind_heard(&globals, &handle);
         let compositor_feedback = manager.as_ref().and_then(|_| {
             dmabuf
@@ -334,7 +366,9 @@ impl Display {
             }
             #[cfg(not(feature = "own-drawing"))]
             {
-                return Err(Error::Missing("meridian_canvas_manager_v1"));
+                return Err(Error::Missing(
+                    "meridian_canvas_manager_v1 (enable the own-drawing feature to draw on other compositors)",
+                ));
             }
         };
         let bound = Globals {
@@ -1034,7 +1068,9 @@ fn own_drawing(
         },
     };
     // The device and what blurs, as the compositor tells them.
-    queue.roundtrip(heard)?;
+    queue
+        .roundtrip(heard)
+        .map_err(|error| Error::Unanswered(ArcError::new(error)))?;
     if let Some(feedback) = feedback {
         feedback.destroy();
     }
@@ -1044,12 +1080,8 @@ fn own_drawing(
         .filter(|(fourcc, _)| *fourcc == drm_fourcc::DrmFourcc::Argb8888 as u32)
         .map(|&(_, modifier)| modifier)
         .collect();
-    Ok(OwnDrawing::open(
-        heard.main_device,
-        bound,
-        &offered,
-        handle,
-    )?)
+    OwnDrawing::open(heard.main_device, bound, &offered, handle)
+        .map_err(|error| Error::Drawing(ArcError::new(error)))
 }
 
 impl Heard {

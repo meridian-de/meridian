@@ -17,7 +17,8 @@ use std::rc::Rc;
 
 use meridian_toolkit::{
     Align, DragData, Insets, MenuItem, Paint, Side, Spring, View, Widget, WidgetAccess,
-    WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion, menu, overlay, paint, row,
+    WidgetInput, WidgetLayout, WidgetLook, WidgetMotion, menu, overlay, paint, row,
+    surface::WidgetMaterial,
 };
 
 use super::{

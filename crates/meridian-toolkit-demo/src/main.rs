@@ -5,34 +5,30 @@ mod pages;
 
 use std::io::{self, IsTerminal as _};
 
-use meridian_toolkit::{
-    About, Align, Answer, App, Body, Context, DragPhase, Font, Insets, PillAction, Program, Secret,
-    Sorted, View, Widget, WidgetInput, WidgetLayout, WidgetLook, alert, button, column, dialog,
-    icon, label, sidebar, sidebar_item, sidebar_title, toast,
-};
+use meridian_toolkit::{prelude::*, style};
 use tracing_subscriber::{EnvFilter, filter::LevelFilter};
 
 const ID: &str = "org.meridian.ToolkitDemo";
 const SIDES: f32 = 16.0;
-const PARTS: [Page; 4] = [Page::Buttons, Page::Controls, Page::Lists, Page::Text];
-const PATTERNS: [Page; 3] = [Page::Navigation, Page::Feedback, Page::Tables];
+const PARTS: [DemoPage; 4] = [
+    DemoPage::Buttons,
+    DemoPage::Controls,
+    DemoPage::Lists,
+    DemoPage::Text,
+];
+const PATTERNS: [DemoPage; 3] = [DemoPage::Navigation, DemoPage::Feedback, DemoPage::Tables];
 
 fn main() -> std::process::ExitCode {
     init_logging();
-    let about = About {
-        icon: "applications-engineering-symbolic".to_owned(),
-        name: "Toolkit Demo".to_owned(),
-        version: env!("CARGO_PKG_VERSION").to_owned(),
-        developer: "Meridian".to_owned(),
-        license: env!("CARGO_PKG_LICENSE").to_owned(),
-        ..About::default()
-    };
+    let about = about!()
+        .icon("applications-engineering-symbolic")
+        .developer("Meridian");
     Program::new(ID)
         .name("Toolkit Demo")
         .size(900, 640)
         .min_size(360, 480)
         .about(about)
-        .run(|_| Demo::new())
+        .run(Demo::new)
 }
 
 fn init_logging() {
@@ -49,7 +45,7 @@ fn init_logging() {
 
 /// A page of the demo, of one kind of widget.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Page {
+pub enum DemoPage {
     Buttons,
     Controls,
     Lists,
@@ -59,7 +55,7 @@ pub enum Page {
     Tables,
 }
 
-impl Page {
+impl DemoPage {
     fn title(self) -> &'static str {
         match self {
             Self::Buttons => "Buttons",
@@ -87,7 +83,7 @@ impl Page {
 
 #[derive(Debug, Clone)]
 pub enum Message {
-    Open(Page),
+    Open(DemoPage),
     Switched,
     Checked(usize),
     Radio(usize),
@@ -107,7 +103,7 @@ pub enum Message {
     NewTab,
     DragTab(usize, DragPhase),
     TabOver(usize),
-    Toast(Option<String>),
+    Toast(String),
     Ask(bool),
     Discard,
     Dialog(bool),
@@ -120,8 +116,8 @@ pub enum Message {
 
 /// What every page shows, as it was last left.
 pub struct Demo {
-    open: Page,
-    told: Option<String>,
+    open: DemoPage,
+    sender: Sender<Message>,
     asking: bool,
     dialog: bool,
     pub(crate) switched: bool,
@@ -165,10 +161,10 @@ impl Demo {
         }
     }
 
-    fn new() -> Self {
+    fn new(sender: Sender<Message>) -> Self {
         Self {
-            open: Page::Buttons,
-            told: None,
+            open: DemoPage::Buttons,
+            sender,
             asking: false,
             dialog: false,
             switched: true,
@@ -200,7 +196,7 @@ impl Demo {
     }
 
     fn sidebar(&self) -> View<Message> {
-        let rows = |pages: &[Page]| -> Vec<View<Message>> {
+        let rows = |pages: &[DemoPage]| -> Vec<View<Message>> {
             pages
                 .iter()
                 .map(|&page| {
@@ -233,7 +229,7 @@ impl Demo {
             );
         }
         if self.dialog {
-            let content = column![
+            let content = col![
                 label("A dialog holds what is asked or shown for a moment, over its window.")
                     .wrap(),
                 button("Done")
@@ -249,9 +245,6 @@ impl Demo {
                     .into(),
             );
         }
-        if let Some(text) = &self.told {
-            over.push(toast(text.clone(), Message::Toast(None)).into());
-        }
         over
     }
 }
@@ -263,14 +256,14 @@ impl Demo {
         } else {
             "A pattern parts make together"
         };
-        column![
+        col![
             icon(self.open.icon(), 64.0).align(Align::Center, Align::Start),
             label(self.open.title())
                 .font(Font::TITLE)
                 .align(Align::Center, Align::Start),
             label(kind)
                 .wrap()
-                .opacity(meridian_toolkit::style::DIM)
+                .opacity(style::DIM)
                 .align(Align::Center, Align::Start),
         ]
         .spacing(12.0)
@@ -328,11 +321,11 @@ impl App for Demo {
                     self.dragged_tab = Some((from, to));
                 }
             }
-            Message::Toast(text) => self.told = text,
+            Message::Toast(text) => self.sender.toast(text),
             Message::Ask(asking) => self.asking = asking,
             Message::Discard => {
                 self.asking = false;
-                self.told = Some("Changes discarded".to_owned());
+                self.sender.toast("Changes discarded");
             }
             Message::Dialog(open) => self.dialog = open,
             Message::Banner(shown) => self.banner = shown,
@@ -341,37 +334,36 @@ impl App for Demo {
             Message::Choose(at) => self.chosen[at] = !self.chosen[at],
             Message::ChosenDone(done) => {
                 let count = self.chosen.iter().filter(|&&chosen| chosen).count();
-                self.told = Some(format!("{count} {done}"));
+                self.sender.toast(format!("{count} {done}"));
                 self.chosen = [false; 3];
             }
         }
     }
 
     fn body(&self, _: &Context) -> Body<Message> {
-        let page = meridian_toolkit::Page::scrolled(self.page(self.open)).title(self.open.title());
         let chosen = self.chosen.iter().filter(|&&chosen| chosen).count();
-        let page = if self.open == Page::Lists && chosen > 0 {
-            page.action_pill([
-                PillAction::new(
-                    "send-to-symbolic",
-                    "Share",
-                    Some(Message::ChosenDone("shared")),
-                ),
-                PillAction::new(
-                    "insert-link-symbolic",
-                    "Merge",
-                    (chosen > 1).then_some(Message::ChosenDone("merged")),
-                ),
-                PillAction::new(
-                    "user-trash-symbolic",
-                    "Delete",
-                    Some(Message::ChosenDone("deleted")),
-                )
-                .destructive(),
-            ])
-        } else {
-            page
-        };
+        let page = Page::scrolled(self.page(self.open))
+            .title(self.open.title())
+            .when(self.open == DemoPage::Lists && chosen > 0, |page| {
+                page.action_pill([
+                    PillAction::new(
+                        "send-to-symbolic",
+                        "Share",
+                        Some(Message::ChosenDone("shared")),
+                    ),
+                    PillAction::new(
+                        "insert-link-symbolic",
+                        "Merge",
+                        (chosen > 1).then_some(Message::ChosenDone("merged")),
+                    ),
+                    PillAction::new(
+                        "user-trash-symbolic",
+                        "Delete",
+                        Some(Message::ChosenDone("deleted")),
+                    )
+                    .destructive(),
+                ])
+            });
         Body::sidebar(self.sidebar(), page)
             .info(self.details())
             .over(self.over())
@@ -382,11 +374,11 @@ impl App for Demo {
 mod tests {
     use meridian_toolkit::testing::AppDriver;
 
-    use super::{Demo, PARTS, PATTERNS};
+    use super::{Demo, DemoPage, PARTS, PATTERNS};
 
     #[test]
     fn every_page_opens_from_the_sidebar() {
-        let mut demo = AppDriver::new(|_| Demo::new());
+        let mut demo = AppDriver::new(Demo::new);
         for page in PARTS.into_iter().chain(PATTERNS) {
             demo.press(page.title());
             assert_eq!(demo.with(|demo| demo.open), page);
@@ -395,12 +387,12 @@ mod tests {
 
     #[test]
     fn a_narrow_window_picks_a_page_from_its_sidebar_and_shows_details_when_asked() {
-        let mut demo = AppDriver::new(|_| Demo::new());
+        let mut demo = AppDriver::new(Demo::new);
         demo.press("Tables");
         demo.resize(500.0, 640.0);
         demo.press("Show Sidebar");
         demo.press("Lists");
-        assert_eq!(demo.with(|demo| demo.open), super::Page::Lists);
+        assert_eq!(demo.with(|demo| demo.open), DemoPage::Lists);
         demo.press("Window Menu");
         demo.press("Show Details");
         assert!(demo.shows("A part every app is made of"));

@@ -508,8 +508,10 @@ pub(crate) fn drawn_edits<M: 'static>(
     sent(view, width, height).1
 }
 
+#[cfg(any(test, feature = "testing"))]
 struct Framed;
 
+#[cfg(any(test, feature = "testing"))]
 impl Pictures for Framed {
     fn picture(&mut self, _: &Path, _: (f32, f32), _: bool) -> Option<(ImageId, (u32, u32))> {
         Some((ImageId(5), (400, 200)))
@@ -525,18 +527,22 @@ impl Pictures for Framed {
     }
 }
 
+#[cfg(any(test, feature = "testing"))]
 struct Unnamed;
 
+#[cfg(any(test, feature = "testing"))]
 impl Fonts for Unnamed {
     fn font(&mut self, _: &mut Typesetter, _: &FontData, _: &[i16]) -> Option<FontId> {
         Some(FontId(0))
     }
 }
 
+#[cfg(any(test, feature = "testing"))]
 pub(crate) fn unseen<M>(node: &mut Node<M>, typesetter: &mut Typesetter, ids: &mut Ids) {
     drawn_with(node, typesetter, ids, &mut Vec::new());
 }
 
+#[cfg(any(test, feature = "testing"))]
 pub(crate) fn drawn_with<M>(
     node: &mut Node<M>,
     typesetter: &mut Typesetter,

@@ -57,7 +57,7 @@ the list scrolls when it is longer than the window:
 - `list_row` takes a title; `subtitle` puts a line under it, `prefix` and
   `suffix` put views before and after it, and `on_press` makes the whole row
   a button telling its message.
-- `avatar` draws a person at a size: their initials on a color their name
+- `avatar` takes a name and a size: their initials on a color their name
   picks, so the same person always has the same color, or their picture
   once `picture` is given one.
 - `list_item` marks the row whose page is open, so it shows which one that
@@ -68,7 +68,9 @@ the list scrolls when it is longer than the window:
   under the pointer. Aligned to the top, the list ends after its last row
   instead of filling the panel.
 - `scroll` scrolls what it holds along an axis, and `expand` lets it take the
-  room it is given.
+  room it is given. When you only want one axis to stretch, `expand_width` or
+  `expand_height` expands along that axis while keeping the cross axis fixed
+  (suppressing child expansion along the cross axis).
 
 ## Telling views apart
 

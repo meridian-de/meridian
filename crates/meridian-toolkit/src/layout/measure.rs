@@ -228,11 +228,27 @@ impl<M> Node<M> {
         for_size: Option<f32>,
         typesetter: &mut Typesetter,
     ) -> (f32, f32) {
-        self.children
-            .iter_mut()
-            .filter(|child| child.key == Some(shown))
-            .map(|child| child.measure(axis, for_size, typesetter))
-            .fold((0.0, 0.0), largest)
+        #[cfg(debug_assertions)]
+        let mut matched = false;
+        let mut size = (0.0, 0.0);
+        for child in &mut self.children {
+            if child.key == Some(shown) {
+                #[cfg(debug_assertions)]
+                {
+                    matched = true;
+                }
+                size = largest(size, child.measure(axis, for_size, typesetter));
+            }
+        }
+        #[cfg(debug_assertions)]
+        if !matched && !self.children.is_empty() {
+            tracing::warn!(
+                "stack at {} has {} children, none matching active key {shown:?}",
+                self.site,
+                self.children.len()
+            );
+        }
+        size
     }
 
     fn measure_columns(

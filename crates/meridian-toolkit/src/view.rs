@@ -12,8 +12,8 @@ pub use build::{
     carousel, centered_row, column, columns, desktop_icon, empty, entry, first_fitting,
     fitted_image, fitted_picture, fitted_picture_bytes, frame_sink, frame_sink_contain,
     frame_sink_exact, frame_sink_with, grid, icon, image, image_part, label, lazy_grid, lazy_list,
-    marquee, memo, overlay, password_entry, path, picture, picture_bytes, responsive, row, scroll,
-    spinner, stack, themed_icon, thumbnail, with_style, wrap_box,
+    marquee, memo, overlay, password_entry, path, picture, picture_bytes, pixel_path, responsive,
+    row, scroll, spinner, stack, themed_icon, thumbnail, with_style, wrap_box,
 };
 pub(crate) use events::Carry;
 pub use events::{
@@ -24,12 +24,13 @@ pub use events::{
 
 pub(crate) use widget::with_alternate;
 pub use widget::{
-    IntoView, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial,
-    WidgetMotion, into_view,
+    __extend_views, __into_view, __views_vec, IntoView, Widget, WidgetAccess, WidgetInput,
+    WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion,
 };
 
 use std::{
     any::Any,
+    fmt,
     hash::{BuildHasher, Hash},
     ops::Range,
     panic::Location,
@@ -57,6 +58,7 @@ use crate::{
 pub struct Key(u64);
 
 impl Key {
+    /// Hashes `value` with deterministic fixed keys into a stable [`Key`].
     pub fn of(value: impl Hash) -> Self {
         // A hasher with fixed keys: the same value names the same view
         // each time it is described.
@@ -65,7 +67,8 @@ impl Key {
 }
 
 /// What a press asks of the window a view is in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum WindowControl {
     /// As large as it goes, or back as it was.
     Maximize,
@@ -77,6 +80,7 @@ pub enum WindowControl {
 /// caret over text, a cross to choose a point, arrows to move or to resize
 /// by an edge or a corner, and a hand to grab and holding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum Cursor {
     #[default]
     Default,
@@ -115,7 +119,16 @@ struct CursorHandleInner {
 #[derive(Clone, Default)]
 pub struct CursorHandle(Rc<CursorHandleInner>);
 
+impl fmt::Debug for CursorHandle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CursorHandle")
+            .field("cursor", &self.get())
+            .finish()
+    }
+}
+
 impl CursorHandle {
+    /// Creates a dynamic cursor handle initialized to `cursor`.
     pub fn new(cursor: Cursor) -> Self {
         Self(Rc::new(CursorHandleInner {
             cursor: std::cell::Cell::new(cursor),
@@ -123,10 +136,12 @@ impl CursorHandle {
         }))
     }
 
+    /// Returns the currently active [`Cursor`] shape.
     pub fn get(&self) -> Cursor {
         self.0.cursor.get()
     }
 
+    /// Updates the active [`Cursor`] shape and notifies the compositor when changed.
     pub fn set(&self, cursor: Cursor) {
         if self.0.cursor.replace(cursor) != cursor
             && let Some(notify) = self.0.on_change.borrow().clone()
@@ -141,7 +156,7 @@ impl CursorHandle {
 }
 
 /// Across or down.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Axis {
     Across,
     Down,
@@ -171,6 +186,19 @@ pub enum Align {
 }
 
 /// Room around a view, in logical pixels.
+///
+/// Pass a bare number to `margin(12)` or `padding(12)` for uniform sides, or
+/// build asymmetric insets with [`Insets::xy`] and side setters:
+///
+/// ```
+/// use meridian_toolkit::prelude::*;
+///
+/// let padded: View<()> = label("Hello").margin(12).into();
+/// let wide = Insets::xy(16, 8);
+/// let top_only = Insets::default().top(12);
+/// assert_eq!((wide.left, top_only.top), (16.0, 12.0));
+/// drop(padded);
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Insets {
     pub top: f32,
@@ -389,6 +417,7 @@ impl Default for Cell {
 /// that it follows light and dark and the accent. [`crate::paint`] names
 /// the style's paints.
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub enum Paint {
     Color(Color),
     Foreground(f32),
@@ -463,6 +492,7 @@ impl Paint {
 /// down from its top color to its bottom one, as CSS's
 /// `linear-gradient(top, bottom)`.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub enum Fill {
     Paint(Paint),
     Gradient { top: Color, bottom: Color },
@@ -709,9 +739,10 @@ impl Slide {
     }
 }
 
-/// Inline style override for a byte range of a [`Label`].
+/// Inline style override for a byte range of a [`crate::Label`].
 #[derive(Debug, Clone, PartialEq)]
 #[must_use]
+#[non_exhaustive]
 pub struct TextSpan {
     pub range: Range<usize>,
     pub color: Option<Paint>,
@@ -722,6 +753,7 @@ pub struct TextSpan {
 }
 
 impl TextSpan {
+    /// Creates an unstyled span covering UTF-8 byte `range`.
     pub const fn new(range: Range<usize>) -> Self {
         Self {
             range,
@@ -733,30 +765,36 @@ impl TextSpan {
         }
     }
 
+    /// Sets the text color for this span.
     pub fn color(mut self, paint: impl Into<Paint>) -> Self {
         self.color = Some(paint.into());
         self
     }
 
+    /// Sets the font weight for this span.
     pub const fn weight(mut self, weight: meridian_text::Weight) -> Self {
         self.weight = Some(weight);
         self
     }
 
+    /// Sets [`meridian_text::Weight::BOLD`] on this span.
     pub const fn bold(self) -> Self {
         self.weight(meridian_text::Weight::BOLD)
     }
 
+    /// Renders this span in italics.
     pub const fn italic(mut self) -> Self {
         self.italic = true;
         self
     }
 
+    /// Draws an underline under this span.
     pub const fn underline(mut self) -> Self {
         self.underline = true;
         self
     }
 
+    /// Renders this span in the monospace font family.
     pub const fn monospace(mut self) -> Self {
         self.monospace = true;
         self
@@ -1256,17 +1294,23 @@ impl<M: 'static> View<M> {
     }
 }
 
-/// A point of a path, from the top left of the view it is drawn across,
-/// as shares of the view's width and height.
+/// A segment of a vector path. Coordinates are normalized shares of the
+/// view's width and height (`0.0..=1.0`) for [`crate::path`], or logical
+/// pixels for [`crate::pixel_path`].
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub enum Segment {
     Move(f32, f32),
     Line(f32, f32),
+    /// Quadratic Bezier curve through control point `(cx, cy)` to `(x, y)`.
+    Quad(f32, f32, f32, f32),
+    /// Cubic Bezier curve through control points `(c1x, c1y)` and `(c2x, c2y)` to `(x, y)`.
+    Cubic(f32, f32, f32, f32, f32, f32),
     Close,
 }
 
 /// How a path is drawn: filled, or along it, as a line this wide with
-/// round ends and joins.
+/// round ends and joins (customizable via [`crate::Path`] builders).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Trace {
     Fill(Paint),
@@ -1277,6 +1321,13 @@ pub enum Trace {
 pub(crate) struct Path {
     pub(crate) segments: Vec<Segment>,
     pub(crate) trace: Trace,
+    pub(crate) pixels: bool,
+    pub(crate) fill_rule: meridian_canvas::FillRule,
+    pub(crate) cap: meridian_canvas::Cap,
+    pub(crate) join: meridian_canvas::Join,
+    pub(crate) miter_limit: f32,
+    pub(crate) dashes: Vec<f32>,
+    pub(crate) dash_offset: f32,
 }
 
 #[derive(Debug, Clone)]
@@ -1390,6 +1441,7 @@ impl PartialEq for Pictured {
 
 /// Viewport, content length, and offset of a scroll view along its axis.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct ScrollBounds {
     pub offset: f32,
     pub viewport: f32,
@@ -1400,6 +1452,7 @@ pub struct ScrollBounds {
 
 /// How a [`FrameSink`] maps its buffer onto the widget bounds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum FrameFit {
     #[default]
     Cover,
@@ -1444,7 +1497,7 @@ pub(crate) struct Carries<M> {
 }
 
 /// Which side of a view its popover goes on, as there is room for it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Side {
     #[default]
     Top,
@@ -1874,6 +1927,7 @@ impl<M> HandlerBox<M> {
         self.get().is_some_and(|h| h.whole_window)
     }
 
+    #[cfg(any(test, feature = "testing"))]
     pub(crate) fn drop_action(&self) -> Option<DropAction> {
         self.get().and_then(|h| h.drop_action)
     }
@@ -1909,6 +1963,7 @@ impl<M> HandlerBox<M> {
 
 /// A view: what it shows, how it is laid out and painted. `M` is what
 /// the component is told of when it is used.
+#[must_use]
 pub struct View<M> {
     pub(crate) key: Option<Key>,
     pub(crate) site: &'static Location<'static>,
@@ -1965,7 +2020,6 @@ impl<M> View<M> {
         self
     }
 
-    #[must_use]
     pub(crate) fn spacing(mut self, spacing: f32) -> Self {
         match &mut self.kind {
             Kind::Boxed(boxed) => boxed.spacing = spacing,
@@ -1979,7 +2033,6 @@ impl<M> View<M> {
         self
     }
 
-    #[must_use]
     pub(crate) fn grid_spacing(mut self, columns: f32, rows: f32) -> Self {
         match &mut self.kind {
             Kind::Grid(grid) => grid.spacing = [columns, rows],
@@ -1991,7 +2044,6 @@ impl<M> View<M> {
         self
     }
 
-    #[must_use]
     pub(crate) fn item_width(mut self, min: f32, max: f32) -> Self {
         if let Kind::Wrap(wrap) = &mut self.kind {
             wrap.item_width = Some((min.max(1.0), max.max(min.max(1.0))));
@@ -1999,7 +2051,6 @@ impl<M> View<M> {
         self
     }
 
-    #[must_use]
     pub(crate) fn fit_columns(mut self, least: usize, most: usize) -> Self {
         if let Kind::LazyGrid(grid) = &mut self.kind {
             grid.fit = Some((least.max(1), most.max(least).max(1)));
@@ -2007,7 +2058,6 @@ impl<M> View<M> {
         self
     }
 
-    #[must_use]
     pub(crate) fn keep_cell_width(mut self) -> Self {
         if let Kind::LazyGrid(grid) = &mut self.kind {
             grid.kept_width = true;
@@ -2015,7 +2065,6 @@ impl<M> View<M> {
         self
     }
 
-    #[must_use]
     pub(crate) fn raised(mut self, at: Option<usize>) -> Self {
         if let Kind::LazyGrid(grid) = &mut self.kind {
             grid.raised = at;
@@ -2023,7 +2072,6 @@ impl<M> View<M> {
         self
     }
 
-    #[must_use]
     pub(crate) fn scrolled_to(mut self, index: usize, generation: impl Hash) -> Self {
         match &mut self.kind {
             Kind::LazyGrid(grid) => {
@@ -2037,7 +2085,6 @@ impl<M> View<M> {
         self
     }
 
-    #[must_use]
     pub(crate) fn brought_into_sight(
         mut self,
         first: usize,
@@ -2056,7 +2103,6 @@ impl<M> View<M> {
         self
     }
 
-    #[must_use]
     pub(crate) fn grows_to(mut self, most: f32) -> Self {
         if let Kind::Scroll(scroll) = &mut self.kind {
             scroll.grows = Some(most);
@@ -2064,7 +2110,6 @@ impl<M> View<M> {
         self
     }
 
-    #[must_use]
     pub(crate) fn scroll_offset(
         mut self,
         offset: f32,
@@ -2081,7 +2126,6 @@ impl<M> View<M> {
         self
     }
 
-    #[must_use]
     pub(crate) fn preserve_anchor(mut self) -> Self {
         if let Kind::Scroll(scroll) = &mut self.kind {
             scroll.preserve_anchor = true;
@@ -2089,7 +2133,6 @@ impl<M> View<M> {
         self
     }
 
-    #[must_use]
     pub(crate) fn hide_scrollbar(mut self) -> Self {
         if let Kind::Scroll(scroll) = &mut self.kind {
             scroll.hide_scrollbar = true;
@@ -2097,7 +2140,6 @@ impl<M> View<M> {
         self
     }
 
-    #[must_use]
     pub(crate) fn scroll_cross_bleed(mut self, start: f32, end: f32) -> Self {
         if let Kind::Scroll(scroll) = &mut self.kind {
             scroll.cross_bleed = (start.max(0.0), end.max(0.0));
@@ -2105,13 +2147,11 @@ impl<M> View<M> {
         self
     }
 
-    #[must_use]
     pub(crate) fn hover_scope(mut self) -> Self {
         self.look_mut().hover_scope = true;
         self
     }
 
-    #[must_use]
     pub(crate) fn reveal_on_hover(mut self) -> Self {
         self.look_mut().reveal_on_hover = true;
         self
@@ -2119,7 +2159,6 @@ impl<M> View<M> {
 
     /// Pins `header` below the scroll view's top clearance (`covered`),
     /// offsetting scrolled content below it so nothing is overlapped.
-    #[must_use]
     pub(crate) fn pinned_header(mut self, header: View<M>) -> Self {
         if let Kind::Scroll(scroll) = &mut self.kind {
             scroll.pinned = Some(Box::new(header));
@@ -2128,7 +2167,6 @@ impl<M> View<M> {
     }
 
     #[cfg(test)]
-    #[must_use]
     pub(crate) fn bar_ends(mut self, start: f32, end: f32) -> Self {
         if let Kind::Scroll(scroll) = &mut self.kind {
             scroll.bar_ends = BarEnds::fixed(start, end);
@@ -2136,7 +2174,6 @@ impl<M> View<M> {
         self
     }
 
-    #[must_use]
     pub(crate) fn bar_ends_with_corners(
         mut self,
         start: (f32, CornerClearance),
@@ -2153,7 +2190,6 @@ impl<M> View<M> {
         self
     }
 
-    #[must_use]
     pub(crate) fn covered(mut self, covered: f32) -> Self {
         if let Kind::Scroll(scroll) = &mut self.kind {
             scroll.covered = covered;
@@ -2161,7 +2197,6 @@ impl<M> View<M> {
         self
     }
 
-    #[must_use]
     pub(crate) fn covered_bottom(mut self, covered: f32) -> Self {
         if let Kind::Scroll(scroll) = &mut self.kind {
             scroll.covered_bottom = covered;
@@ -2169,7 +2204,6 @@ impl<M> View<M> {
         self
     }
 
-    #[must_use]
     pub(crate) fn showing(mut self, index: usize) -> Self {
         if let Kind::Scroll(scroll) = &mut self.kind
             && let Some(showing) = &mut scroll.paged
@@ -2179,13 +2213,11 @@ impl<M> View<M> {
         self
     }
 
-    #[must_use]
     pub(crate) fn on_turned(mut self, turned: impl Fn(usize) -> M + 'static) -> Self {
         self.handlers_mut().turned = Some(Rc::new(turned));
         self
     }
 
-    #[must_use]
     pub(crate) fn homogeneous(mut self) -> Self {
         match &mut self.kind {
             Kind::Boxed(boxed) => boxed.homogeneous = true,
@@ -2195,7 +2227,6 @@ impl<M> View<M> {
         self
     }
 
-    #[must_use]
     pub(crate) fn grid_homogeneous(mut self, columns: bool, rows: bool) -> Self {
         if let Kind::Grid(grid) = &mut self.kind {
             grid.homogeneous = [columns, rows];
@@ -2203,25 +2234,21 @@ impl<M> View<M> {
         self
     }
 
-    #[must_use]
     pub(crate) fn on_input(mut self, edited: impl Fn(String) -> M + 'static) -> Self {
         self.handlers_mut().input = Some(Rc::new(move |text: &str| edited(text.to_owned())));
         self
     }
 
-    #[must_use]
     pub(crate) fn on_secret_input(mut self, edited: impl Fn(Secret) -> M + 'static) -> Self {
         self.handlers_mut().input = Some(Rc::new(move |text: &str| edited(Secret::from(text))));
         self
     }
 
-    #[must_use]
     pub(crate) fn on_placed_run(mut self, placed: impl Fn(Placed) + 'static) -> Self {
         self.run_mut().placed = Some(Rc::new(placed));
         self
     }
 
-    #[must_use]
     pub(crate) fn owned_popover(self, side: Side, content: Self, closed: Option<M>) -> Self {
         let mut view = self.popover(side, content);
         let options = view.popover_options_mut();
@@ -2230,13 +2257,11 @@ impl<M> View<M> {
         view
     }
 
-    #[must_use]
     pub(crate) fn held_scale(mut self, scale: f32) -> Self {
         self.look_mut().held_scale = Some(scale);
         self
     }
 
-    #[must_use]
     pub(crate) fn on_read(mut self, read: impl Fn(&str) -> Option<M> + 'static) -> Self {
         if let Kind::Entry(entry) = &mut self.kind {
             entry.kept = true;
@@ -2245,13 +2270,11 @@ impl<M> View<M> {
         self
     }
 
-    #[must_use]
     pub(crate) fn on_submit(mut self, message: M) -> Self {
         self.handlers_mut().submit = Some(message);
         self
     }
 
-    #[must_use]
     pub(crate) fn revealed(mut self, revealed: bool) -> Self {
         if let Kind::Entry(entry) = &mut self.kind {
             entry.revealed = revealed;
@@ -2259,7 +2282,6 @@ impl<M> View<M> {
         self
     }
 
-    #[must_use]
     pub(crate) fn multiline(mut self) -> Self {
         if let Kind::Entry(entry) = &mut self.kind {
             entry.lines = true;
@@ -2267,7 +2289,6 @@ impl<M> View<M> {
         self
     }
 
-    #[must_use]
     pub(crate) fn submit_on_enter(mut self) -> Self {
         if let Kind::Entry(entry) = &mut self.kind {
             entry.submit_on_enter = true;
@@ -2275,7 +2296,6 @@ impl<M> View<M> {
         self
     }
 
-    #[must_use]
     pub(crate) fn read_only(mut self) -> Self {
         if let Kind::Entry(entry) = &mut self.kind {
             entry.read_only = true;
@@ -2283,7 +2303,6 @@ impl<M> View<M> {
         self
     }
 
-    #[must_use]
     pub(crate) fn line_numbers(mut self) -> Self {
         if let Kind::Entry(entry) = &mut self.kind {
             entry.line_numbers = true;
@@ -2291,7 +2310,6 @@ impl<M> View<M> {
         self
     }
 
-    #[must_use]
     pub(crate) fn highlights(mut self, ranges: Vec<Range<usize>>, active: Option<usize>) -> Self {
         if let Kind::Entry(entry) = &mut self.kind {
             entry.highlights = ranges;
@@ -2300,7 +2318,6 @@ impl<M> View<M> {
         self
     }
 
-    #[must_use]
     pub(crate) fn spans(mut self, spans: Vec<TextSpan>) -> Self {
         match &mut self.kind {
             Kind::Label(label) => label.spans = spans,
@@ -2312,7 +2329,6 @@ impl<M> View<M> {
 
     /// A text field asking for digits, which input methods are told, so
     /// that on-screen keys show a number pad.
-    #[must_use]
     pub(crate) fn digits(mut self) -> Self {
         if let Kind::Entry(entry) = &mut self.kind {
             entry.digits = true;
@@ -2320,7 +2336,6 @@ impl<M> View<M> {
         self
     }
 
-    #[must_use]
     pub(crate) fn placeholder(mut self, text: impl Into<String>) -> Self {
         if let Kind::Entry(entry) = &mut self.kind {
             entry.placeholder = text.into();
@@ -2346,13 +2361,11 @@ impl<M> View<M> {
         self.handlers.access_mut()
     }
 
-    #[must_use]
     pub(crate) fn on_scrolled(mut self, scrolled: impl Fn(f32) -> M + 'static) -> Self {
         self.handlers_mut().scrolled = Some(Rc::new(scrolled));
         self
     }
 
-    #[must_use]
     pub(crate) fn on_scrolled_bounds(
         mut self,
         scrolled: impl Fn(ScrollBounds) -> M + 'static,
@@ -2361,13 +2374,11 @@ impl<M> View<M> {
         self
     }
 
-    #[must_use]
     pub(crate) fn on_band(mut self, banded: impl Fn(Band) -> M + 'static) -> Self {
         self.handlers_mut().band = Some(Rc::new(banded));
         self
     }
 
-    #[must_use]
     pub(crate) fn on_step(
         mut self,
         at: Option<usize>,
@@ -2379,13 +2390,11 @@ impl<M> View<M> {
         self.styled(|look, _| look.ringless = true)
     }
 
-    #[must_use]
     pub(crate) fn on_pulled(mut self, at: f32, pulled: M) -> Self {
         self.handlers_mut().pulled = Some(Box::new((at, pulled)));
         self
     }
 
-    #[must_use]
     pub(crate) fn crossfade(mut self, spring: Spring) -> Self {
         if let Kind::Stack(stack) = &mut self.kind {
             stack.crossfade = Some(spring);
@@ -2393,7 +2402,6 @@ impl<M> View<M> {
         self
     }
 
-    #[must_use]
     pub(crate) fn slide(mut self, spring: Spring, axis: Axis) -> Self {
         if let Kind::Stack(stack) = &mut self.kind {
             stack.slide = Some((spring, axis));
@@ -2401,7 +2409,6 @@ impl<M> View<M> {
         self
     }
 
-    #[must_use]
     pub(crate) fn font(mut self, font: Font) -> Self {
         match &mut self.kind {
             Kind::Label(label) => label.font = font,
@@ -2411,7 +2418,6 @@ impl<M> View<M> {
         self
     }
 
-    #[must_use]
     pub(crate) fn links(
         mut self,
         ranges: Vec<Range<usize>>,
@@ -2424,7 +2430,6 @@ impl<M> View<M> {
         self
     }
 
-    #[must_use]
     pub(crate) fn color(mut self, paint: impl Into<Paint>) -> Self {
         let paint = Some(paint.into());
         match &mut self.kind {
@@ -2438,7 +2443,6 @@ impl<M> View<M> {
 
     /// A label cut short with an ellipsis when it has less room than it
     /// needs, so that it can be given less.
-    #[must_use]
     pub(crate) fn ellipsize(mut self) -> Self {
         if let Kind::Label(label) = &mut self.kind {
             label.ellipsize = true;
@@ -2446,7 +2450,6 @@ impl<M> View<M> {
         self
     }
 
-    #[must_use]
     pub(crate) fn ellipsize_in_middle(mut self) -> Self {
         if let Kind::Label(label) = &mut self.kind {
             label.ellipsize = true;
@@ -2455,7 +2458,6 @@ impl<M> View<M> {
         self
     }
 
-    #[must_use]
     pub(crate) fn wrap(mut self) -> Self {
         match &mut self.kind {
             Kind::Label(label) => label.wrap = true,
@@ -2465,7 +2467,6 @@ impl<M> View<M> {
         self
     }
 
-    #[must_use]
     pub(crate) fn centred(mut self) -> Self {
         match &mut self.kind {
             Kind::Label(label) => {
@@ -2478,7 +2479,6 @@ impl<M> View<M> {
         self
     }
 
-    #[must_use]
     pub(crate) fn fitting(mut self, largest: f32) -> Self {
         if let Kind::Label(label) = &mut self.kind {
             label.fitting = Some(largest);
@@ -2486,7 +2486,6 @@ impl<M> View<M> {
         self
     }
 
-    #[must_use]
     pub(crate) fn at_most(mut self, width: f32) -> Self {
         if let Kind::Label(label) = &mut self.kind {
             label.widest = Some(width);
@@ -2494,7 +2493,6 @@ impl<M> View<M> {
         self
     }
 
-    #[must_use]
     pub(crate) fn whole_words(mut self) -> Self {
         if let Kind::Label(label) = &mut self.kind {
             label.wrap = true;
@@ -2503,7 +2501,6 @@ impl<M> View<M> {
         self
     }
 
-    #[must_use]
     pub(crate) fn lines(mut self, most: usize) -> Self {
         if let Kind::Label(label) = &mut self.kind {
             label.wrap = true;

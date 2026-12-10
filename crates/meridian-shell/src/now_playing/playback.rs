@@ -12,9 +12,9 @@ use std::{
 use meridian_media::{Listed, Players, Playing};
 use meridian_toolkit::{
     Align, Axis, Display, Font, Insets, KeptPicture, Paint, Sender, Spring, Timer, View, Widget,
-    WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion,
-    canvas::Sine, column, empty, icon, label, marquee, overlay, paint, picture, row, scroll,
-    slider, stack, style::Color, symbol,
+    WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMotion, canvas::Sine, column, empty,
+    icon, label, marquee, overlay, paint, picture, row, scroll, slider, stack, style::Color,
+    surface::WidgetMaterial, symbol,
 };
 
 use super::{Look, Size, time};

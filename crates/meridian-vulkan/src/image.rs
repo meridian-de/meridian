@@ -153,6 +153,7 @@ impl Layout {
         vk::ImageLayout::from_raw(self.0.swap(layout.as_raw(), Ordering::Relaxed))
     }
 
+    #[cfg(test)]
     pub fn get(&self) -> vk::ImageLayout {
         vk::ImageLayout::from_raw(self.0.load(Ordering::Relaxed))
     }
@@ -625,21 +626,6 @@ fn check(
 }
 
 impl Imported {
-    /// Takes `dmabuf` in, for `usage`.
-    ///
-    /// # Errors
-    /// When Meridian does not draw its format, or the GPU does not take it
-    /// with its modifier and planes.
-    pub fn new(
-        device: &Arc<Device>,
-        dmabuf: &Dmabuf<'_>,
-        usage: vk::ImageUsageFlags,
-    ) -> Result<Self, VulkanError> {
-        Self::converted(device, dmabuf, usage, &|_| {
-            Err(VulkanError::Format(dmabuf.fourcc))
-        })
-    }
-
     pub(crate) fn device(&self) -> &Arc<Device> {
         &self.device
     }
@@ -798,6 +784,7 @@ impl Imported {
         let mut external = vk::ExternalMemoryImageCreateInfo::default()
             .handle_types(vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT);
         let info = vk::ImageCreateInfo::default()
+            .flags(vk::ImageCreateFlags::ALIAS)
             .image_type(vk::ImageType::TYPE_2D)
             .format(format.vk)
             .extent(vk::Extent3D {
@@ -974,23 +961,11 @@ impl Imported {
             .collect()
     }
 
-    /// Records taking the image over from the process that shares it, into
+    /// Barrier taking the image over from the process that shares it, into
     /// `layout` for `access` at `stage`. What that process left is kept:
     /// shared memory is in the general layout outside of Vulkan. It comes
     /// after every semaphore the run waits for, which the barrier chains
     /// on by starting from all commands.
-    pub fn acquire(
-        &self,
-        buffer: vk::CommandBuffer,
-        layout: vk::ImageLayout,
-        stage: vk::PipelineStageFlags2,
-        access: vk::AccessFlags2,
-    ) {
-        let barrier = self.acquiring(layout, stage, access);
-        self.barrier(buffer, barrier);
-    }
-
-    /// The barrier `acquire` records, to record with others.
     pub fn acquiring(
         &self,
         layout: vk::ImageLayout,
@@ -1016,20 +991,8 @@ impl Imported {
             .dst_queue_family_index(self.device.graphics.family)
     }
 
-    /// Records giving the image back after the commands before, which left
+    /// Barrier giving the image back after the commands before, which left
     /// it in `layout` after `access` at `stage`.
-    pub fn release(
-        &self,
-        buffer: vk::CommandBuffer,
-        layout: vk::ImageLayout,
-        stage: vk::PipelineStageFlags2,
-        access: vk::AccessFlags2,
-    ) {
-        let barrier = self.releasing(layout, stage, access);
-        self.barrier(buffer, barrier);
-    }
-
-    /// The barrier `release` records, to record with others.
     pub fn releasing(
         &self,
         layout: vk::ImageLayout,
@@ -1046,17 +1009,6 @@ impl Imported {
             .dst_queue_family_index(vk::QUEUE_FAMILY_FOREIGN_EXT)
             .image(self.image)
             .subresource_range(color_range())
-    }
-
-    fn barrier(&self, buffer: vk::CommandBuffer, barrier: vk::ImageMemoryBarrier2<'_>) {
-        let barriers = [barrier];
-        let dependency = vk::DependencyInfo::default().image_memory_barriers(&barriers);
-        // SAFETY: the buffer is recording, on the graphics queue's family.
-        unsafe {
-            self.device
-                .device
-                .cmd_pipeline_barrier2(buffer, &dependency);
-        };
     }
 
     fn import_plane(

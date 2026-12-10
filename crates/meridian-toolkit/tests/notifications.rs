@@ -5,8 +5,9 @@ use std::{
 
 use meridian_testing::{Bus, Reply, Service};
 use meridian_toolkit::{
-    Component, Context, Subscription, Surface,
+    Context, Subscription,
     notifications::{InlineReply, Notification, NotificationAction, Notifier, Priority},
+    surface::{Component, Surface},
     testing::Driver,
 };
 use serde::Serialize;
@@ -416,37 +417,45 @@ fn fdo_subscription_delivers_activation_token_action_and_inline_reply() {
         d.with(|h| h.received.iter().any(|action| action.id == "sentinel"))
     });
 
-    let room_actions: Vec<NotificationAction> = driver.with(|h| {
+    let room_actions: Vec<_> = driver.with(|h| {
         h.received
             .iter()
             .filter(|action| action.id == "room-55")
-            .cloned()
+            .map(|a| {
+                (
+                    a.id.clone(),
+                    a.action.clone(),
+                    a.target.clone(),
+                    a.reply_text.clone(),
+                    a.activation_token.clone(),
+                )
+            })
             .collect()
     });
     assert_eq!(
         room_actions,
         vec![
-            NotificationAction {
-                id: "room-55".to_owned(),
-                action: "open".to_owned(),
-                target: Some("room-55".to_owned()),
-                reply_text: None,
-                activation_token: Some("tok-abc".to_owned()),
-            },
-            NotificationAction {
-                id: "room-55".to_owned(),
-                action: "open".to_owned(),
-                target: Some("room-55".to_owned()),
-                reply_text: None,
-                activation_token: None,
-            },
-            NotificationAction {
-                id: "room-55".to_owned(),
-                action: "reply".to_owned(),
-                target: Some("room-55".to_owned()),
-                reply_text: Some("Hi Ada!".to_owned()),
-                activation_token: None,
-            },
+            (
+                "room-55".to_owned(),
+                "open".to_owned(),
+                Some("room-55".to_owned()),
+                None,
+                Some("tok-abc".to_owned()),
+            ),
+            (
+                "room-55".to_owned(),
+                "open".to_owned(),
+                Some("room-55".to_owned()),
+                None,
+                None,
+            ),
+            (
+                "room-55".to_owned(),
+                "reply".to_owned(),
+                Some("room-55".to_owned()),
+                Some("Hi Ada!".to_owned()),
+                None,
+            ),
         ]
     );
 }

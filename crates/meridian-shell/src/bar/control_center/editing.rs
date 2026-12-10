@@ -16,8 +16,8 @@ use std::{collections::HashMap, time::Duration};
 use meridian_config::Group as _;
 use meridian_toolkit::{
     Align, Drag, DragPhase, Font, Insets, Placed, Spring, Timer, View, Weight, Widget,
-    WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion, empty,
-    label, overlay, paint, row, style::Style, symbol,
+    WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMotion, empty, label, overlay,
+    paint, row, style::Style, surface::WidgetMaterial, symbol,
 };
 
 use super::{

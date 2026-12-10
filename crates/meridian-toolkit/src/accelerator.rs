@@ -1,5 +1,12 @@
-//! Accelerators as Meridian keeps them, such as `<Control><Alt>m`: read,
-//! written back the one way they are kept, and shown to a person.
+//! Keyboard shortcut strings such as `<Control><Alt>m`: parsing,
+//! canonicalization, comparison, and user-facing key labels.
+//!
+//! ```
+//! use meridian_toolkit::accelerator;
+//!
+//! assert_eq!(accelerator::label("<Control><Alt>m"), "Ctrl+Alt+M");
+//! assert!(accelerator::same("<Primary>q", "<Control>Q"));
+//! ```
 
 use xkbcommon::xkb::{self, Keysym};
 

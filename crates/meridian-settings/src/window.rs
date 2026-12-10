@@ -11,10 +11,10 @@ use std::{
 
 use meridian_modem::Modem;
 use meridian_toolkit::{
-    Align, Answer, App, Axis, Body, Context, Display, Insets, Keystroke, Keysym, Modifiers, Output,
-    Paint, Placed, Role, Scroll, Secret, Sender, View, Widget, WidgetAccess, WidgetInput,
-    WidgetLayout, WidgetLook, alert, column, empty, icon, label, overlay, paint, password_entry,
-    row, scroll, sidebar, sidebar_item, sidebar_title, toast,
+    Align, Answer, App, Axis, Body, Context, Display, Insets, Keystroke, Keysym, Modifiers, Paint,
+    Placed, Role, Scroll, Secret, Sender, View, Widget, WidgetAccess, WidgetInput, WidgetLayout,
+    WidgetLook, alert, column, empty, icon, label, overlay, paint, password_entry, row, scroll,
+    sidebar, sidebar_item, sidebar_title, surface::Output, toast,
 };
 
 use crate::{
@@ -780,7 +780,10 @@ impl Settings {
         let content = shown.map_or_else(empty, |page| page.view(&self.ui));
         let page = meridian_toolkit::Page::scrolled(content.key(entry.name))
             .title(tr!(entry.title))
-            .sticky_overlay(shown.and_then(|page| page.pinned(corner_scale)));
+            .when_some(
+                shown.and_then(|page| page.pinned(corner_scale)),
+                meridian_toolkit::Page::sticky_overlay,
+            );
         match shown.and_then(|page| page.on_placed()) {
             Some(placed) => page.on_placed(placed),
             None => page,
@@ -1059,7 +1062,7 @@ impl App for Settings {
         let keeps_keys = shown.is_some_and(|page| page.keeps_keys());
         let body = Body::sidebar(self.sidebar(), self.page(cx.style().corner_scale))
             .over(over)
-            .keys(move |keystroke| {
+            .on_key(move |keystroke| {
                 if keeps_keys {
                     Some(Message::Struck(keystroke.clone()))
                 } else if keystroke.pressed && keystroke.keysym == Keysym::Escape {

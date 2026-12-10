@@ -7,7 +7,10 @@ use crate::{
     view::{Paint, Widget},
 };
 
-/// The toolkit's own looks: parts of the desktop, controls in their states, glass.
+/// Shell surface materials: desktop tiers, control surfaces, and glass.
+///
+/// Application windows are flat and opaque; this trait is exported under
+/// [`crate::surface`] for shell layers and custom components.
 pub trait WidgetMaterial: Widget {
     // Materials: the looks of the parts of the desktop and its controls,
     // in the style of the surface the widget shows on.
@@ -216,36 +219,6 @@ pub trait WidgetMaterial: Widget {
                 look.pressed = Some(lit.pressed.into());
                 look.foreground = Some(on.into());
             })
-        })
-    }
-
-    /// A row of a list on a card: filled under the pointer, and in the
-    /// accent while `chosen`, set into the card's glass then. Being chosen
-    /// is how it shows the focus, so it has no ring.
-    #[must_use]
-    fn list_item(self, chosen: bool) -> Self {
-        self.with_view(move |view| {
-            view.styled(move |look, style| {
-                if chosen {
-                    controls::chosen(look, style, true);
-                    controls::inset(look, style);
-                } else {
-                    look.hovered = Some(Paint::Foreground(style.row_hover()).into());
-                }
-                look.ringless = true;
-            })
-        })
-    }
-
-    /// An item of a view of many, as a file is: washed in the accent's
-    /// soft tint while `chosen`, and in a fainter one under the pointer,
-    /// what is on it keeping its colors, so that many chosen together
-    /// still read. Being chosen is how it shows the focus, so it has no
-    /// ring.
-    #[must_use]
-    fn washed_item(self, chosen: bool) -> Self {
-        self.with_view(move |view| {
-            view.styled(move |look, style| controls::washed(look, style, chosen))
         })
     }
 

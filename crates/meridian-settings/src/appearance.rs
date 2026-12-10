@@ -534,7 +534,7 @@ impl Appearance {
                     list_row(tr!("until")).suffix(until),
                 ],
             )
-            .expanded(expanded, Shown::Expand(SCHEDULE.to_owned(), !expanded))
+            .on_expand(expanded, Shown::Expand(SCHEDULE.to_owned(), !expanded))
             .subtitle(subtitle)
             .enable_switch(scheduled, enable)
             .key(SCHEDULE)
@@ -1068,7 +1068,7 @@ impl Appearance {
                 colors(true, tr!("other-windows")),
             ],
         )
-        .expanded(expanded, Shown::Expand(BORDERS.to_owned(), !expanded))
+        .on_expand(expanded, Shown::Expand(BORDERS.to_owned(), !expanded))
         .enable_switch(borders.enabled, enable)
         .key(BORDERS)
         .into()
@@ -1191,12 +1191,11 @@ impl Page for Appearance {
             Message::Add => {
                 let sender = self.sender.clone();
                 meridian_loop::spawn(async move {
-                    let chosen = files::open(files::Asked {
-                        title: &tr!("add-pictures"),
-                        folder: false,
-                        multiple: true,
-                        filters: &[(&tr!("pictures"), &["image/*"])],
-                    })
+                    let chosen = files::open(
+                        files::Asked::new(tr!("add-pictures"))
+                            .multiple(true)
+                            .filter(tr!("pictures"), ["image/*"]),
+                    )
                     .await;
                     match chosen {
                         Ok(paths) if !paths.is_empty() => {

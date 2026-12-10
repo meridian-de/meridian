@@ -1,7 +1,7 @@
 //! Asking the desktop portal for what an app cannot do by itself, in a
 //! window of the portal's over the app's.
 
-use std::{cell::RefCell, collections::HashMap};
+use std::{cell::RefCell, collections::HashMap, io, sync::Arc};
 
 use futures_util::{
     StreamExt,
@@ -15,7 +15,7 @@ use zbus::{
     zvariant::{DynamicType, OwnedValue, Value},
 };
 
-use crate::export::Exported;
+use crate::{error::ArcError, export::Exported};
 
 const PORTAL: &str = "org.freedesktop.portal.Desktop";
 const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
@@ -26,16 +26,28 @@ pub(crate) fn sandboxed() -> bool {
 }
 
 /// Why the portal did not answer, or could not do what it was asked.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, thiserror::Error)]
+#[non_exhaustive]
 pub enum PortalError {
     #[error("the session bus cannot be reached: {0}")]
-    Bus(#[source] zbus::Error),
+    Bus(#[source] ArcError),
     #[error("the desktop portal cannot be asked: {0}")]
-    Unasked(#[source] zbus::Error),
+    Unasked(#[source] ArcError),
+    #[error("cannot open file for the desktop portal: {0}")]
+    Io(#[source] Arc<io::Error>),
     #[error("the desktop portal went away")]
     Lost,
-    #[error("the desktop portal could not do what it was asked")]
-    Failed,
+    #[error("the desktop portal could not do what it was asked ({0})")]
+    Failed(String),
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("{interface}.{method}: {source}")]
+struct PortalCallError {
+    interface: String,
+    method: String,
+    #[source]
+    source: zbus::Error,
 }
 
 pub(crate) type Options = HashMap<&'static str, Value<'static>>;
@@ -82,7 +94,7 @@ pub(crate) async fn request<B: Serialize + DynamicType>(
 ) -> Result<(Answer, Results), PortalError> {
     let bus = meridian_loop::bus::session()
         .await
-        .map_err(PortalError::Bus)?;
+        .map_err(|error| PortalError::Bus(ArcError::new(error)))?;
     request_on(&bus, interface, method, options, true, body).await
 }
 
@@ -116,10 +128,16 @@ pub(crate) async fn request_on<B: Serialize + DynamicType>(
     // Only the portal answers: answers from anyone else are not taken.
     let portal = DBusProxy::new(bus)
         .await
-        .map_err(PortalError::Bus)?
+        .map_err(|error| PortalError::Bus(ArcError::new(error)))?
         .get_name_owner(PORTAL.try_into().expect("the portal's name"))
         .await
-        .map_err(|error| PortalError::Unasked(error.into()))?;
+        .map_err(|error| {
+            PortalError::Unasked(ArcError::new(PortalCallError {
+                interface: interface.to_owned(),
+                method: method.to_owned(),
+                source: error.into(),
+            }))
+        })?;
     let (_watch, gone_rx) = watch_owner_gone(bus, portal.to_string());
     let rule = MatchRule::builder()
         .msg_type(Type::Signal)
@@ -127,12 +145,12 @@ pub(crate) async fn request_on<B: Serialize + DynamicType>(
         .and_then(|rule| rule.path(request.as_str()))
         .and_then(|rule| rule.interface(REQUEST))
         .and_then(|rule| rule.member("Response"))
-        .map_err(PortalError::Bus)?
+        .map_err(|error| PortalError::Bus(ArcError::new(error)))?
         .build();
     // Listened for before asking, as the answer can come at once.
     let mut answers = MessageStream::for_match_rule(rule, bus, None)
         .await
-        .map_err(PortalError::Bus)?;
+        .map_err(|error| PortalError::Bus(ArcError::new(error)))?;
     options.insert("handle_token", Value::from(token));
     // Kept until the portal answers, as its handle is valid only so long.
     let parent = include_parent
@@ -147,7 +165,13 @@ pub(crate) async fn request_on<B: Serialize + DynamicType>(
     let mut early = Vec::new();
     meridian_loop::bus::draining(asking, &mut answers, |said| early.push(said))
         .await
-        .map_err(PortalError::Unasked)?;
+        .map_err(|error| {
+            PortalError::Unasked(ArcError::new(PortalCallError {
+                interface: interface.to_owned(),
+                method: method.to_owned(),
+                source: error,
+            }))
+        })?;
     drop(asked);
     let mut answers = futures_util::stream::iter(early).chain(answers);
     let mut gone = std::pin::pin!(gone_rx.recv());
@@ -166,6 +190,8 @@ pub(crate) async fn request_on<B: Serialize + DynamicType>(
     match response {
         0 => Ok((Answer::Done, results)),
         1 => Ok((Answer::Declined, results)),
-        _ => Err(PortalError::Failed),
+        code => Err(PortalError::Failed(format!(
+            "{interface}.{method} returned response code {code}"
+        ))),
     }
 }

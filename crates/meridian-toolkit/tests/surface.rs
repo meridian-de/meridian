@@ -9,10 +9,13 @@ use std::{
 
 use meridian_testing::{Fake, Session, wait_until};
 use meridian_toolkit::{
-    Anchor, Component, Context, Display, Layer, LayerOptions, LayerSurface, Running, Surface,
-    WindowOptions,
+    Context, Display,
     canvas::{Edit, NodeData, NodeId, Rect, Rectangle},
-    label, window,
+    label,
+    surface::{
+        Anchor, Component, Layer, LayerOptions, LayerSurface, Running, Surface, WindowOptions,
+        window,
+    },
 };
 
 fn run_until(what: &str, mut done: impl FnMut() -> bool) {
@@ -29,13 +32,11 @@ fn a_layer_surface_shows_its_canvas() {
         let display = Display::from_socket(session.compositor().connect()).unwrap();
         let surface = LayerSurface::new(
             &display,
-            &LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                size: (120, 80),
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            &LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .size(120, 80)
+                .namespace("test"),
         );
         run_until("configured", || surface.size().is_some());
         assert_eq!(surface.size(), Some((120, 80)));

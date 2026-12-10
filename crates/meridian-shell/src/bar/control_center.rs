@@ -27,9 +27,10 @@ use std::{collections::HashMap, rc::Rc};
 use meridian_config::groups;
 use meridian_toolkit::{
     Align, Charge, Drag, Font, Insets, Keysym, Placed, Sender, Side, Spring, Timer, Tint, View,
-    Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion,
-    battery, column, empty, icon, label, overlay, paint, row,
+    Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMotion, battery, column,
+    empty, icon, label, overlay, paint, row,
     style::{Style, Tier},
+    surface::WidgetMaterial,
     symbol,
 };
 
@@ -549,12 +550,10 @@ impl Bars {
             f64::from(power.low_battery_level),
             f64::from(power.critical_battery_level),
         );
-        let charge = Charge {
-            level: (percentage / 100.0) as f32,
-            charging: state == CHARGING,
-            tint,
-            written,
-        };
+        let charge = Charge::new((percentage / 100.0) as f32)
+            .charging(state == CHARGING)
+            .tint(tint)
+            .written(written);
         Some((percentage, charge))
     }
 

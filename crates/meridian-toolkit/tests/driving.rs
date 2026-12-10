@@ -3,8 +3,9 @@
 use std::time::{Duration, Instant};
 
 use meridian_toolkit::{
-    App, Body, Component, Context, Font, Page, Sender, Subscription, Surface, WidgetInput, button,
-    column, entry, entry_row, label, subscription,
+    App, Body, Context, Font, Page, Sender, Subscription, WidgetInput, button, column, entry,
+    entry_row, label, subscription,
+    surface::{Component, Surface},
     testing::{AppDriver, Driver},
 };
 
@@ -217,10 +218,7 @@ fn an_app_asks_for_its_window_to_cover_the_screen_and_hears_that_it_does() {
     assert_eq!(app.fullscreen_asked(), None);
     app.press("Fullscreen");
     assert_eq!(app.fullscreen_asked(), Some(true));
-    app.set_window_state(meridian_toolkit::WindowState {
-        fullscreen: true,
-        ..meridian_toolkit::WindowState::default()
-    });
+    app.set_window_state(meridian_toolkit::WindowState::default().fullscreen(true));
     app.press("Leave Fullscreen");
     assert_eq!(app.fullscreen_asked(), Some(false));
 }
@@ -344,20 +342,20 @@ impl App for PausingApp {
 fn suspended_window_drops_and_restarts_subscriptions_and_exposes_context_facts() {
     let mut app = AppDriver::new(|_| PausingApp::default());
     app.run_until("initial ticks", |driver| driver.with(|a| a.ticks >= 2));
-    app.set_window_state(meridian_toolkit::WindowState {
-        active: true,
-        suspended: false,
-        ..Default::default()
-    });
+    app.set_window_state(
+        meridian_toolkit::WindowState::default()
+            .active(true)
+            .suspended(false),
+    );
     assert_eq!(
         app.with(|a| a.last_facts.get()),
         (false, true, true, false, false, true)
     );
-    app.set_window_state(meridian_toolkit::WindowState {
-        active: false,
-        suspended: true,
-        ..Default::default()
-    });
+    app.set_window_state(
+        meridian_toolkit::WindowState::default()
+            .active(false)
+            .suspended(true),
+    );
     let paused = app.with(|a| a.ticks);
     let until = Instant::now() + Duration::from_millis(40);
     while Instant::now() < until {
@@ -373,11 +371,11 @@ fn suspended_window_drops_and_restarts_subscriptions_and_exposes_context_facts()
         app.with(|a| a.last_facts.get()),
         (true, false, false, true, false, true)
     );
-    app.set_window_state(meridian_toolkit::WindowState {
-        active: true,
-        suspended: false,
-        ..Default::default()
-    });
+    app.set_window_state(
+        meridian_toolkit::WindowState::default()
+            .active(true)
+            .suspended(false),
+    );
     app.run_until("resumed ticks", |driver| {
         driver.with(|a| a.ticks >= paused + 2)
     });
@@ -451,16 +449,14 @@ impl App for MultiApp {
             .info_open(self.info_open, MultiMsg::ToggleInfo)
     }
 
-    fn windows(&self, _cx: &Context) -> Vec<meridian_toolkit::ExtraWindow<MultiMsg>> {
+    fn windows(&self) -> Vec<meridian_toolkit::ExtraWindow<MultiMsg>> {
         if !self.logs_open {
             return Vec::new();
         }
         vec![
-            meridian_toolkit::ExtraWindow::new(
-                "logs",
-                "Logs",
-                Body::page(Page::new(label("Log output"))).on_close(MultiMsg::CloseLogs),
-            )
+            meridian_toolkit::ExtraWindow::new("logs", "Logs", |_| {
+                Body::page(Page::new(label("Log output"))).on_close(MultiMsg::CloseLogs)
+            })
             .size(500, 400),
         ]
     }
@@ -652,16 +648,14 @@ impl App for LifecycleApp {
         Body::page(Page::new(label("Main"))).window_title(self.title.clone())
     }
 
-    fn windows(&self, _: &Context) -> Vec<meridian_toolkit::ExtraWindow<LifecycleMsg>> {
+    fn windows(&self) -> Vec<meridian_toolkit::ExtraWindow<LifecycleMsg>> {
         if !self.show_logs {
             return Vec::new();
         }
         vec![
-            meridian_toolkit::ExtraWindow::new(
-                "logs",
-                "Logs",
-                Body::page(Page::new(label("Log output")).title("Logs")),
-            )
+            meridian_toolkit::ExtraWindow::new("logs", "Logs", |_| {
+                Body::page(Page::new(label("Log output")).title("Logs"))
+            })
             .size(820, 440)
             .window_menu(false),
         ]

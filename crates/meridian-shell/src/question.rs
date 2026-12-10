@@ -11,11 +11,14 @@ use std::{
 };
 
 use meridian_toolkit::{
-    Align, Anchor, Component, Context, Display, Font, Insets, KeyboardInteractivity, Keysym, Layer,
-    LayerOptions, Running, Secret, Sender, Spring, Surface, View, Widget, WidgetAccess,
-    WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, button, column, entry, icon, label,
-    layer, overlay, password_entry, row,
+    Align, Context, Display, Font, Insets, Keysym, Secret, Sender, Spring, View, Widget,
+    WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, button, column, entry, icon, label,
+    overlay, password_entry, row,
     style::{Choices, Tier},
+    surface::{
+        Anchor, Component, KeyboardInteractivity, Layer, LayerOptions, Running, Surface,
+        WidgetMaterial, layer,
+    },
 };
 
 use crate::session;
@@ -354,20 +357,14 @@ impl Card {
                 None
             }
         });
-        layer(
-            id,
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right,
-                exclusive_zone: -1,
-                keyboard: KeyboardInteractivity::Exclusive,
-                output: self.output.clone(),
-                namespace: "question".to_owned(),
-                ..LayerOptions::default()
-            },
-            dimmed,
-        )
-        .fading_out(Spring::SWIFT)
+        let mut options = LayerOptions::new()
+            .layer(Layer::Overlay)
+            .anchor(Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right)
+            .exclusive_zone(-1)
+            .keyboard(KeyboardInteractivity::Exclusive)
+            .namespace("question");
+        options.output.clone_from(&self.output);
+        layer(id, options, dimmed).fading_out(Spring::SWIFT)
     }
 
     fn field(&self, entered: Message) -> View<Message> {

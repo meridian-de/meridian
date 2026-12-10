@@ -15,10 +15,13 @@ use meridian_config::groups;
 use meridian_locale::tr;
 use meridian_media::Playing;
 use meridian_toolkit::{
-    Align, Anchor, Component, Context, Display, Font, Insets, KeptPicture, KeyboardInteractivity,
-    Layer, LayerOptions, Running, Sender, Spring, Surface, Timer, View, WidgetLayout, WidgetLook,
-    WidgetMaterial, column, empty, icon, label, layer, level, overlay, paint, picture, row,
+    Align, Context, Display, Font, Insets, KeptPicture, Sender, Spring, Timer, View, WidgetLayout,
+    WidgetLook, column, empty, icon, label, level, overlay, paint, picture, row,
     style::{Choices, Tier},
+    surface::{
+        Anchor, Component, KeyboardInteractivity, Layer, LayerOptions, Running, Surface,
+        WidgetMaterial, layer,
+    },
     symbol,
 };
 
@@ -460,16 +463,14 @@ impl Component for Pill {
         vec![
             layer(
                 "osd",
-                LayerOptions {
-                    layer: Layer::Overlay,
-                    anchor: Anchor::Bottom,
-                    exclusive_zone: -1,
-                    margins: [0, 0, self.bottom, 0],
-                    keyboard: KeyboardInteractivity::None,
-                    namespace: "osd".to_owned(),
-                    passive: !matches!(shows, Shows::Setting(_, Some(_))),
-                    ..LayerOptions::default()
-                },
+                LayerOptions::new()
+                    .layer(Layer::Overlay)
+                    .anchor(Anchor::Bottom)
+                    .exclusive_zone(-1)
+                    .margins([0, 0, self.bottom, 0])
+                    .keyboard(KeyboardInteractivity::None)
+                    .namespace("osd")
+                    .passive(!matches!(shows, Shows::Setting(_, Some(_)))),
                 pill,
             )
             .fading(Spring::QUICK),

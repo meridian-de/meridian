@@ -23,6 +23,7 @@ pub(crate) const VERSIONS: std::ops::RangeInclusive<u32> = 4..=4;
 /// A display, where it is among the others and as wide and tall as
 /// surfaces on it are laid out.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Output {
     /// Its connector's, as `eDP-1`.
     pub name: String,

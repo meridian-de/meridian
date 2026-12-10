@@ -32,10 +32,10 @@ use std::{
 
 use meridian_control::{Follower, Layouts};
 use meridian_toolkit::{
-    Component, Context, Display, Drag, Haptic, Output, Phase, Placed as PopoverPlaced, Sender,
-    Spring, Surface, Timer, Touch, View, Widget, WidgetInput, WidgetLayout, grid, layer, overlay,
-    row, stack,
+    Context, Display, Drag, Haptic, Phase, Placed as PopoverPlaced, Sender, Spring, Timer, Touch,
+    View, Widget, WidgetInput, WidgetLayout, grid, overlay, row, stack,
     style::{Choices, Style},
+    surface::{Component, Output, Surface, layer},
 };
 use meridian_typing::{Key as Pressed, Modifiers, Named};
 use meridian_words::Lexicon;

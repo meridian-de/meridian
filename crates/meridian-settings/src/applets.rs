@@ -1397,15 +1397,11 @@ impl Applets {
             let (sender, title, set) = (sender.clone(), title.clone(), Rc::clone(&set));
             let filters = filters.clone();
             meridian_loop::spawn(async move {
-                let patterns: Vec<&str> = filters.iter().map(String::as_str).collect();
-                let named = [(title.as_str(), patterns.as_slice())];
-                let chosen = files::open(files::Asked {
-                    title: &title,
-                    folder,
-                    multiple: false,
-                    filters: if patterns.is_empty() { &[] } else { &named },
-                })
-                .await;
+                let mut asked = files::Asked::new(title.as_str()).folder(folder);
+                if !filters.is_empty() {
+                    asked = asked.filter(title.as_str(), filters);
+                }
+                let chosen = files::open(asked).await;
                 match chosen {
                     Ok(paths) => {
                         if let Some(path) = paths.first() {
@@ -1723,17 +1719,12 @@ pub fn launcher_icon_row() -> View<Shown> {
         );
     let choose = Shown::Choose(Rc::new(move || {
         meridian_loop::spawn(async move {
-            let chosen = files::open(files::Asked {
-                title: &tr!("choose-an-image"),
-                folder: false,
-                multiple: false,
-                filters: &[(
-                    &tr!("images"),
-                    &[
-                        "*.png", "*.jpg", "*.jpeg", "*.svg", "*.webp", "*.gif", "*.bmp",
-                    ],
-                )],
-            })
+            let chosen = files::open(files::Asked::new(tr!("choose-an-image")).filter(
+                tr!("images"),
+                [
+                    "*.png", "*.jpg", "*.jpeg", "*.svg", "*.webp", "*.gif", "*.bmp",
+                ],
+            ))
             .await;
             match chosen {
                 Ok(paths) => {

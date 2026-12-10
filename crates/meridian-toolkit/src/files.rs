@@ -1,8 +1,22 @@
-//! Files and folders chosen through the desktop portal's file chooser,
-//! opened over the app's window, and the folder an app keeps its own
-//! files in.
+//! XDG desktop portal file and folder choosers opened over the active app
+//! window, plus per-app data directory lookup.
+//!
+//! Build options with [`Asked`] or [`Saving`] and pass them to [`open`] or
+//! [`save`] inside an async task spawned on [`Sender`](crate::Sender).
+//!
+//! ```
+//! use meridian_toolkit::files::{Asked, Saving};
+//!
+//! let open_opts = Asked::new("Open Document")
+//!     .multiple(true)
+//!     .filter("Markdown", ["*.md"]);
+//! assert!(open_opts.multiple);
+//!
+//! let save_opts = Saving::new("Save Copy", "notes.md");
+//! assert_eq!(save_opts.name, "notes.md");
+//! ```
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use zbus::zvariant::Value;
 
@@ -17,58 +31,160 @@ pub fn data_folder(id: &str) -> PathBuf {
     meridian_dirs::data_home().join(id)
 }
 
-/// What is asked for: files or a folder, one or more, and the patterns
-/// files are listed by, each set under its name: globs, or MIME types,
-/// which have a slash.
-pub struct Asked<'a> {
-    pub title: &'a str,
+/// Options for opening files or folders through the desktop portal: whether to
+/// pick folders, allow multiple choices, start in a specific folder, customize
+/// the confirm button label, and filter by globs or MIME types (containing `/`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[must_use]
+#[non_exhaustive]
+pub struct Asked {
+    pub title: String,
     pub folder: bool,
     pub multiple: bool,
-    pub filters: &'a [(&'a str, &'a [&'a str])],
+    pub filters: Vec<(String, Vec<String>)>,
+    pub current_folder: Option<PathBuf>,
+    pub accept_label: Option<String>,
 }
 
-/// Where a file is saved: its title, the name offered, the folder it
-/// starts in, and the patterns as [`Asked`] has them.
-pub struct Saving<'a> {
-    pub title: &'a str,
-    pub name: &'a str,
-    pub folder: Option<&'a Path>,
-    pub filters: &'a [(&'a str, &'a [&'a str])],
+impl Asked {
+    /// Creates an open-chooser request titled `title`.
+    pub fn new(title: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            ..Self::default()
+        }
+    }
+
+    /// Chooses folders instead of files when `folder` is true.
+    pub fn folder(mut self, folder: bool) -> Self {
+        self.folder = folder;
+        self
+    }
+
+    /// Allows selecting more than one path when `multiple` is true.
+    pub fn multiple(mut self, multiple: bool) -> Self {
+        self.multiple = multiple;
+        self
+    }
+
+    /// Opens the chooser starting in `folder`.
+    pub fn current_folder(mut self, folder: impl Into<PathBuf>) -> Self {
+        self.current_folder = Some(folder.into());
+        self
+    }
+
+    /// Overrides the confirmation button label (for example `"Import"`).
+    pub fn accept_label(mut self, label: impl Into<String>) -> Self {
+        self.accept_label = Some(label.into());
+        self
+    }
+
+    /// Appends a file filter group named `name` matching `patterns` (globs such
+    /// as `"*.png"` or MIME types containing `'/'`).
+    pub fn filter(
+        mut self,
+        name: impl Into<String>,
+        patterns: impl IntoIterator<Item = impl Into<String>>,
+    ) -> Self {
+        self.filters
+            .push((name.into(), patterns.into_iter().map(Into::into).collect()));
+        self
+    }
+}
+
+/// Options for choosing a save path through the desktop portal: dialog title,
+/// suggested filename, starting folder, confirm label, and file filters.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[must_use]
+#[non_exhaustive]
+pub struct Saving {
+    pub title: String,
+    pub name: String,
+    pub folder: Option<PathBuf>,
+    pub filters: Vec<(String, Vec<String>)>,
+    pub accept_label: Option<String>,
+}
+
+impl Saving {
+    /// Creates a save-chooser request titled `title` offering filename `name`.
+    pub fn new(title: impl Into<String>, name: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            name: name.into(),
+            ..Self::default()
+        }
+    }
+
+    /// Opens the chooser starting in `folder`.
+    pub fn folder(mut self, folder: impl Into<PathBuf>) -> Self {
+        self.folder = Some(folder.into());
+        self
+    }
+
+    /// Overrides the confirmation button label (for example `"Export"`).
+    pub fn accept_label(mut self, label: impl Into<String>) -> Self {
+        self.accept_label = Some(label.into());
+        self
+    }
+
+    /// Appends a file filter group named `name` matching `patterns`.
+    pub fn filter(
+        mut self,
+        name: impl Into<String>,
+        patterns: impl IntoIterator<Item = impl Into<String>>,
+    ) -> Self {
+        self.filters
+            .push((name.into(), patterns.into_iter().map(Into::into).collect()));
+        self
+    }
 }
 
 /// The paths chosen, none when the chooser was closed without choosing.
 ///
 /// # Errors
 /// When the portal cannot be reached or asked, or goes away.
-pub async fn open(asked: Asked<'_>) -> Result<Vec<PathBuf>, PortalError> {
+pub async fn open(asked: Asked) -> Result<Vec<PathBuf>, PortalError> {
     let mut options = Options::from([
         ("directory", Value::from(asked.folder)),
         ("multiple", Value::from(asked.multiple)),
     ]);
-    filtered(&mut options, asked.filters);
-    ask("OpenFile", asked.title, options).await
+    if let Some(folder) = &asked.current_folder {
+        insert_folder(&mut options, folder);
+    }
+    if let Some(label) = asked.accept_label {
+        options.insert("accept_label", Value::from(label));
+    }
+    filtered(&mut options, &asked.filters);
+    ask("OpenFile", &asked.title, options).await
 }
 
 /// The path to save to, none when the chooser was closed without one.
 ///
 /// # Errors
 /// When the portal cannot be reached or asked, or goes away.
-pub async fn save(saving: Saving<'_>) -> Result<Option<PathBuf>, PortalError> {
-    let mut options = Options::from([("current_name", Value::from(saving.name.to_owned()))]);
-    if let Some(folder) = saving.folder {
-        // A path as bytes ending in a nul, as the portal takes it.
-        let mut bytes = folder.as_os_str().as_encoded_bytes().to_vec();
-        bytes.push(0);
-        options.insert("current_folder", Value::from(bytes));
+pub async fn save(saving: Saving) -> Result<Option<PathBuf>, PortalError> {
+    let mut options = Options::from([("current_name", Value::from(saving.name))]);
+    if let Some(folder) = &saving.folder {
+        insert_folder(&mut options, folder);
     }
-    filtered(&mut options, saving.filters);
-    Ok(ask("SaveFile", saving.title, options)
+    if let Some(label) = saving.accept_label {
+        options.insert("accept_label", Value::from(label));
+    }
+    filtered(&mut options, &saving.filters);
+    Ok(ask("SaveFile", &saving.title, options)
         .await?
         .into_iter()
         .next())
 }
 
-fn filtered(options: &mut Options, filters: &[(&str, &[&str])]) {
+fn insert_folder(options: &mut Options, folder: &std::path::Path) {
+    // A path as bytes ending in a nul, as the portal takes it.
+    let mut bytes = folder.as_os_str().as_encoded_bytes().to_vec();
+    bytes.push(0);
+    options.insert("current_folder", Value::from(bytes));
+}
+
+fn filtered(options: &mut Options, filters: &[(String, Vec<String>)]) {
     if filters.is_empty() {
         return;
     }
@@ -76,10 +192,10 @@ fn filtered(options: &mut Options, filters: &[(&str, &[&str])]) {
         .iter()
         .map(|(name, patterns)| {
             (
-                (*name).to_owned(),
+                name.clone(),
                 patterns
                     .iter()
-                    .map(|pattern| (u32::from(pattern.contains('/')), (*pattern).to_owned()))
+                    .map(|pattern| (u32::from(pattern.contains('/')), pattern.clone()))
                     .collect(),
             )
         })

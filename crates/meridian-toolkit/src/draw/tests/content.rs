@@ -93,7 +93,7 @@ fn a_path_is_drawn_across_its_room_in_the_foreground_as_its_paint_says() {
         Segment::Line(0.5, 0.25),
         Segment::Close,
     ];
-    let mut canvas = Canvas::new(path(segments, Trace::Line(1.5, Paint::Foreground(0.5))));
+    let mut canvas = Canvas::new(path(segments, Trace::Line(1.5, Paint::Foreground(0.5))).into());
     let edits = canvas.draw(None);
     let drawn = edits.iter().find_map(|edit| match edit {
         Edit::Node {

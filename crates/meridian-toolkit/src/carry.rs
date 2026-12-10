@@ -26,7 +26,7 @@ use wayland_protocols::xdg::{
 };
 
 use crate::{
-    clipboard::{FILES, TEXT, action_of, files_as_text, offers, text_of, write_out},
+    clipboard::{FILES, TEXT, action_of, files_as_text, offers, text_of},
     display::{Display, Heard},
     input::Taken,
     seat::{self, Input},
@@ -532,7 +532,7 @@ impl Dispatch<WlDataSource, Arc<Load>> for Heard {
                     }
                     DropData::Files(uris) => files_as_text(uris),
                 };
-                write_out(fd, sent.into_bytes().into());
+                meridian_loop::write_fd(fd, sent.into_bytes().into());
             }
             wl_data_source::Event::Target { mime_type } => {
                 load.taken.store(mime_type.is_some(), Ordering::Relaxed);

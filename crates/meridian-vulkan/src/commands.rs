@@ -163,26 +163,26 @@ impl Timeline {
     }
 
     fn next(&self) -> u64 {
-        self.last.fetch_add(1, Ordering::Relaxed) + 1
+        self.last.fetch_add(1, Ordering::Release) + 1
     }
 
     fn rollback(&self, ticket: u64) {
         let _ =
             self.last
-                .compare_exchange(ticket, ticket - 1, Ordering::Relaxed, Ordering::Relaxed);
+                .compare_exchange(ticket, ticket - 1, Ordering::Release, Ordering::Relaxed);
     }
 
     pub(crate) fn upcoming(&self) -> u64 {
-        self.last.load(Ordering::Relaxed) + 1
+        self.last.load(Ordering::Acquire) + 1
     }
 
     pub(crate) fn submitted(&self, value: u64) -> bool {
-        self.last.load(Ordering::Relaxed) >= value
+        self.last.load(Ordering::Acquire) >= value
     }
 
     /// Whether the GPU reached `value` by the time it was last read.
     pub fn known_reached(&self, value: u64) -> bool {
-        self.reached.load(Ordering::Relaxed) >= value
+        self.reached.load(Ordering::Acquire) >= value
     }
 
     /// Reads how far the GPU got.
@@ -198,7 +198,7 @@ impl Timeline {
                 .get_semaphore_counter_value(self.semaphore)
         }
         .called_on(&self.device, "asking whether the GPU is done")?;
-        self.reached.fetch_max(value, Ordering::Relaxed);
+        self.reached.fetch_max(value, Ordering::Release);
         Ok(())
     }
 
@@ -222,7 +222,7 @@ impl Timeline {
         // SAFETY: the info is valid for the call.
         unsafe { self.device.device.wait_semaphores(&info, nanos) }
             .called_on(&self.device, "waiting for the GPU")?;
-        self.reached.fetch_max(value, Ordering::Relaxed);
+        self.reached.fetch_max(value, Ordering::Release);
         Ok(())
     }
 }

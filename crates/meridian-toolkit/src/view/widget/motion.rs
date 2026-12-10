@@ -7,7 +7,11 @@ use meridian_motion::Spring;
 
 use crate::view::{FadeTransition, Key, Leap, Length, Wave, Widget};
 
-/// How a widget moves and changes: transitions, entrances and motions the compositor runs.
+/// How a widget moves and changes: transitions, entrances, and compositor springs.
+///
+/// See also [`Widget`], [`WidgetLayout`](crate::WidgetLayout),
+/// [`WidgetLook`](crate::WidgetLook), [`WidgetInput`](crate::WidgetInput),
+/// and [`WidgetAccess`](crate::WidgetAccess).
 pub trait WidgetMotion: Widget {
     /// Its place, size, opacity and colors glide to what they change to
     /// on `spring`, which it fades out on when it is taken away. It

@@ -7,11 +7,22 @@
 //! priorities, categories, default actions, action buttons, and action
 //! activation subscriptions. The unsandboxed freedesktop route also handles
 //! `ActivationToken` signals and `inline-reply` (`NotificationReplied`).
+//!
+//! ```
+//! use meridian_toolkit::notifications::{Notification, Priority};
+//!
+//! let note = Notification::new("sync-done", "Backup finished")
+//!     .body("All files are up to date.")
+//!     .priority(Priority::Normal)
+//!     .button("Open Folder", "open");
+//! assert_eq!(note.id, "sync-done");
+//! ```
 
 use std::{
     any::Any,
     cell::RefCell,
     collections::{HashMap, VecDeque},
+    fmt,
     hash::{Hash, Hasher},
     rc::Rc,
 };
@@ -22,7 +33,7 @@ use zbus::{
     zvariant::{OwnedValue, Value},
 };
 
-use crate::{sender::Sender, subscription::Subscription};
+use crate::{error::ArcError, sender::Sender, subscription::Subscription};
 
 const PORTAL_BUS: &str = "org.freedesktop.portal.Desktop";
 const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
@@ -37,16 +48,18 @@ const REPLY_PLACEHOLDER_HINT: &str = "x-kde-reply-placeholder-text";
 const MAX_TRACKED_IDS: usize = 256;
 
 /// Why a notification could not be sent or withdrawn.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, thiserror::Error)]
+#[non_exhaustive]
 pub enum NotificationError {
     #[error("session bus unavailable: {0}")]
-    Bus(#[source] zbus::Error),
+    Bus(#[source] ArcError),
     #[error("notification service call failed: {0}")]
-    Call(#[source] zbus::Error),
+    Call(#[source] ArcError),
 }
 
 /// Importance of a desktop notification.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum Priority {
     Low,
     #[default]
@@ -76,10 +89,29 @@ impl Priority {
 
 /// An action button shown on a desktop notification.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[must_use]
+#[non_exhaustive]
 pub struct NotificationButton {
     pub label: String,
     pub action: String,
     pub target: Option<String>,
+}
+
+impl NotificationButton {
+    /// Creates an action button labeled `label` invoking `action`.
+    pub fn new(label: impl Into<String>, action: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            action: action.into(),
+            target: None,
+        }
+    }
+
+    /// Attaches a string payload delivered alongside `action`.
+    pub fn target(mut self, target: impl Into<String>) -> Self {
+        self.target = Some(target.into());
+        self
+    }
 }
 
 /// Inline text reply field shown on a desktop notification when the
@@ -88,6 +120,7 @@ pub struct NotificationButton {
 /// route, it falls back to a regular action button delivering `reply_text: None`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[must_use]
+#[non_exhaustive]
 pub struct InlineReply {
     pub label: String,
     pub action: String,
@@ -96,6 +129,7 @@ pub struct InlineReply {
 }
 
 impl InlineReply {
+    /// Creates an inline reply prompt labeled `label` invoking `action`.
     pub fn new(label: impl Into<String>, action: impl Into<String>) -> Self {
         Self {
             label: label.into(),
@@ -105,11 +139,13 @@ impl InlineReply {
         }
     }
 
+    /// Attaches a string payload delivered alongside `action`.
     pub fn target(mut self, target: impl Into<String>) -> Self {
         self.target = Some(target.into());
         self
     }
 
+    /// Sets placeholder text shown inside the reply input field.
     pub fn placeholder(mut self, placeholder: impl Into<String>) -> Self {
         self.placeholder = Some(placeholder.into());
         self
@@ -119,6 +155,7 @@ impl InlineReply {
 /// A desktop notification to display or replace under `id`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[must_use]
+#[non_exhaustive]
 pub struct Notification {
     pub id: String,
     pub title: String,
@@ -133,6 +170,7 @@ pub struct Notification {
 }
 
 impl Notification {
+    /// Creates a notification identified by `id` with heading `title`.
     pub fn new(id: impl Into<String>, title: impl Into<String>) -> Self {
         Self {
             id: id.into(),
@@ -148,6 +186,7 @@ impl Notification {
         }
     }
 
+    /// Sets the notification body text.
     pub fn body(mut self, body: impl Into<String>) -> Self {
         self.body = body.into();
         self
@@ -159,6 +198,7 @@ impl Notification {
         self
     }
 
+    /// Sets the notification urgency / priority level.
     pub fn priority(mut self, priority: Priority) -> Self {
         self.priority = priority;
         self
@@ -224,6 +264,7 @@ impl Notification {
 
 /// An action or inline reply invoked by the user on a notification.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct NotificationAction {
     pub id: String,
     pub action: String,
@@ -311,6 +352,16 @@ struct Inner {
 #[derive(Clone)]
 pub struct Notifier(Rc<Inner>);
 
+impl fmt::Debug for Notifier {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Notifier")
+            .field("app_id", &self.0.app_id)
+            .field("app_name", &self.0.app_name)
+            .field("use_portal", &self.0.use_portal)
+            .finish()
+    }
+}
+
 impl PartialEq for Notifier {
     fn eq(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.0, &other.0)
@@ -341,6 +392,7 @@ impl Notifier {
 
     /// Creates a notifier bound to an explicit D-Bus `connection` and backend
     /// choice (useful for tests against a private session bus).
+    #[cfg(any(test, feature = "testing"))]
     #[must_use]
     pub fn with_connection(
         connection: Connection,
@@ -390,7 +442,7 @@ impl Notifier {
                 &(id,),
             )
             .await
-            .map_err(NotificationError::Call)?;
+            .map_err(|error| NotificationError::Call(ArcError::new(error)))?;
             return Ok(());
         }
         let server_id = self.0.tracked.borrow().get(id).map(|entry| entry.server_id);
@@ -403,7 +455,7 @@ impl Notifier {
                 &(server_id,),
             )
             .await
-            .map_err(NotificationError::Call)?;
+            .map_err(|error| NotificationError::Call(ArcError::new(error)))?;
             self.0.tracked.borrow_mut().remove_matching(id, server_id);
         }
         Ok(())
@@ -420,7 +472,7 @@ impl Notifier {
         }
         meridian_loop::bus::session()
             .await
-            .map_err(NotificationError::Bus)
+            .map_err(|error| NotificationError::Bus(ArcError::new(error)))
     }
 
     async fn send_fdo(
@@ -456,11 +508,11 @@ impl Notifier {
                 ),
             )
             .await
-            .map_err(NotificationError::Call)?;
+            .map_err(|error| NotificationError::Call(ArcError::new(error)))?;
         let server_id: u32 = reply
             .body()
             .deserialize()
-            .map_err(NotificationError::Call)?;
+            .map_err(|error| NotificationError::Call(ArcError::new(error)))?;
         let default_action = notification
             .default_action
             .as_ref()
@@ -550,7 +602,7 @@ async fn send_portal(
         &(notification.id.as_str(), payload),
     )
     .await
-    .map_err(NotificationError::Call)?;
+    .map_err(|error| NotificationError::Call(ArcError::new(error)))?;
     Ok(())
 }
 

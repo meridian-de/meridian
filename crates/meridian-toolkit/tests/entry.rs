@@ -1,7 +1,9 @@
 use meridian_testing::{Session, wait_until};
 use meridian_toolkit::{
-    Anchor, Component, Context, Display, Insets, KeyboardInteractivity, Layer, LayerOptions,
-    Running, Surface, WidgetInput, WidgetLayout, WidgetLook, column, empty, entry, layer, overlay,
+    Context, Display, Insets, WidgetInput, WidgetLayout, WidgetLook, column, empty, entry, overlay,
+    surface::{
+        Anchor, Component, KeyboardInteractivity, Layer, LayerOptions, Running, Surface, layer,
+    },
 };
 
 const GREEN: [f32; 4] = [0.0, 1.0, 0.0, 1.0];
@@ -38,14 +40,12 @@ impl Component for Writing {
     fn view(&self, _: &Context) -> Vec<Surface<Note>> {
         vec![layer(
             "writing",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                keyboard: KeyboardInteractivity::Exclusive,
-                size: (300, 300),
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .keyboard(KeyboardInteractivity::Exclusive)
+                .size(300, 300)
+                .namespace("test"),
             column![
                 entry(&self.typed)
                     .multiline()
@@ -108,14 +108,12 @@ impl Component for Framed {
     fn view(&self, _: &Context) -> Vec<Surface<(bool, String)>> {
         vec![layer(
             "framed",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                keyboard: KeyboardInteractivity::Exclusive,
-                size: (300, 300),
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .keyboard(KeyboardInteractivity::Exclusive)
+                .size(300, 300)
+                .namespace("test"),
             column![
                 entry(&self.first)
                     .on_input(|typed| (false, typed))
@@ -175,14 +173,12 @@ impl Component for TakingFocus {
     fn view(&self, _: &Context) -> Vec<Surface<String>> {
         vec![layer(
             "taking-focus",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                keyboard: KeyboardInteractivity::Exclusive,
-                size: (300, 100),
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .keyboard(KeyboardInteractivity::Exclusive)
+                .size(300, 100)
+                .namespace("test"),
             entry(&self.typed).focus_on_show().on_input(|typed| typed),
         )]
     }

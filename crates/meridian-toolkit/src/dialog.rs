@@ -13,11 +13,11 @@ use meridian_text::Font;
 use crate::{controls, paint};
 
 use crate::access::Role;
-use crate::button::button;
+use crate::button::{button, icon_button};
 use crate::view::{
-    Align, Axis, Insets, IntoView, Key, Keysym, Kind, Paint, Sink, View, Widget, WidgetAccess,
-    WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion, column, empty, entry,
-    grid, icon, label, overlay, responsive, row, scroll, spinner,
+    Align, Axis, Insets, IntoView, Key, Keysym, Kind, Length, Paint, Sink, View, Widget,
+    WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion, column,
+    empty, entry, grid, icon, label, overlay, responsive, row, scroll, spinner,
 };
 
 pub(crate) const DIALOG_WIDTH: f32 = 420.0;
@@ -56,6 +56,7 @@ pub(crate) const SWATCH: f32 = 36.0;
 pub(crate) const SWATCH_SPACING: f32 = 6.0;
 
 /// How an alert's answer looks.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Answer {
     Plain,
@@ -67,13 +68,15 @@ pub enum Answer {
 
 /// The window shaded under a dialog, which takes presses meant for what
 /// is under it, telling `dismissed` of one.
+#[doc(alias = "backdrop")]
+#[doc(alias = "modal_backdrop")]
 #[track_caller]
-pub fn scrim<M: Clone>(dismissed: Option<M>) -> View<M> {
+pub fn scrim<M>(dismissed: Option<M>) -> View<M> {
     scrim_sink(dismissed.map(Sink::Tell))
 }
 
 #[track_caller]
-pub(crate) fn scrim_sink<M: Clone>(dismissed: Option<Sink<M>>) -> View<M> {
+pub(crate) fn scrim_sink<M>(dismissed: Option<Sink<M>>) -> View<M> {
     let shade = empty()
         .expand()
         .background(Paint::styled(|style| {
@@ -179,7 +182,7 @@ pub struct Lightbox<M> {
 /// Full-window modal media lightbox over a dark scrim; pressing the scrim
 /// or Escape tells `close`.
 #[track_caller]
-pub fn lightbox<M: Clone>(close: M, stage: impl IntoView<M>) -> Lightbox<M> {
+pub fn lightbox<M: Clone>(stage: impl IntoView<M>, close: M) -> Lightbox<M> {
     let shell: View<M> = empty()
         .modal()
         .shortcut("Escape", close.clone())
@@ -293,6 +296,11 @@ pub struct Dialog<M> {
     dismiss_on_scrim: bool,
 }
 
+#[track_caller]
+pub(crate) fn modal_sheet<M>(width: f32) -> View<M> {
+    sheet(SHEET_RADIUS, width, empty()).modal()
+}
+
 /// A dialog titled `title` over `content`, closed by its header button or
 /// Escape telling `close`. Defaults to 420 px wide with a blocking scrim.
 #[track_caller]
@@ -302,6 +310,26 @@ pub fn dialog<M: Clone>(
     content: impl IntoView<M>,
 ) -> Dialog<M> {
     dialog_sink(title, Sink::Tell(close), content)
+}
+
+#[track_caller]
+pub(crate) fn dialog_on_sheet<M: Clone>(
+    sheet: View<M>,
+    title: impl Into<String>,
+    close: M,
+    content: impl IntoView<M>,
+) -> Dialog<M> {
+    Dialog {
+        sheet,
+        title: title.into(),
+        width: DIALOG_WIDTH,
+        max_height: None,
+        close: Sink::Tell(close),
+        escape: None,
+        content: content.into(),
+        scrim: true,
+        dismiss_on_scrim: false,
+    }
 }
 
 #[track_caller]
@@ -325,14 +353,14 @@ pub(crate) fn dialog_sink<M: Clone>(
 
 impl<M> Dialog<M> {
     /// Sets the dialog sheet's width in logical pixels (default 420 px).
-    pub fn width(mut self, width: f32) -> Self {
-        self.width = width;
+    pub fn width(mut self, width: impl Into<Length>) -> Self {
+        self.width = width.into().0;
         self
     }
 
     /// Scrolls the dialog's content vertically once taller than `max_height`.
-    pub fn max_height(mut self, max_height: f32) -> Self {
-        self.max_height = Some(max_height);
+    pub fn max_height(mut self, max_height: impl Into<Length>) -> Self {
+        self.max_height = Some(max_height.into().0);
         self
     }
 
@@ -464,14 +492,14 @@ pub fn form_dialog<M: Clone>(title: impl Into<String>, content: impl IntoView<M>
 
 impl<M> FormDialog<M> {
     /// Sets the dialog sheet's width in logical pixels (default 420 px).
-    pub fn width(mut self, width: f32) -> Self {
-        self.width = width;
+    pub fn width(mut self, width: impl Into<Length>) -> Self {
+        self.width = width.into().0;
         self
     }
 
     /// Scrolls the form content vertically once taller than `max_height`.
-    pub fn max_height(mut self, max_height: f32) -> Self {
-        self.max_height = Some(max_height);
+    pub fn max_height(mut self, max_height: impl Into<Length>) -> Self {
+        self.max_height = Some(max_height.into().0);
         self
     }
 
@@ -621,8 +649,8 @@ pub fn busy_dialog<M: Clone>(title: impl Into<String>, body: impl Into<String>) 
 
 impl<M> BusyDialog<M> {
     /// Sets the dialog sheet's width in logical pixels (default 360 px).
-    pub fn width(mut self, width: f32) -> Self {
-        self.width = width;
+    pub fn width(mut self, width: impl Into<Length>) -> Self {
+        self.width = width.into().0;
         self
     }
 
@@ -735,6 +763,8 @@ pub struct Alert<M> {
 }
 
 /// An alert headed `heading`, with no answers yet.
+#[doc(alias = "confirm_dialog")]
+#[doc(alias = "message_dialog")]
 #[track_caller]
 pub fn alert<M>(heading: impl Into<String>) -> Alert<M> {
     Alert {
@@ -768,8 +798,15 @@ impl<M> Alert<M> {
     }
 
     /// `answers` after those it has, each its label, look and message.
-    pub fn answers(mut self, answers: impl IntoIterator<Item = (String, Answer, M)>) -> Self {
-        self.answers.extend(answers);
+    pub fn answers(
+        mut self,
+        answers: impl IntoIterator<Item = (impl Into<String>, Answer, M)>,
+    ) -> Self {
+        self.answers.extend(
+            answers
+                .into_iter()
+                .map(|(text, look, msg)| (text.into(), look, msg)),
+        );
         self
     }
 
@@ -931,6 +968,11 @@ pub struct Toast<M> {
 
 /// A toast along the bottom of the window telling `text`, closed by its
 /// button telling `dismissed`.
+///
+/// Inside an [`App`](crate::App), prefer [`Sender::toast`](crate::Sender::toast)
+/// for ephemeral notifications. When placing a declarative `toast(...)`
+/// directly in a view with [`Toast::timeout`], chain `.key(generation)` so
+/// repeating the same message text restarts the dismissal timer.
 #[track_caller]
 pub fn toast<M>(text: impl Into<String>, dismissed: M) -> Toast<M> {
     toast_sink(text, Sink::Tell(dismissed))
@@ -1172,31 +1214,44 @@ pub fn color_chooser<M: Clone + 'static>(
     dialog(title, close, content).width(width).into()
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum BannerTone {
+    #[default]
+    Accent,
+    Success,
+    Warning,
+    Error,
+}
+
 /// A banner, from [`banner`]: a message that stays above a page's content
-/// while what it tells is so, as that the app is offline, with a button
-/// doing something about it if it has one.
+/// while what it tells is so, as that the app is offline, with an optional
+/// action button and close button.
 #[must_use]
 pub struct Banner<M> {
     bar: View<M>,
     text: String,
+    tone: BannerTone,
     action: Option<(String, M)>,
+    dismiss: Option<M>,
 }
 
 /// A banner telling `text` above a page's content.
+#[doc(alias = "notice")]
 #[track_caller]
 pub fn banner<M>(text: impl Into<String>) -> Banner<M> {
     Banner {
         bar: overlay(Vec::<View<M>>::new())
             .min_size(0.0, BANNER_HEIGHT)
             .radius(meridian_style::control_radius(BANNER_HEIGHT))
-            .background(crate::paint::ACCENT.opacity(0.2))
             .clip()
             .animate(Spring::SWIFT)
             .collapse_transition()
             .role(Role::Group)
             .into(),
         text: text.into(),
+        tone: BannerTone::Accent,
         action: None,
+        dismiss: None,
     }
 }
 
@@ -1206,6 +1261,30 @@ impl<M> Banner<M> {
         self.action = Some((label.into(), pressed));
         self
     }
+
+    /// Adds a close button at the banner's end, sending `dismissed`.
+    pub fn on_dismiss(mut self, dismissed: M) -> Self {
+        self.dismiss = Some(dismissed);
+        self
+    }
+
+    /// Tints the banner in the success color.
+    pub fn success(mut self) -> Self {
+        self.tone = BannerTone::Success;
+        self
+    }
+
+    /// Tints the banner in the warning color.
+    pub fn warning(mut self) -> Self {
+        self.tone = BannerTone::Warning;
+        self
+    }
+
+    /// Tints the banner in the error color.
+    pub fn error(mut self) -> Self {
+        self.tone = BannerTone::Error;
+        self
+    }
 }
 
 impl<M> From<Banner<M>> for View<M> {
@@ -1213,8 +1292,19 @@ impl<M> From<Banner<M>> for View<M> {
         let Banner {
             mut bar,
             text,
+            tone,
             action,
+            dismiss,
         } = banner;
+        if bar.look.fill.is_none() {
+            let tint = match tone {
+                BannerTone::Accent => crate::paint::ACCENT.opacity(0.2),
+                BannerTone::Success => crate::paint::SUCCESS.opacity(0.2),
+                BannerTone::Warning => crate::paint::WARNING.opacity(0.22),
+                BannerTone::Error => crate::paint::ERROR.opacity(0.2),
+            };
+            bar = bar.background(tint);
+        }
         let content = crate::row![
             label(text)
                 .wrap()
@@ -1225,6 +1315,14 @@ impl<M> From<Banner<M>> for View<M> {
                     .on_press(pressed)
                     .align(Align::End, Align::Center)
                     .key("action")
+            }),
+            ..dismiss.map(|dismissed| {
+                icon_button("window-close-symbolic", crate::i18n::tr!("close"))
+                    .flat()
+                    .small()
+                    .on_press(dismissed)
+                    .align(Align::End, Align::Center)
+                    .key("dismiss")
             }),
         ]
         .spacing(12.0)

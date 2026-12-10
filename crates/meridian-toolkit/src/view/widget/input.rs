@@ -13,7 +13,11 @@ use crate::{
     },
 };
 
-/// What a widget takes: presses, touches, drags, keys and the focus.
+/// What a widget takes: presses, touches, drags, keys, and focus.
+///
+/// See also [`Widget`], [`WidgetLayout`](crate::WidgetLayout),
+/// [`WidgetLook`](crate::WidgetLook), [`WidgetAccess`](crate::WidgetAccess),
+/// and [`WidgetMotion`](crate::WidgetMotion).
 pub trait WidgetInput: Widget {
     /// Has Up and Down move the keyboard's focus to the view after or
     /// before the one with it among those in it that take it, as a menu's
@@ -28,6 +32,8 @@ pub trait WidgetInput: Widget {
 
     /// Has the component told `message` when it is pressed, by a finger or
     /// the pointer's first button, and let go of over it.
+    #[doc(alias = "on_click")]
+    #[doc(alias = "clicked")]
     #[must_use]
     fn on_press(self, message: Self::Message) -> Self {
         self.with_view(move |mut view| {
@@ -174,6 +180,7 @@ pub trait WidgetInput: Widget {
     /// Has the component told what `pressed` makes of the point on its
     /// surface where the pointer's secondary button goes down on it: a
     /// menu opening there.
+    #[doc(alias = "right_click")]
     #[must_use]
     fn on_secondary_press(self, pressed: impl Fn(f32, f32) -> Self::Message + 'static) -> Self {
         self.with_view(move |mut view| {
@@ -356,9 +363,10 @@ pub trait WidgetInput: Widget {
     #[must_use]
     fn draggable_files(
         self,
-        uris: Vec<String>,
+        uris: impl IntoIterator<Item = impl Into<String>>,
         icon: impl Fn(&DragPreview) -> View<Self::Message> + 'static,
     ) -> Self {
+        let uris: Vec<String> = uris.into_iter().map(Into::into).collect();
         self.with_view(move |mut view| {
             view.handlers_mut().carries = Some(Carries {
                 carried: DropData::Files(uris),
@@ -633,14 +641,14 @@ pub trait WidgetInput: Widget {
         })
     }
 
-    /// While not `sensitive`, neither it nor what is in it takes presses,
-    /// touches, keys or the focus, and it is drawn half faded; the focus
-    /// it had goes, and comes back to what asks for it once it is
-    /// sensitive again.
+    /// While `enabled` is false, neither this widget nor its children take
+    /// presses, touches, keys, or focus, and it is drawn dimmed; focus returns
+    /// to widgets requesting it once enabled again.
+    #[doc(alias = "disabled")]
     #[must_use]
-    fn enabled(self, sensitive: bool) -> Self {
+    fn enabled(self, enabled: bool) -> Self {
         self.with_view(move |mut view| {
-            view.handlers_mut().insensitive = !sensitive;
+            view.handlers_mut().insensitive = !enabled;
             view
         })
     }
@@ -658,7 +666,8 @@ pub trait WidgetInput: Widget {
     /// Takes the pointer and presses `beyond` its edges as well, for a
     /// target smaller than a pointer or a finger is sure to hit.
     #[must_use]
-    fn hit_slop(self, beyond: Insets) -> Self {
+    fn hit_slop(self, beyond: impl Into<Insets>) -> Self {
+        let beyond = beyond.into();
         self.with_view(move |mut view| {
             view.handlers_mut().reach = beyond;
             view

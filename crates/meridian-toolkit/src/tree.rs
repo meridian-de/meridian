@@ -345,6 +345,8 @@ pub(crate) struct Lazy<M> {
     pub(crate) raised: Option<usize>,
     pub(crate) laid_window: Option<(Axis, u32, u32)>,
     pub(crate) laid_raised: Option<usize>,
+    #[cfg(debug_assertions)]
+    pub(crate) warned_unbounded: bool,
 }
 
 pub(crate) struct LazyRows<M> {
@@ -362,6 +364,8 @@ pub(crate) struct LazyRows<M> {
     pub(crate) laid_width: Option<u32>,
     pub(crate) laid_window: Option<(Axis, u32, u32)>,
     pub(crate) heights_changed: bool,
+    #[cfg(debug_assertions)]
+    pub(crate) warned_unbounded: bool,
 }
 
 impl<M> LazyRows<M> {
@@ -927,7 +931,7 @@ impl<M> Node<M> {
         self.holds = self.computed_holds();
     }
 
-    #[cfg(debug_assertions)]
+    #[cfg(any(test, feature = "verify-layout"))]
     pub(crate) fn sums_cover(&self) -> bool {
         let afresh = self.computed_holds();
         let covers = |kept: bool, held: bool| kept || !held;

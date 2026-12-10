@@ -34,6 +34,7 @@ use super::{
 use crate::drawing::OwnDrawing;
 use crate::{
     display::{Canvases, Display},
+    error::ArcError,
     protocol::meridian_canvas_image_v1::MeridianCanvasImageV1,
     syncobj,
 };
@@ -48,20 +49,40 @@ pub struct DamageRect {
 }
 
 /// Errors returned when importing or presenting frames into a [`FrameSink`].
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, thiserror::Error)]
+#[non_exhaustive]
 pub enum FrameError {
-    #[cfg(feature = "own-drawing")]
-    #[error(transparent)]
-    Gpu(#[from] meridian_vulkan::VulkanError),
-    #[error(transparent)]
-    Io(#[from] io::Error),
+    #[error("GPU frame error: {0}")]
+    Gpu(#[source] ArcError),
+    #[error("frame I/O error: {0}")]
+    Io(#[source] Arc<io::Error>),
     #[error("{0}")]
     Unsupported(&'static str),
+}
+
+impl From<io::Error> for FrameError {
+    fn from(error: io::Error) -> Self {
+        Self::Io(Arc::new(error))
+    }
 }
 
 /// Pre-imported buffer slot that can be presented into a [`FrameSink`] without
 /// per-frame allocation or kernel import overhead.
 pub struct FrameSlot(pub(super) FrameSlotInner);
+
+impl fmt::Debug for FrameSlot {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let backend = match &self.0 {
+            FrameSlotInner::Compositor { .. } => "compositor",
+            #[cfg(feature = "own-drawing")]
+            FrameSlotInner::Own { .. } => "vulkan",
+        };
+        f.debug_struct("FrameSlot")
+            .field("size", &self.size())
+            .field("backend", &backend)
+            .finish()
+    }
+}
 
 pub(super) enum FrameSlotInner {
     Compositor {
@@ -77,6 +98,7 @@ pub(super) enum FrameSlotInner {
 }
 
 impl FrameSlot {
+    /// Returns the imported buffer dimensions `(width, height)` in pixels.
     pub fn size(&self) -> (u32, u32) {
         match &self.0 {
             FrameSlotInner::Compositor { size, .. } => *size,
@@ -326,7 +348,9 @@ impl FrameSink {
         let display = live.display()?;
         #[cfg(feature = "own-drawing")]
         if let Canvases::Own(drawing) = &display.0.globals.canvases {
-            let texture = drawing.import_dmabuf_texture(dmabuf)?;
+            let texture = drawing
+                .import_dmabuf_texture(dmabuf)
+                .map_err(|error| FrameError::Gpu(ArcError::new(error)))?;
             return Ok(FrameSlot(FrameSlotInner::Own {
                 size: (dmabuf.width, dmabuf.height),
                 texture,
@@ -341,7 +365,9 @@ impl FrameSink {
             )
         )]
         let Canvases::Compositor(manager) = pictures.canvases.clone() else {
-            return Err(FrameError::Unsupported("compositor draws no canvases"));
+            return Err(FrameError::Unsupported(
+                "compositor canvas backend is not active",
+            ));
         };
         let dmabuf_global = pictures
             .dmabuf
@@ -378,16 +404,33 @@ impl FrameSink {
     }
 
     /// Pre-imports an external `vk::Image` and `vk::ImageView` created on
-    /// [`Display::shared_vulkan`]. Fails when running on the compositor canvas.
+    /// [`Display::shared_vulkan`]. Fails when the compositor draws canvases
+    /// instead of the toolkit's own Vulkan renderer.
+    ///
+    /// # Safety
+    ///
+    /// - `image` and `view` must be valid Vulkan handles created on the same
+    ///   device returned by [`Display::shared_vulkan`], with `view` bound to
+    ///   `image` and matching `format` and `size`.
+    /// - `image` must be in `layout` when presented and usable for sampled
+    ///   fragment-shader reads; synchronization with prior writes must be
+    ///   passed via `acquire_sync_file` on [`Self::present`].
+    /// - `owner` must keep `image`, `view`, and their backing device memory
+    ///   alive for as long as any clone of `owner` is held by the toolkit.
     ///
     /// # Errors
-    /// Returns [`FrameError::Unsupported`] when not running under `OwnDrawing`.
+    /// Returns [`FrameError::Unsupported`] when the display does not use the
+    /// toolkit's own Vulkan renderer.
     #[cfg(feature = "own-drawing")]
     #[expect(
         clippy::too_many_arguments,
         reason = "external Vulkan image import takes raw handles and metadata"
     )]
-    pub fn import_shared_texture(
+    #[expect(
+        unsafe_code,
+        reason = "accepts raw Vulkan handles from callers sharing the toolkit device"
+    )]
+    pub unsafe fn import_shared_texture(
         &self,
         image: vk::Image,
         view: vk::ImageView,
@@ -401,11 +444,13 @@ impl FrameSink {
         let display = live.display()?;
         let Canvases::Own(drawing) = &display.0.globals.canvases else {
             return Err(FrameError::Unsupported(
-                "shared Vulkan textures require OwnDrawing",
+                "shared Vulkan textures require the toolkit's own Vulkan renderer",
             ));
         };
-        let texture =
-            drawing.import_external_image(image, view, format, size, layout, y_inverted, owner);
+        // SAFETY: Caller guarantees handle validity, device match, layout, and lifetime via `owner`.
+        let texture = unsafe {
+            drawing.import_external_image(image, view, format, size, layout, y_inverted, owner)
+        };
         Ok(FrameSlot(FrameSlotInner::Own { size, texture }))
     }
 

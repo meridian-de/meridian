@@ -15,6 +15,7 @@ pub(super) const MAX_DMABUF_PLANES: usize = 4;
 
 /// YUV-to-RGB color matrix used when sampling multi-plane YUV dmabufs.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum YuvMatrix {
     #[default]
     Bt709,
@@ -34,12 +35,18 @@ impl YuvMatrix {
 
 /// Color matrix and range for sampling YUV dmabufs (ignored for RGB formats).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct ColorEncoding {
     pub matrix: YuvMatrix,
     pub full_range: bool,
 }
 
 impl ColorEncoding {
+    /// Creates a YUV color encoding with `matrix` and `full_range`.
+    #[must_use]
+    pub const fn new(matrix: YuvMatrix, full_range: bool) -> Self {
+        Self { matrix, full_range }
+    }
     /// Limited-range BT.709 (standard HD video recordings).
     pub const LIMITED_BT709: Self = Self {
         matrix: YuvMatrix::Bt709,
@@ -81,6 +88,8 @@ pub struct OwnedDmabufPlane {
 /// Owned multi-plane GPU dmabuf (`1..=4` planes) that can be sent from
 /// background capture or decode threads to a [`super::FrameSink`] via [`super::FramePusher`].
 #[derive(Debug)]
+#[must_use]
+#[non_exhaustive]
 pub struct OwnedDmabuf {
     pub width: u32,
     pub height: u32,
@@ -91,6 +100,30 @@ pub struct OwnedDmabuf {
 }
 
 impl OwnedDmabuf {
+    /// Creates an owned dmabuf descriptor with default [`ColorEncoding`].
+    pub fn new(
+        width: u32,
+        height: u32,
+        fourcc: u32,
+        modifier: u64,
+        planes: Vec<OwnedDmabufPlane>,
+    ) -> Self {
+        Self {
+            width,
+            height,
+            fourcc,
+            modifier,
+            planes,
+            encoding: ColorEncoding::default(),
+        }
+    }
+
+    /// Sets the YUV [`ColorEncoding`] used when sampling multi-plane YUV buffers.
+    pub fn encoding(mut self, encoding: ColorEncoding) -> Self {
+        self.encoding = encoding;
+        self
+    }
+
     pub(super) fn borrowed_planes(&self) -> Vec<DmabufPlane<'_>> {
         self.planes
             .iter()
@@ -106,6 +139,8 @@ impl OwnedDmabuf {
 /// A 1..=4 plane buffer on the GPU: a DRM fourcc and modifier, plane
 /// descriptors, and optional YUV color encoding.
 #[derive(Debug, Clone, Copy)]
+#[must_use]
+#[non_exhaustive]
 pub struct Dmabuf<'a> {
     pub width: u32,
     pub height: u32,
@@ -113,6 +148,32 @@ pub struct Dmabuf<'a> {
     pub modifier: u64,
     pub planes: &'a [DmabufPlane<'a>],
     pub encoding: ColorEncoding,
+}
+
+impl<'a> Dmabuf<'a> {
+    /// Creates a borrowed dmabuf descriptor with default [`ColorEncoding`].
+    pub const fn new(
+        width: u32,
+        height: u32,
+        fourcc: u32,
+        modifier: u64,
+        planes: &'a [DmabufPlane<'a>],
+    ) -> Self {
+        Self {
+            width,
+            height,
+            fourcc,
+            modifier,
+            planes,
+            encoding: ColorEncoding::LIMITED_BT709,
+        }
+    }
+
+    /// Sets the YUV [`ColorEncoding`] used when sampling multi-plane YUV buffers.
+    pub const fn encoding(mut self, encoding: ColorEncoding) -> Self {
+        self.encoding = encoding;
+        self
+    }
 }
 
 pub(super) fn dmabuf_plane_ids(dmabuf: &OwnedDmabuf) -> Option<Vec<(u64, u64)>> {

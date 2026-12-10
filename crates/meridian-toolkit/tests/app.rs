@@ -12,20 +12,22 @@ use meridian_testing::{
 };
 use meridian_toolkit::meridian::{LayerEvents, OutputPictures};
 use meridian_toolkit::{
-    Align, Anchor, Axis, BoxShadow, ClipboardImage, Component, Context, CopyError, Display, Drag,
-    DragData, DragPhase, DropAction, Font, Glass, Image, KeyboardInteractivity, Layer,
-    LayerOptions, Locking, Output, Pixels, Placed, Running, Secret, Sender, SessionLock, Side,
-    Spring, Surface, Task, Timer, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook,
-    WidgetMotion, WindowControl, WindowOptions, WindowState,
+    Align, Axis, BoxShadow, ClipboardImage, Context, Display, Drag, DragData, DragPhase,
+    DropAction, Font, Image, Pixels, Placed, Secret, Sender, Side, Spring, Task, Timer, Widget,
+    WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMotion, WindowControl, WindowState,
     canvas::Point,
-    carousel, column, combo_row, copy, dialog, empty, entry, fitted_picture, grid, icon, image,
-    image_part, label, layer, layer as layer_of, lazy_grid, lock_surface, overlay, paint,
-    password_entry, picture, row, scroll,
+    carousel, column, combo_row, dialog, empty, entry, fitted_picture, grid, icon, image,
+    image_part, label, lazy_grid, overlay, paint, password_entry, picture, row, scroll,
     settings::{self, Group, Settings},
     slider, spinner, stack,
     style::{self, Scheme, Style},
     subscription::{self, Subscription},
-    switch_row, window,
+    surface::{
+        Anchor, Component, CopyError, Glass, KeyboardInteractivity, Layer, LayerOptions, Locking,
+        Running, SessionLock, Surface, WindowOptions, copy, layer, layer as layer_of, lock_surface,
+        window,
+    },
+    switch_row,
 };
 use wayland_client::protocol::wl_surface::WlSurface;
 
@@ -76,12 +78,10 @@ impl Component for Counter {
     fn view(&self, _: &Context) -> Vec<Surface<()>> {
         vec![layer(
             "counter",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .namespace("test"),
             row![
                 label("Press")
                     .min_size(100.0, 40.0)
@@ -171,12 +171,10 @@ impl Component for Widening {
     fn view(&self, _: &Context) -> Vec<Surface<Widened>> {
         vec![layer(
             "widening",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .namespace("test"),
             empty()
                 .min_size(10.0 + self.number as f32, 40.0)
                 .background(RED)
@@ -251,12 +249,10 @@ impl Component for Moving {
         let left = if self.aside { 110.0 } else { 10.0 };
         vec![layer(
             "moving",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .namespace("test"),
             overlay![
                 empty()
                     .min_size(40.0, 40.0)
@@ -341,12 +337,10 @@ impl Component for Steps {
     fn view(&self, _: &Context) -> Vec<Surface<Parent>> {
         vec![layer(
             "steps",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .namespace("test"),
             stepper().map(Parent::Stepped),
         )]
     }
@@ -471,12 +465,10 @@ impl Component for Slid {
     fn view(&self, _: &Context) -> Vec<Surface<(f32, bool)>> {
         vec![layer(
             "slider",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .namespace("test"),
             slider(self.value, |value, held| (value, held))
                 .min_width(228.0)
                 .foreground([0.0, 0.0, 0.0, 1.0]),
@@ -533,13 +525,11 @@ impl Component for Rows {
     fn view(&self, _: &Context) -> Vec<Surface<usize>> {
         vec![layer(
             "rows",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                size: (100, 100),
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .size(100, 100)
+                .namespace("test"),
             scroll(
                 meridian_toolkit::Axis::Down,
                 lazy_grid(1, 100, (100.0, 20.0), |at| {
@@ -599,13 +589,11 @@ impl Component for Reds {
     fn view(&self, _: &Context) -> Vec<Surface<()>> {
         vec![layer(
             "reds",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                size: (100, 100),
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .size(100, 100)
+                .namespace("test"),
             scroll(
                 meridian_toolkit::Axis::Down,
                 lazy_grid(1, 100, (100.0, 20.0), |_| empty().background(RED)),
@@ -647,13 +635,11 @@ impl Component for Shades {
     fn view(&self, _: &Context) -> Vec<Surface<()>> {
         vec![layer(
             "shades",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                size: (100, 100),
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .size(100, 100)
+                .namespace("test"),
             scroll(
                 meridian_toolkit::Axis::Down,
                 lazy_grid(1, 100, (100.0, 20.0), |at| {
@@ -717,12 +703,10 @@ impl Component for Pages {
     fn view(&self, _: &Context) -> Vec<Surface<u8>> {
         vec![layer(
             "pages",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .namespace("test"),
             grid([
                 stack(
                     self.shown,
@@ -804,13 +788,11 @@ impl Component for Fading {
         }
         vec![layer(
             "fading",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                size: (100, 100),
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .size(100, 100)
+                .namespace("test"),
             grid([
                 meridian_toolkit::View::from(row(top).cell(0, 0, 1, 1)),
                 stack(
@@ -885,12 +867,10 @@ impl Component for Gestures {
     fn view(&self, _: &Context) -> Vec<Surface<Gesture>> {
         vec![layer(
             "gestures",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .namespace("test"),
             row![
                 empty()
                     .min_size(100.0, 100.0)
@@ -986,12 +966,10 @@ impl Component for Flipped {
     fn view(&self, _: &Context) -> Vec<Surface<()>> {
         vec![layer(
             "switch",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .namespace("test"),
             switch_row("Flip", self.on, ()).min_size(300.0, 0.0),
         )]
     }
@@ -1111,12 +1089,10 @@ impl Component for Popovers {
         }
         vec![layer(
             "popovers",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .namespace("test"),
             anchor,
         )]
     }
@@ -1174,12 +1150,10 @@ impl Component for OnPress {
             .popover_on_press(Side::Bottom, card, Some(Pressed::Closed));
         vec![layer(
             "on-press",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .namespace("test"),
             anchor,
         )]
     }
@@ -1227,16 +1201,17 @@ impl Component for OnOutput {
     }
 
     fn view(&self, _: &Context) -> Vec<Surface<String>> {
+        let mut options = LayerOptions::new()
+            .layer(Layer::Overlay)
+            .anchor(Anchor::Top | Anchor::Left)
+            .namespace("on-output");
+        if let Some(output) = &self.output {
+            options = options.output(output);
+        }
         vec![
             layer(
                 "square",
-                LayerOptions {
-                    layer: Layer::Overlay,
-                    anchor: Anchor::Top | Anchor::Left,
-                    output: self.output.clone(),
-                    namespace: "on-output".to_owned(),
-                    ..LayerOptions::default()
-                },
+                options,
                 empty().min_size(40.0, 40.0).background(RED),
             )
             .on_output(|name| name),
@@ -1250,30 +1225,38 @@ fn outputs_are_listed_and_a_surface_goes_on_the_one_named() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let mut listed: Vec<Output> = display
+        let mut listed: Vec<_> = display
             .outputs()
             .into_iter()
-            .map(|output| Output {
-                description: String::new(),
-                ..output
+            .map(|output| {
+                (
+                    output.name,
+                    output.x,
+                    output.y,
+                    output.width,
+                    output.height,
+                    output.transform,
+                    output.mode,
+                )
             })
             .collect();
-        listed.sort_by(|one, other| one.name.cmp(&other.name));
-        let mut expected: Vec<Output> = compositor
+        listed.sort_by(|one, other| one.0.cmp(&other.0));
+        let mut expected: Vec<_> = compositor
             .outputs()
             .into_iter()
-            .map(|output| Output {
-                name: output.name,
-                description: String::new(),
-                x: output.x,
-                y: output.y,
-                width: output.width,
-                height: output.height,
-                transform: meridian_toolkit::Transform::Normal,
-                mode: Some((output.width, output.height)),
+            .map(|output| {
+                (
+                    output.name,
+                    output.x,
+                    output.y,
+                    output.width,
+                    output.height,
+                    meridian_toolkit::Transform::Normal,
+                    Some((output.width, output.height)),
+                )
             })
             .collect();
-        expected.sort_by(|one, other| one.name.cmp(&other.name));
+        expected.sort_by(|one, other| one.0.cmp(&other.0));
         assert_eq!(listed, expected);
         let second = compositor.outputs()[1].clone();
         let app = Running::new(&display, |_| OnOutput {
@@ -1314,12 +1297,10 @@ impl Component for Through {
     fn view(&self, _: &Context) -> Vec<Surface<Shown>> {
         vec![layer(
             "through",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .namespace("test"),
             empty()
                 .min_size(100.0, 40.0)
                 .background(RED)
@@ -1376,12 +1357,10 @@ impl Component for Named {
     fn view(&self, _: &Context) -> Vec<Surface<()>> {
         vec![layer(
             "named",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .namespace("test"),
             row![
                 empty()
                     .min_size(100.0, 40.0)
@@ -1484,12 +1463,10 @@ impl Component for Menus {
         }
         vec![layer(
             "menus",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .namespace("test"),
             anchor,
         )]
     }
@@ -1531,13 +1508,11 @@ impl Component for Beside {
     fn view(&self, _: &Context) -> Vec<Surface<()>> {
         vec![layer(
             "beside",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                margins: [0, 0, 0, 300],
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .margins([0, 0, 0, 300])
+                .namespace("test"),
             empty().min_size(100.0, 40.0).background(BLUE).on_press(()),
         )]
     }
@@ -1604,13 +1579,11 @@ impl Component for KeyedMenus {
         }
         vec![layer(
             "menus",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                keyboard: KeyboardInteractivity::Exclusive,
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .keyboard(KeyboardInteractivity::Exclusive)
+                .namespace("test"),
             anchor,
         )]
     }
@@ -1668,12 +1641,10 @@ impl Component for Combo {
             .min_size(300.0, 0.0)
             .background(WHITE);
         if self.windowed {
-            let options = WindowOptions {
-                title: "Combo".to_owned(),
-                app_id: "org.example.Combo".to_owned(),
-                size: (300, 200),
-                ..WindowOptions::default()
-            };
+            let options = WindowOptions::new()
+                .title("Combo")
+                .app_id("org.example.Combo")
+                .size(300, 200);
             let sheet = dialog("Settings", Chose::Shut, column![row])
                 .width(280.0)
                 .no_scrim()
@@ -1683,13 +1654,11 @@ impl Component for Combo {
         }
         vec![layer(
             "combo",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                keyboard: KeyboardInteractivity::Exclusive,
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .keyboard(KeyboardInteractivity::Exclusive)
+                .namespace("test"),
             row,
         )]
     }
@@ -1833,12 +1802,10 @@ impl Component for Toasting {
         }));
         vec![layer(
             "toast",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .namespace("test"),
             overlay(shown),
         )]
     }
@@ -1916,13 +1883,11 @@ impl Component for Spin {
     fn view(&self, _: &Context) -> Vec<Surface<Spun>> {
         vec![layer(
             "spin",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                keyboard: KeyboardInteractivity::Exclusive,
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .keyboard(KeyboardInteractivity::Exclusive)
+                .namespace("test"),
             column![
                 empty()
                     .min_size(20.0, 20.0)
@@ -2028,13 +1993,11 @@ impl Component for AskedFocus {
         }
         vec![layer(
             "asked",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                keyboard: KeyboardInteractivity::Exclusive,
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .keyboard(KeyboardInteractivity::Exclusive)
+                .namespace("test"),
             anchor,
         )]
     }
@@ -2116,12 +2079,10 @@ impl Component for TwoMenus {
         };
         vec![layer(
             "menus",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .namespace("test"),
             row![opening(1), opening(2)],
         )]
     }
@@ -2203,12 +2164,10 @@ impl Component for BarMenus {
             .on_press(Opened::Middle(3));
         vec![layer(
             "menus",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .namespace("test"),
             row![opening(1), opening(2), pressed],
         )]
     }
@@ -2362,12 +2321,10 @@ impl Component for Shadowed {
             });
         vec![layer(
             "shadowed",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .namespace("test"),
             empty()
                 .min_size(100.0, 40.0)
                 .background(RED)
@@ -2427,13 +2384,11 @@ impl Component for Crowded {
     fn view(&self, _: &Context) -> Vec<Surface<Placed>> {
         vec![layer(
             "crowded",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                margins: [300, 0, 0, 0],
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .margins([300, 0, 0, 0])
+                .namespace("test"),
             empty()
                 .min_size(100.0, 40.0)
                 .background(RED)
@@ -2494,18 +2449,16 @@ impl Component for Towering {
     }
 
     fn view(&self, _: &Context) -> Vec<Surface<Towered>> {
-        let items = (0..40)
+        let items: Vec<_> = (0..40)
             .map(|at| meridian_toolkit::MenuItem::new(format!("Item {at}"), Towered::Chose(at)))
             .collect();
         vec![layer(
             "towering",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                margins: [300, 0, 0, 0],
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .margins([300, 0, 0, 0])
+                .namespace("test"),
             empty()
                 .min_size(100.0, 40.0)
                 .background(RED)
@@ -2566,12 +2519,10 @@ impl Component for Halved {
     fn view(&self, _: &Context) -> Vec<Surface<()>> {
         vec![layer(
             "halved",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .namespace("test"),
             empty()
                 .min_size(100.0, 40.0)
                 .background(RED)
@@ -2669,13 +2620,11 @@ impl Component for Moved {
     fn view(&self, _: &Context) -> Vec<Surface<i32>> {
         vec![layer(
             "moved",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                margins: [0, 0, 0, self.left],
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .margins([0, 0, 0, self.left])
+                .namespace("test"),
             empty().min_size(40.0, 40.0).background(RED),
         )]
     }
@@ -2861,12 +2810,10 @@ impl Component for Pictured {
     fn view(&self, _: &Context) -> Vec<Surface<std::path::PathBuf>> {
         vec![layer(
             "pictured",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .namespace("test"),
             overlay![
                 empty().min_size(100.0, 100.0).background(WHITE),
                 picture(&self.path).radius(50.0),
@@ -2978,12 +2925,10 @@ impl Component for WholePictured {
     fn view(&self, _: &Context) -> Vec<Surface<()>> {
         vec![layer(
             "pictured",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .namespace("test"),
             overlay![
                 empty().min_size(100.0, 100.0).background(WHITE),
                 fitted_picture(&self.path),
@@ -3038,12 +2983,10 @@ impl Component for SizedPicture {
     fn view(&self, _: &Context) -> Vec<Surface<f32>> {
         vec![layer(
             "pictured",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .namespace("test"),
             overlay![
                 empty().min_size(100.0, 100.0).background(WHITE),
                 fitted_picture(&self.path)
@@ -3140,13 +3083,11 @@ impl Component for Layered {
         let square = |key: &str, layer, color| {
             layer_of(
                 key,
-                LayerOptions {
-                    layer,
-                    anchor: Anchor::Top | Anchor::Left,
-                    size: (100, 100),
-                    namespace: "test".to_owned(),
-                    ..LayerOptions::default()
-                },
+                LayerOptions::new()
+                    .layer(layer)
+                    .anchor(Anchor::Top | Anchor::Left)
+                    .size(100, 100)
+                    .namespace("test"),
                 empty().background(color),
             )
             .on_made(Raising::Made)
@@ -3211,12 +3152,10 @@ impl Component for Imaged {
     fn view(&self, _: &Context) -> Vec<Surface<Option<Image>>> {
         vec![layer(
             "imaged",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .namespace("test"),
             overlay![
                 empty().min_size(100.0, 100.0).background(WHITE),
                 self.image.as_ref().map_or_else(empty, image),
@@ -3299,12 +3238,10 @@ impl Component for Outputted {
     fn view(&self, _: &Context) -> Vec<Surface<Picturing>> {
         let mut surfaces = vec![layer(
             "halves",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .namespace("test"),
             row![
                 empty().min_size(50.0, 50.0).background(RED),
                 empty().min_size(50.0, 50.0).background(BLUE),
@@ -3553,12 +3490,10 @@ impl Component for Dark {
     fn view(&self, _: &Context) -> Vec<Surface<()>> {
         vec![layer(
             "dark",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .namespace("test"),
             empty().min_size(40.0, 40.0).background(paint::CARD),
         )]
     }
@@ -3626,13 +3561,11 @@ impl Component for Choices {
             });
         vec![layer(
             "choices",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Bottom | Anchor::Left,
-                margins: [0, 0, 20, 200],
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Bottom | Anchor::Left)
+                .margins([0, 0, 20, 200])
+                .namespace("test"),
             empty()
                 .min_size(80.0, 40.0)
                 .background(RED)
@@ -3715,13 +3648,11 @@ impl Component for Keyed {
         };
         vec![layer(
             "keyed",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                keyboard: KeyboardInteractivity::Exclusive,
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .keyboard(KeyboardInteractivity::Exclusive)
+                .namespace("test"),
             row![button("first"), button("second")].on_key(|keystroke| {
                 (keystroke.pressed && !keystroke.text.is_empty())
                     .then(|| format!("typed {}", keystroke.text))
@@ -3759,12 +3690,10 @@ impl Component for Thrown {
             .on_press(Throw::Pressed);
         vec![layer(
             "thrown",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .namespace("test"),
             overlay![button.margin(meridian_toolkit::Insets::all(20.0))]
                 .background(RED)
                 .on_drag(|drag| Throw::Dragged(drag.dx)),
@@ -3830,13 +3759,11 @@ impl Component for Answering {
         }
         vec![layer(
             "answering",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                keyboard: KeyboardInteractivity::OnDemand,
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .keyboard(KeyboardInteractivity::OnDemand)
+                .namespace("test"),
             column(parts),
         )]
     }
@@ -3980,13 +3907,11 @@ impl Component for Typed {
         };
         vec![layer(
             "typed",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                keyboard: KeyboardInteractivity::Exclusive,
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .keyboard(KeyboardInteractivity::Exclusive)
+                .namespace("test"),
             column![
                 field(
                     entry(&self.name)
@@ -4226,14 +4151,12 @@ impl Component for Cutting {
     fn view(&self, _: &Context) -> Vec<Surface<()>> {
         vec![layer(
             "cutting",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                size: (100, 40),
-                keyboard: KeyboardInteractivity::Exclusive,
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .size(100, 40)
+                .keyboard(KeyboardInteractivity::Exclusive)
+                .namespace("test"),
             empty().background(GREEN).on_press(()),
         )]
     }
@@ -4277,14 +4200,12 @@ impl Component for Focused {
     fn view(&self, _: &Context) -> Vec<Surface<()>> {
         vec![layer(
             "focused",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                size: (100, 40),
-                keyboard: KeyboardInteractivity::Exclusive,
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .size(100, 40)
+                .keyboard(KeyboardInteractivity::Exclusive)
+                .namespace("test"),
             empty().background(GREEN),
         )]
     }
@@ -4332,7 +4253,7 @@ impl Drop for StopStreamOnDrop {
 }
 
 #[test]
-fn overlapping_clipboard_read_completes_superseded_callback_with_none() {
+fn overlapping_clipboard_reads_stay_independent_and_evict_past_limit() {
     use std::cell::RefCell;
 
     let session = Session::start();
@@ -4359,22 +4280,46 @@ fn overlapping_clipboard_read_completes_superseded_callback_with_none() {
         display.roundtrip();
         assert!(
             first.borrow().is_none(),
-            "first read must still be pending before the second read supersedes it"
+            "first read must still be pending before the second read starts"
         );
 
         let second = Rc::new(RefCell::new(None));
         let second_done = Rc::clone(&second);
         display.read_clipboard_text(move |text| *second_done.borrow_mut() = Some(text));
-        assert_eq!(
-            first.borrow_mut().take(),
-            Some(None),
-            "superseded clipboard read must invoke its callback with None"
+        assert!(
+            first.borrow().is_none(),
+            "concurrent second read must not cancel the first in-flight read"
         );
 
         run_until("the second read completed", || second.borrow().is_some());
         assert_eq!(
             second.borrow_mut().take().flatten().as_deref(),
             Some("second-value")
+        );
+        assert!(
+            first.borrow().is_none(),
+            "first in-flight read stays alive after a concurrent read finishes"
+        );
+
+        // Starting 16 more in-flight reads exceeds the 16-read cap and evicts only the oldest.
+        copier.copy_unended("held");
+        compositor.settle();
+        display.roundtrip();
+        let mut extra = Vec::new();
+        for _ in 0..16 {
+            let slot = Rc::new(RefCell::new(None));
+            let done = Rc::clone(&slot);
+            display.read_clipboard_text(move |text| *done.borrow_mut() = Some(text));
+            extra.push(slot);
+        }
+        assert_eq!(
+            first.borrow_mut().take(),
+            Some(None),
+            "exceeding the concurrent read cap must evict the oldest read with None"
+        );
+        assert!(
+            extra.iter().all(|slot| slot.borrow().is_none()),
+            "newer in-flight reads remain pending after evicting the oldest"
         );
     })
     .expect("thread loop");
@@ -4455,14 +4400,12 @@ impl Component for Over {
     fn view(&self, _: &Context) -> Vec<Surface<()>> {
         vec![layer(
             "over",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                size: (100, 40),
-                namespace: "over".to_owned(),
-                passive: true,
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .size(100, 40)
+                .namespace("over")
+                .passive(true),
             empty().background(GREEN).on_press(()),
         )]
     }
@@ -4505,14 +4448,12 @@ impl Component for Halves {
     fn view(&self, _: &Context) -> Vec<Surface<()>> {
         vec![layer(
             "halves",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                size: (100, 40),
-                namespace: "halves".to_owned(),
-                passive: true,
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .size(100, 40)
+                .namespace("halves")
+                .passive(true),
             row![
                 empty().min_size(50.0, 40.0).background(GREEN).on_press(()),
                 empty()
@@ -4573,13 +4514,11 @@ impl Component for Buttons {
     fn view(&self, _: &Context) -> Vec<Surface<Button>> {
         vec![layer(
             "buttons",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                size: (100, 40),
-                namespace: "buttons".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .size(100, 40)
+                .namespace("buttons"),
             row![
                 empty()
                     .min_size(50.0, 40.0)
@@ -4649,13 +4588,11 @@ impl Component for Unfolding {
         vec![
             layer(
                 ("unfolding", self.again > 1),
-                LayerOptions {
-                    layer: Layer::Overlay,
-                    anchor: Anchor::Top | Anchor::Left,
-                    size: (100, 40),
-                    namespace: "unfolding".to_owned(),
-                    ..LayerOptions::default()
-                },
+                LayerOptions::new()
+                    .layer(Layer::Overlay)
+                    .anchor(Anchor::Top | Anchor::Left)
+                    .size(100, 40)
+                    .namespace("unfolding"),
                 overlay![
                     empty()
                         .min_size(width, 40.0)
@@ -4722,14 +4659,12 @@ impl Component for Coming {
         }
         let shown = layer(
             "coming",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                size: (100, 100),
-                keyboard: KeyboardInteractivity::Exclusive,
-                namespace: "coming".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .size(100, 100)
+                .keyboard(KeyboardInteractivity::Exclusive)
+                .namespace("coming"),
             empty().background(RED),
         )
         .on_gone(Comes::Gone);
@@ -4810,14 +4745,12 @@ impl Component for Kept {
         vec![
             layer(
                 "kept",
-                LayerOptions {
-                    layer: Layer::Overlay,
-                    anchor: Anchor::Top | Anchor::Left,
-                    size: (100, 100),
-                    keyboard: KeyboardInteractivity::Exclusive,
-                    namespace: "kept".to_owned(),
-                    ..LayerOptions::default()
-                },
+                LayerOptions::new()
+                    .layer(Layer::Overlay)
+                    .anchor(Anchor::Top | Anchor::Left)
+                    .size(100, 100)
+                    .keyboard(KeyboardInteractivity::Exclusive)
+                    .namespace("kept"),
                 empty().background(RED),
             )
             .fading(Spring::SWIFT)
@@ -5002,13 +4935,11 @@ impl Component for Fields {
     fn view(&self, _: &Context) -> Vec<Surface<Onward>> {
         vec![layer(
             "fields",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                keyboard: KeyboardInteractivity::Exclusive,
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .keyboard(KeyboardInteractivity::Exclusive)
+                .namespace("test"),
             column(
                 [entry(&self.first)
                     .autofocus()
@@ -5126,14 +5057,12 @@ impl Component for Carriers {
         let at = |key: &str, left: i32, view| {
             layer(
                 key.to_owned(),
-                LayerOptions {
-                    layer: Layer::Overlay,
-                    anchor: Anchor::Top | Anchor::Left,
-                    size: (100, 100),
-                    margins: [0, 0, 0, left],
-                    namespace: "test".to_owned(),
-                    ..LayerOptions::default()
-                },
+                LayerOptions::new()
+                    .layer(Layer::Overlay)
+                    .anchor(Anchor::Top | Anchor::Left)
+                    .size(100, 100)
+                    .margins([0, 0, 0, left])
+                    .namespace("test"),
                 view,
             )
         };
@@ -5178,14 +5107,12 @@ struct InternalCarriers {
 fn test_layer<M: 'static>(key: &str, left: i32, view: meridian_toolkit::View<M>) -> Surface<M> {
     layer(
         key.to_owned(),
-        LayerOptions {
-            layer: Layer::Overlay,
-            anchor: Anchor::Top | Anchor::Left,
-            size: (100, 100),
-            margins: [0, 0, 0, left],
-            namespace: "test".to_owned(),
-            ..LayerOptions::default()
-        },
+        LayerOptions::new()
+            .layer(Layer::Overlay)
+            .anchor(Anchor::Top | Anchor::Left)
+            .size(100, 100)
+            .margins([0, 0, 0, left])
+            .namespace("test"),
         view,
     )
 }
@@ -5329,23 +5256,19 @@ impl Component for Detaching {
         };
         let mut surfaces = vec![layer(
             "from",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                keyboard: KeyboardInteractivity::Exclusive,
-                size: (100, 100),
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .keyboard(KeyboardInteractivity::Exclusive)
+                .size(100, 100)
+                .namespace("test"),
             dragged,
         )];
         if self.window {
-            let options = WindowOptions {
-                title: "Off".to_owned(),
-                app_id: "org.example.Off".to_owned(),
-                size: (200, 150),
-                ..WindowOptions::default()
-            };
+            let options = WindowOptions::new()
+                .title("Off")
+                .app_id("org.example.Off")
+                .size(200, 150);
             surfaces.push(window("off", options, empty().background(GREEN)));
         }
         surfaces
@@ -5518,14 +5441,12 @@ impl Component for FileCarriers {
         let at = |key: &str, left: i32, view| {
             layer(
                 key.to_owned(),
-                LayerOptions {
-                    layer: Layer::Overlay,
-                    anchor: Anchor::Top | Anchor::Left,
-                    size: (100, 100),
-                    margins: [0, 0, 0, left],
-                    namespace: "test".to_owned(),
-                    ..LayerOptions::default()
-                },
+                LayerOptions::new()
+                    .layer(Layer::Overlay)
+                    .anchor(Anchor::Top | Anchor::Left)
+                    .size(100, 100)
+                    .margins([0, 0, 0, left])
+                    .namespace("test"),
                 view,
             )
         };
@@ -5619,13 +5540,11 @@ impl Component for Keeper {
     fn view(&self, _: &Context) -> Vec<Surface<()>> {
         vec![layer(
             "keeper",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                size: (200, 200),
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .size(200, 200)
+                .namespace("test"),
             empty()
                 .background(RED)
                 .draggable("org.example.App", |lifting| {
@@ -5682,14 +5601,12 @@ impl Component for Zooming {
         vec![
             layer(
                 "zooming",
-                LayerOptions {
-                    layer: Layer::Overlay,
-                    anchor: Anchor::Top | Anchor::Left,
-                    size: (100, 100),
-                    margins: [100, 0, 0, 100],
-                    namespace: "zooming".to_owned(),
-                    ..LayerOptions::default()
-                },
+                LayerOptions::new()
+                    .layer(Layer::Overlay)
+                    .anchor(Anchor::Top | Anchor::Left)
+                    .size(100, 100)
+                    .margins([100, 0, 0, 100])
+                    .namespace("zooming"),
                 empty().background(RED),
             )
             .zooming(Spring::SMOOTH, 0.5),
@@ -5754,13 +5671,11 @@ impl Component for Paging {
     fn view(&self, _: &Context) -> Vec<Surface<usize>> {
         vec![layer(
             "paging",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                size: (200, 100),
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .size(200, 100)
+                .namespace("test"),
             carousel(
                 Axis::Across,
                 [RED, GREEN, BLUE].map(|color| empty().background(color)),
@@ -5859,13 +5774,11 @@ fn async_opener() {
             let body = empty().background(color).on_press(true);
             vec![layer(
                 "async-opener",
-                LayerOptions {
-                    layer: Layer::Overlay,
-                    anchor: Anchor::Top | Anchor::Left,
-                    size: (200, 200),
-                    namespace: "test".to_owned(),
-                    ..LayerOptions::default()
-                },
+                LayerOptions::new()
+                    .layer(Layer::Overlay)
+                    .anchor(Anchor::Top | Anchor::Left)
+                    .size(200, 200)
+                    .namespace("test"),
                 body,
             )]
         }
@@ -5993,13 +5906,11 @@ impl Component for Windowed {
                 .align(Align::End, Align::Start),
         ]
         .min_size(0.0, 40.0);
-        let options = WindowOptions {
-            title: "Kit".to_owned(),
-            app_id: "org.example.Kit".to_owned(),
-            size: (400, 300),
-            min_size: (200, 0),
-            ..WindowOptions::default()
-        };
+        let options = WindowOptions::new()
+            .title("Kit")
+            .app_id("org.example.Kit")
+            .size(400, 300)
+            .min_size(200, 0);
         vec![
             window(
                 "main",
@@ -6093,12 +6004,10 @@ impl Component for Backdrop {
     }
 
     fn view(&self, _: &Context) -> Vec<Surface<()>> {
-        let options = WindowOptions {
-            title: "Backdrop".to_owned(),
-            app_id: "org.example.Backdrop".to_owned(),
-            size: (400, 300),
-            ..WindowOptions::default()
-        };
+        let options = WindowOptions::new()
+            .title("Backdrop")
+            .app_id("org.example.Backdrop")
+            .size(400, 300);
         let lines = (0..30).map(|at| label(format!("Line {at}")));
         vec![window(
             "main",
@@ -6182,12 +6091,10 @@ impl Component for Rounded {
     fn update(&mut self, (): ()) {}
 
     fn view(&self, _: &Context) -> Vec<Surface<()>> {
-        let options = WindowOptions {
-            title: "Round".to_owned(),
-            size: (300, 200),
-            corners: 40,
-            ..WindowOptions::default()
-        };
+        let options = WindowOptions::new()
+            .title("Round")
+            .size(300, 200)
+            .corners(40);
         vec![window(
             "main",
             options,
@@ -6255,12 +6162,10 @@ impl Component for Plateless {
         vec![
             layer(
                 "plateless",
-                LayerOptions {
-                    layer: Layer::Overlay,
-                    anchor: Anchor::Top | Anchor::Left,
-                    namespace: "test".to_owned(),
-                    ..LayerOptions::default()
-                },
+                LayerOptions::new()
+                    .layer(Layer::Overlay)
+                    .anchor(Anchor::Top | Anchor::Left)
+                    .namespace("test"),
                 empty().min_size(100.0, 40.0),
             )
             .on_behind(|light| light),
@@ -6300,12 +6205,10 @@ impl Component for Tinted {
         vec![
             layer(
                 "tinted",
-                LayerOptions {
-                    layer: Layer::Overlay,
-                    anchor: Anchor::Top | Anchor::Left,
-                    namespace: "test".to_owned(),
-                    ..LayerOptions::default()
-                },
+                LayerOptions::new()
+                    .layer(Layer::Overlay)
+                    .anchor(Anchor::Top | Anchor::Left)
+                    .namespace("test"),
                 empty().min_size(100.0, 40.0),
             )
             .on_tint(20, |tint| tint),
@@ -6354,12 +6257,10 @@ impl Component for Sample {
     fn update(&mut self, (): ()) {}
 
     fn view(&self, _: &Context) -> Vec<Surface<()>> {
-        let options = WindowOptions {
-            title: "Sample".to_owned(),
-            app_id: self.app_id.to_owned(),
-            size: (240, 160),
-            ..WindowOptions::default()
-        };
+        let options = WindowOptions::new()
+            .title("Sample")
+            .app_id(self.app_id)
+            .size(240, 160);
         let content = column![
             label("Drawn the same").font(Font::HEADING),
             row![
@@ -6517,12 +6418,10 @@ impl Component for GlassPane {
     fn update(&mut self, (): ()) {}
 
     fn view(&self, _: &Context) -> Vec<Surface<()>> {
-        let options = WindowOptions {
-            title: "Glass".to_owned(),
-            app_id: "org.example.Glass".to_owned(),
-            size: (240, 160),
-            ..WindowOptions::default()
-        };
+        let options = WindowOptions::new()
+            .title("Glass")
+            .app_id("org.example.Glass")
+            .size(240, 160);
         let content = empty().glass(Glass {
             frost: 4,
             contrast: meridian_toolkit::canvas::Contrast::Light,
@@ -6546,12 +6445,10 @@ impl Component for Spinning {
     }
 
     fn view(&self, _: &Context) -> Vec<Surface<()>> {
-        let options = WindowOptions {
-            title: "Spinning".to_owned(),
-            app_id: "org.example.Spinning".to_owned(),
-            size: (240, 160),
-            ..WindowOptions::default()
-        };
+        let options = WindowOptions::new()
+            .title("Spinning")
+            .app_id("org.example.Spinning")
+            .size(240, 160);
         let content = row![
             empty()
                 .min_size(100.0, 100.0)
@@ -6645,12 +6542,10 @@ impl Component for GlassOverHalves {
     fn update(&mut self, (): ()) {}
 
     fn view(&self, _: &Context) -> Vec<Surface<()>> {
-        let options = WindowOptions {
-            title: "Halves".to_owned(),
-            app_id: "org.example.Halves".to_owned(),
-            size: (240, 160),
-            ..WindowOptions::default()
-        };
+        let options = WindowOptions::new()
+            .title("Halves")
+            .app_id("org.example.Halves")
+            .size(240, 160);
         let pane = empty()
             .min_size(120.0, 60.0)
             .max_width(120.0)
@@ -6803,12 +6698,10 @@ impl Component for Reaching {
     }
 
     fn view(&self, _: &Context) -> Vec<Surface<()>> {
-        let options = WindowOptions {
-            title: "Reaching".to_owned(),
-            app_id: "org.example.Reaching".to_owned(),
-            size: (240, 160),
-            ..WindowOptions::default()
-        };
+        let options = WindowOptions::new()
+            .title("Reaching")
+            .app_id("org.example.Reaching")
+            .size(240, 160);
         let pane = empty()
             .glass(Glass {
                 frost: 4,
@@ -6920,12 +6813,10 @@ impl Component for Stepping {
     }
 
     fn view(&self, _: &Context) -> Vec<Surface<()>> {
-        let options = WindowOptions {
-            title: "Stepping".to_owned(),
-            app_id: self.app_id.to_owned(),
-            size: (240, 160),
-            ..WindowOptions::default()
-        };
+        let options = WindowOptions::new()
+            .title("Stepping")
+            .app_id(self.app_id)
+            .size(240, 160);
         let content = row![
             empty().min_size(f32::from(self.step % 4) * 30.0, 10.0),
             empty().background(BLUE).min_size(40.0, 40.0),
@@ -7036,14 +6927,12 @@ impl Component for Commanded {
         };
         vec![layer(
             "commanded",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                keyboard: KeyboardInteractivity::Exclusive,
-                size: (100, 40),
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .keyboard(KeyboardInteractivity::Exclusive)
+                .size(100, 40)
+                .namespace("test"),
             content,
         )]
     }
@@ -7563,11 +7452,9 @@ impl Component for Grown {
     }
 
     fn view(&self, _: &Context) -> Vec<Surface<bool>> {
-        let options = WindowOptions {
-            title: "Grown".to_owned(),
-            app_id: "org.example.Grown".to_owned(),
-            ..WindowOptions::default()
-        };
+        let options = WindowOptions::new()
+            .title("Grown")
+            .app_id("org.example.Grown");
         let height = if self.tall { 240.0 } else { 80.0 };
         vec![window(
             "main",
@@ -7623,13 +7510,11 @@ impl Component for LivePixels {
     fn view(&self, _: &Context) -> Vec<Surface<()>> {
         vec![layer(
             "live-pixels",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                size: (64, 64),
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .size(64, 64)
+                .namespace("test"),
             meridian_toolkit::frame_sink_exact(&self.sink).min_size(64.0, 64.0),
         )]
     }
@@ -7702,14 +7587,8 @@ fn image_from_dmabuf_runs_release_callback_when_import_fails() {
             offset: 0,
             stride: 256,
         };
-        let dmabuf = meridian_toolkit::Dmabuf {
-            width: u32::MAX,
-            height: 64,
-            fourcc: 0x3432_5241,
-            modifier: 0,
-            planes: &[plane],
-            encoding: meridian_toolkit::ColorEncoding::default(),
-        };
+        let planes = [plane];
+        let dmabuf = meridian_toolkit::Dmabuf::new(u32::MAX, 64, 0x3432_5241, 0, &planes);
 
         let fired = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&fired);
@@ -7782,10 +7661,7 @@ impl Component for TouchLongPressApp {
             });
         vec![window(
             "touch-long-press",
-            WindowOptions {
-                size: (400, 200),
-                ..WindowOptions::default()
-            },
+            WindowOptions::new().size(400, 200),
             row([source, target]),
         )]
     }
@@ -7929,20 +7805,16 @@ impl Component for FocusLossMenuApp {
         vec![
             window(
                 "touch-menu-primary",
-                WindowOptions {
-                    title: "touch-menu-primary".to_owned(),
-                    size: (200, 200),
-                    ..WindowOptions::default()
-                },
+                WindowOptions::new()
+                    .title("touch-menu-primary")
+                    .size(200, 200),
                 primary,
             ),
             window(
                 "touch-menu-sibling",
-                WindowOptions {
-                    title: "touch-menu-sibling".to_owned(),
-                    size: (200, 200),
-                    ..WindowOptions::default()
-                },
+                WindowOptions::new()
+                    .title("touch-menu-sibling")
+                    .size(200, 200),
                 sibling,
             ),
         ]
@@ -7957,11 +7829,7 @@ impl Component for ExternalFocusApp {
     fn view(&self, _: &Context) -> Vec<Surface<()>> {
         vec![window(
             "external-focus",
-            WindowOptions {
-                title: "external-focus".to_owned(),
-                size: (200, 200),
-                ..WindowOptions::default()
-            },
+            WindowOptions::new().title("external-focus").size(200, 200),
             empty().min_size(200.0, 200.0).background(GREEN),
         )]
     }
@@ -8097,11 +7965,7 @@ impl Component for DropAskTarget {
         });
         vec![window(
             "drop-ask-target",
-            WindowOptions {
-                title: "drop-ask-target".to_owned(),
-                size: (200, 200),
-                ..WindowOptions::default()
-            },
+            WindowOptions::new().title("drop-ask-target").size(200, 200),
             meridian_toolkit::overlay![body, ..ask],
         )]
     }
@@ -8115,11 +7979,7 @@ impl Component for DropAskSource {
     fn view(&self, _: &Context) -> Vec<Surface<()>> {
         vec![window(
             "drop-ask-source",
-            WindowOptions {
-                title: "drop-ask-source".to_owned(),
-                size: (200, 200),
-                ..WindowOptions::default()
-            },
+            WindowOptions::new().title("drop-ask-source").size(200, 200),
             row([empty()
                 .min_size(200.0, 200.0)
                 .background(RED)
@@ -8201,12 +8061,10 @@ impl Component for TaggedWindow {
     }
 
     fn view(&self, _: &Context) -> Vec<Surface<(f32, f32)>> {
-        let mut options = WindowOptions {
-            title: self.title.to_owned(),
-            app_id: "org.example.Tagged".to_owned(),
-            size: self.size,
-            ..WindowOptions::default()
-        };
+        let mut options = WindowOptions::new()
+            .title(self.title)
+            .app_id("org.example.Tagged")
+            .size(self.size.0, self.size.1);
         if let Some(tag) = self.tag {
             options = options.tag(tag);
         }

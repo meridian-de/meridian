@@ -8,10 +8,13 @@ use meridian_applets::{Lane, Placement};
 use meridian_config::groups;
 use meridian_locale::tr;
 use meridian_toolkit::{
-    Align, Anchor, Font, Insets, KeyboardInteractivity, Layer, LayerOptions, MENU_PADDING,
-    MenuItem, Output, Side, Spring, Surface, View, Widget, WidgetAccess, WidgetInput, WidgetLayout,
-    WidgetLook, WidgetMaterial, WidgetMotion, empty, icon, label, layer, menu, menu_card, overlay,
-    paint, row, style::Style,
+    Align, Font, Insets, MENU_PADDING, MenuItem, Side, Spring, View, Widget, WidgetAccess,
+    WidgetInput, WidgetLayout, WidgetLook, WidgetMotion, empty, icon, label, menu, menu_card,
+    overlay, paint, row,
+    style::Style,
+    surface::{
+        Anchor, KeyboardInteractivity, Layer, LayerOptions, Output, Surface, WidgetMaterial, layer,
+    },
 };
 
 use super::{Bars, Message, Spot, dots, privacy::is_streamed};
@@ -660,17 +663,15 @@ impl Bars {
             .recording
             .then(|| privacy_icon("media-record-symbolic", tr!("recording-the-screen")));
         let pill = self.privacy_pill(is_streamed(&output.name), recording)?;
-        let options = LayerOptions {
-            layer: Layer::Overlay,
-            anchor: Anchor::Top | Anchor::Right,
-            exclusive_zone: -1,
-            margins: [CHIP_MARGIN, CHIP_MARGIN, 0, 0],
-            keyboard: KeyboardInteractivity::None,
-            output: Some(output.name.clone()),
-            namespace: "privacy-chip".to_owned(),
-            passive: true,
-            ..LayerOptions::default()
-        };
+        let options = LayerOptions::new()
+            .layer(Layer::Overlay)
+            .anchor(Anchor::Top | Anchor::Right)
+            .exclusive_zone(-1)
+            .margins([CHIP_MARGIN, CHIP_MARGIN, 0, 0])
+            .keyboard(KeyboardInteractivity::None)
+            .output(&output.name)
+            .namespace("privacy-chip")
+            .passive(true);
         Some(layer(format!("privacy-chip:{}", output.name), options, pill).fading(Spring::QUICK))
     }
 

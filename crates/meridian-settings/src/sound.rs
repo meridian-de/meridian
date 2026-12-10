@@ -18,9 +18,9 @@ use meridian_config::groups;
 use meridian_desktop::{DesktopEntry, Icon};
 use meridian_themes::{Theme, folders, sound_themes};
 use meridian_toolkit::{
-    Align, Insets, Paint, Sender, Side, Steps, Timer, View, Widget, WidgetAccess, WidgetInput,
-    WidgetLayout, WidgetLook, balance_slider, column, combo_row, desktop_icon, dialog, empty, icon,
-    label, list_row, overlay, popover_menu, row, section, sections, slider,
+    Align, Insets, MenuItem, Paint, Sender, Side, Steps, Timer, View, Widget, WidgetAccess,
+    WidgetInput, WidgetLayout, WidgetLook, balance_slider, column, combo_row, desktop_icon, dialog,
+    empty, icon, label, list_row, menu, overlay, row, section, sections, slider,
     style::{DIM, DISABLED},
     volume_slider,
 };
@@ -604,7 +604,7 @@ impl Sound {
                         .map(|(name, description)| (description.clone(), name.clone())),
                 )
                 .map(|(text, name)| {
-                    (
+                    MenuItem::new(
                         text,
                         Shown::Both(Rc::from([
                             Shown::Dismiss,
@@ -613,7 +613,7 @@ impl Sound {
                     )
                 });
             chooser = chooser
-                .popover(Side::Bottom, popover_menu(items))
+                .popover(Side::Bottom, menu([items]))
                 .on_popover_dismissed(Shown::Dismiss);
         }
         let slider = volume_slider(volume as f32, top as f32, 0.0, move |value, held| {

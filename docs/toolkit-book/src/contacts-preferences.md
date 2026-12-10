@@ -50,4 +50,4 @@ disagree.
 
 ## Next
 
-The last chapter tests the address book.
+The next chapter tests the address book.

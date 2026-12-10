@@ -6,8 +6,12 @@
 use std::{cell::Cell, rc::Rc};
 
 use meridian_toolkit::{
-    Align, Component, Context, Font, Insets, Running, Sender, Surface, View, WidgetInput,
-    WidgetLayout, WidgetLook, canvas::Color, column, label, row, style::Choices, swatch,
+    Align, Context, Font, Insets, Sender, View, WidgetInput, WidgetLayout, WidgetLook,
+    canvas::Color,
+    column, label, row,
+    style::Choices,
+    surface::{Component, Running, Surface},
+    swatch,
 };
 
 use crate::{

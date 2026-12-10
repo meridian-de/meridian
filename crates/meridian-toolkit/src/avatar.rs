@@ -36,7 +36,7 @@ pub struct Avatar<M> {
 /// Someone `size` across: the initials of `name`, or a figure without
 /// any, on colors `name` picks.
 #[track_caller]
-pub fn avatar<M>(size: impl Into<Length>, name: impl Into<String>) -> Avatar<M> {
+pub fn avatar<M>(name: impl Into<String>, size: impl Into<Length>) -> Avatar<M> {
     let size = size.into().0;
     Avatar {
         circle: overlay(Vec::<View<M>>::new())
@@ -52,24 +52,23 @@ pub fn avatar<M>(size: impl Into<Length>, name: impl Into<String>) -> Avatar<M> 
 }
 
 impl<M> Avatar<M> {
-    /// Their picture in the file at `picture` in place of the initials,
-    /// when they have one.
-    pub fn picture(mut self, picture: Option<impl Into<PathBuf>>) -> Self {
-        self.source = picture.map(|path| AvatarSource::File(path.into()));
+    /// Their picture in the file at `picture` in place of the initials.
+    pub fn picture(mut self, picture: impl Into<PathBuf>) -> Self {
+        self.source = Some(AvatarSource::File(picture.into()));
         self
     }
 
     /// Their picture from an already-uploaded in-memory [`Image`] in place of
     /// the initials.
-    pub fn image(mut self, image: Option<Image>) -> Self {
-        self.source = image.map(AvatarSource::Image);
+    pub fn image(mut self, image: Image) -> Self {
+        self.source = Some(AvatarSource::Image(image));
         self
     }
 
     /// Their picture from encoded image bytes decoded in memory without
     /// writing a temporary file.
-    pub fn picture_bytes(mut self, bytes: Option<impl Into<Arc<[u8]>>>) -> Self {
-        self.source = bytes.map(|data| AvatarSource::Bytes(data.into()));
+    pub fn picture_bytes(mut self, bytes: impl Into<Arc<[u8]>>) -> Self {
+        self.source = Some(AvatarSource::Bytes(bytes.into()));
         self
     }
 }
@@ -168,7 +167,7 @@ mod tests {
     #[test]
     fn an_avatar_shows_initials_in_the_ink_of_the_colours_its_name_picks() {
         let colors = AVATARS[colored("Ada Lovelace")];
-        let edits = drawn_edits::<()>(avatar(108.0, "Ada Lovelace"), 300.0, 300.0);
+        let edits = drawn_edits::<()>(avatar("Ada Lovelace", 108.0), 300.0, 300.0);
         let nodes = nodes(&edits);
         let filled = nodes.iter().find_map(|node| match node {
             NodeData::Rectangle(rectangle) => Some(rectangle),
@@ -196,7 +195,7 @@ mod tests {
 
     #[test]
     fn an_avatar_without_a_name_shows_a_figure_and_one_with_a_picture_only_that() {
-        let edits = drawn_edits::<()>(avatar(64.0, " "), 64.0, 64.0);
+        let edits = drawn_edits::<()>(avatar(" ", 64.0), 64.0, 64.0);
         assert!(
             nodes(&edits).iter().any(|node| matches!(node,
                 NodeData::Icon(icon) if icon.names == ["avatar-default-symbolic"]
@@ -204,7 +203,7 @@ mod tests {
             "{edits:?}"
         );
         let edits = drawn_edits::<()>(
-            avatar(64.0, "Ada").picture(Some(Path::new("/ada.png"))),
+            avatar("Ada", 64.0).picture(Path::new("/ada.png")),
             64.0,
             64.0,
         );
@@ -217,7 +216,7 @@ mod tests {
         );
 
         let bytes: std::sync::Arc<[u8]> = std::sync::Arc::from(&b"fake-png-bytes"[..]);
-        let edits = drawn_edits::<()>(avatar(64.0, "Ada").picture_bytes(Some(bytes)), 64.0, 64.0);
+        let edits = drawn_edits::<()>(avatar("Ada", 64.0).picture_bytes(bytes), 64.0, 64.0);
         let bytes_nodes = self::nodes(&edits);
         assert!(bytes_nodes.iter().any(|node| matches!(
             node,

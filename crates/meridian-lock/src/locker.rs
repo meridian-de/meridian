@@ -22,7 +22,7 @@ use meridian_config::{
     groups::{DeviceSettings, Power, Privacy},
 };
 use meridian_media::Players;
-use meridian_toolkit::{Display, Running};
+use meridian_toolkit::{Display, surface::Running};
 
 use crate::{
     idle::{Idle, Notice, Watch},

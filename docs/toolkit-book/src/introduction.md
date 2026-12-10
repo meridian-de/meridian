@@ -40,7 +40,10 @@ editing, searching, removing and saving to a file. After that, its form
 becomes a part with messages of its own, it follows its file as other
 programs change it, keeps a preference, and gets tests. Each chapter brings
 the parts of the toolkit the address book needs next, so by its end you have
-used most of them in an app that fits a phone and a desktop alike.
+used most of them in an app that fits a phone and a desktop alike. The second
+part of the book covers focused topics beyond the address book: dialogs and
+menus, desktop services, secondary windows, tables and trees, custom drawing
+and media, and desktop surfaces built with `surface::Component`.
 
 How those parts should look and behave is the subject of a book of its own,
 the [Human Interface Guidelines](../hig/introduction.html).

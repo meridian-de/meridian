@@ -4,8 +4,11 @@
 //! serde's traits and `Keys`, its keys its fields in kebab case, each
 //! described by its doc comment and limited by `#[key(...)]`:
 //!
-//! ```ignore
-//! #[derive(Clone, Default, PartialEq, Serialize, Deserialize, Keys)]
+//! ```
+//! use meridian_toolkit::settings::{Group, Keys, Settings};
+//! use serde::{Deserialize, Serialize};
+//!
+//! #[derive(Clone, PartialEq, Serialize, Deserialize, Keys)]
 //! #[serde(default, rename_all = "kebab-case")]
 //! struct Reading {
 //!     /// How large the text is, in points.
@@ -13,9 +16,22 @@
 //!     font_size: u32,
 //! }
 //!
+//! impl Default for Reading {
+//!     fn default() -> Self {
+//!         Self { font_size: 14 }
+//!     }
+//! }
+//!
 //! impl Group for Reading {
 //!     const NAME: &'static str = "reading";
 //! }
+//!
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! let dir = tempfile::tempdir()?;
+//! let settings = Settings::in_folder(dir.path());
+//! assert_eq!(settings.get::<Reading>().font_size, 14);
+//! # Ok(())
+//! # }
 //! ```
 //!
 //! A write changes only the keys that changed, keeps a person's comments,
@@ -38,7 +54,7 @@ use std::{
 };
 
 use futures_util::{Stream, StreamExt};
-use meridian_config::{Device, Store, groups::DeviceSettings};
+use meridian_config::{Device, Store, Writer, groups::DeviceSettings};
 use toml::{Table, Value as Toml};
 use zbus::{
     Connection, Message,
@@ -47,7 +63,19 @@ use zbus::{
 
 pub use meridian_config::{Choices, Described, Group, Key, Keys, Limit, Shape};
 
-use crate::{sender::Sender, subscription::Subscription};
+use crate::{error::ArcError, sender::Sender, subscription::Subscription};
+
+/// Why writing a settings group failed.
+#[derive(Debug, Clone, thiserror::Error)]
+#[non_exhaustive]
+pub enum SettingsError {
+    #[error("settings read through the desktop portal are read-only")]
+    ReadOnly,
+    #[error("cannot write settings: {0}")]
+    Write(#[source] ArcError),
+    #[error("settings writer thread stopped before completing the write")]
+    Interrupted,
+}
 
 const PORTAL: &str = "org.freedesktop.portal.Desktop";
 const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
@@ -95,6 +123,27 @@ impl fmt::Debug for Settings {
 
 thread_local! {
     static TOLD: RefCell<Option<Rc<Told>>> = const { RefCell::new(None) };
+    static WRITER: RefCell<Option<Writer>> = const { RefCell::new(None) };
+}
+
+fn with_writer(run: impl FnOnce(&Writer)) -> bool {
+    WRITER.with_borrow_mut(|slot| {
+        if slot.is_none() {
+            match Writer::start() {
+                Ok(writer) => *slot = Some(writer),
+                Err(error) => {
+                    tracing::warn!("cannot start settings writer thread: {error}");
+                    return false;
+                }
+            }
+        }
+        if let Some(writer) = slot.as_ref() {
+            run(writer);
+            true
+        } else {
+            false
+        }
+    })
 }
 
 impl Settings {
@@ -129,6 +178,7 @@ impl Settings {
     /// asynchronously on `read_on` and followed on `followed` on the thread's
     /// loop. Starts on each group's defaults and notifies followers once the
     /// read arrives.
+    #[cfg(any(test, feature = "testing"))]
     pub fn portal(followed: &Connection, read_on: &Connection) -> Self {
         Self {
             source: Source::Portal(Told::start_portal(followed.clone(), read_on.clone())),
@@ -155,16 +205,55 @@ impl Settings {
         }
     }
 
-    /// Changes group `G` as `change` does, saying in the log when it cannot
-    /// be written. The desktop's settings read through the portal are not.
-    pub fn change<G: Group>(&self, change: impl FnOnce(&mut G)) {
+    /// Changes group `G` as `change` does on a background writer thread in
+    /// order, logging any failure. The desktop's settings read through the
+    /// portal are read-only.
+    pub fn change<G: Group + Send>(&self, change: impl FnOnce(&mut G) + Send + 'static) {
         let Source::Files { store, on_device } = &self.source else {
             tracing::warn!("{} was not changed: it is read through the portal", G::NAME);
             return;
         };
-        if let Err(error) = on(store, *on_device).update(change) {
-            tracing::warn!("{} was not changed: {error}", G::NAME);
+        let store = on(store, *on_device);
+        let dispatched = with_writer(|writer| {
+            writer.update::<G>(store.clone(), change, |result| {
+                if let Err(error) = result {
+                    tracing::warn!("{} was not changed: {error}", G::NAME);
+                }
+            });
+        });
+        if !dispatched {
+            tracing::warn!("{} was not changed: settings writer unavailable", G::NAME);
         }
+    }
+
+    /// Changes group `G` as `change` does on a background writer thread and
+    /// returns the updated value or [`SettingsError`].
+    ///
+    /// # Errors
+    /// Returns [`SettingsError::ReadOnly`] for portal-backed desktop settings,
+    /// [`SettingsError::Write`] if reading or writing the file fails, or
+    /// [`SettingsError::Interrupted`] if the writer thread cannot accept the job.
+    pub async fn try_change<G: Group + Send>(
+        &self,
+        change: impl FnOnce(&mut G) + Send + 'static,
+    ) -> Result<G, SettingsError> {
+        let Source::Files { store, on_device } = &self.source else {
+            return Err(SettingsError::ReadOnly);
+        };
+        let store = on(store, *on_device);
+        let (tx, rx) = async_channel::bounded(1);
+        let dispatched = with_writer(|writer| {
+            writer.update::<G>(store, change, move |result| {
+                let _ = tx.send_blocking(result);
+            });
+        });
+        if !dispatched {
+            return Err(SettingsError::Interrupted);
+        }
+        rx.recv()
+            .await
+            .map_err(|_| SettingsError::Interrupted)?
+            .map_err(|error| SettingsError::Write(ArcError::new(error)))
     }
 
     /// Tells group `G` each time its file is written with other values, by
@@ -241,6 +330,7 @@ type Hearing = Rc<RefCell<dyn FnMut(&str)>>;
 type Namespaces = HashMap<String, HashMap<String, OwnedValue>>;
 
 impl Told {
+    #[cfg(any(test, feature = "testing"))]
     fn start_portal(followed: Connection, read_on: Connection) -> Rc<Self> {
         let told = Rc::new(Self::default());
         let weak = Rc::downgrade(&told);

@@ -348,7 +348,7 @@ impl Fingers {
         self.pinching = None;
         self.taking = None;
         self.carried_at = None;
-        self.end_pinch(root, Phase::Cancelled, told);
+        self.end_pinch(root, Phase::Canceled, told);
         let (cancelled, kept) = std::mem::take(&mut self.presses)
             .into_iter()
             .partition(|press| press.by != Finger::Pointer);

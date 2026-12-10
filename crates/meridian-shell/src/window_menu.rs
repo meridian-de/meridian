@@ -7,8 +7,11 @@ use std::rc::Rc;
 
 use meridian_loop::bus::{self, Properties};
 use meridian_toolkit::{
-    Anchor, Component, Context, KeyboardInteractivity, Keysym, Layer, LayerOptions, MenuItem,
-    Running, Surface, WidgetInput, layer, menu, menu_at, overlay, style::Choices,
+    Context, Keysym, MenuItem, WidgetInput, menu, menu_at, overlay,
+    style::Choices,
+    surface::{
+        Anchor, Component, KeyboardInteractivity, Layer, LayerOptions, Running, Surface, layer,
+    },
 };
 
 use zbus::zvariant::OwnedValue;
@@ -129,15 +132,13 @@ impl Component for Shown {
             });
         vec![layer(
             self.opened,
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right,
-                exclusive_zone: -1,
-                keyboard: KeyboardInteractivity::Exclusive,
-                output: Some(asked.output.clone()),
-                namespace: "window-menu".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right)
+                .exclusive_zone(-1)
+                .keyboard(KeyboardInteractivity::Exclusive)
+                .output(&asked.output)
+                .namespace("window-menu"),
             under,
         )]
     }

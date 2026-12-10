@@ -521,7 +521,7 @@ fn rule_pair(
         ]))
     };
     expander_row(title, rows)
-        .expanded(expanded, Shown::Expand(id.clone(), !expanded))
+        .on_expand(expanded, Shown::Expand(id.clone(), !expanded))
         .subtitle(subtitle)
         .enable_switch(on, enable)
         .key(id)

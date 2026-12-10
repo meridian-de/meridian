@@ -4,12 +4,23 @@
 //! running inside a sandbox, for retrieving a per-app master secret over a
 //! pipe) and `org.freedesktop.secrets` (for per-app secrets and named
 //! key-value secrets scoped to the app's own `app_id`). All secret buffers
-//! are returned in [`SecretBytes`] (`Zeroizing<Vec<u8>>`).
+//! are returned in [`SecretBytes`], which wipes its memory on drop and
+//! redacts its bytes in [`std::fmt::Debug`] output.
+//!
+//! ```
+//! use meridian_toolkit::secrets::SecretBytes;
+//!
+//! let token = SecretBytes::new(b"s3cr3t".to_vec());
+//! assert_eq!(token.as_bytes(), b"s3cr3t");
+//! assert_eq!(format!("{token:?}"), "SecretBytes(<redacted, 6 bytes>)");
+//! ```
 
 use std::{
     collections::HashMap,
+    fmt,
     fs::File,
     io::{self, Read},
+    ops::Deref,
     os::fd::OwnedFd,
     sync::{
         Arc,
@@ -34,7 +45,10 @@ use zbus::{
 };
 use zeroize::Zeroizing;
 
-use crate::portal::{self, Answer, Options, PortalError};
+use crate::{
+    error::ArcError,
+    portal::{self, Answer, Options, PortalError},
+};
 
 const PORTAL_SECRET_IFACE: &str = "org.freedesktop.portal.Secret";
 
@@ -66,21 +80,75 @@ const PIPE_DONE: u8 = 1;
 const PIPE_ABORTED: u8 = 2;
 
 /// A secret buffer wiped from memory when dropped.
-pub type SecretBytes = Zeroizing<Vec<u8>>;
+#[derive(Clone, PartialEq, Eq)]
+pub struct SecretBytes(Zeroizing<Vec<u8>>);
+
+impl SecretBytes {
+    /// Wraps `bytes` in a buffer that wipes its memory when dropped.
+    #[must_use]
+    pub fn new(bytes: Vec<u8>) -> Self {
+        Self(Zeroizing::new(bytes))
+    }
+
+    /// The raw secret bytes.
+    #[must_use]
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl Deref for SecretBytes {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl AsRef<[u8]> for SecretBytes {
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl From<Vec<u8>> for SecretBytes {
+    fn from(bytes: Vec<u8>) -> Self {
+        Self::new(bytes)
+    }
+}
+
+impl PartialEq<[u8]> for SecretBytes {
+    fn eq(&self, other: &[u8]) -> bool {
+        self.as_bytes() == other
+    }
+}
+
+impl PartialEq<&[u8]> for SecretBytes {
+    fn eq(&self, other: &&[u8]) -> bool {
+        self.as_bytes() == *other
+    }
+}
+
+impl fmt::Debug for SecretBytes {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "SecretBytes(<redacted, {} bytes>)", self.0.len())
+    }
+}
 
 type EncodedSecret = (OwnedObjectPath, Vec<u8>, Vec<u8>, String);
 
 /// Why a secret operation failed.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, thiserror::Error)]
+#[non_exhaustive]
 pub enum SecretError {
     #[error("session bus unavailable: {0}")]
-    Bus(#[source] zbus::Error),
+    Bus(#[source] ArcError),
     #[error("secret service call failed: {0}")]
-    Call(#[source] zbus::Error),
-    #[error("secret unlock cancelled by user")]
-    Cancelled,
+    Call(#[source] ArcError),
+    #[error("secret unlock canceled by user")]
+    Canceled,
     #[error("secret pipe I/O failed: {0}")]
-    Io(#[from] io::Error),
+    Io(#[source] Arc<io::Error>),
     #[error("{0}")]
     Failed(String),
 }
@@ -92,6 +160,16 @@ pub struct SecretStore {
     app_id: String,
     use_portal: bool,
     connection: Option<Connection>,
+}
+
+impl fmt::Debug for SecretStore {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SecretStore")
+            .field("app_id", &self.app_id)
+            .field("use_portal", &self.use_portal)
+            .field("has_connection", &self.connection.is_some())
+            .finish()
+    }
 }
 
 impl SecretStore {
@@ -108,6 +186,7 @@ impl SecretStore {
 
     /// Creates a store bound to an explicit D-Bus `connection` and backend
     /// selection (useful for tests against a private session bus).
+    #[cfg(any(test, feature = "testing"))]
     #[must_use]
     pub fn with_connection(
         connection: Connection,
@@ -147,12 +226,13 @@ impl SecretStore {
     ///
     /// # Errors
     ///
-    /// Returns [`SecretError`] if `secret` exceeds [`MAX_SECRET_BYTES`], the
-    /// keyring cannot be unlocked, or the D-Bus call fails.
+    /// Returns [`SecretError`] if `secret` exceeds 64 KiB, the keyring cannot
+    /// be unlocked, or the D-Bus call fails.
     pub async fn store(&self, key: &str, label: &str, secret: &[u8]) -> Result<(), SecretError> {
         if secret.len() > MAX_SECRET_BYTES {
             return Err(SecretError::Failed(format!(
-                "secret exceeds {MAX_SECRET_BYTES} bytes"
+                "secret is {} bytes (limit is {MAX_SECRET_BYTES} bytes)",
+                secret.len()
             )));
         }
         let bus = self.bus().await?;
@@ -171,7 +251,7 @@ impl SecretStore {
     /// # Errors
     ///
     /// Returns [`SecretError`] when the bus or keyring is unavailable, the
-    /// user cancels unlock, or the stored secret exceeds [`MAX_SECRET_BYTES`].
+    /// user cancels unlock, or the stored secret exceeds 64 KiB.
     pub async fn lookup(&self, key: &str) -> Result<Option<SecretBytes>, SecretError> {
         let bus = self.bus().await?;
         with_session(&bus, |session| {
@@ -221,7 +301,7 @@ impl SecretStore {
         }
         meridian_loop::bus::session()
             .await
-            .map_err(SecretError::Bus)
+            .map_err(|error| SecretError::Bus(ArcError::new(error)))
     }
 }
 
@@ -245,8 +325,8 @@ impl Drop for PipeSignalGuard {
 }
 
 async fn retrieve_via_portal(bus: &Connection) -> Result<SecretBytes, SecretError> {
-    let (read_fd, write_fd) =
-        rustix::pipe::pipe_with(PipeFlags::CLOEXEC).map_err(|err| SecretError::Io(err.into()))?;
+    let (read_fd, write_fd) = rustix::pipe::pipe_with(PipeFlags::CLOEXEC)
+        .map_err(|err| SecretError::Io(Arc::new(err.into())))?;
     let pipe_state = Arc::new(AtomicU8::new(PIPE_WAITING));
     let guard = PipeSignalGuard(Arc::clone(&pipe_state));
     let (tx, rx) = async_channel::bounded(1);
@@ -287,7 +367,7 @@ async fn retrieve_via_portal(bus: &Connection) -> Result<SecretBytes, SecretErro
         }
         Answer::Declined => {
             guard.mark(PIPE_ABORTED);
-            Err(SecretError::Cancelled)
+            Err(SecretError::Canceled)
         }
     }
 }
@@ -296,8 +376,11 @@ fn map_portal_error(err: PortalError) -> SecretError {
     match err {
         PortalError::Bus(err) => SecretError::Bus(err),
         PortalError::Unasked(err) => SecretError::Call(err),
+        PortalError::Io(err) => SecretError::Io(err),
         PortalError::Lost => SecretError::Failed("secret portal closed".to_owned()),
-        PortalError::Failed => SecretError::Failed("secret portal refused request".to_owned()),
+        PortalError::Failed(detail) => {
+            SecretError::Failed(format!("secret portal refused request ({detail})"))
+        }
     }
 }
 
@@ -308,17 +391,18 @@ fn read_pipe_bounded(read_fd: OwnedFd, state: &AtomicU8) -> Result<SecretBytes, 
     let mut done_since: Option<Instant> = None;
     loop {
         if !wait_pipe_readable(&file, state, &mut done_since)? {
-            return Ok(buf);
+            return Ok(SecretBytes(buf));
         }
         let read = match file.read(&mut chunk[..]) {
-            Ok(0) => return Ok(buf),
+            Ok(0) => return Ok(SecretBytes(buf)),
             Ok(n) => n,
             Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
-            Err(err) => return Err(SecretError::Io(err)),
+            Err(err) => return Err(SecretError::Io(Arc::new(err))),
         };
-        if buf.len().saturating_add(read) > MAX_SECRET_BYTES {
+        let total = buf.len().saturating_add(read);
+        if total > MAX_SECRET_BYTES {
             return Err(SecretError::Failed(format!(
-                "secret exceeds {MAX_SECRET_BYTES} bytes"
+                "portal secret exceeds {MAX_SECRET_BYTES} bytes (received at least {total} bytes)"
             )));
         }
         buf.extend_from_slice(&chunk[..read]);
@@ -336,7 +420,7 @@ fn wait_pipe_readable(
             Ok(ready) if ready > 0 => return Ok(true),
             Ok(_) => {}
             Err(rustix::io::Errno::INTR) => continue,
-            Err(err) => return Err(SecretError::Io(err.into())),
+            Err(err) => return Err(SecretError::Io(Arc::new(err.into()))),
         }
         match state.load(Ordering::Acquire) {
             PIPE_ABORTED => return Ok(false),
@@ -373,9 +457,11 @@ async fn retrieve_or_create_master(
 
 fn random_secret(len: usize) -> Result<SecretBytes, SecretError> {
     let mut bytes = Zeroizing::new(vec![0_u8; len]);
-    let mut urandom = File::open("/dev/urandom")?;
-    urandom.read_exact(&mut bytes)?;
-    Ok(bytes)
+    let mut urandom = File::open("/dev/urandom").map_err(|err| SecretError::Io(Arc::new(err)))?;
+    urandom
+        .read_exact(&mut bytes)
+        .map_err(|err| SecretError::Io(Arc::new(err)))?;
+    Ok(SecretBytes(bytes))
 }
 
 struct SessionGuard {
@@ -502,7 +588,7 @@ async fn lookup_in_session(
     .await?;
     let mut matched: Option<SecretBytes> = None;
     for (path, (_, _, value, _)) in secrets {
-        let secret = Zeroizing::new(value);
+        let secret = SecretBytes::new(value);
         if path == *item && matched.is_none() {
             matched = Some(secret);
         }
@@ -512,7 +598,8 @@ async fn lookup_in_session(
     };
     if secret.len() > MAX_SECRET_BYTES {
         return Err(SecretError::Failed(format!(
-            "stored secret exceeds {MAX_SECRET_BYTES} bytes"
+            "stored secret is {} bytes (limit is {MAX_SECRET_BYTES} bytes)",
+            secret.len()
         )));
     }
     Ok(Some(secret))
@@ -566,10 +653,10 @@ async fn unlocked_default_collection(bus: &Connection) -> Result<String, SecretE
 async fn run_prompt(bus: &Connection, path: &str) -> Result<OwnedValue, SecretError> {
     let owner = DBusProxy::new(bus)
         .await
-        .map_err(SecretError::Bus)?
+        .map_err(|error| SecretError::Bus(ArcError::new(error)))?
         .get_name_owner(SECRETS_BUS.try_into().expect("secret service name"))
         .await
-        .map_err(|error| SecretError::Call(error.into()))?;
+        .map_err(|error| SecretError::Call(ArcError::new(zbus::Error::from(error))))?;
     let (_watch, gone_rx) = portal::watch_owner_gone(bus, owner.to_string());
     let completed = meridian_loop::bus::signals(
         bus,
@@ -577,7 +664,7 @@ async fn run_prompt(bus: &Connection, path: &str) -> Result<OwnedValue, SecretEr
         Some("Completed"),
     )
     .await
-    .map_err(SecretError::Bus)?;
+    .map_err(|error| SecretError::Bus(ArcError::new(error)))?;
     call::<()>(bus, path, PROMPT_IFACE, "Prompt", &("",)).await?;
     let mut completed = std::pin::pin!(completed);
     let gone = std::pin::pin!(gone_rx.recv());
@@ -587,7 +674,7 @@ async fn run_prompt(bus: &Connection, path: &str) -> Result<OwnedValue, SecretEr
     };
     match outcome {
         Some((false, result)) => Ok(result),
-        Some((true, _)) => Err(SecretError::Cancelled),
+        Some((true, _)) => Err(SecretError::Canceled),
         None => Err(SecretError::Failed(
             "secret prompt never completed".to_owned(),
         )),
@@ -604,8 +691,11 @@ async fn call<R: DeserializeOwned + Type>(
     let reply = bus
         .call_method(Some(SECRETS_BUS), path, Some(interface), method, body)
         .await
-        .map_err(SecretError::Call)?;
-    reply.body().deserialize().map_err(SecretError::Call)
+        .map_err(|error| SecretError::Call(ArcError::new(error)))?;
+    reply
+        .body()
+        .deserialize()
+        .map_err(|error| SecretError::Call(ArcError::new(error)))
 }
 
 fn object_path(path: &str) -> Result<ObjectPath<'_>, SecretError> {

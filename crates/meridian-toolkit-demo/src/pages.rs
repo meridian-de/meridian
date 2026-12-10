@@ -1,18 +1,11 @@
 //! The pages of the demo, each showing one kind of widget at work.
 
-use meridian_toolkit::{
-    Align, BadgeKind, Crumb, Font, Insets, IntoView, Steps, TableColumn, Toggle, View, Widget,
-    WidgetInput, WidgetLayout, WidgetLook, avatar, badge, banner, button, capsule, card_list,
-    check, column, columns, combo_row, count_badge, empty_state, entry, entry_row, expander_row,
-    icon, icon_button, label, level_bar, list_row, list_section, overlay, paint, password_entry,
-    path_bar, progress, radio, row, search_entry, section, slider, spin_button, spin_row, spinner,
-    switch_row, tab_bar, table, text_area, toggle_group, view_switcher,
-};
+use meridian_toolkit::{paint, prelude::*};
 
-use crate::{Demo, Message, Page, SIDES};
+use crate::{Demo, DemoPage, Message, SIDES};
 
 const SYMBOL: f32 = 16.0;
-const COLOURS: [&str; 4] = ["Blue", "Green", "Orange", "Purple"];
+const COLORS: [&str; 4] = ["Blue", "Green", "Orange", "Purple"];
 const VIEWS: [&str; 3] = ["Day", "Week", "Month"];
 const FILES: [(&str, u32, &str); 12] = [
     ("Budget.ods", 48, "Spreadsheet"),
@@ -41,26 +34,23 @@ fn group(
 }
 
 fn toasting(text: &str) -> Message {
-    Message::Toast(Some(format!("{text} pressed")))
+    Message::Toast(format!("{text} pressed"))
 }
 
 impl Demo {
-    pub(crate) fn page(&self, page: Page) -> View<Message> {
+    pub(crate) fn page(&self, page: DemoPage) -> View<Message> {
         let groups = match page {
-            Page::Buttons => buttons(),
-            Page::Controls => self.controls(),
-            Page::Lists => self.lists(),
-            Page::Text => self.text(),
-            Page::Navigation => self.navigation(),
-            Page::Feedback => self.feedback(),
-            Page::Tables => self.tables(),
+            DemoPage::Buttons => buttons(),
+            DemoPage::Controls => self.controls(),
+            DemoPage::Lists => self.lists(),
+            DemoPage::Text => self.text(),
+            DemoPage::Navigation => self.navigation(),
+            DemoPage::Feedback => self.feedback(),
+            DemoPage::Tables => self.tables(),
         };
         column(groups)
             .spacing(24.0)
-            .margin(Insets {
-                top: 0.0,
-                ..Insets::all(SIDES)
-            })
+            .margin(Insets::all(SIDES).top(0.0))
             .clamp(640.0, 400.0)
             .into()
     }
@@ -74,14 +64,12 @@ impl Demo {
                     .prefix(check(self.checks[at]))
                     .on_press(Message::Checked(at))
                     .key(*title)
-                    .into()
             });
-        let switches = std::iter::once(View::from(
+        let switches = views![
             switch_row("Wi-Fi", self.switched, Message::Switched)
                 .subtitle("Join the networks known"),
-        ))
-        .chain(checks)
-        .collect::<Vec<_>>();
+            ..checks,
+        ];
         let radios = ["Automatic", "Light", "Dark"]
             .iter()
             .enumerate()
@@ -90,8 +78,7 @@ impl Demo {
                     .prefix(radio(self.radio == at))
                     .on_press(Message::Radio(at))
                     .key(*title)
-            })
-            .collect::<Vec<_>>();
+            });
         let toggles = toggle_group(
             VIEWS
                 .iter()
@@ -100,7 +87,7 @@ impl Demo {
             Some(self.toggled),
         );
         let value = self.slider;
-        let values = column![
+        let values = col![
             row![
                 slider(value, Message::Slid).expand_width(),
                 label(format!("{:.0} %", value * 100.0)).align(Align::End, Align::Center),
@@ -120,7 +107,7 @@ impl Demo {
             group(
                 "Choices",
                 "One of several, in a list or side by side.",
-                [View::from(card_list(radios)), toggles],
+                views![card_list(radios), toggles],
             ),
             group("Values", "", [values]),
         ]
@@ -135,23 +122,18 @@ impl Demo {
                 .prefix(icon("folder-symbolic", SYMBOL))
                 .on_press(toasting("A row")),
         ]);
-        let colours: Vec<String> = COLOURS.iter().map(|&colour| colour.to_owned()).collect();
-        let holding = card_list([
-            View::from(
-                switch_row("A Switch", self.row_switched, Message::RowSwitched)
-                    .subtitle("Turned on and off from anywhere on the row"),
-            ),
-            combo_row("Colour", &colours, self.combo, Message::Picked).into(),
+        let holding = card_list(views![
+            switch_row("A Switch", self.row_switched, Message::RowSwitched)
+                .subtitle("Turned on and off from anywhere on the row"),
+            combo_row("Color", COLORS, self.combo, Message::Picked),
             spin_row(
                 "Copies",
                 self.rows,
                 Steps::new(1.0, 10.0, 1.0),
                 Message::Rows,
-            )
-            .into(),
+            ),
             expander_row("More", [list_row("Inside"), list_row("Inside Too")])
-                .subtitle("Rows held until it opens")
-                .into(),
+                .subtitle("Rows held until it opens"),
         ]);
         let choosing = card_list(
             ["Ana Lima", "Bruno Costa", "Clinic"]
@@ -159,14 +141,10 @@ impl Demo {
                 .enumerate()
                 .map(|(at, name)| {
                     let chosen = self.chosen[at];
-                    let row = list_row(name)
+                    list_row(name)
                         .prefix(check(chosen))
-                        .on_press(Message::Choose(at));
-                    if chosen {
-                        row.background(paint::ACCENT.opacity(0.15))
-                    } else {
-                        row
-                    }
+                        .on_press(Message::Choose(at))
+                        .when(chosen, |row| row.background(paint::ACCENT.opacity(0.15)))
                 }),
         );
         let sections = [
@@ -177,7 +155,7 @@ impl Demo {
         .map(|(letter, names)| {
             list_section(
                 letter,
-                names.map(|name| list_row(name).prefix(avatar(36.0, name))),
+                names.map(|name| list_row(name).prefix(avatar(name, 36.0))),
             )
         });
         vec![
@@ -232,22 +210,22 @@ impl Demo {
     }
 
     fn navigation(&self) -> Vec<View<Message>> {
-        let views = column![
+        let views = col![
             view_switcher(VIEWS, self.view, Message::View).align(Align::Center, Align::Start),
             label(format!("Showing the {}", VIEWS[self.view].to_lowercase()))
                 .opacity(0.7)
                 .align(Align::Center, Align::Start),
         ]
         .spacing(12.0);
-        let tabs = column![
+        let tabs = col![
             tab_bar(
                 self.tabs.iter().cloned(),
                 self.tab,
                 Message::ShowTab,
                 Message::CloseTab,
             )
-            .new_tab(Message::NewTab)
-            .movable(Message::DragTab, Message::TabOver),
+            .on_new_tab(Message::NewTab)
+            .on_move(Message::DragTab, Message::TabOver),
         ]
         .spacing(12.0);
         let crumbs = [
@@ -256,12 +234,13 @@ impl Demo {
             (None, "Letters"),
         ]
         .into_iter()
-        .map(|(icon, name)| Crumb {
-            icon: icon.map(str::to_owned),
-            name: name.to_owned(),
-            open: Message::Toast(Some(format!("{name} opened"))),
-        })
-        .collect();
+        .map(|(icon, name)| {
+            let crumb = Crumb::new(name, Message::Toast(format!("{name} opened")));
+            match icon {
+                Some(icon) => crumb.icon(icon),
+                None => crumb,
+            }
+        });
         vec![
             group(
                 "Views",
@@ -283,40 +262,33 @@ impl Demo {
     }
 
     fn feedback(&self) -> Vec<View<Message>> {
-        let choices: [View<Message>; 4] = [
-            button("Show a Toast")
-                .on_press(Message::Toast(Some("Saved".to_owned())))
-                .into(),
-            button("Ask a Question").on_press(Message::Ask(true)).into(),
-            button("Open a Dialog")
-                .on_press(Message::Dialog(true))
-                .into(),
+        let choices = views![
+            button("Show a Toast").on_press(Message::Toast("Saved".to_owned())),
+            button("Ask a Question").on_press(Message::Ask(true)),
+            button("Open a Dialog").on_press(Message::Dialog(true)),
             button(if self.banner {
                 "Hide the Banner"
             } else {
                 "Show a Banner"
             })
-            .on_press(Message::Banner(!self.banner))
-            .into(),
+            .on_press(Message::Banner(!self.banner)),
         ];
         let asking = columns(2, choices).grid_spacing(12.0, 12.0);
         let banner = self.banner.then(|| {
-            View::from(
-                banner("A banner tells of something on the page until it is seen to.")
-                    .action("Hide", Message::Banner(false)),
-            )
+            banner("A banner tells of something on the page until it is seen to.")
+                .action("Hide", Message::Banner(false))
         });
         let status = card_list([empty_state("folder-symbolic", "Nothing Here")
             .description("An empty state stands in for what a page has none of.")
             .margin(Insets::all(24.0))]);
         let people = row![
-            avatar(48.0, "Ada Lovelace"),
-            avatar(48.0, "Alan Turing"),
-            avatar(48.0, "Grace Hopper"),
-            avatar(48.0, ""),
+            avatar("Ada Lovelace", 48.0),
+            avatar("Alan Turing", 48.0),
+            avatar("Grace Hopper", 48.0),
+            avatar("", 48.0),
         ]
         .spacing(12.0);
-        let badges = meridian_toolkit::wrap_box![
+        let badges = wrap_box![
             badge("Neutral", BadgeKind::Neutral),
             badge("Accent", BadgeKind::Accent),
             badge("Ready", BadgeKind::Success),
@@ -327,18 +299,14 @@ impl Demo {
         ]
         .spacing(8.0);
         vec![
-            group(
-                "Asking and Telling",
-                "",
-                banner.into_iter().chain([asking.into()]),
-            ),
+            group("Asking and Telling", "", views![..banner, asking]),
             group(
                 "Badges",
                 "Compact status pills and unread counts.",
                 [badges],
             ),
             group("Empty State", "", [status]),
-            group("People", "Initials on a colour of their own.", [people]),
+            group("People", "Initials on a color of their own.", [people]),
         ]
     }
 
@@ -371,21 +339,21 @@ impl Demo {
                 1 => shown_size(size),
                 _ => kind.to_owned(),
             };
-            label(text).ellipsize().into()
+            label(text).ellipsize()
         })
         .sorted(Some(sorted), Message::Sort)
         .on_press(move |at, _| Message::File(pressed[at]))
-        .selected(move |at| file == Some(chosen[at]));
+        .row_selected(move |at| file == Some(chosen[at]));
         vec![group(
             "Files",
             "A press on a title sorts by its column, again the other way; a press on a row chooses it.",
-            [overlay![files].min_size(0.0, 360.0)],
+            [files.min_height(360)],
         )]
     }
 }
 
 fn buttons() -> Vec<View<Message>> {
-    let pressed = |text: &str, made: meridian_toolkit::Button<Message>| -> View<Message> {
+    let pressed = |text: &str, made: Button<Message>| -> View<Message> {
         made.on_press(toasting(text)).into()
     };
     let kinds = columns(
@@ -409,7 +377,7 @@ fn buttons() -> Vec<View<Message>> {
             pressed("Small", button("Small").small()),
             pressed("Regular", button("Regular")),
             pressed("Large", button("Large").large().suggested()),
-            button("Insensitive").enabled(false).into(),
+            button("Disabled").enabled(false).into(),
         ],
     )
     .grid_spacing(12.0, 12.0);

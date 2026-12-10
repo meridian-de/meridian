@@ -5,8 +5,8 @@
 
 use meridian_locale::tr;
 use meridian_toolkit::{
-    Align, Insets, View, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial,
-    column, overlay, paint, row, symbol,
+    Align, Insets, View, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, column, overlay,
+    paint, row, surface::WidgetMaterial, symbol,
 };
 
 use super::{Event, controls::titled};

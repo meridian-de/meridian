@@ -1,12 +1,21 @@
-//! Work that keeps running for a component while its state lists it: a
-//! clock, a followed service, a stream of signals, files watched.
+//! Declarative background work that stays active while an [`App`](crate::App)
+//! (or [`surface::Component`](crate::surface::Component)) lists it: timers,
+//! D-Bus signal streams, watched files, and custom async sources.
 //!
-//! A component lists its subscriptions from its state in
-//! [`Component::subscriptions`](crate::Component::subscriptions). After
-//! each update the toolkit starts those new to the list, keeps running
-//! those still on it and stops those gone from it. A subscription is told
-//! from the others by its data and the function that starts it, so one
-//! made from other data is other work, started anew in its place.
+//! Return the active list from [`App::subscriptions`](crate::App::subscriptions)
+//! (or [`surface::Component::subscriptions`](crate::surface::Component::subscriptions)).
+//! After each update, the runtime starts added subscriptions, keeps matching
+//! ones running, and cancels those omitted from the list. Identity is keyed by
+//! `(data, builder function)` so changing `data` restarts the stream.
+//!
+//! ```
+//! use std::time::Duration;
+//! use meridian_toolkit::{Subscription, subscription};
+//!
+//! let ticks: Subscription<()> = subscription::every(Duration::from_secs(1)).map(|_| ());
+//! let mapped: Subscription<u32> = ticks.map_with(1_u32, |step, ()| *step);
+//! drop(mapped);
+//! ```
 
 use std::{
     any::{Any, TypeId},
@@ -16,12 +25,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use futures_util::{Stream, StreamExt};
+pub use futures_util::Stream;
+use futures_util::StreamExt;
 
 use crate::sender::{Sender, Task};
 
 /// Work telling a component messages for as long as the component lists
 /// it.
+#[must_use]
 pub struct Subscription<M> {
     identity: Identity,
     start: Box<dyn FnOnce(Sender<M>) -> Box<dyn Any>>,
@@ -46,6 +57,21 @@ trait Data {
 impl<D: PartialEq + 'static> Data for D {
     fn same(&self, other: &dyn Data) -> bool {
         other.as_any().downcast_ref::<D>() == Some(self)
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+struct MappedData<D>(Rc<dyn Data>, D);
+
+impl<D: PartialEq + 'static> Data for MappedData<D> {
+    fn same(&self, other: &dyn Data) -> bool {
+        other
+            .as_any()
+            .downcast_ref::<Self>()
+            .is_some_and(|other| self.0.same(&*other.0) && self.1 == other.1)
     }
 
     fn as_any(&self) -> &dyn Any {
@@ -112,6 +138,30 @@ impl<M: 'static> Subscription<M> {
             start: Box::new(move |sender: Sender<N>| start(sender.map(told))),
         }
     }
+
+    /// The same work, pairing extra `data` into the subscription identity so
+    /// parameterized mappers (for example a room or tab id) stay distinct and
+    /// restart whenever `data` changes.
+    pub fn map_with<D, N, F>(self, data: D, told: F) -> Subscription<N>
+    where
+        D: Clone + PartialEq + 'static,
+        N: 'static,
+        F: Fn(&D, M) -> N + Copy + 'static,
+    {
+        plain::<F>();
+        let Self {
+            mut identity,
+            start,
+        } = self;
+        identity.made.push(TypeId::of::<F>());
+        identity.data = Rc::new(MappedData(identity.data, data.clone()));
+        Subscription {
+            identity,
+            start: Box::new(move |sender: Sender<N>| {
+                start(sender.map(move |message| told(&data, message)))
+            }),
+        }
+    }
 }
 
 /// Tells the time every `period`.
@@ -152,7 +202,8 @@ where
 /// written, made, taken away or moved over, or for a folder what is in it.
 /// One that cannot be watched, as when it is not there, is told nothing
 /// of, with a warning.
-pub fn files(paths: Vec<PathBuf>) -> Subscription<Vec<PathBuf>> {
+pub fn files(paths: impl IntoIterator<Item = impl Into<PathBuf>>) -> Subscription<Vec<PathBuf>> {
+    let paths: Vec<PathBuf> = paths.into_iter().map(Into::into).collect();
     Subscription::new(paths, |paths, sender| {
         let mut watch = match meridian_files::Watch::new() {
             Ok(watch) => watch,
@@ -186,21 +237,36 @@ pub fn files(paths: Vec<PathBuf>) -> Subscription<Vec<PathBuf>> {
     })
 }
 
-pub(crate) struct Subscribed(Vec<(Identity, Box<dyn Any>)>);
+pub(crate) struct Subscribed {
+    running: Vec<(Identity, Box<dyn Any>)>,
+    #[cfg(debug_assertions)]
+    warned_duplicate: bool,
+}
 
 impl Subscribed {
     pub(crate) const fn new() -> Self {
-        Self(Vec::new())
+        Self {
+            running: Vec::new(),
+            #[cfg(debug_assertions)]
+            warned_duplicate: false,
+        }
     }
 
     pub(crate) fn follow<M: 'static>(&mut self, listed: Vec<Subscription<M>>, sender: &Sender<M>) {
-        let mut running = std::mem::take(&mut self.0);
+        let mut running = std::mem::take(&mut self.running);
         for subscription in listed {
             if self
-                .0
+                .running
                 .iter()
                 .any(|(kept, _)| *kept == subscription.identity)
             {
+                #[cfg(debug_assertions)]
+                if !self.warned_duplicate {
+                    self.warned_duplicate = true;
+                    tracing::warn!(
+                        "duplicate subscription identity skipped; distinguish siblings with different data or Subscription::map_with"
+                    );
+                }
                 continue;
             }
             let kept = match running
@@ -210,7 +276,7 @@ impl Subscribed {
                 Some(at) => running.swap_remove(at),
                 None => (subscription.identity, (subscription.start)(sender.clone())),
             };
-            self.0.push(kept);
+            self.running.push(kept);
         }
     }
 }

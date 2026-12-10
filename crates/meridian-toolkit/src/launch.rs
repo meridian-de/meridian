@@ -11,7 +11,27 @@ use wayland_protocols::xdg::activation::v1::client::xdg_activation_token_v1::{
     self, XdgActivationTokenV1,
 };
 
-use crate::display::{Display, dispatch_until};
+use crate::{
+    display::{Display, dispatch_until},
+    error::ArcError,
+};
+
+/// Why a URI or application could not be launched.
+#[derive(Debug, Clone, thiserror::Error)]
+#[non_exhaustive]
+pub enum LaunchError {
+    #[error("no application available to open {0}")]
+    NoApp(String),
+    #[error("cannot launch application: {0}")]
+    Failed(#[source] ArcError),
+}
+
+fn map_launch_error(error: launch::Error) -> LaunchError {
+    match error {
+        launch::Error::NoApp(detail) => LaunchError::NoApp(detail),
+        other => LaunchError::Failed(ArcError::new(other)),
+    }
+}
 
 impl Display {
     /// A token for a program started now, whose app id is `app_id` when it
@@ -63,7 +83,7 @@ impl Display {
     ///
     /// # Errors
     /// When no app opens it, or the app did not start.
-    pub fn open_uri(&self, uri: &str) -> impl Future<Output = Result<(), launch::Error>> + use<> {
+    pub fn open_uri(&self, uri: &str) -> impl Future<Output = Result<(), LaunchError>> + use<> {
         let target = Target::of_uri(uri);
         self.open_resolved(target, launch::opener)
     }
@@ -77,7 +97,7 @@ impl Display {
         &self,
         app_id: &str,
         uri: &str,
-    ) -> impl Future<Output = Result<(), launch::Error>> + use<> {
+    ) -> impl Future<Output = Result<(), LaunchError>> + use<> {
         let app_id = app_id.to_owned();
         let uri_owned = uri.to_owned();
         let target = Target::of_uri(uri);
@@ -92,7 +112,7 @@ impl Display {
         &self,
         target: Target,
         resolve: F,
-    ) -> impl Future<Output = Result<(), launch::Error>> + use<F>
+    ) -> impl Future<Output = Result<(), LaunchError>> + use<F>
     where
         F: FnOnce(&Target) -> Result<DesktopEntry, launch::Error> + Send + 'static,
     {
@@ -110,7 +130,8 @@ impl Display {
                 Ok::<_, launch::Error>((app, terminal, target))
             })
             .await
-            .map_err(|_| launch::Error::NoApp("finding an app panicked".to_owned()))??;
+            .map_err(|_| LaunchError::Failed(ArcError::from_message("finding an app panicked")))?
+            .map_err(map_launch_error)?;
             let token = display.activation_token(Some(app.app_id()));
             let bus = meridian_loop::bus::session().await.ok();
             let launching = Launch {
@@ -119,7 +140,10 @@ impl Display {
                 bus: bus.as_ref(),
                 ..Launch::default()
             };
-            launch::launch(&app, &[target], &launching).await.map(drop)
+            launch::launch(&app, &[target], &launching)
+                .await
+                .map(drop)
+                .map_err(map_launch_error)
         }
     }
 }

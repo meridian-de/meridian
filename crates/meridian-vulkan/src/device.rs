@@ -175,29 +175,33 @@ fn render_node(instance: &ash::Instance, physical: vk::PhysicalDevice) -> Option
 }
 
 struct Validation {
-    debug_utils: ext::debug_utils::Instance,
-    messenger: vk::DebugUtilsMessengerEXT,
-    // Boxed so the callback's pointer to it stays put.
+    messenger: Option<(ext::debug_utils::Instance, vk::DebugUtilsMessengerEXT)>,
+    // Boxed so the callback's pointer to it stays put through destroy_instance.
     errors: Box<AtomicUsize>,
 }
 
+/// # Safety
+/// Must only be invoked by the Vulkan debug utils layer with a null or valid
+/// `vk::DebugUtilsMessengerCallbackDataEXT` pointer and a `user_data` pointer
+/// that is either null or points to a live `AtomicUsize` for the call duration.
 unsafe extern "system" fn validated(
     severity: vk::DebugUtilsMessageSeverityFlagsEXT,
     _: vk::DebugUtilsMessageTypeFlagsEXT,
     data: *const vk::DebugUtilsMessengerCallbackDataEXT<'_>,
     errors: *mut c_void,
 ) -> vk::Bool32 {
-    // SAFETY: the layer hands a valid message for the call, and the counter
-    // the messenger was made with, which outlives it.
-    let (message, errors) = unsafe {
-        (
-            (*data).message_as_c_str().unwrap_or_default(),
-            &*errors.cast::<AtomicUsize>(),
-        )
+    let message = if data.is_null() {
+        std::borrow::Cow::Borrowed("")
+    } else {
+        // SAFETY: the layer hands a valid callback data pointer for the call.
+        unsafe { (*data).message_as_c_str().unwrap_or_default() }.to_string_lossy()
     };
-    let message = message.to_string_lossy();
     if severity.contains(vk::DebugUtilsMessageSeverityFlagsEXT::ERROR) {
-        errors.fetch_add(1, Ordering::Relaxed);
+        if !errors.is_null() {
+            // SAFETY: `errors` points to `Validation::errors`, which outlives
+            // the messenger and `vkDestroyInstance`.
+            unsafe { &*errors.cast::<AtomicUsize>() }.fetch_add(1, Ordering::Relaxed);
+        }
         // Tests log nowhere, and an error must be seen to be fixed.
         if !tracing::dispatcher::has_been_set() {
             eprintln!("{message}");
@@ -279,7 +283,10 @@ impl Device {
             }
             found
         };
-        let errors = Box::new(AtomicUsize::new(0));
+        let mut validation = validate.then(|| Validation {
+            messenger: None,
+            errors: Box::new(AtomicUsize::new(0)),
+        });
         let application = vk::ApplicationInfo::default()
             .application_name(c"meridian")
             .api_version(vk::API_VERSION_1_3);
@@ -295,42 +302,40 @@ impl Device {
             ..Default::default()
         }];
         let mut layer_settings = vk::LayerSettingsCreateInfoEXT::default().settings(&settings);
-        let mut messenger = messenger_info(&errors);
+        let mut messenger = validation
+            .as_ref()
+            .map(|validation| messenger_info(&validation.errors));
         let mut info = vk::InstanceCreateInfo::default().application_info(&application);
-        if validate {
+        if let Some(messenger) = &mut messenger {
             info = info
                 .enabled_layer_names(&layers)
                 .enabled_extension_names(&extensions)
                 .push_next(&mut layer_settings)
-                .push_next(&mut messenger);
+                .push_next(messenger);
         }
         // SAFETY: the create info and its chain live through the call.
         let instance = unsafe { entry.create_instance(&info, None) }
             .map_err(|error| VulkanError::NoVulkan(error.to_string()))?;
-        let validation = validate
-            .then(|| {
-                let debug_utils = ext::debug_utils::Instance::new(&entry, &instance);
-                // SAFETY: the info is valid for the call; the counter it
-                // points to is kept with the messenger.
-                unsafe { debug_utils.create_debug_utils_messenger(&messenger_info(&errors), None) }
-                    .ok()
-                    .map(|messenger| Validation {
-                        debug_utils,
-                        messenger,
-                        errors,
-                    })
-            })
-            .flatten();
+        if let Some(validation) = &mut validation {
+            let debug_utils = ext::debug_utils::Instance::new(&entry, &instance);
+            // SAFETY: the info is valid for the call; `validation.errors` stays
+            // alive until after `destroy_instance` finishes.
+            if let Ok(messenger) = unsafe {
+                debug_utils.create_debug_utils_messenger(&messenger_info(&validation.errors), None)
+            } {
+                validation.messenger = Some((debug_utils, messenger));
+            }
+        }
         match Self::on(&instance, node, priority) {
             Ok(opened) => Ok(Self::finish_open(entry, instance, validation, opened)),
             Err(error) => {
-                // SAFETY: nothing else was made with it; the entry is still
-                // here, so the loader is too.
+                // SAFETY: nothing else was made with it; the entry and
+                // `validation.errors` outlive `destroy_instance`.
                 unsafe {
-                    if let Some(validation) = &validation {
-                        validation
-                            .debug_utils
-                            .destroy_debug_utils_messenger(validation.messenger, None);
+                    if let Some(validation) = &validation
+                        && let Some((debug_utils, messenger)) = &validation.messenger
+                    {
+                        debug_utils.destroy_debug_utils_messenger(*messenger, None);
                     }
                     instance.destroy_instance(None);
                 }
@@ -890,10 +895,10 @@ impl Drop for Device {
                 self.device.destroy_semaphore(semaphore, None);
             }
             self.device.destroy_device(None);
-            if let Some(validation) = &self.validation {
-                validation
-                    .debug_utils
-                    .destroy_debug_utils_messenger(validation.messenger, None);
+            if let Some(validation) = &self.validation
+                && let Some((debug_utils, messenger)) = &validation.messenger
+            {
+                debug_utils.destroy_debug_utils_messenger(*messenger, None);
             }
             self.instance.destroy_instance(None);
         }

@@ -205,12 +205,11 @@ impl Page for DefaultApps {
             let choices: Vec<_> = apps
                 .apps
                 .iter()
-                .map(|app| Choice {
-                    icon: Some(
+                .map(|app| {
+                    Choice::new(app.name()).icon(
                         app.icon()
                             .unwrap_or_else(|| Icon::Named("application-x-executable".to_owned())),
-                    ),
-                    name: app.name(),
+                    )
                 })
                 .collect();
             let listed = Rc::new(apps.apps.clone());

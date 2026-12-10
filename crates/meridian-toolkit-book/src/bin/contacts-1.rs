@@ -1,9 +1,4 @@
-// ANCHOR: all
 use meridian_toolkit::prelude::*;
-use meridian_toolkit::{
-    Align, App, Axis, Body, Context, Insets, Page, Program, View, avatar, card_list, empty_state,
-    list_row, scroll, section, sections,
-};
 
 const ID: &str = "com.example.AddressBook";
 
@@ -62,7 +57,7 @@ impl AddressBook {
         let rows = self.contacts.iter().enumerate().map(|(at, contact)| {
             list_row(contact.name.clone())
                 .subtitle(contact.phone.clone())
-                .prefix(avatar(36.0, &contact.name))
+                .prefix(avatar(&contact.name, 36.0))
                 .on_press(Message::Open(at))
                 .list_item(self.open == Some(at))
                 .key(at)
@@ -83,7 +78,7 @@ impl AddressBook {
 fn details(contact: &Contact) -> Page<Message> {
     let phone = list_row(contact.phone.clone()).subtitle("Mobile");
     let content = sections([
-        View::from(avatar(96.0, &contact.name).align(Align::Center, Align::Start)),
+        View::from(avatar(&contact.name, 96.0).align(Align::Center, Align::Start)),
         section("Phone").rows([phone]).into(),
     ]);
     Page::scrolled(content).title(contact.name.clone())
@@ -125,4 +120,3 @@ fn main() -> std::process::ExitCode {
         .min_size(360, 480)
         .run(|_| AddressBook::new())
 }
-// ANCHOR_END: all

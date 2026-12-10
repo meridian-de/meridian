@@ -466,17 +466,14 @@ fn a_lazy_popover_is_not_built_until_opened() {
         built: Rc<std::cell::Cell<usize>>,
     }
 
-    impl crate::Component for Host {
+    impl crate::surface::Component for Host {
         type Message = ();
         fn update(&mut self, (): ()) {}
-        fn view(&self, _: &crate::Context) -> Vec<crate::Surface<()>> {
+        fn view(&self, _: &crate::Context) -> Vec<crate::surface::Surface<()>> {
             let counter = Rc::clone(&self.built);
-            vec![crate::window(
+            vec![crate::surface::window(
                 "main",
-                crate::WindowOptions {
-                    size: (200, 120),
-                    ..crate::WindowOptions::default()
-                },
+                crate::surface::WindowOptions::default().size(200, 120),
                 crate::button("Open").popover_on_press_lazy(
                     crate::Side::Bottom,
                     move || {

@@ -3,6 +3,7 @@
 
 use std::{
     cell::RefCell,
+    fmt,
     hash::Hash,
     os::fd::OwnedFd,
     path::Path,
@@ -15,6 +16,7 @@ use rustix::time::TimerfdTimerFlags;
 use crate::{
     clipboard::{ClipboardFiles, ClipboardImage},
     display::Display,
+    launch::LaunchError,
     view::Key,
 };
 
@@ -24,6 +26,42 @@ use crate::{
 pub struct Sender<M> {
     deliver: Rc<dyn Fn(M)>,
     asks: Rc<Asks>,
+}
+
+impl<M> fmt::Debug for Sender<M> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Sender").finish_non_exhaustive()
+    }
+}
+
+/// Thread-safe handle for sending messages back to a running component's main
+/// loop from worker threads, created by [`Sender::remote`].
+pub struct RemoteSender<M> {
+    tx: async_channel::Sender<M>,
+}
+
+impl<M> Clone for RemoteSender<M> {
+    fn clone(&self) -> Self {
+        Self {
+            tx: self.tx.clone(),
+        }
+    }
+}
+
+impl<M> fmt::Debug for RemoteSender<M> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RemoteSender")
+            .field("closed", &self.tx.is_closed())
+            .finish()
+    }
+}
+
+impl<M> RemoteSender<M> {
+    /// Queues `message` for delivery on the main loop. Returns `false` if the
+    /// receiving component or loop has stopped.
+    pub fn send(&self, message: M) -> bool {
+        self.tx.try_send(message).is_ok()
+    }
 }
 
 impl<M> Clone for Sender<M> {
@@ -36,16 +74,21 @@ impl<M> Clone for Sender<M> {
 }
 
 pub(crate) struct ToastAsk {
+    pub(crate) target: Option<Key>,
     pub(crate) text: String,
     pub(crate) action: Option<(String, Rc<dyn Fn()>)>,
 }
 
 pub(crate) type OnToast = Rc<dyn Fn(ToastAsk)>;
+pub(crate) type OnCloseWindow = Rc<dyn Fn(Key)>;
+pub(crate) type OnFullscreenWindow = Rc<dyn Fn(Key, bool)>;
 
 pub(crate) struct Asks {
     pub(crate) commands: RefCell<Vec<Command>>,
     wake: Weak<dyn Wake>,
     pub(crate) close: RefCell<Option<Rc<dyn Fn()>>>,
+    pub(crate) close_window: RefCell<Option<OnCloseWindow>>,
+    pub(crate) fullscreen_window: RefCell<Option<OnFullscreenWindow>>,
     pub(crate) quit: RefCell<Option<Rc<dyn Fn()>>>,
     pub(crate) not_opened: RefCell<Option<NotOpened>>,
     pub(crate) toast: RefCell<Option<OnToast>>,
@@ -89,12 +132,32 @@ impl<M: 'static> Sender<M> {
                 commands: RefCell::default(),
                 wake,
                 close: RefCell::default(),
+                close_window: RefCell::default(),
+                fullscreen_window: RefCell::default(),
                 quit: RefCell::default(),
                 not_opened: RefCell::default(),
                 toast: RefCell::default(),
                 display: RefCell::default(),
             }),
         }
+    }
+
+    /// Creates a `Send + Sync` [`RemoteSender`] that delivers messages from
+    /// background threads onto this component's main loop.
+    #[must_use]
+    pub fn remote(&self) -> RemoteSender<M>
+    where
+        M: Send,
+    {
+        let (tx, rx) = async_channel::unbounded();
+        let sender = self.clone();
+        meridian_loop::Task::start(async move {
+            while let Ok(message) = rx.recv().await {
+                sender.send(message);
+            }
+        })
+        .detach();
+        RemoteSender { tx }
     }
 
     /// What tells this component, as `told` makes them, the messages of a
@@ -184,6 +247,17 @@ impl<M> Sender<M> {
         }
     }
 
+    /// Closes the secondary window keyed `key` (or the main window when
+    /// `key` matches `"main"`).
+    pub fn close_window(&self, key: impl Hash) {
+        let close = self.asks.close_window.borrow().clone();
+        if let Some(close) = close {
+            close(Key::of(key));
+        } else {
+            tracing::warn!("a component has no app window to close");
+        }
+    }
+
     /// Exits the program cleanly, even when [`Program::keeps_running`](crate::Program::keeps_running)
     /// keeps the loop alive after windows close.
     pub fn quit(&self) {
@@ -201,6 +275,16 @@ impl<M> Sender<M> {
     /// person may change again.
     pub fn fullscreen(&self, fullscreen: bool) {
         self.ask(Command::Fullscreen(fullscreen));
+    }
+
+    /// Sets fullscreen state on the window keyed `key`.
+    pub fn fullscreen_window(&self, key: impl Hash, fullscreen: bool) {
+        let handler = self.asks.fullscreen_window.borrow().clone();
+        if let Some(handler) = handler {
+            handler(Key::of(key), fullscreen);
+        } else {
+            tracing::warn!("a component has no window to make fullscreen");
+        }
     }
 
     /// Rings the compositor's system bell for the component's first visible window.
@@ -225,8 +309,16 @@ impl<M> Sender<M> {
         self.ask(Command::CopyText(text.into()));
     }
 
+    /// Copies file `uris` to the session clipboard, marked as `cut` or copied.
+    pub fn copy_files(&self, uris: impl IntoIterator<Item = impl Into<String>>, cut: bool) {
+        let display = self.asks.display.borrow().clone();
+        if let Some(display) = display {
+            display.copy_files(uris, cut);
+        }
+    }
+
     /// Creates a live [`FrameSink`](crate::FrameSink) bound to the running
-    /// display (or a headless sink under [`AppDriver`](crate::testing::AppDriver)).
+    /// display (or a headless sink under `AppDriver`).
     /// Call [`FrameSink::pusher`](crate::FrameSink::pusher) to obtain a `Send`
     /// handle for pushing frames from background threads without rebuilding views.
     #[must_use]
@@ -278,6 +370,17 @@ impl<M> Sender<M> {
     /// while hovered or suspended), replacing any toast currently shown.
     pub fn toast(&self, text: impl Into<String>) {
         self.push_toast(ToastAsk {
+            target: None,
+            text: text.into(),
+            action: None,
+        });
+    }
+
+    /// Shows a brief toast over the secondary window keyed `key` (or the main
+    /// window when `key` matches `"main"`).
+    pub fn toast_on(&self, key: impl Hash, text: impl Into<String>) {
+        self.push_toast(ToastAsk {
+            target: Some(Key::of(key)),
             text: text.into(),
             action: None,
         });
@@ -292,6 +395,27 @@ impl<M> Sender<M> {
         let deliver = Rc::clone(&self.deliver);
         let action: Rc<dyn Fn()> = Rc::new(move || deliver(message.clone()));
         self.push_toast(ToastAsk {
+            target: None,
+            text: text.into(),
+            action: Some((label.into(), action)),
+        });
+    }
+
+    /// Shows an action toast over the secondary window keyed `key` (or the
+    /// main window when `key` matches `"main"`).
+    pub fn toast_action_on(
+        &self,
+        key: impl Hash,
+        text: impl Into<String>,
+        label: impl Into<String>,
+        message: M,
+    ) where
+        M: Clone + 'static,
+    {
+        let deliver = Rc::clone(&self.deliver);
+        let action: Rc<dyn Fn()> = Rc::new(move || deliver(message.clone()));
+        self.push_toast(ToastAsk {
+            target: Some(Key::of(key)),
             text: text.into(),
             action: Some((label.into(), action)),
         });
@@ -339,7 +463,7 @@ impl Command {
     }
 
     fn told(
-        opening: impl Future<Output = Result<(), meridian_desktop::launch::Error>> + 'static,
+        opening: impl Future<Output = Result<(), LaunchError>> + 'static,
         uri: &str,
         not_opened: Option<NotOpened>,
     ) {
@@ -360,7 +484,9 @@ impl<M: 'static> Sender<M> {
     /// dropped first.
     pub fn after(&self, delay: Duration, message: M) -> Timer {
         let sender = self.clone();
-        Timer(meridian_loop::after(delay, move || sender.send(message)))
+        Timer(TimerInner::One(meridian_loop::after(delay, move || {
+            sender.send(message);
+        })))
     }
 
     /// Tells the component `message` each time the wall clock turns a
@@ -380,14 +506,14 @@ impl<M: 'static> Sender<M> {
             Ok(clock) => clock,
             Err(error) => {
                 tracing::warn!("no clock to wait for the minute on: {error}");
-                return self.every(Duration::from_secs(1), message);
+                return self.fallback_each_minute(message);
             }
         };
         let waited = match clock.try_clone() {
             Ok(waited) => waited,
             Err(error) => {
                 tracing::warn!("no clock to wait for the minute on: {error}");
-                return self.every(Duration::from_secs(1), message);
+                return self.fallback_each_minute(message);
             }
         };
         let (sender, ticked) = (self.clone(), message.clone());
@@ -402,12 +528,21 @@ impl<M: 'static> Sender<M> {
             true
         });
         match source {
-            Ok(source) => Timer(source),
+            Ok(source) => Timer(TimerInner::One(source)),
             Err(error) => {
                 tracing::warn!("no clock to wait for the minute on: {error}");
-                self.every(Duration::from_secs(1), message)
+                self.fallback_each_minute(message)
             }
         }
+    }
+
+    fn fallback_each_minute(&self, message: M) -> Timer
+    where
+        M: Clone,
+    {
+        let slot: Rc<RefCell<Option<meridian_loop::Source>>> = Rc::default();
+        schedule_minute_fallback(self.clone(), message, &slot);
+        Timer(TimerInner::Slot(slot))
     }
 
     /// Tells the component `message` every `period`, until the timer is
@@ -417,9 +552,9 @@ impl<M: 'static> Sender<M> {
         M: Clone,
     {
         let sender = self.clone();
-        Timer(meridian_loop::every(period, move || {
+        Timer(TimerInner::One(meridian_loop::every(period, move || {
             sender.send(message.clone());
-        }))
+        })))
     }
 }
 
@@ -475,7 +610,44 @@ fn arm_for_next_minute(clock: &OwnedFd) -> rustix::io::Result<()> {
     .map(drop)
 }
 
+fn delay_to_next_minute() -> Duration {
+    let now = rustix::time::clock_gettime(rustix::time::ClockId::Realtime);
+    let secs_into_minute = now.tv_sec.rem_euclid(60) as u64;
+    let nanos = u64::try_from(now.tv_nsec).unwrap_or(0).min(999_999_999);
+    let remaining_nanos = (60 - secs_into_minute) * 1_000_000_000 - nanos;
+    Duration::from_nanos(remaining_nanos.max(1_000_000))
+}
+
+fn schedule_minute_fallback<M: Clone + 'static>(
+    sender: Sender<M>,
+    message: M,
+    slot: &Rc<RefCell<Option<meridian_loop::Source>>>,
+) {
+    let weak = Rc::downgrade(slot);
+    let source = meridian_loop::after(delay_to_next_minute(), move || {
+        sender.send(message.clone());
+        if let Some(slot) = weak.upgrade() {
+            schedule_minute_fallback(sender, message, &slot);
+        }
+    });
+    slot.replace(Some(source));
+}
+
+enum TimerInner {
+    One(#[expect(dead_code, reason = "held for its drop")] meridian_loop::Source),
+    Slot(
+        #[expect(dead_code, reason = "held for its drop")]
+        Rc<RefCell<Option<meridian_loop::Source>>>,
+    ),
+}
+
 /// A message to tell later, or again and again, for as long as this is
 /// kept.
 #[must_use = "dropped, the timer is stopped"]
-pub struct Timer(#[expect(dead_code, reason = "held for its drop")] meridian_loop::Source);
+pub struct Timer(#[expect(dead_code, reason = "held for its drop")] TimerInner);
+
+impl fmt::Debug for Timer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Timer").finish_non_exhaustive()
+    }
+}

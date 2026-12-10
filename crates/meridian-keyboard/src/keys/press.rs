@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use meridian_toolkit::{
     Align, Finger, Insets, Phase, Placed as PopoverPlaced, Side, Timer, Touch, View, WidgetInput,
-    WidgetLayout, WidgetLook, WidgetMaterial, label, row, style::Tier,
+    WidgetLayout, WidgetLook, label, row, style::Tier, surface::WidgetMaterial,
 };
 use meridian_typing::{Key as Pressed, Modifiers, Named};
 
@@ -60,7 +60,7 @@ impl Keys {
             Phase::Down => self.begin(touch.finger, at),
             Phase::Moved => self.moved(touch.finger, at),
             Phase::Up => self.end(touch.finger, false),
-            Phase::Cancelled => self.end(touch.finger, true),
+            Phase::Canceled => self.end(touch.finger, true),
         }
     }
 

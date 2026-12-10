@@ -45,11 +45,7 @@ The form's page turns the part's view into one of the address book's with
 and the address book's update hands those messages to the draft:
 
 ```rust,ignore
-Message::Draft(edited) => {
-    if let Some(draft) = &mut self.draft {
-        draft.update(edited);
-    }
-}
+{{#include ../../../crates/meridian-toolkit-book/src/bin/contacts-7.rs:draft_update}}
 ```
 
 A part that starts work of its own takes a sender of its messages, made with

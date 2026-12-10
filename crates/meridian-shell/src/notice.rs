@@ -11,9 +11,9 @@ use std::rc::Rc;
 
 use meridian_toolkit::{
     Align, Axis, Drag, DragPhase, Font, Insets, View, WidgetAccess, WidgetInput, WidgetLayout,
-    WidgetLook, WidgetMaterial, WidgetMotion, column, entry, icon, label, overlay, paint, picture,
-    row,
+    WidgetLook, WidgetMotion, column, entry, icon, label, overlay, paint, picture, row,
     style::{Style, Tier},
+    surface::WidgetMaterial,
 };
 
 use crate::{

@@ -4,6 +4,7 @@
 
 use std::{
     cell::{Cell, RefCell},
+    fmt,
     rc::Rc,
     sync::{Arc, Mutex, PoisonError},
 };
@@ -37,10 +38,18 @@ pub(crate) struct State {
 }
 
 /// A lock over the session, asked of the compositor as it is made. The
-/// surfaces a component describes on it with [`crate::lock_surface`] show
+/// surfaces a component describes on it with [`crate::surface::lock_surface`] show
 /// once it holds.
 #[derive(Clone)]
 pub struct SessionLock(Rc<Held>);
+
+impl fmt::Debug for SessionLock {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SessionLock")
+            .field("locked", &self.locked())
+            .finish()
+    }
+}
 
 pub(crate) struct Held {
     display: Display,

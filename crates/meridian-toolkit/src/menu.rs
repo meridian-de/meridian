@@ -8,11 +8,13 @@ use xkbcommon::xkb::Keysym;
 
 use crate::access::Role;
 use crate::view::{
-    Align, Axis, Insets, IntoView, Paint, Side, Sink, View, Widget, WidgetAccess, WidgetInput,
-    WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion, column, empty, icon, label, scroll,
+    Align, Axis, Insets, IntoView, Length, Paint, Side, Sink, View, Widget, WidgetAccess,
+    WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion, column, empty, icon,
+    label, scroll,
 };
 
 pub(crate) const RADIUS: f32 = 14.5;
+/// Inner padding around a menu card's items, in logical pixels.
 pub const PADDING: f32 = 5.0;
 /// How tall an item is, and how far its label is from its ends. Its
 /// corners bend over as far as the card's less the padding.
@@ -38,6 +40,7 @@ pub(crate) const LINE_SIDES: f32 = 0.0;
 pub(crate) const ARROW_OPACITY: f32 = 0.3;
 
 /// An item of a menu, telling its message as it is pressed.
+#[must_use]
 pub struct MenuItem<M> {
     label: String,
     pressed: Sink<M>,
@@ -48,6 +51,7 @@ pub struct MenuItem<M> {
     submenu: Option<Vec<Vec<MenuItem<M>>>>,
     inline_submenu: bool,
     leading: Option<View<M>>,
+    shortcut: Option<String>,
     enabled: bool,
     heading: bool,
     destructive: bool,
@@ -55,6 +59,16 @@ pub struct MenuItem<M> {
 }
 
 impl<M> MenuItem<M> {
+    /// Transforms the message produced by this item and any nested submenu or
+    /// strip items using `told`.
+    pub fn map<N: 'static>(self, told: impl Fn(M) -> N + 'static) -> MenuItem<N>
+    where
+        M: 'static,
+    {
+        let told: std::rc::Rc<dyn Fn(M) -> N> = std::rc::Rc::new(told);
+        self.mapped(&told)
+    }
+
     pub(crate) fn mapped<N: 'static>(self, told: &std::rc::Rc<dyn Fn(M) -> N>) -> MenuItem<N>
     where
         M: 'static,
@@ -77,6 +91,7 @@ impl<M> MenuItem<M> {
             }),
             inline_submenu: self.inline_submenu,
             leading: self.leading.map(|view| view.mapped(told)),
+            shortcut: self.shortcut,
             enabled: self.enabled,
             heading: self.heading,
             destructive: self.destructive,
@@ -86,6 +101,7 @@ impl<M> MenuItem<M> {
         }
     }
 
+    /// Creates a menu item labeled `label` that sends `pressed` when activated.
     pub fn new(label: impl Into<String>, pressed: M) -> Self {
         Self::with_sink(label, Sink::Tell(pressed))
     }
@@ -103,6 +119,7 @@ impl<M> MenuItem<M> {
             submenu: None,
             inline_submenu: false,
             leading: None,
+            shortcut: None,
             enabled: false,
             heading: true,
             destructive: false,
@@ -123,6 +140,7 @@ impl<M> MenuItem<M> {
             submenu: None,
             inline_submenu: false,
             leading: None,
+            shortcut: None,
             enabled: true,
             heading: false,
             destructive: false,
@@ -135,7 +153,7 @@ impl<M> MenuItem<M> {
     /// requiring submenu state in the component.
     pub fn submenu(
         label: impl Into<String>,
-        sections: impl IntoIterator<Item = Vec<MenuItem<M>>>,
+        sections: impl IntoIterator<Item = impl IntoIterator<Item = MenuItem<M>>>,
     ) -> Self {
         Self {
             label: label.into(),
@@ -144,9 +162,15 @@ impl<M> MenuItem<M> {
             swatch: None,
             widest: None,
             opens: true,
-            submenu: Some(sections.into_iter().collect()),
+            submenu: Some(
+                sections
+                    .into_iter()
+                    .map(|section| section.into_iter().collect())
+                    .collect(),
+            ),
             inline_submenu: false,
             leading: None,
+            shortcut: None,
             enabled: true,
             heading: false,
             destructive: false,
@@ -158,7 +182,7 @@ impl<M> MenuItem<M> {
     /// menu card with a back row at its top.
     pub fn inline_submenu(
         label: impl Into<String>,
-        sections: impl IntoIterator<Item = Vec<MenuItem<M>>>,
+        sections: impl IntoIterator<Item = impl IntoIterator<Item = MenuItem<M>>>,
     ) -> Self {
         Self {
             inline_submenu: true,
@@ -177,6 +201,7 @@ impl<M> MenuItem<M> {
             submenu: None,
             inline_submenu: false,
             leading: None,
+            shortcut: None,
             enabled: true,
             heading: false,
             destructive: false,
@@ -184,34 +209,39 @@ impl<M> MenuItem<M> {
         }
     }
 
+    /// Returns the item's display label.
     pub fn label(&self) -> &str {
         &self.label
     }
 
     /// A toggle, marked while `on`.
-    #[must_use]
     pub fn checked(mut self, on: bool) -> Self {
         self.check = Some(on);
         self
     }
 
     /// A leading color dot shown before the label.
-    #[must_use]
     pub fn swatch(mut self, color: Color) -> Self {
         self.swatch = Some(color);
         self
     }
 
     /// A custom leading view shown before the label.
-    #[must_use]
     pub fn leading(mut self, view: impl IntoView<M>) -> Self {
         self.leading = Some(view.into());
         self
     }
 
+    /// Displays a dimmed keyboard shortcut hint at the trailing end of the item
+    /// (parsed as an accelerator such as `"<Control>c"` when valid, or shown
+    /// verbatim otherwise).
+    pub fn shortcut(mut self, accelerator: impl Into<String>) -> Self {
+        self.shortcut = Some(accelerator.into());
+        self
+    }
+
     /// One opening a submenu in the menu's place, as Right does while it
     /// has the focus: an arrow at its end says so.
-    #[must_use]
     pub fn opens_submenu(mut self) -> Self {
         self.opens = true;
         self
@@ -219,21 +249,18 @@ impl<M> MenuItem<M> {
 
     /// Its label cut short with an ellipsis past `width`, as a long
     /// window title is.
-    #[must_use]
-    pub fn cut_short(mut self, width: f32) -> Self {
-        self.widest = Some(width);
+    pub fn cut_short(mut self, width: impl Into<Length>) -> Self {
+        self.widest = Some(width.into().0);
         self
     }
 
     /// Shown dimmed and not pressed while not `enabled`.
-    #[must_use]
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
         self
     }
 
     /// Marks the item as destructive, coloring its label in destructive red.
-    #[must_use]
     pub fn destructive(mut self) -> Self {
         self.destructive = true;
         self
@@ -242,7 +269,15 @@ impl<M> MenuItem<M> {
 
 /// `sections` with their labels cut short for a menu of them to be no
 /// wider than `width`.
-pub fn fitted<M>(width: f32, sections: Vec<Vec<MenuItem<M>>>) -> Vec<Vec<MenuItem<M>>> {
+pub fn fitted<M>(
+    width: impl Into<Length>,
+    sections: impl IntoIterator<Item = impl IntoIterator<Item = MenuItem<M>>>,
+) -> Vec<Vec<MenuItem<M>>> {
+    let width = width.into().0;
+    let sections: Vec<Vec<MenuItem<M>>> = sections
+        .into_iter()
+        .map(|section| section.into_iter().collect())
+        .collect();
     let items = || sections.iter().flatten();
     let mut room = width - 2.0 * (PADDING + ITEM_SIDES);
     if items().any(|item| item.check == Some(true)) {
@@ -289,8 +324,13 @@ enum LeadingRow<M> {
 /// menu's tier; the first item has the focus as it opens, shown once the
 /// keyboard is used.
 #[track_caller]
-pub fn menu<M: Clone + 'static>(sections: impl IntoIterator<Item = Vec<MenuItem<M>>>) -> View<M> {
-    let sections: Vec<_> = sections.into_iter().collect();
+pub fn menu<M: Clone + 'static>(
+    sections: impl IntoIterator<Item = impl IntoIterator<Item = MenuItem<M>>>,
+) -> View<M> {
+    let sections: Vec<Vec<MenuItem<M>>> = sections
+        .into_iter()
+        .map(|section| section.into_iter().collect())
+        .collect();
     if uses_inline_submenu(&sections) {
         return menu_card(scrolled(owned_menu_pages(None, None, sections)));
     }
@@ -306,10 +346,13 @@ pub fn menu<M: Clone + 'static>(sections: impl IntoIterator<Item = Vec<MenuItem<
 #[track_caller]
 pub fn headed_menu<M: Clone + 'static>(
     head: impl IntoView<M>,
-    sections: impl IntoIterator<Item = Vec<MenuItem<M>>>,
+    sections: impl IntoIterator<Item = impl IntoIterator<Item = MenuItem<M>>>,
 ) -> View<M> {
     let head = Some(LeadingRow::Header(head.into()));
-    let sections: Vec<_> = sections.into_iter().collect();
+    let sections: Vec<Vec<MenuItem<M>>> = sections
+        .into_iter()
+        .map(|section| section.into_iter().collect())
+        .collect();
     if uses_inline_submenu(&sections) {
         return menu_card(scrolled(owned_menu_pages(head, None, sections)));
     }
@@ -460,9 +503,12 @@ fn title_row_switch<M: 'static>(title: String, parent_page: usize) -> View<M> {
 pub fn submenu<M: Clone + 'static>(
     title: impl Into<String>,
     back: M,
-    sections: impl IntoIterator<Item = Vec<MenuItem<M>>>,
+    sections: impl IntoIterator<Item = impl IntoIterator<Item = MenuItem<M>>>,
 ) -> View<M> {
-    let sections: Vec<_> = sections.into_iter().collect();
+    let sections: Vec<Vec<MenuItem<M>>> = sections
+        .into_iter()
+        .map(|section| section.into_iter().collect())
+        .collect();
     let left = back.clone();
     let title = Some(LeadingRow::Title(title_row(title.into(), back)));
     if uses_inline_submenu(&sections) {
@@ -778,11 +824,29 @@ fn item_row<M: Clone + 'static>(item: MenuItem<M>, indented: bool, swatched: boo
         Some(widest) => text.ellipsize().max_text_width(widest),
         None => text,
     };
-    let arrow = item.opens.then(|| {
-        icon("go-next-symbolic", CHECK)
-            .opacity(ARROW_OPACITY)
+    let shortcut = item.shortcut.map(|accel| {
+        let shown = crate::accelerator::label(&accel);
+        let shown = if shown.is_empty() { accel } else { shown };
+        label(shown)
+            .font(Font::SMALL)
+            .opacity(meridian_style::DIM)
             .align(Align::End, Align::Center)
             .expand_width()
+            .margin(Insets {
+                left: 12.0,
+                ..Insets::default()
+            })
+    });
+    let has_shortcut = shortcut.is_some();
+    let arrow = item.opens.then(|| {
+        let icon = icon("go-next-symbolic", CHECK)
+            .opacity(ARROW_OPACITY)
+            .align(Align::End, Align::Center);
+        if has_shortcut {
+            icon
+        } else {
+            icon.expand_width()
+        }
     });
     let row = item.pressed.clone().attach_press(
         item_control(
@@ -791,6 +855,7 @@ fn item_row<M: Clone + 'static>(item: MenuItem<M>, indented: bool, swatched: boo
                 ..dot,
                 ..leading,
                 text.align(Align::Start, Align::Center),
+                ..shortcut,
                 ..arrow
             ]
             .spacing(SPACING)

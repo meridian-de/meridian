@@ -4,9 +4,12 @@
 //! The card is there at once, and fades out as one with what is on it.
 
 use meridian_toolkit::{
-    Align, Anchor, Component, Insets, KeyboardInteractivity, Keysym, Layer, LayerOptions, Running,
-    Spring, Surface, View, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, layer, overlay,
+    Align, Insets, Keysym, Spring, View, WidgetInput, WidgetLayout, WidgetLook, overlay,
     style::Tier,
+    surface::{
+        Anchor, Component, KeyboardInteractivity, Layer, LayerOptions, Running, Surface,
+        WidgetMaterial, layer,
+    },
 };
 
 use crate::session;
@@ -105,18 +108,12 @@ pub fn surface<M: Clone + 'static>(
     let under = overlay![card].on_press(close).on_key(move |keystroke| {
         (keystroke.pressed && keystroke.keysym == Keysym::Escape).then(|| escape.clone())
     });
-    layer(
-        key,
-        LayerOptions {
-            layer: Layer::Overlay,
-            anchor: Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right,
-            exclusive_zone: -1,
-            keyboard: KeyboardInteractivity::Exclusive,
-            output: at.output.clone(),
-            namespace: namespace.to_owned(),
-            ..LayerOptions::default()
-        },
-        under,
-    )
-    .fading_out(Spring::SWIFT)
+    let mut options = LayerOptions::new()
+        .layer(Layer::Overlay)
+        .anchor(Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right)
+        .exclusive_zone(-1)
+        .keyboard(KeyboardInteractivity::Exclusive)
+        .namespace(namespace);
+    options.output.clone_from(&at.output);
+    layer(key, options, under).fading_out(Spring::SWIFT)
 }

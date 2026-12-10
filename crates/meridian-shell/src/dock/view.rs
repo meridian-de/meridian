@@ -6,11 +6,12 @@
 
 use meridian_toolkit::meridian::LayerEvents;
 use meridian_toolkit::{
-    Align, Anchor, DragData, KeyboardInteractivity, Layer, LayerOptions, Paint, Side, Spring,
-    Surface, View, Widget, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion,
+    Align, DragData, Paint, Side, Spring, View, Widget, WidgetInput, WidgetLayout, WidgetLook,
+    WidgetMotion,
     canvas::Filter,
-    empty, layer, overlay, paint,
+    empty, overlay, paint,
     style::{Style, Tier},
+    surface::{Anchor, KeyboardInteractivity, Layer, LayerOptions, Surface, WidgetMaterial, layer},
 };
 
 use super::{
@@ -95,24 +96,22 @@ impl Row {
             Edge::Right => (Anchor::Right | Anchor::Top | Anchor::Bottom, (size, 0)),
             Edge::Top | Edge::Bottom => (Anchor::Bottom | Anchor::Left | Anchor::Right, (0, size)),
         };
-        let options = LayerOptions {
+        let options = LayerOptions::new()
             // Over the apps' card, on the layer the card is on, and over it.
-            layer: if self.over_apps {
+            .layer(if self.over_apps {
                 Layer::Overlay
             } else {
                 Layer::Top
-            },
-            anchor,
-            size,
-            exclusive_zone,
+            })
+            .anchor(anchor)
+            .size(size.0, size.1)
+            .exclusive_zone(exclusive_zone)
             // Taking the keyboard would take the focus from the window
             // whose icon is clicked, so the click could not tell that it
             // had it.
-            keyboard: KeyboardInteractivity::None,
-            namespace: "dock".to_owned(),
-            passive: true,
-            ..LayerOptions::default()
-        };
+            .keyboard(KeyboardInteractivity::None)
+            .namespace("dock")
+            .passive(true);
         let dock = layer("dock", options, self.root(style, &laid, height))
             .on_made(Message::Made)
             .on_output(Message::OnOutput)

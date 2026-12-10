@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license = "MIT OR Apache-2.0"
 description = "Apps written as views over their state, drawn by Meridian or by themselves on any Wayland compositor"
+readme = "README.md"
 repository.workspace = true
 autotests = false
 
@@ -13,6 +14,8 @@ default = ["own-drawing"]
 own-drawing = ["dep:meridian-renderer", "dep:meridian-vulkan"]
 audio = ["dep:meridian-pipewire", "dep:opus"]
 video = ["audio", "dep:meridian-video"]
+testing = []
+verify-layout = []
 
 [dependencies]
 accesskit.workspace = true
@@ -67,3 +70,4 @@ workspace = true
 [[test]]
 name = "toolkit"
 path = "tests/main.rs"
+required-features = ["testing"]

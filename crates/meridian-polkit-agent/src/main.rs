@@ -17,7 +17,7 @@ use std::{
     rc::Rc,
 };
 
-use meridian_toolkit::{Display, Running};
+use meridian_toolkit::{Display, surface::Running};
 
 use crate::{
     agent::Agent,

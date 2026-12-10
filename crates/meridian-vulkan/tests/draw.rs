@@ -821,14 +821,18 @@ fn inode(exported: &Exported) -> u64 {
 }
 
 #[test]
+#[expect(unsafe_code, reason = "tests unsafe Renderer::export_dmabuf API")]
 fn an_image_made_to_share_is_drawn_into_and_read_through_its_dmabuf() {
     let gpu = gpu();
     let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");
     let size = (40, 24);
     let offered = shareable_argb(&renderer);
-    let (target, exported) = renderer
-        .export_dmabuf(ARGB, size, &offered, None)
-        .expect("an image to share");
+    // SAFETY: no texture is reused.
+    let (target, exported) = unsafe {
+        renderer
+            .export_dmabuf(ARGB, size, &offered, None)
+            .expect("an image to share")
+    };
     assert!(offered.contains(&exported.modifier));
     clear(&mut renderer, &target, [1.0, 0.5, 0.0, 1.0]);
 
@@ -836,10 +840,20 @@ fn an_image_made_to_share_is_drawn_into_and_read_through_its_dmabuf() {
     assert_eq!((r, b, a), (255, 0, 255));
     assert!(g.abs_diff(128) <= 1, "{g}");
 
+    // SAFETY: no texture is reused.
+    let empty_modifiers = unsafe { renderer.export_dmabuf(ARGB, size, &[], None) };
     assert!(matches!(
-        renderer.export_dmabuf(ARGB, size, &[], None),
+        empty_modifiers,
         Err(VulkanError::Unshareable(ARGB))
     ));
+
+    let other_device =
+        meridian_vulkan::Device::open(None, meridian_vulkan::Priority::Normal, false)
+            .expect("a second device");
+    let mut other_renderer = Renderer::new(&other_device).expect("a second renderer");
+    // SAFETY: `target` is idle; testing cross-device rejection before any bind.
+    let cross_device = unsafe { other_renderer.export_dmabuf(ARGB, size, &offered, Some(&target)) };
+    assert!(matches!(cross_device, Err(VulkanError::Misuse(_))));
 }
 
 #[expect(unsafe_code, reason = "the driver is asked through raw Vulkan calls")]
@@ -908,32 +922,64 @@ fn needs_own_memory(gpu: &Gpu, modifier: u64, (width, height): (u32, u32)) -> bo
 }
 
 #[test]
+#[expect(unsafe_code, reason = "tests unsafe Renderer::export_dmabuf reuse API")]
 fn a_smaller_image_to_share_takes_the_memory_of_one_let_go_of() {
     let gpu = gpu();
     let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");
     let offered = shareable_argb(&renderer);
     let large_size = (64, 48);
-    let (large, first) = renderer
-        .export_dmabuf(ARGB, large_size, &offered, None)
-        .expect("an image to share");
-    clear(&mut renderer, &large, [0.0, 0.0, 1.0, 1.0]);
+    // SAFETY: no texture is reused.
+    let (large, first) = unsafe {
+        renderer
+            .export_dmabuf(ARGB, large_size, &offered, None)
+            .expect("an image to share")
+    };
+    let mut frame = renderer.frame(&large, large_size).expect("a frame");
+    frame.solid(
+        projection(large_size),
+        &[whole(large_size)],
+        [0.0, 0.0, 1.0, 1.0],
+        false,
+    );
+    frame
+        .finish()
+        .expect("the frame is drawn")
+        .wait(None)
+        .expect("large finished");
     let small_size = (56, 40);
-    let (small, second) = renderer
-        .export_dmabuf(ARGB, small_size, &offered, Some(&large))
-        .expect("a smaller image to share");
+    // SAFETY: `large` is idle and not used after this call.
+    let (small, second) = unsafe {
+        renderer
+            .export_dmabuf(ARGB, small_size, &offered, Some(&large))
+            .expect("a smaller image to share")
+    };
     if needs_own_memory(&gpu, first.modifier, large_size) {
         assert_ne!(inode(&first), inode(&second), "memory of its own");
     } else {
         assert_eq!(inode(&first), inode(&second), "the same dmabuf");
     }
-    clear(&mut renderer, &small, [1.0, 0.5, 0.0, 1.0]);
+    let mut frame = renderer.frame(&small, small_size).expect("a frame");
+    frame.solid(
+        projection(small_size),
+        &[whole(small_size)],
+        [1.0, 0.5, 0.0, 1.0],
+        false,
+    );
+    frame
+        .finish()
+        .expect("the frame is drawn")
+        .wait(None)
+        .expect("small finished");
     let [r, g, b, a] = middle_taken_in(&gpu, &second, small_size);
     assert_eq!((r, b, a), (255, 0, 255));
     assert!(g.abs_diff(128) <= 1, "{g}");
 
-    let (_, third) = renderer
-        .export_dmabuf(ARGB, (256, 192), &offered, Some(&small))
-        .expect("a larger image to share");
+    // SAFETY: `small` is idle and not used after this call.
+    let (_, third) = unsafe {
+        renderer
+            .export_dmabuf(ARGB, (256, 192), &offered, Some(&small))
+            .expect("a larger image to share")
+    };
     assert_ne!(inode(&second), inode(&third), "more memory");
 }
 

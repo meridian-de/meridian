@@ -18,6 +18,7 @@ fn a_view_that_sinks_glides_smaller_while_pressed_and_moves_elsewhere_at_once() 
     let mut canvas = Canvas::new(button(0.0));
     canvas.draw(None);
     canvas.root.children[0].touched.pressed = true;
+    canvas.root.sent.subtree_clean = false;
     let edits = canvas.draw(Some(button(0.0)));
     let sunk = animations(&edits);
     assert!(
@@ -33,6 +34,7 @@ fn a_view_that_sinks_glides_smaller_while_pressed_and_moves_elsewhere_at_once() 
         "{edits:?}"
     );
     canvas.root.children[0].touched.pressed = false;
+    canvas.root.sent.subtree_clean = false;
     assert!(
         !animations(&canvas.draw(Some(button(0.0)))).is_empty(),
         "back up"

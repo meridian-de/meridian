@@ -12,15 +12,14 @@ use meridian_text::Font;
 use crate::paint;
 
 use crate::{
-    IntoView, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial,
-    WidgetMotion,
+    IntoView, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMotion,
     access::Role,
     controls::{LIST_RADIUS, switch},
     entry::WIDTH as FIELD_WIDTH,
     haptics::Haptic,
     view::{
-        Align, Axis, BoxShadow, Insets, Kind, Paint, Side, View, column, desktop_icon, empty,
-        entry, form_row, icon, label, row, scroll,
+        Align, Axis, BoxShadow, Insets, Kind, Length, Paint, Side, View, WidgetMaterial, column,
+        desktop_icon, empty, entry, form_row, icon, label, row, scroll,
     },
 };
 
@@ -284,13 +283,31 @@ pub fn suffix<M>(content: impl IntoView<M>) -> View<M> {
         .into()
 }
 
-/// A row with a field, from [`entry_row`]: its title, the field beside it
-/// as a pill, inline action icons inside the pill's right end, optional
-/// external row-level suffixes, and optional validation error text.
+fn error_label<M>(message: String) -> View<M> {
+    label(message)
+        .font(Font::SMALL)
+        .color(paint::ERROR_TEXT)
+        .wrap()
+        .align(Align::Start, Align::Center)
+        .margin(Insets {
+            left: SPIN_BUTTON_TEXT,
+            ..Insets::default()
+        })
+        .clip()
+        .animate(Spring::QUICK)
+        .collapse_transition()
+        .key("error")
+        .into()
+}
+
+/// A row with a field, from [`entry_row`]: its title, optional subtitle, the
+/// field beside it as a pill, inline action icons inside the pill's right end,
+/// optional external row-level suffixes, and optional validation error text.
 #[must_use]
 pub struct EntryRow<M> {
     line: View<M>,
     title: String,
+    subtitle: String,
     field: View<M>,
     suffixes: Vec<View<M>>,
     row_suffixes: Vec<View<M>>,
@@ -303,6 +320,7 @@ pub fn entry_row<M>(title: impl Into<String>, field: impl IntoView<M>) -> EntryR
     EntryRow {
         line: crate::overlay(Vec::<View<M>>::new()).into(),
         title: title.into(),
+        subtitle: String::new(),
         field: field.into(),
         suffixes: Vec::new(),
         row_suffixes: Vec::new(),
@@ -311,6 +329,12 @@ pub fn entry_row<M>(title: impl Into<String>, field: impl IntoView<M>) -> EntryR
 }
 
 impl<M> EntryRow<M> {
+    /// Its subtitle, under its title; none while empty.
+    pub fn subtitle(mut self, subtitle: impl Into<String>) -> Self {
+        self.subtitle = subtitle.into();
+        self
+    }
+
     /// An inline action icon inside the right end of the entry pill.
     pub fn suffix(mut self, suffix: impl IntoView<M>) -> Self {
         self.suffixes.push(suffix.into());
@@ -364,6 +388,7 @@ impl<M> From<EntryRow<M>> for View<M> {
         let EntryRow {
             line,
             title,
+            subtitle,
             mut field,
             suffixes,
             row_suffixes,
@@ -414,28 +439,13 @@ impl<M> From<EntryRow<M>> for View<M> {
             .expand_width()
             .key("field-row")
             .into();
-        let error_view: Option<View<M>> = error.map(|message| {
-            label(message)
-                .font(Font::SMALL)
-                .color(paint::ERROR_TEXT)
-                .wrap()
-                .align(Align::Start, Align::Center)
-                .margin(Insets {
-                    left: SPIN_BUTTON_TEXT,
-                    ..Insets::default()
-                })
-                .clip()
-                .animate(Spring::QUICK)
-                .collapse_transition()
-                .key("error")
-                .into()
-        });
+        let error_view = error.map(error_label);
         let control: View<M> = crate::column![field_row, ..error_view]
             .spacing(4.0)
             .align(Align::Fill, Align::Center)
             .expand_width()
             .into();
-        fill_line(line, form_line(title, String::new(), control))
+        fill_line(line, form_line(title, subtitle, control))
     }
 }
 
@@ -543,6 +553,7 @@ pub struct ComboRow<M> {
     shown: String,
     menu: View<M>,
     closed: Option<M>,
+    error: Option<String>,
 }
 
 #[track_caller]
@@ -589,20 +600,25 @@ fn choice_menu<M: 'static>(
 
 /// A row titled `title` showing which of `choices` is `chosen`, telling
 /// `picked` with the one pressed in its menu.
+#[doc(alias = "select")]
+#[doc(alias = "picker")]
+#[doc(alias = "combobox")]
 #[track_caller]
 pub fn combo_row<M: 'static>(
     title: impl Into<String>,
-    choices: &[String],
+    choices: impl IntoIterator<Item = impl AsRef<str>>,
     chosen: usize,
     picked: impl Fn(usize) -> M,
 ) -> ComboRow<M> {
+    let choices: Vec<String> = choices.into_iter().map(|s| s.as_ref().to_owned()).collect();
     ComboRow {
         line: opening_line(),
         title: title.into(),
         subtitle: String::new(),
         shown: choices.get(chosen).cloned().unwrap_or_default(),
-        menu: choice_menu(choices, chosen, picked),
+        menu: choice_menu(&choices, chosen, picked),
         closed: None,
+        error: None,
     }
 }
 
@@ -621,16 +637,20 @@ pub struct Dropdown<M> {
 
 /// A compact selector button showing `choices[chosen]` with a popover menu
 /// of `choices` telling `picked` with the index pressed.
+#[doc(alias = "select")]
+#[doc(alias = "picker")]
+#[doc(alias = "combobox")]
 #[track_caller]
 pub fn dropdown<M: 'static>(
-    choices: &[String],
+    choices: impl IntoIterator<Item = impl AsRef<str>>,
     chosen: usize,
     picked: impl Fn(usize) -> M,
 ) -> Dropdown<M> {
+    let choices: Vec<String> = choices.into_iter().map(|s| s.as_ref().to_owned()).collect();
     Dropdown {
         button: opening_line(),
         shown: choices.get(chosen).cloned().unwrap_or_default(),
-        menu: choice_menu(choices, chosen, picked),
+        menu: choice_menu(&choices, chosen, picked),
         closed: None,
         flat: false,
         leading: None,
@@ -760,6 +780,14 @@ impl<M> ComboRow<M> {
         self.closed = Some(closed);
         self
     }
+
+    /// Shows an inline validation error under the choice while `message` is
+    /// non-empty.
+    pub fn error(mut self, message: impl Into<String>) -> Self {
+        let message = message.into();
+        self.error = (!message.is_empty()).then_some(message);
+        self
+    }
 }
 
 impl<M: 'static> From<ComboRow<M>> for View<M> {
@@ -771,6 +799,7 @@ impl<M: 'static> From<ComboRow<M>> for View<M> {
             shown,
             menu,
             closed,
+            error,
         } = combo_row;
         let value = crate::row![
             label(shown.clone())
@@ -781,12 +810,19 @@ impl<M: 'static> From<ComboRow<M>> for View<M> {
         .spacing(6.0)
         .align(Align::End, Align::Center);
         let value = View::from(value).owned_popover(Side::Bottom, menu, closed);
+        let control: View<M> = match error {
+            Some(message) => crate::column![value, error_label(message)]
+                .spacing(4.0)
+                .align(Align::End, Align::Center)
+                .into(),
+            None => value,
+        };
         let access = line.handlers_mut().access.get_or_insert_with(Box::default);
         access.role.get_or_insert(Role::ComboBox);
         access.name.get_or_insert(title.clone());
         access.description.get_or_insert(subtitle.clone());
         access.shows.get_or_insert(shown);
-        fill_line(line, form_line(title, subtitle, value))
+        fill_line(line, form_line(title, subtitle, control))
     }
 }
 
@@ -816,46 +852,33 @@ pub fn popover_card<M>(list: impl IntoView<M>) -> View<M> {
     .styled(crate::menu::card_corners)
 }
 
-/// A menu of `items` to pop over what opened it, each telling its message
-/// as it is pressed.
-#[track_caller]
-pub fn popover_menu<M: 'static>(items: impl IntoIterator<Item = (String, M)>) -> View<M> {
-    let list = column(items.into_iter().map(|(text, pressed)| {
-        let name = text.clone();
-        View::from(
-            crate::overlay![
-                label(text)
-                    .align(Align::Start, Align::Center)
-                    .margin(Insets {
-                        top: 0.0,
-                        right: MENU_ROW_SIDES,
-                        bottom: 0.0,
-                        left: MENU_ROW_SIDES,
-                    })
-            ]
-            .min_size(0.0, crate::menu::item_height()),
-        )
-        .styled(crate::menu::item_corners)
-        .hover_background(paint::ROW_HOVER)
-        .pressed_background(paint::LIST_ROW_PRESSED)
-        .color_transition(Spring::QUICK)
-        .on_press(pressed)
-        .accessible_name(name)
-        .role(Role::MenuItem)
-    }))
-    .arrow_navigation()
-    .role(Role::Menu);
-    popover_card(list)
-}
-
 /// How tall the list of a combo row with a search is at most.
 pub(crate) const SEARCHED_LIST: f32 = 300.0;
 
 /// A choice in a combo row with a search: its icon, if it has one, and
 /// its name, which the search finds it by.
+#[must_use]
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Choice {
     pub icon: Option<meridian_desktop::Icon>,
     pub name: String,
+}
+
+impl Choice {
+    /// A choice named `name` with no icon.
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            icon: None,
+            name: name.into(),
+        }
+    }
+
+    /// Sets the desktop icon displayed beside this choice.
+    pub fn icon(mut self, icon: meridian_desktop::Icon) -> Self {
+        self.icon = Some(icon);
+        self
+    }
 }
 
 pub(crate) const CHOICE_ICON: f32 = 24.0;
@@ -868,10 +891,12 @@ pub(crate) const CHOICE_ICON: f32 = 24.0;
 pub struct SearchComboRow<M> {
     line: View<M>,
     title: String,
+    subtitle: String,
     shown: String,
     value: Vec<View<M>>,
     menu: Option<View<M>>,
     closed: Option<M>,
+    error: Option<String>,
 }
 
 /// A row titled `title` showing which of `choices` is `chosen`, telling
@@ -968,14 +993,22 @@ pub fn search_combo_row<M: 'static>(
             crate::overlay(Vec::<View<M>>::new()).into()
         },
         title: title.into(),
+        subtitle: String::new(),
         shown: shown.map(|shown| shown.name.clone()).unwrap_or_default(),
         value,
         menu,
         closed: None,
+        error: None,
     }
 }
 
 impl<M> SearchComboRow<M> {
+    /// Its subtitle, under its title; none while empty.
+    pub fn subtitle(mut self, subtitle: impl Into<String>) -> Self {
+        self.subtitle = subtitle.into();
+        self
+    }
+
     /// Tells `opened` as its menu opens.
     pub fn on_open(mut self, opened: M) -> Self {
         if self.menu.is_some() {
@@ -989,6 +1022,14 @@ impl<M> SearchComboRow<M> {
         self.closed = Some(closed);
         self
     }
+
+    /// Shows an inline validation error under the choice while `message` is
+    /// non-empty.
+    pub fn error(mut self, message: impl Into<String>) -> Self {
+        let message = message.into();
+        self.error = (!message.is_empty()).then_some(message);
+        self
+    }
 }
 
 impl<M: 'static> From<SearchComboRow<M>> for View<M> {
@@ -996,10 +1037,12 @@ impl<M: 'static> From<SearchComboRow<M>> for View<M> {
         let SearchComboRow {
             mut line,
             title,
+            subtitle,
             shown,
             mut value,
             menu,
             closed,
+            error,
         } = search_combo_row;
         let several = menu.is_some();
         if let Some(menu) = menu {
@@ -1009,18 +1052,27 @@ impl<M: 'static> From<SearchComboRow<M>> for View<M> {
                 closed,
             ));
         }
-        let value = row(value
+        let value: View<M> = row(value
             .into_iter()
             .map(|part| part.align(Align::Center, Align::Center)))
         .spacing(8.0)
-        .align(Align::End, Align::Center);
+        .align(Align::End, Align::Center)
+        .into();
+        let control: View<M> = match error {
+            Some(message) => crate::column![value, error_label(message)]
+                .spacing(4.0)
+                .align(Align::End, Align::Center)
+                .into(),
+            None => value,
+        };
         let access = line.handlers_mut().access.get_or_insert_with(Box::default);
         access
             .role
             .get_or_insert(if several { Role::ComboBox } else { Role::Group });
         access.name.get_or_insert(title.clone());
+        access.description.get_or_insert(subtitle.clone());
         access.shows.get_or_insert(shown);
-        fill_line(line, form_line(title, String::new(), value))
+        fill_line(line, form_line(title, subtitle, control))
     }
 }
 
@@ -1053,6 +1105,7 @@ pub struct Steps {
 }
 
 impl Steps {
+    /// Creates a non-wrapping numeric range from `lower` to `upper` advancing by `step`.
     #[must_use]
     pub const fn new(lower: f64, upper: f64, step: f64) -> Self {
         Self {
@@ -1063,6 +1116,7 @@ impl Steps {
         }
     }
 
+    /// Wraps values stepping past `upper` back to `lower` and vice versa.
     #[must_use]
     pub const fn wrapping(self) -> Self {
         Self {
@@ -1072,15 +1126,26 @@ impl Steps {
     }
 
     fn within(self, value: f64) -> f64 {
-        if value.is_nan() {
-            return self.lower;
-        }
-        if self.wraps && value > self.upper {
-            self.lower
-        } else if self.wraps && value < self.lower {
-            self.upper
+        let lower = if self.lower.is_nan() { 0.0 } else { self.lower };
+        let upper = if self.upper.is_nan() {
+            lower
         } else {
-            value.clamp(self.lower, self.upper)
+            self.upper
+        };
+        let (lower, upper) = if lower <= upper {
+            (lower, upper)
+        } else {
+            (upper, lower)
+        };
+        if value.is_nan() {
+            return lower;
+        }
+        if self.wraps && value > upper {
+            lower
+        } else if self.wraps && value < lower {
+            upper
+        } else {
+            value.clamp(lower, upper)
         }
     }
 
@@ -1103,6 +1168,7 @@ pub struct SpinRow<M> {
     title: String,
     subtitle: String,
     number: Number<M>,
+    error: Option<String>,
 }
 
 struct Number<M> {
@@ -1173,6 +1239,7 @@ pub fn spin_row<M: 'static>(
         title: title.into(),
         subtitle: String::new(),
         number: Number::new(value, steps, set),
+        error: None,
     }
 }
 
@@ -1188,6 +1255,14 @@ impl<M> SpinRow<M> {
         self.number.text = text.into();
         self
     }
+
+    /// Shows an inline validation error under the field and rims the field in
+    /// the error color while `message` is non-empty.
+    pub fn error(mut self, message: impl Into<String>) -> Self {
+        let message = message.into();
+        self.error = (!message.is_empty()).then_some(message);
+        self
+    }
 }
 
 impl<M: 'static> From<SpinRow<M>> for View<M> {
@@ -1197,12 +1272,13 @@ impl<M: 'static> From<SpinRow<M>> for View<M> {
             title,
             subtitle,
             number,
+            error,
         } = spin_row;
         let access = line.handlers_mut().access.get_or_insert_with(Box::default);
         access.role.get_or_insert(Role::Group);
         access.name.get_or_insert(title.clone());
         access.description.get_or_insert(subtitle.clone());
-        let field = crate::overlay![
+        let mut field = crate::overlay![
             number
                 .field(
                     entry(&number.text)
@@ -1220,6 +1296,9 @@ impl<M: 'static> From<SpinRow<M>> for View<M> {
         .focus_within()
         .align(Align::End, Align::Center)
         .key("field");
+        if error.is_some() {
+            field = field.border(1.0, paint::ERROR);
+        }
         let step = |name: &str, by: f64| {
             number
                 .step(name, by)
@@ -1232,12 +1311,19 @@ impl<M: 'static> From<SpinRow<M>> for View<M> {
                 .color_transition(Spring::QUICK)
                 .press_scale()
         };
-        let control = crate::row![
+        let row_controls = crate::row![
             field,
             step("list-remove-symbolic", -1.0),
             step("list-add-symbolic", 1.0),
         ]
         .spacing(SPIN_SPACING);
+        let control: View<M> = match error {
+            Some(message) => crate::column![row_controls, error_label(message)]
+                .spacing(4.0)
+                .align(Align::End, Align::Center)
+                .into(),
+            None => row_controls.into(),
+        };
         fill_line(line, form_line(title, subtitle, control)).focus_within()
     }
 }
@@ -1382,7 +1468,10 @@ pub struct ExpanderRow<M> {
 }
 
 /// A row titled `title` over `rows`; clicking its header expands or collapses
-/// `rows` without component state unless [`ExpanderRow::expanded`] is set.
+/// `rows` without component state unless [`ExpanderRow::on_expand`] is set.
+#[doc(alias = "accordion")]
+#[doc(alias = "collapsible")]
+#[doc(alias = "disclosure")]
 #[track_caller]
 pub fn expander_row<M>(
     title: impl Into<String>,
@@ -1427,7 +1516,7 @@ impl<M> ExpanderRow<M> {
 
     /// Controls expansion from component state, telling `toggled` when the
     /// header is pressed.
-    pub fn expanded(mut self, expanded: bool, toggled: M) -> Self {
+    pub fn on_expand(mut self, expanded: bool, toggled: M) -> Self {
         self.controlled = Some((expanded, toggled));
         self
     }
@@ -1591,6 +1680,7 @@ pub struct TextArea<M> {
     field: crate::widgets::Entry<M>,
     min_height: f32,
     max_height: Option<f32>,
+    error: Option<String>,
 }
 
 const TEXT_AREA_MIN_HEIGHT: f32 = 88.0;
@@ -1598,6 +1688,11 @@ const TEXT_AREA_MIN_HEIGHT: f32 = 88.0;
 const TEXT_AREA_PADDING: f32 = 12.0;
 
 /// A styled multiline text area holding `text`.
+///
+/// Borrows `text` as `&str` to match [`crate::entry`], since callers usually
+/// pass a field from component state on every rebuild.
+#[doc(alias = "multiline")]
+#[doc(alias = "editor")]
 #[track_caller]
 pub fn text_area<M>(text: &str) -> TextArea<M> {
     TextArea {
@@ -1609,12 +1704,18 @@ pub fn text_area<M>(text: &str) -> TextArea<M> {
         field: entry(text).multiline(),
         min_height: TEXT_AREA_MIN_HEIGHT,
         max_height: None,
+        error: None,
     }
 }
 
 /// A read-only monospace multiline text view suited to streaming logs and
 /// transcripts, backed by paragraph-incremental layout and viewport-sliced
 /// rendering with full cross-line selection, find highlights, and copy.
+///
+/// Borrows `text` as `&str` to match [`crate::entry`], since callers usually
+/// pass a buffer from component state on every rebuild.
+#[doc(alias = "console")]
+#[doc(alias = "transcript")]
 #[track_caller]
 pub fn log_view<M>(text: &str) -> TextArea<M> {
     text_area(text).font(Font::MONOSPACE).read_only()
@@ -1655,7 +1756,7 @@ impl<M> TextArea<M> {
     /// Highlights byte `ranges`, emphasizing `active`.
     pub fn highlights(
         mut self,
-        ranges: Vec<std::ops::Range<usize>>,
+        ranges: impl IntoIterator<Item = std::ops::Range<usize>>,
         active: Option<usize>,
     ) -> Self {
         self.field = self.field.highlights(ranges, active);
@@ -1670,14 +1771,22 @@ impl<M> TextArea<M> {
     }
 
     /// Sets minimum height in logical pixels (default 88 px).
-    pub fn min_height(mut self, height: f32) -> Self {
-        self.min_height = height;
+    pub fn min_height(mut self, height: impl Into<Length>) -> Self {
+        self.min_height = height.into().0;
         self
     }
 
     /// Caps height in logical pixels; lines past this scroll inside the field.
-    pub fn max_height(mut self, height: f32) -> Self {
-        self.max_height = Some(height);
+    pub fn max_height(mut self, height: impl Into<Length>) -> Self {
+        self.max_height = Some(height.into().0);
+        self
+    }
+
+    /// Shows an inline validation error under the text area and rims its box
+    /// in the error color while `message` is non-empty.
+    pub fn error(mut self, message: impl Into<String>) -> Self {
+        let message = message.into();
+        self.error = (!message.is_empty()).then_some(message);
         self
     }
 
@@ -1707,6 +1816,7 @@ impl<M> From<TextArea<M>> for View<M> {
             field,
             min_height,
             max_height,
+            error,
         } = area;
         box_view.kind = Kind::Overlay(vec![
             crate::overlay![field.margin(Insets::all(TEXT_AREA_PADDING))]
@@ -1718,7 +1828,14 @@ impl<M> From<TextArea<M>> for View<M> {
         if let Some(most) = max_height {
             box_view = box_view.max_height(most);
         }
-        box_view
+        match error {
+            Some(message) => {
+                crate::column![box_view.border(1.0, paint::ERROR), error_label(message),]
+                    .spacing(4.0)
+                    .into()
+            }
+            None => box_view,
+        }
     }
 }
 
@@ -1758,6 +1875,9 @@ pub struct SearchEntry<M> {
 /// A field `text` is searched for in, `placeholder` (or "Search" when that
 /// is empty) dimmed in it while it is empty, a magnifier before it; typed in,
 /// it tells `edited`. Shows a clear button at its trailing end while non-empty.
+///
+/// Borrows `text` as `&str` to match [`crate::entry`], since callers usually
+/// pass a query string from component state on every rebuild.
 #[track_caller]
 pub fn search_entry<M: 'static>(
     text: &str,
@@ -1915,6 +2035,9 @@ impl<M: 'static> Widget for SearchEntry<M> {
 
 /// Reveals `content` smoothly on [`Spring::SWIFT`] while `revealed` is true
 /// and collapses its height to zero when false.
+#[doc(alias = "accordion")]
+#[doc(alias = "collapsible")]
+#[doc(alias = "disclosure")]
 #[track_caller]
 pub fn revealer<M>(revealed: bool, content: impl IntoView<M>) -> View<M> {
     let inner = revealed.then(|| {
@@ -1976,6 +2099,7 @@ pub fn progress_row<M>(title: impl Into<String>, fraction: f32) -> ProgressRow<M
 }
 
 impl<M> ProgressRow<M> {
+    /// Sets secondary text shown under the title; omitted while empty.
     pub fn subtitle(mut self, subtitle: impl Into<String>) -> Self {
         self.subtitle = subtitle.into();
         self
@@ -2000,11 +2124,13 @@ impl<M> ProgressRow<M> {
         self
     }
 
+    /// Appends a leading widget before the title.
     pub fn prefix(mut self, view: impl IntoView<M>) -> Self {
         self.prefixes.push(view.into());
         self
     }
 
+    /// Appends a trailing widget after the title and value text.
     pub fn suffix(mut self, view: impl IntoView<M>) -> Self {
         self.suffixes.push(view.into());
         self
@@ -2104,7 +2230,7 @@ impl<M> Toggle<M> {
     /// A symbolic icon option in a [`toggle_group`], with `tooltip` as its
     /// accessible label and hover tooltip.
     #[track_caller]
-    pub fn icon(icon_name: &str, tooltip: impl Into<String>, pressed: M) -> Self {
+    pub fn icon(icon_name: impl Into<String>, tooltip: impl Into<String>, pressed: M) -> Self {
         let tooltip = tooltip.into();
         Self {
             content: icon(icon_name, 16.0).into(),
@@ -2141,7 +2267,7 @@ impl<M> Toggle<M> {
     }
 }
 
-fn toggle_track<M: Clone>(count: usize, chosen: Option<usize>, raised: Paint) -> View<M> {
+fn toggle_track<M>(count: usize, chosen: Option<usize>, raised: Paint) -> View<M> {
     let slots = (0..count).map(|slot| {
         if chosen == Some(slot) {
             empty()
@@ -2176,7 +2302,7 @@ fn toggle_track<M: Clone>(count: usize, chosen: Option<usize>, raised: Paint) ->
 /// one `chosen` raised on a card that glides between segments; each tells
 /// its message as it is pressed.
 #[track_caller]
-pub fn toggle_group<M: Clone>(
+pub fn toggle_group<M>(
     toggles: impl IntoIterator<Item = Toggle<M>>,
     chosen: Option<usize>,
 ) -> View<M> {
@@ -2350,6 +2476,25 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::float_cmp, reason = "exact boundary values")]
+    fn steps_within_handles_inverted_and_nan_bounds() {
+        let inverted = Steps::new(10.0, 2.0, 1.0);
+        assert_eq!(inverted.within(0.0), 2.0);
+        assert_eq!(inverted.within(5.0), 5.0);
+        assert_eq!(inverted.within(20.0), 10.0);
+
+        let wrapped = inverted.wrapping();
+        assert_eq!(wrapped.within(11.0), 2.0);
+        assert_eq!(wrapped.within(1.0), 10.0);
+
+        assert_eq!(Steps::new(2.0, 10.0, 1.0).within(f64::NAN), 2.0);
+        assert_eq!(Steps::new(f64::NAN, 10.0, 1.0).within(5.0), 5.0);
+        assert_eq!(Steps::new(f64::NAN, 10.0, 1.0).within(-3.0), 0.0);
+        assert_eq!(Steps::new(4.0, f64::NAN, 1.0).within(9.0), 4.0);
+        assert_eq!(Steps::new(f64::NAN, f64::NAN, 1.0).within(f64::NAN), 0.0);
+    }
+
+    #[test]
     fn expander_row_hides_chevron_while_enable_switch_is_off() {
         let disabled_uncontrolled =
             super::expander_row("Proxy", [super::list_row("Host")]).enable_switch(false, ());
@@ -2360,7 +2505,7 @@ mod tests {
         );
 
         let disabled_controlled = super::expander_row("Proxy", [super::list_row("Host")])
-            .expanded(true, ())
+            .on_expand(true, ())
             .enable_switch(false, ());
         let node = drawn(disabled_controlled, 400.0, 120.0);
         assert!(
@@ -2705,25 +2850,6 @@ mod tests {
 
         let style = Style::new(Choices::default());
 
-        let pop_root = drawn(
-            super::popover_menu([("Rename".to_owned(), 1), ("Forget".to_owned(), 2)])
-                .styled_in(&style),
-            240.0,
-            200.0,
-        );
-        let pop_tree = access::tree(&pop_root, (Role::Window, ""), None, &[]);
-        let pop_names: Vec<Option<&str>> = pop_tree
-            .nodes
-            .iter()
-            .filter(|(_, node)| node.role() == accesskit::Role::MenuItem)
-            .map(|(_, node)| node.label())
-            .collect();
-        assert_eq!(
-            pop_names,
-            [Some("Rename"), Some("Forget")],
-            "popover_menu items must carry accessible_name"
-        );
-
         let choice_root = drawn(
             super::choice_menu(&["Small".to_owned(), "Large".to_owned()], 1, |i| i)
                 .styled_in(&style),
@@ -2798,7 +2924,7 @@ mod tests {
 
         let disabled_expander: crate::View<i32> =
             super::expander_row("Advanced", [super::list_row("Inner")])
-                .expanded(false, 0)
+                .on_expand(false, 0)
                 .enable_switch(false, 1)
                 .into();
         let disabled_root = drawn(disabled_expander.styled_in(&style), 320.0, 120.0);
@@ -2815,7 +2941,7 @@ mod tests {
 
         let enabled_expander: crate::View<i32> =
             super::expander_row("Advanced", [super::list_row("Inner")])
-                .expanded(false, 0)
+                .on_expand(false, 0)
                 .enable_switch(true, 1)
                 .into();
         let enabled_root = drawn(enabled_expander.styled_in(&style), 320.0, 120.0);

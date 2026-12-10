@@ -1,9 +1,12 @@
 use meridian_testing::{Fake, Session, wait_until};
 use meridian_toolkit::{
-    Anchor, Component, Context, Crumb, Display, DragPhase, KeyboardInteractivity, Layer,
-    LayerOptions, PillAction, Running, Surface, TabItem, Widget, WidgetInput, WidgetLayout,
-    WidgetLook, action_pill, column, empty, index_bar, layer, list_section, navigation, path_bar,
-    path_bar_with_menu, scroll, tab_bar, tab_bar_items, view_switcher,
+    Context, Crumb, Display, DragPhase, PillAction, TabItem, Widget, WidgetInput, WidgetLayout,
+    WidgetLook, action_pill, column, empty, index_bar, list_section, navigation, path_bar,
+    path_bar_with_menu, scroll,
+    surface::{
+        Anchor, Component, KeyboardInteractivity, Layer, LayerOptions, Running, Surface, layer,
+    },
+    tab_bar, tab_bar_items, view_switcher,
 };
 
 const COLORS: [[f32; 4]; 3] = [
@@ -20,14 +23,12 @@ fn run_until(what: &str, mut done: impl FnMut() -> bool) {
 }
 
 fn options() -> LayerOptions {
-    LayerOptions {
-        layer: Layer::Overlay,
-        anchor: Anchor::Top | Anchor::Left,
-        keyboard: KeyboardInteractivity::Exclusive,
-        size: (400, 300),
-        namespace: "test".to_owned(),
-        ..LayerOptions::default()
-    }
+    LayerOptions::new()
+        .layer(Layer::Overlay)
+        .anchor(Anchor::Top | Anchor::Left)
+        .keyboard(KeyboardInteractivity::Exclusive)
+        .size(400, 300)
+        .namespace("test")
 }
 
 struct Stacked {
@@ -180,7 +181,7 @@ impl Component for Menued {
 
     fn view(&self, _: &Context) -> Vec<Surface<Tabbed>> {
         let bar = tab_bar(["One", "Two", "Three"], 0, Tabbed::Show, Tabbed::Close)
-            .menu(|at, _, _| Tabbed::Menu(at));
+            .on_context_menu(|at, _, _| Tabbed::Menu(at));
         vec![layer("tabs", options(), bar)]
     }
 }
@@ -216,7 +217,7 @@ impl Component for Moved {
 
     fn view(&self, _: &Context) -> Vec<Surface<Tabbed>> {
         let bar = tab_bar(["One", "Two", "Three"], 0, Tabbed::Show, Tabbed::Close)
-            .movable(Tabbed::Dragged, Tabbed::Over);
+            .on_move(Tabbed::Dragged, Tabbed::Over);
         vec![layer("tabs", options(), bar)]
     }
 }
@@ -278,8 +279,8 @@ impl Component for Reordered {
 
     fn view(&self, _: &Context) -> Vec<Surface<Tabbed>> {
         let bar = tab_bar(self.titles.clone(), 0, Tabbed::Show, Tabbed::Close)
-            .movable(Tabbed::Dragged, Tabbed::Over)
-            .detach(Tabbed::Detach);
+            .on_move(Tabbed::Dragged, Tabbed::Over)
+            .on_detach(Tabbed::Detach);
         vec![layer("tabs", options(), bar)]
     }
 }
@@ -356,9 +357,9 @@ impl Component for KeyedReordered {
             .iter()
             .map(|&(title, id)| TabItem::new(title).key(id));
         let bar = tab_bar_items(items, 0, Tabbed::Show, Tabbed::Close)
-            .movable(Tabbed::Dragged, Tabbed::Over)
+            .on_move(Tabbed::Dragged, Tabbed::Over)
             .dragged(self.dragged)
-            .detach(Tabbed::Detach);
+            .on_detach(Tabbed::Detach);
         vec![layer("tabs", options(), bar)]
     }
 }
@@ -418,12 +419,10 @@ impl Component for Located {
         ]
         .into_iter()
         .enumerate()
-        .map(|(at, (icon, name))| Crumb {
-            icon: icon.map(str::to_owned),
-            name: name.to_owned(),
-            open: at,
-        })
-        .collect();
+        .map(|(at, (icon, name))| match icon {
+            Some(icon) => Crumb::new(name, at).icon(icon),
+            None => Crumb::new(name, at),
+        });
         vec![layer("path", options(), path_bar(crumbs))]
     }
 }
@@ -443,12 +442,7 @@ impl Component for LocatedMenu {
     fn view(&self, _: &Context) -> Vec<Surface<usize>> {
         let crumbs = ["Home", "Documents"]
             .into_iter()
-            .map(|name| Crumb {
-                icon: None,
-                name: name.to_owned(),
-                open: usize::MAX,
-            })
-            .collect();
+            .map(|name| Crumb::new(name, usize::MAX));
         vec![layer(
             "path",
             options(),
@@ -556,10 +550,7 @@ impl Component for Chosen {
             PillAction::new("list-add-symbolic", "Merge", None),
             PillAction::new("user-trash-symbolic", "Delete", Some("delete")).destructive(),
         ]);
-        let options = LayerOptions {
-            size: (self.width, 600),
-            ..options()
-        };
+        let options = options().size(self.width, 600);
         vec![layer("pill", options, pill)]
     }
 }
@@ -652,10 +643,7 @@ impl Component for Headed {
             part(COLORS[0], "first").key(0),
             part([1.0, 1.0, 0.0, 1.0], "second").key(1),
         ];
-        let options = LayerOptions {
-            size: (300, 400),
-            ..options()
-        };
+        let options = options().size(300, 400);
         vec![layer(
             "list",
             options,
@@ -715,10 +703,7 @@ impl Component for Sections {
                 (0..20).map(|row| empty().background(COLORS[1]).min_size(0.0, 50.0).key(row));
             list_section(title, rows).key(title.to_owned())
         };
-        let options = LayerOptions {
-            size: (300, 400),
-            ..options()
-        };
+        let options = options().size(300, 400);
         vec![layer(
             "sections",
             options,

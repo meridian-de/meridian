@@ -8,7 +8,7 @@ use meridian_face::look::{DIM, card};
 use meridian_media::{Players, Playing};
 use meridian_toolkit::{
     Align, Display, Font, KeptPicture, Sender, View, WidgetAccess, WidgetInput, WidgetLayout,
-    WidgetLook, WidgetMaterial, column, icon, label, overlay, picture, row,
+    WidgetLook, column, icon, label, overlay, picture, row, surface::WidgetMaterial,
 };
 
 const COVER_SIZE: f32 = 48.0;

@@ -7,9 +7,11 @@
 use std::{rc::Rc, time::Duration};
 
 use meridian_toolkit::{
-    Anchor, Component, Context, DragPhase, Insets, KeyboardInteractivity, Layer, LayerOptions,
-    Running, Sender, Spring, Surface, Timer, Widget, WidgetInput, WidgetLayout, WidgetLook,
-    WidgetMotion, column, layer,
+    Context, DragPhase, Insets, Sender, Spring, Timer, Widget, WidgetInput, WidgetLayout,
+    WidgetLook, WidgetMotion, column,
+    surface::{
+        Anchor, Component, KeyboardInteractivity, Layer, LayerOptions, Running, Surface, layer,
+    },
 };
 
 use crate::{
@@ -290,16 +292,14 @@ impl Component for Showing {
         };
         vec![layer(
             "banners",
-            LayerOptions {
-                layer: Layer::Top,
-                anchor: Anchor::Top | Anchor::Right,
-                keyboard,
-                namespace: "notifications".to_owned(),
+            LayerOptions::new()
+                .layer(Layer::Top)
+                .anchor(Anchor::Top | Anchor::Right)
+                .keyboard(keyboard)
+                .namespace("notifications")
                 // The room round the banners, for their shadows, is the
                 // windows' under it.
-                passive: true,
-                ..LayerOptions::default()
-            },
+                .passive(true),
             column(banners).spacing(SPACING).margin(ROOM),
         )]
     }

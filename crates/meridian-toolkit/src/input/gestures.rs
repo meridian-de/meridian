@@ -339,7 +339,7 @@ pub(super) fn ended<M: Clone>(
     match press.held {
         Held::Touch => {
             let phase = if cancelled {
-                Phase::Cancelled
+                Phase::Canceled
             } else {
                 Phase::Up
             };

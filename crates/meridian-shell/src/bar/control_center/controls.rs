@@ -16,8 +16,8 @@ use std::borrow::Cow;
 
 use meridian_toolkit::{
     Align, Axis, Font, Haptic, Insets, Paint, Spring, View, Weight, Widget, WidgetAccess,
-    WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion, carousel, column, empty,
-    grid, label, overlay, row, symbol,
+    WidgetInput, WidgetLayout, WidgetLook, WidgetMotion, carousel, column, empty, grid, label,
+    overlay, row, surface::WidgetMaterial, symbol,
 };
 
 use super::{CARD_PADDING, CARD_RADIUS, Event, airplane::AIRPLANE_MODE, custom::Made};

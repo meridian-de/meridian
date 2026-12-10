@@ -450,11 +450,18 @@ impl OwnDrawing {
         )
     }
 
+    /// # Safety
+    /// Whenever the returned `Texture` is used in GPU operations, `image` and
+    /// `view` must be valid Vulkan handles created on this drawing context's
+    /// device matching `format` and `size`, `image` must be in `layout` when
+    /// sampled, and `owner` must keep both handles and their backing memory
+    /// alive until all GPU work referencing the `Texture` completes.
     #[expect(
         clippy::too_many_arguments,
         reason = "external Vulkan image import takes raw handles and metadata"
     )]
-    pub(crate) fn import_external_image(
+    #[expect(unsafe_code, reason = "forwards caller-validated raw Vulkan handles")]
+    pub(crate) unsafe fn import_external_image(
         &self,
         image: vk::Image,
         view: vk::ImageView,
@@ -464,9 +471,12 @@ impl OwnDrawing {
         y_inverted: bool,
         owner: Arc<dyn std::any::Any + Send + Sync>,
     ) -> Texture {
-        self.renderer
-            .borrow()
-            .import_external_image(image, view, format, size, layout, y_inverted, owner)
+        // SAFETY: caller upholds `Renderer::import_external_image`'s contract.
+        unsafe {
+            self.renderer
+                .borrow()
+                .import_external_image(image, view, format, size, layout, y_inverted, owner)
+        }
     }
 
     pub(crate) fn update_slot_texture(

@@ -38,7 +38,7 @@ use self::dmabuf::{create_dmabuf_wl_buffer, validate_dmabuf_planes};
 use self::sink::ReleaseGuard;
 pub use self::{
     dmabuf::{ColorEncoding, Dmabuf, DmabufPlane, OwnedDmabuf, OwnedDmabufPlane, YuvMatrix},
-    pixels::Pixels,
+    pixels::{Pixels, PngError},
     pusher::FramePusher,
     sink::{DamageRect, FrameError, FrameSink, FrameSlot},
 };

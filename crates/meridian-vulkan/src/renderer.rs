@@ -1127,11 +1127,17 @@ impl Renderer {
 
     /// Wraps an external `vk::Image` and `vk::ImageView` created on `self.device()`.
     /// `owner` keeps the underlying image and memory alive while the returned `Texture` lives.
+    ///
+    /// # Safety
+    /// Whenever the returned `Texture` is used in GPU operations, `image` and `view` must be
+    /// valid Vulkan handles created on `self.device()` matching `format` and `size`, `image`
+    /// must be in `layout` when sampled, and `owner` must keep both handles and their backing
+    /// memory alive until all GPU work referencing the `Texture` completes.
     #[expect(
         clippy::too_many_arguments,
         reason = "external Vulkan image import takes raw handles and metadata"
     )]
-    pub fn import_external_image(
+    pub unsafe fn import_external_image(
         &self,
         image: vk::Image,
         view: vk::ImageView,
@@ -1166,16 +1172,27 @@ impl Renderer {
     /// into the memory of `reusing`, another texture made this way that
     /// nothing draws into or reads any more; the dmabuf is then the same.
     ///
+    /// # Safety
+    /// When `reusing` is `Some`, all GPU and external work accessing the reused
+    /// texture must have completed, and no caller may draw into or read from
+    /// `reusing` after this call while the returned texture or its exported
+    /// dmabuf is in use.
+    ///
     /// # Errors
-    /// When the GPU shares no such image in any of `modifiers`, or has no
-    /// memory for it.
-    pub fn export_dmabuf(
+    /// When `reusing` belongs to another device, the GPU shares no such image
+    /// in any of `modifiers`, or it has no memory for it.
+    pub unsafe fn export_dmabuf(
         &mut self,
         fourcc: u32,
         size: (u32, u32),
         modifiers: &[u64],
         reusing: Option<&Texture>,
     ) -> Result<(Texture, Exported), VulkanError> {
+        if let Some(texture) = reusing
+            && !texture.on(&self.device)
+        {
+            return Err(VulkanError::Misuse("the reused texture is on another GPU"));
+        }
         let memory = reusing.and_then(|texture| match &texture.0.storage {
             Storage::Shared { image } => image.shared.as_ref(),
             _ => None,
@@ -2299,9 +2316,12 @@ mod tests {
         renderer: &mut Renderer,
         flags: rustix::fs::OFlags,
     ) -> super::Texture {
-        let (mut shared, _exported) = renderer
-            .export_dmabuf(ABGR, (8, 8), &[super::LINEAR], None)
-            .expect("exported dmabuf");
+        // SAFETY: no texture is reused.
+        let (mut shared, _exported) = unsafe {
+            renderer
+                .export_dmabuf(ABGR, (8, 8), &[super::LINEAR], None)
+                .expect("exported dmabuf")
+        };
         let fd = rustix::fs::open("/dev/null", flags, rustix::fs::Mode::empty()).expect("open fd");
         let super::Storage::Shared { image } =
             &mut Arc::get_mut(&mut shared.0).expect("unique texture").storage

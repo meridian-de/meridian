@@ -3,9 +3,10 @@
 //! buttons along the top.
 
 use meridian_toolkit::{
-    Align, Font, Insets, Phase, View, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook,
-    WidgetMaterial, empty, icon, label, overlay, paint,
+    Align, Font, Insets, Phase, View, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, empty,
+    icon, label, overlay, paint,
     style::{Style, alpha},
+    surface::WidgetMaterial,
 };
 
 use super::{Keys, Latch, Message, Shift};
@@ -109,7 +110,7 @@ pub fn working_key(key: &Key, layout_name: &str) -> View<Message> {
         key_view
             .on_touch(|touch| match touch.phase {
                 Phase::Down => Some(Message::Delete(true)),
-                Phase::Up | Phase::Cancelled => Some(Message::Delete(false)),
+                Phase::Up | Phase::Canceled => Some(Message::Delete(false)),
                 Phase::Moved => None,
             })
             .into()

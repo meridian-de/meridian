@@ -25,8 +25,11 @@ use meridian_applets::{BuiltIn, Lane, Placement};
 use meridian_config::groups;
 use meridian_control::Layouts;
 use meridian_toolkit::{
-    Component, Context, Output, Running, Sender, Subscription, Surface, Timer, canvas::Color,
-    style::Choices, subscription,
+    Context, Sender, Subscription, Timer,
+    canvas::Color,
+    style::Choices,
+    subscription,
+    surface::{Component, Output, Running, Surface},
 };
 use wayland_client::protocol::wl_surface::WlSurface;
 

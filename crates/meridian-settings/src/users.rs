@@ -403,12 +403,9 @@ impl Users {
     fn choose_picture(&self) {
         let sender = self.sender.clone();
         meridian_loop::spawn(async move {
-            let chosen = files::open(Choose {
-                title: &tr!("choose-a-picture"),
-                folder: false,
-                multiple: false,
-                filters: &[(&tr!("pictures"), &["image/*"])],
-            })
+            let chosen = files::open(
+                Choose::new(tr!("choose-a-picture")).filter(tr!("pictures"), ["image/*"]),
+            )
             .await;
             let chosen = match chosen {
                 Ok(chosen) => chosen.into_iter().next(),
@@ -630,7 +627,10 @@ impl Users {
         let mut rows = vec![
             list_row(name.to_owned())
                 .subtitle(shown_login.to_owned())
-                .prefix(avatar(AVATAR, name).picture(picture.map(PathBuf::as_path)))
+                .prefix(
+                    avatar(name, AVATAR)
+                        .when_some(picture, |view, path| view.picture(path.as_path())),
+                )
                 .suffixes(buttons)
                 .key("account")
                 .into(),
@@ -672,7 +672,10 @@ impl Users {
                     .key("administrator");
                 list_row(account.name.clone())
                     .subtitle(subtitle)
-                    .prefix(avatar(SMALL_AVATAR, &account.name).picture(account.picture.as_deref()))
+                    .prefix(avatar(&account.name, SMALL_AVATAR).when_some(
+                        account.picture.as_deref(),
+                        meridian_toolkit::Avatar::picture,
+                    ))
                     .suffix(administrator)
                     .suffix(row_button(
                         "user-trash-symbolic",

@@ -554,7 +554,8 @@ fn faded_shade<M: Clone>(shown: bool, away: Sink<M>) -> View<M> {
 mod tests {
     use super::*;
     use crate::{
-        About, Body, WindowOptions, draw::drawn, navigation::PillAction, tree::Node, view::Key,
+        About, Body, draw::drawn, navigation::PillAction, surface::WindowOptions, tree::Node,
+        view::Key,
     };
 
     fn noop_run() -> Rc<dyn Fn(AppWindowMessage)> {

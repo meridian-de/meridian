@@ -98,7 +98,7 @@ impl VirtualNetworks {
                         .key(machine.clone())
                 }),
             )
-            .expanded(expanded, Shown::Expand(id, !expanded))
+            .on_expand(expanded, Shown::Expand(id, !expanded))
             .subtitle(subtitle)
             .prefix(prefix)
             .key(network.name.clone())

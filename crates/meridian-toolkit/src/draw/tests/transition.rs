@@ -559,7 +559,7 @@ fn lightbox_fades_scrim_scales_stage_slides_chrome_and_dismisses_on_escape_and_s
         let mut layers: Vec<View<()>> = vec![empty().expand()];
         if open {
             layers.push(
-                crate::lightbox((), empty().min_size(80.0, 60.0))
+                crate::lightbox(empty().min_size(80.0, 60.0), ())
                     .top(empty().min_size(80.0, 32.0))
                     .bottom(empty().min_size(80.0, 32.0))
                     .into(),

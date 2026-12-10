@@ -9,8 +9,28 @@ use std::{
     os::fd::AsFd,
     path::{Path, PathBuf},
     rc::{Rc, Weak},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
+
+fn warn_decode_error(context: &str, error: &meridian_picture::LoadError, quiet: bool) {
+    static WARNED_LOADER: AtomicBool = AtomicBool::new(false);
+    if matches!(error, meridian_picture::LoadError::Loader { .. }) {
+        if WARNED_LOADER.swap(true, Ordering::Relaxed) {
+            tracing::debug!("cannot decode {context}: {error}");
+        } else {
+            tracing::warn!("cannot decode {context}: {error}");
+        }
+        return;
+    }
+    if quiet {
+        tracing::debug!("cannot decode {context}: {error}");
+    } else {
+        tracing::warn!("cannot decode {context}: {error}");
+    }
+}
 
 const MAX_IN_FLIGHT_PICTURES: usize = 4;
 const MAX_CACHED_PICTURES: usize = 64;
@@ -458,9 +478,23 @@ impl Pictures {
                             Ok(Picture::Read {
                                 id, size, object, ..
                             }) => ThumbState::Read { id, size, object },
-                            _ => ThumbState::Unreadable,
+                            Ok(_) => ThumbState::Unreadable,
+                            Err(error) => {
+                                tracing::debug!(
+                                    "cannot hand thumbnail {} over: {error}",
+                                    path.display()
+                                );
+                                ThumbState::Unreadable
+                            }
                         },
-                        Err(_) => ThumbState::Unreadable,
+                        Err(error) => {
+                            warn_decode_error(
+                                &format!("thumbnail {}", path.display()),
+                                &error,
+                                true,
+                            );
+                            ThumbState::Unreadable
+                        }
                     };
                     if let Some(kept) = pictures.thumbnails.get_mut(&key) {
                         kept.state = state;
@@ -695,7 +729,7 @@ impl Pictures {
                 }
             }
             Err(error) => {
-                tracing::warn!("cannot decode memory image {:016x}: {error}", key.0);
+                warn_decode_error(&format!("memory image {:016x}", key.0), &error, false);
                 BytesState::Unreadable
             }
         };
@@ -856,7 +890,7 @@ impl Pictures {
                 }
             },
             Err(error) => {
-                tracing::warn!("cannot read {}: {error}", path.display());
+                warn_decode_error(&path.display().to_string(), &error, false);
                 Picture::Unreadable
             }
         };

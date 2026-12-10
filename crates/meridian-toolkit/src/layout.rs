@@ -36,8 +36,43 @@ const SPINNER: f32 = 16.0;
 const SLIDE_SPEED: f32 = 30.0;
 const SLIDES_PAST: f32 = 0.5;
 
+#[derive(Clone, Copy)]
+enum ParentWindow {
+    Direct,
+    Clear,
+    Clipped(Axis, f32, f32),
+}
+
 thread_local! {
     static SURFACE_WIDTH: Shared<f32> = const { Shared::new(f32::INFINITY) };
+    static INHERITED_WINDOW: Shared<ParentWindow> = const { Shared::new(ParentWindow::Direct) };
+}
+
+struct WindowGuard(ParentWindow);
+
+impl WindowGuard {
+    fn set(next: ParentWindow) -> Self {
+        Self(INHERITED_WINDOW.with(|slot| slot.replace(next)))
+    }
+}
+
+impl Drop for WindowGuard {
+    fn drop(&mut self) {
+        INHERITED_WINDOW.with(|slot| slot.set(self.0));
+    }
+}
+
+fn clip_window(window: Option<(Axis, f32, f32)>, place: Place) -> Option<(Axis, f32, f32)> {
+    let (axis, start, end) = window?;
+    let (origin, span) = match axis {
+        Axis::Across => (place.x, place.width),
+        Axis::Down => (place.y, place.height),
+    };
+    Some((
+        axis,
+        (start - origin).clamp(0.0, span),
+        (end - origin).clamp(0.0, span),
+    ))
 }
 
 fn surface_width() -> f32 {
@@ -70,6 +105,8 @@ impl<M> Node<M> {
     pub(crate) fn allocate(&mut self, given: Place, typesetter: &mut Typesetter) {
         self.take_shape();
         if let Some(corner) = self.layout.corner {
+            self.window = None;
+            let _window = WindowGuard::set(ParentWindow::Clear);
             self.allocate_at(corner, given, typesetter);
             return;
         }
@@ -98,12 +135,20 @@ impl<M> Node<M> {
             width,
             height: laid,
         };
-        if let Some((axis, start, end)) = self.window {
-            let moved = match axis {
-                Axis::Across => self.place.x - given.x,
-                Axis::Down => self.place.y - given.y,
-            };
-            self.window = Some((axis, start - moved, end - moved));
+        match INHERITED_WINDOW.with(Shared::get) {
+            ParentWindow::Direct => {
+                if let Some((axis, start, end)) = self.window {
+                    let moved = match axis {
+                        Axis::Across => self.place.x - given.x,
+                        Axis::Down => self.place.y - given.y,
+                    };
+                    self.window = Some((axis, start - moved, end - moved));
+                }
+            }
+            ParentWindow::Clear => self.window = None,
+            ParentWindow::Clipped(axis, start, end) => {
+                self.window = clip_window(Some((axis, start, end)), self.place);
+            }
         }
         self.lay_out_content(typesetter);
         self.place.height = height;
@@ -315,6 +360,7 @@ impl<M> Node<M> {
             } => Some(*shown),
             _ => None,
         };
+        let propagates = self.propagates_window();
         let is_boxed = matches!(self.shown, Shown::Boxed { .. });
         let mut result = Restless::Clean;
         for child in &mut self.children {
@@ -323,6 +369,9 @@ impl<M> Node<M> {
                 || active_only.is_some_and(|shown| child.key != Some(shown))
             {
                 continue;
+            }
+            if propagates {
+                child.window = clip_window(self.window, child.place);
             }
             match child.lay_out_restless(typesetter) {
                 Restless::Clean => {}
@@ -338,7 +387,7 @@ impl<M> Node<M> {
     }
 
     pub(crate) fn allocate_root(&mut self, given: Place, typesetter: &mut Typesetter) {
-        #[cfg(debug_assertions)]
+        #[cfg(feature = "verify-layout")]
         assert!(self.sums_cover(), "a view holds what its sums miss");
         let width = if self.handlers.whole_window() {
             f32::INFINITY
@@ -346,9 +395,10 @@ impl<M> Node<M> {
             given.width
         };
         let outer = SURFACE_WIDTH.replace(width);
+        let _window = WindowGuard::set(ParentWindow::Clear);
         self.sync_live_aspect();
         self.allocate(given, typesetter);
-        #[cfg(debug_assertions)]
+        #[cfg(feature = "verify-layout")]
         {
             let mut laid = Vec::new();
             self.places_in(&mut laid);
@@ -373,12 +423,33 @@ impl<M> Node<M> {
         }
     }
 
-    #[cfg(debug_assertions)]
+    #[cfg(feature = "verify-layout")]
     fn places_in(&self, places: &mut Vec<(Place, bool)>) {
         places.push((self.place, self.left_out));
         for child in &self.children {
             child.places_in(places);
         }
+    }
+
+    fn propagates_window(&self) -> bool {
+        matches!(
+            self.shown,
+            Shown::Boxed {
+                axis: Axis::Down,
+                ..
+            } | Shown::Overlay
+                | Shown::Stack { .. }
+                | Shown::Centred(_)
+        )
+    }
+
+    fn inner_window(&self) -> Option<(Axis, f32, f32)> {
+        let (axis, start, end) = self.window?;
+        let pad = match axis {
+            Axis::Across => self.layout.padding.left,
+            Axis::Down => self.layout.padding.top,
+        };
+        Some((axis, start - pad, end - pad))
     }
 
     fn allocate_content(&mut self, typesetter: &mut Typesetter) {
@@ -426,6 +497,24 @@ impl<M> Node<M> {
             *shown = shown_by_width(*below);
         }
         self.show_fitting(whole, typesetter);
+        #[cfg(debug_assertions)]
+        if let Shown::Stack {
+            shown,
+            narrow: None,
+            owned,
+            size_to_active,
+            ..
+        } = self.shown
+            && !(owned && size_to_active)
+            && !self.children.is_empty()
+            && !self.children.iter().any(|child| child.key == Some(shown))
+        {
+            tracing::warn!(
+                "stack at {} has {} children, none matching active key {shown:?}",
+                self.site,
+                self.children.len()
+            );
+        }
         let active_only = match self.shown {
             Shown::Stack {
                 owned: true,
@@ -472,6 +561,17 @@ impl<M> Node<M> {
             width,
             height,
         };
+        let next_window = if matches!(self.shown, Shown::Scroll(_)) {
+            ParentWindow::Direct
+        } else if self.propagates_window() {
+            match self.inner_window() {
+                Some((axis, start, end)) => ParentWindow::Clipped(axis, start, end),
+                None => ParentWindow::Clear,
+            }
+        } else {
+            ParentWindow::Clear
+        };
+        let _window = WindowGuard::set(next_window);
         match &mut self.shown {
             Shown::Empty | Shown::Icon(_) | Shown::Picture(_) | Shown::Spinner | Shown::Path(_) => {
             }

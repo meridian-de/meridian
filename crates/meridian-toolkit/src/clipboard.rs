@@ -1,13 +1,30 @@
-//! The clipboard as text fields use it: what the seat's selection holds,
-//! read as text when pasted, and text copied offered on it until something
-//! else is.
+//! Clipboard payloads ([`ClipboardImage`], [`ClipboardFiles`]) and Wayland
+//! data-device clipboard integration.
+//!
+//! Inside an [`App`](crate::App), prefer [`Sender::copy_text`](crate::Sender::copy_text),
+//! [`Sender::copy_files`](crate::Sender::copy_files),
+//! [`Sender::read_clipboard_text`](crate::Sender::read_clipboard_text),
+//! [`Sender::read_clipboard_image`](crate::Sender::read_clipboard_image), and
+//! [`Sender::read_clipboard_files`](crate::Sender::read_clipboard_files).
+//! Components holding a [`Display`] directly can also call
+//! [`Display::copy`](crate::Display::copy),
+//! [`Display::copy_primary`](crate::Display::copy_primary), and
+//! [`Display::copy_files`](crate::Display::copy_files).
+//!
+//! ```no_run
+//! use meridian_toolkit::prelude::*;
+//!
+//! fn copy_greeting(sender: &Sender<()>) {
+//!     sender.copy_text("Hello, world!");
+//! }
+//! ```
 
 use std::{
-    cell::{Cell, RefCell},
+    cell::Cell,
+    collections::VecDeque,
     os::fd::{AsFd, OwnedFd},
     rc::Rc,
     sync::{Arc, Mutex, PoisonError},
-    time::{Duration, Instant},
 };
 
 use rustix::{
@@ -54,19 +71,13 @@ const MAX_PER_WAKE: usize = 64 * 1024;
 // Matches the 64 MiB encoded image limit so clipboard screenshots fit while
 // bounding memory against a peer that streams indefinitely.
 const MAX_RECEIVED_BYTES: usize = 64 * 1024 * 1024;
-const MAX_WRITING: usize = 64;
-/// How long a paste may take nothing before a new one takes its place
-/// among the [`MAX_WRITING`]: a pipe never read gives way, one read
-/// slowly keeps its place.
-const STALLED: Duration = Duration::from_secs(10);
+// Caps simultaneous in-flight clipboard pipe reads so concurrent text/image/file
+// queries do not cancel each other while preventing unbounded fd retention.
+const MAX_CONCURRENT_READS: usize = 16;
 
-thread_local! {
-    static WRITING: RefCell<Vec<Place>> = const { RefCell::new(Vec::new()) };
-}
-
-struct Place {
-    moved: Rc<Cell<Instant>>,
-    source: Option<meridian_loop::Source>,
+struct ActiveRead {
+    done: Rc<Cell<bool>>,
+    _source: meridian_loop::Source,
 }
 
 /// Files held on the clipboard: their URIs and whether the operation is a
@@ -99,14 +110,14 @@ pub(crate) struct Clipboard {
     source: Option<WlDataSource>,
     own_text: Option<String>,
     own_files: Option<ClipboardFiles>,
-    reading: Option<meridian_loop::Source>,
+    reading: VecDeque<ActiveRead>,
     pub(crate) primary_manager: Option<ZwpPrimarySelectionDeviceManagerV1>,
     primary_device: Option<ZwpPrimarySelectionDeviceV1>,
     primary_devices: Vec<(ObjectId, ZwpPrimarySelectionDeviceV1)>,
     primary_offer: Option<ZwpPrimarySelectionOfferV1>,
     primary_source: Option<ZwpPrimarySelectionSourceV1>,
     primary_own_text: Option<String>,
-    primary_reading: Option<meridian_loop::Source>,
+    primary_reading: VecDeque<ActiveRead>,
 }
 
 pub(crate) struct Offered {
@@ -241,12 +252,16 @@ impl Display {
         let Some(text) = text_of(&offer) else {
             return;
         };
-        let reading = self.receive(&offer, text, "paste", |display, pasted| {
-            if let Some(pasted) = pasted {
-                display.pasted(pasted);
-            }
-        });
-        self.set_reading(reading);
+        let (done_flag, reading) =
+            self.receive_tracked(&offer, text, "paste", |display, pasted| {
+                if let Some(pasted) = pasted {
+                    display.pasted(pasted);
+                }
+            });
+        self.push_reading(reading.map(|source| ActiveRead {
+            done: done_flag,
+            _source: source,
+        }));
     }
 
     pub(crate) fn receive(
@@ -259,20 +274,40 @@ impl Display {
         self.receive_pipe(|fd| offer.receive(text.to_owned(), fd), name, done)
     }
 
-    fn set_reading(&self, reading: Option<meridian_loop::Source>) {
-        let previous = std::mem::replace(
-            &mut self.shared().heard.borrow_mut().clipboard.reading,
-            reading,
+    fn receive_tracked(
+        &self,
+        offer: &WlDataOffer,
+        text: &str,
+        name: &str,
+        done: impl FnOnce(&Self, Option<&[u8]>) + 'static,
+    ) -> (Rc<Cell<bool>>, Option<meridian_loop::Source>) {
+        let finished = Rc::new(Cell::new(false));
+        let mark = Rc::clone(&finished);
+        let source = self.receive_pipe(
+            |fd| offer.receive(text.to_owned(), fd),
+            name,
+            move |display, bytes| {
+                mark.set(true);
+                done(display, bytes);
+            },
         );
-        drop(previous);
+        (finished, source)
     }
 
-    fn set_primary_reading(&self, reading: Option<meridian_loop::Source>) {
-        let previous = std::mem::replace(
-            &mut self.shared().heard.borrow_mut().clipboard.primary_reading,
-            reading,
-        );
-        drop(previous);
+    fn push_reading(&self, reading: Option<ActiveRead>) {
+        let evicted = {
+            let mut heard = self.shared().heard.borrow_mut();
+            push_active_read(&mut heard.clipboard.reading, reading)
+        };
+        drop(evicted);
+    }
+
+    fn push_primary_reading(&self, reading: Option<ActiveRead>) {
+        let evicted = {
+            let mut heard = self.shared().heard.borrow_mut();
+            push_active_read(&mut heard.clipboard.primary_reading, reading)
+        };
+        drop(evicted);
     }
 
     fn receive_pipe(
@@ -321,8 +356,13 @@ impl Display {
     }
 
     /// Puts `text` on the clipboard, as the press or key last struck asks.
-    pub fn copy(&self, text: String) {
+    pub fn copy(&self, text: impl Into<String>) {
+        let text = text.into();
         let Some((_, serial)) = self.last_input() else {
+            #[cfg(debug_assertions)]
+            tracing::warn!(
+                "Display::copy ignored because no pointer or keyboard input serial has been received yet"
+            );
             return;
         };
         let shared = self.shared();
@@ -378,15 +418,24 @@ impl Display {
             done(None);
             return;
         };
-        let reading = self.receive(&offer, mime, "clipboard text", move |_, bytes| {
-            done(bytes.map(decode_utf8));
-        });
-        self.set_reading(reading);
+        let (done_flag, reading) =
+            self.receive_tracked(&offer, mime, "clipboard text", move |_, bytes| {
+                done(bytes.map(decode_utf8));
+            });
+        self.push_reading(reading.map(|source| ActiveRead {
+            done: done_flag,
+            _source: source,
+        }));
     }
 
     /// Puts `text` on the primary selection, as the press or key last struck asks.
-    pub fn copy_primary(&self, text: String) {
+    pub fn copy_primary(&self, text: impl Into<String>) {
+        let text = text.into();
         let Some((_, serial)) = self.last_input() else {
+            #[cfg(debug_assertions)]
+            tracing::warn!(
+                "Display::copy_primary ignored because no pointer or keyboard input serial has been received yet"
+            );
             return;
         };
         let shared = self.shared();
@@ -442,22 +491,35 @@ impl Display {
             done(None);
             return;
         };
+        let finished = Rc::new(Cell::new(false));
+        let mark = Rc::clone(&finished);
         let reading = self.receive_pipe(
             |fd| offer.receive(mime.to_owned(), fd),
             "primary selection",
             move |_, bytes| {
+                mark.set(true);
                 done(bytes.map(decode_utf8));
             },
         );
-        self.set_primary_reading(reading);
+        self.push_primary_reading(reading.map(|source| ActiveRead {
+            done: finished,
+            _source: source,
+        }));
     }
 
     /// Puts file `uris` on the clipboard, marked as `cut` or copied, as the
     /// press or key last struck asks.
-    pub fn copy_files(&self, uris: Vec<String>, cut: bool) {
+    pub fn copy_files(&self, uris: impl IntoIterator<Item = impl Into<String>>, cut: bool) {
+        let uris: Vec<String> = uris.into_iter().map(Into::into).collect();
         let files = ClipboardFiles { uris, cut };
         let shared = self.shared();
         let serial = self.last_input().map(|(_, serial)| serial);
+        #[cfg(debug_assertions)]
+        if serial.is_none() {
+            tracing::warn!(
+                "Display::copy_files kept locally only because no pointer or keyboard input serial has been received yet"
+            );
+        }
         let mut heard = shared.heard.borrow_mut();
         heard.clipboard.own_text = None;
         heard.clipboard.own_files = Some(files.clone());
@@ -520,13 +582,17 @@ impl Display {
             done(None);
             return;
         };
-        let reading = self.receive(&offer, &mime.clone(), "clipboard picture", |_, bytes| {
-            done(bytes.map(|bytes| ClipboardImage {
-                mime,
-                bytes: bytes.to_vec(),
-            }));
-        });
-        self.set_reading(reading);
+        let (done_flag, reading) =
+            self.receive_tracked(&offer, &mime.clone(), "clipboard picture", |_, bytes| {
+                done(bytes.map(|bytes| ClipboardImage {
+                    mime,
+                    bytes: bytes.to_vec(),
+                }));
+            });
+        self.push_reading(reading.map(|source| ActiveRead {
+            done: done_flag,
+            _source: source,
+        }));
     }
 
     /// Reads file URIs from the clipboard, calling `done` once they arrive.
@@ -555,19 +621,48 @@ impl Display {
             done(None);
             return;
         };
-        let reading = self.receive(&offer, mime, "clipboard files", move |_, bytes| {
-            let parsed = bytes.and_then(|bytes| {
-                let text = String::from_utf8_lossy(bytes);
-                if gnome_format {
-                    parse_copied_files(&text)
-                } else {
-                    parse_uri_list(&text)
-                }
+        let (done_flag, reading) =
+            self.receive_tracked(&offer, mime, "clipboard files", move |_, bytes| {
+                let parsed = bytes.and_then(|bytes| {
+                    let text = String::from_utf8_lossy(bytes);
+                    if gnome_format {
+                        parse_copied_files(&text)
+                    } else {
+                        parse_uri_list(&text)
+                    }
+                });
+                done(parsed);
             });
-            done(parsed);
-        });
-        self.set_reading(reading);
+        self.push_reading(reading.map(|source| ActiveRead {
+            done: done_flag,
+            _source: source,
+        }));
     }
+}
+
+fn push_active_read(
+    queue: &mut VecDeque<ActiveRead>,
+    reading: Option<ActiveRead>,
+) -> Vec<ActiveRead> {
+    let mut dropped = Vec::new();
+    let mut kept = VecDeque::with_capacity(queue.len() + usize::from(reading.is_some()));
+    for active in queue.drain(..) {
+        if active.done.get() {
+            dropped.push(active);
+        } else {
+            kept.push_back(active);
+        }
+    }
+    if let Some(reading) = reading {
+        while kept.len() >= MAX_CONCURRENT_READS {
+            if let Some(oldest) = kept.pop_front() {
+                dropped.push(oldest);
+            }
+        }
+        kept.push_back(reading);
+    }
+    *queue = kept;
+    dropped
 }
 
 fn decode_utf8(bytes: &[u8]) -> String {
@@ -727,119 +822,6 @@ fn append_bounded(pasted: &mut Zeroizing<Vec<u8>>, bytes: &[u8], limit: usize) -
     true
 }
 
-/// Writes `bytes` to `fd` on this thread's loop as it takes them, then
-/// closes it. Past [`MAX_WRITING`] writes waiting to be read, the one
-/// that has taken nothing for longest is closed for it once that is over
-/// [`STALLED`]; else `fd` is closed at once and that paste gets nothing.
-pub fn write_out(fd: OwnedFd, bytes: Arc<[u8]>) {
-    write_within(fd, bytes, STALLED);
-}
-
-fn write_within(fd: OwnedFd, bytes: Arc<[u8]>, stalled: Duration) {
-    let Some(writing) = Writing::start(fd, bytes, stalled) else {
-        tracing::debug!("a paste past {MAX_WRITING} being written gets nothing");
-        return;
-    };
-    if let Err(error) = rustix::fs::fcntl_setfl(&writing.fd, OFlags::NONBLOCK) {
-        tracing::warn!("cannot write what was copied as it is read: {error}");
-        return;
-    }
-    let waited = match writing.fd.try_clone() {
-        Ok(waited) => waited,
-        Err(error) => {
-            tracing::warn!("cannot write what was copied as it is read: {error}");
-            return;
-        }
-    };
-    let moved = Rc::clone(&writing.moved);
-    let mut writing = writing;
-    match meridian_loop::writable(waited, move || writing.more()) {
-        Ok(source) => WRITING.with_borrow_mut(|places| {
-            if let Some(place) = places
-                .iter_mut()
-                .find(|place| Rc::ptr_eq(&place.moved, &moved))
-            {
-                place.source = Some(source);
-            }
-        }),
-        Err(error) => tracing::warn!("cannot write what was copied as it is read: {error}"),
-    }
-}
-
-struct Writing {
-    moved: Rc<Cell<Instant>>,
-    fd: OwnedFd,
-    bytes: Arc<[u8]>,
-    written: usize,
-}
-
-impl Writing {
-    /// A place for a paste, given up by the one stalled longest past
-    /// `stalled` when they are all taken.
-    fn start(fd: OwnedFd, bytes: Arc<[u8]>, stalled: Duration) -> Option<Self> {
-        let now = Instant::now();
-        let given_up = WRITING.with_borrow_mut(|places| {
-            if places.len() < MAX_WRITING {
-                return Some(None);
-            }
-            let longest = (0..places.len()).min_by_key(|&at| places[at].moved.get())?;
-            (now.duration_since(places[longest].moved.get()) > stalled)
-                .then(|| Some(places.swap_remove(longest)))
-        })?;
-        // Dropped outside the borrow: ending its writes drops their
-        // `Writing`, which looks for its place.
-        drop(given_up);
-        let moved = Rc::new(Cell::new(now));
-        WRITING.with_borrow_mut(|places| {
-            places.push(Place {
-                moved: Rc::clone(&moved),
-                source: None,
-            });
-        });
-        Some(Self {
-            moved,
-            fd,
-            bytes,
-            written: 0,
-        })
-    }
-
-    fn more(&mut self) -> bool {
-        while self.written < self.bytes.len() {
-            let end = self.bytes.len().min(self.written + CHUNK);
-            match rustix::io::write(&self.fd, &self.bytes[self.written..end]) {
-                Ok(count) => {
-                    self.written += count;
-                    self.moved.set(Instant::now());
-                }
-                Err(Errno::AGAIN) => return true,
-                Err(Errno::INTR) => {}
-                Err(error) => {
-                    tracing::warn!("cannot write what was copied: {error}");
-                    break;
-                }
-            }
-        }
-        false
-    }
-}
-
-impl Drop for Writing {
-    fn drop(&mut self) {
-        let place = WRITING.with_borrow_mut(|places| {
-            let at = places
-                .iter()
-                .position(|place| Rc::ptr_eq(&place.moved, &self.moved))?;
-            Some(places.swap_remove(at))
-        });
-        // A place still held means the loop is dropping these writes
-        // itself, so they are not removed from it again.
-        if let Some(source) = place.and_then(|place| place.source) {
-            source.keep();
-        }
-    }
-}
-
 wayland_client::delegate_noop!(Heard: ignore WlDataDeviceManager);
 
 impl Dispatch<WlDataDevice, ()> for Heard {
@@ -910,7 +892,7 @@ impl Dispatch<WlDataSource, Copied> for Heard {
                     }
                     Copied::Files(files) => files_as_text(&files.uris).into_bytes().into(),
                 };
-                write_out(fd, bytes);
+                meridian_loop::write_fd(fd, bytes);
             }
             wl_data_source::Event::Cancelled => {
                 if heard.clipboard.source.as_ref() == Some(source) {
@@ -980,7 +962,7 @@ impl Dispatch<ZwpPrimarySelectionSourceV1, Arc<[u8]>> for Heard {
     ) {
         match event {
             zwp_primary_selection_source_v1::Event::Send { fd, .. } => {
-                write_out(fd, Arc::clone(text));
+                meridian_loop::write_fd(fd, Arc::clone(text));
             }
             zwp_primary_selection_source_v1::Event::Cancelled => {
                 if heard.clipboard.primary_source.as_ref() == Some(source) {
@@ -996,6 +978,11 @@ impl Dispatch<ZwpPrimarySelectionSourceV1, Arc<[u8]>> for Heard {
 
 #[cfg(test)]
 mod tests {
+    use std::{
+        cell::RefCell,
+        time::{Duration, Instant},
+    };
+
     use super::*;
 
     #[test]
@@ -1046,12 +1033,10 @@ mod tests {
 
         let mut looping = meridian_loop::Loop::new().expect("loop");
         let (read, write) = pipe_with(PipeFlags::CLOEXEC).expect("pipe");
-        write_out(write, Arc::from(&b"primary-text"[..]));
+        meridian_loop::write_fd(write, Arc::from(&b"primary-text"[..]));
         let mut buf = Vec::new();
         while buf.len() < b"primary-text".len() {
-            looping
-                .turn(Some(std::time::Duration::from_millis(50)))
-                .expect("turn");
+            looping.turn(Some(Duration::from_millis(50))).expect("turn");
             let mut tmp = [0_u8; 64];
             match rustix::io::read(&read, &mut tmp) {
                 Ok(0) => break,
@@ -1063,120 +1048,11 @@ mod tests {
         assert_eq!(decode_utf8(&buf), "primary-text");
     }
 
-    #[test]
-    fn pastes_never_read_hold_no_more_than_a_few_descriptors() {
-        let mut looping = meridian_loop::Loop::new().expect("loop");
-        let bytes: Arc<[u8]> = (0..1 << 20).map(|at: u32| at.to_le_bytes()[0]).collect();
-        let readers: Vec<OwnedFd> = (0..100)
-            .map(|_| {
-                let (read, write) =
-                    pipe_with(PipeFlags::CLOEXEC | PipeFlags::NONBLOCK).expect("pipe");
-                write_out(write, Arc::clone(&bytes));
-                read
-            })
-            .collect();
-        looping
-            .turn(Some(std::time::Duration::from_millis(10)))
-            .expect("turn");
-        let mut chunk = [0_u8; 64];
-        let ended: Vec<bool> = readers
-            .iter()
-            .map(|read| matches!(rustix::io::read(read, &mut chunk), Ok(0)))
-            .collect();
-        assert!(ended[..MAX_WRITING].iter().all(|ended| !ended));
-        assert!(ended[MAX_WRITING..].iter().all(|ended| *ended));
-
-        let mut read = chunk.to_vec();
-        let mut more = vec![0_u8; 1 << 16];
-        loop {
-            looping
-                .turn(Some(std::time::Duration::from_millis(10)))
-                .expect("turn");
-            match rustix::io::read(&readers[0], &mut more) {
-                Ok(0) => break,
-                Ok(count) => read.extend_from_slice(&more[..count]),
-                Err(Errno::AGAIN | Errno::INTR) => {}
-                Err(error) => panic!("read failed: {error}"),
-            }
-        }
-        assert_eq!(read, *bytes);
-
-        // The one read through leaves room for another.
-        let (again, write) = pipe_with(PipeFlags::CLOEXEC | PipeFlags::NONBLOCK).expect("pipe");
-        write_out(write, Arc::clone(&bytes));
-        looping
-            .turn(Some(std::time::Duration::from_millis(10)))
-            .expect("turn");
-        assert!(rustix::io::read(&again, &mut chunk).is_ok_and(|count| count > 0));
-    }
-
     fn turn_for(looping: &mut meridian_loop::Loop, long: Duration) {
         let until = Instant::now() + long;
         while Instant::now() < until {
             looping.turn(Some(Duration::from_millis(5))).expect("turn");
         }
-    }
-
-    fn drained(read: &OwnedFd, into: &mut Vec<u8>) -> bool {
-        let mut more = vec![0_u8; 1 << 16];
-        loop {
-            match rustix::io::read(read, &mut more) {
-                Ok(0) => return true,
-                Ok(count) => into.extend_from_slice(&more[..count]),
-                Err(Errno::AGAIN) => return false,
-                Err(Errno::INTR) => {}
-                Err(error) => panic!("read failed: {error}"),
-            }
-        }
-    }
-
-    /// A paste of `bytes` given up past `stalled`, and the end it is read
-    /// from.
-    fn pasted(bytes: &Arc<[u8]>, stalled: Duration) -> OwnedFd {
-        let (read, write) = pipe_with(PipeFlags::CLOEXEC | PipeFlags::NONBLOCK).expect("pipe");
-        write_within(write, Arc::clone(bytes), stalled);
-        read
-    }
-
-    #[test]
-    fn a_paste_stalled_too_long_gives_its_place_to_another() {
-        let stalled = Duration::from_millis(200);
-        let mut looping = meridian_loop::Loop::new().expect("loop");
-        let bytes: Arc<[u8]> = vec![7; 1 << 20].into();
-        let never_read: Vec<OwnedFd> = (0..MAX_WRITING).map(|_| pasted(&bytes, stalled)).collect();
-        turn_for(&mut looping, Duration::from_millis(10));
-        let refused = pasted(&bytes, stalled);
-        assert!(drained(&refused, &mut Vec::new()), "a place given up early");
-
-        turn_for(&mut looping, stalled + Duration::from_millis(50));
-        let taken = pasted(&bytes, stalled);
-        turn_for(&mut looping, Duration::from_millis(10));
-        let mut read = Vec::new();
-        assert!(!drained(&taken, &mut read) && !read.is_empty());
-        let closed = never_read
-            .iter()
-            .filter(|read| drained(read, &mut Vec::new()))
-            .count();
-        assert_eq!(closed, 1);
-    }
-
-    #[test]
-    fn a_paste_read_slowly_keeps_its_place() {
-        let stalled = Duration::from_millis(200);
-        let mut looping = meridian_loop::Loop::new().expect("loop");
-        let bytes: Arc<[u8]> = (0..1 << 20).map(|at: u32| at.to_le_bytes()[0]).collect();
-        let slow = pasted(&bytes, stalled);
-        let mut others: Vec<OwnedFd> = (1..MAX_WRITING).map(|_| pasted(&bytes, stalled)).collect();
-        let mut read = Vec::new();
-        for _ in 0..100 {
-            if drained(&slow, &mut read) {
-                break;
-            }
-            // Each a while after the last, as the others stall.
-            turn_for(&mut looping, Duration::from_millis(50));
-            others.push(pasted(&bytes, stalled));
-        }
-        assert_eq!(read, *bytes);
     }
 
     #[test]
@@ -1229,5 +1105,77 @@ mod tests {
         });
         assert!(source.is_none());
         assert_eq!(*failed.borrow(), [None]);
+    }
+
+    #[test]
+    fn push_active_read_preserves_concurrent_reads_and_evicts_oldest_over_limit() {
+        let mut looping = meridian_loop::Loop::new().expect("loop");
+        let mut queue = VecDeque::new();
+
+        let start_read = |results: &Rc<RefCell<Vec<Option<Vec<u8>>>>>| {
+            let (read, write) = pipe_with(PipeFlags::CLOEXEC).expect("pipe");
+            let done = Rc::new(Cell::new(false));
+            let mark = Rc::clone(&done);
+            let out = Rc::clone(results);
+            let source = read_pipe(read, "test", 128, move |bytes| {
+                mark.set(true);
+                out.borrow_mut().push(bytes.map(<[u8]>::to_vec));
+            })
+            .expect("pipe registered");
+            (
+                ActiveRead {
+                    done,
+                    _source: source,
+                },
+                write,
+            )
+        };
+
+        // Two concurrent reads both stay alive and deliver their payloads.
+        let first_out = Rc::new(RefCell::new(Vec::new()));
+        let second_out = Rc::new(RefCell::new(Vec::new()));
+        let (first, first_write) = start_read(&first_out);
+        let (second, second_write) = start_read(&second_out);
+        assert!(push_active_read(&mut queue, Some(first)).is_empty());
+        assert!(push_active_read(&mut queue, Some(second)).is_empty());
+        assert_eq!(queue.len(), 2);
+        assert!(first_out.borrow().is_empty());
+        assert!(second_out.borrow().is_empty());
+
+        let _ = rustix::io::write(&first_write, b"first");
+        drop(first_write);
+        let _ = rustix::io::write(&second_write, b"second");
+        drop(second_write);
+        turn_for(&mut looping, Duration::from_millis(20));
+        assert_eq!(*first_out.borrow(), [Some(b"first".to_vec())]);
+        assert_eq!(*second_out.borrow(), [Some(b"second".to_vec())]);
+
+        // Pushing past MAX_CONCURRENT_READS evicts only the oldest in-flight read.
+        let mut writers = Vec::new();
+        let mut outs = Vec::new();
+        for _ in 0..MAX_CONCURRENT_READS {
+            let out = Rc::new(RefCell::new(Vec::new()));
+            let (active, writer) = start_read(&out);
+            let evicted = push_active_read(&mut queue, Some(active));
+            drop(evicted);
+            writers.push(writer);
+            outs.push(out);
+        }
+        assert_eq!(queue.len(), MAX_CONCURRENT_READS);
+
+        let extra_out = Rc::new(RefCell::new(Vec::new()));
+        let (extra, extra_writer) = start_read(&extra_out);
+        let evicted = push_active_read(&mut queue, Some(extra));
+        assert_eq!(evicted.len(), 1);
+        drop(evicted);
+        assert_eq!(*outs[0].borrow(), [None]);
+        for out in &outs[1..] {
+            assert!(out.borrow().is_empty());
+        }
+        assert!(extra_out.borrow().is_empty());
+
+        drop(writers);
+        drop(extra_writer);
+        queue.clear();
     }
 }

@@ -1,14 +1,29 @@
 //! Hardware-accelerated video player widget, first-frame poster extraction
 //! (MP4 and WebM/MKV: H.264 / H.265 / VP8 / VP9 / AV1 + AAC / Opus / Vorbis),
 //! and realtime video codec handles for calls.
+//!
+//! Requires the `video` Cargo feature.
+//!
+//! ```no_run
+//! use meridian_toolkit::video::{VideoPlayer, video_player};
+//!
+//! fn player_view(player: &VideoPlayer) -> meridian_toolkit::View<()> {
+//!     video_player(player, |_| ())
+//! }
+//! ```
 
 mod worker;
 
 use std::{
+    any::Any,
+    cell::RefCell,
+    fmt,
+    hash::{Hash, Hasher},
     io,
     path::Path,
+    rc::Rc,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{self, Sender},
     },
@@ -20,8 +35,8 @@ use meridian_canvas::Transform;
 use meridian_style::Tier;
 use meridian_text::Font;
 use meridian_video::{
-    container::{MediaError, MediaIndex},
-    decode::{DecodeBuffers, DecodeError, Decoder, Fed, cpu::CpuDecoder},
+    container::MediaIndex,
+    decode::{DecodeBuffers, Decoder, Fed, cpu::CpuDecoder},
 };
 pub use meridian_video::{
     decode::VideoCodec,
@@ -37,7 +52,10 @@ use crate::{
     FrameSink, View,
     button::icon_button,
     controls::slider,
+    error::ArcError,
     i18n::tr,
+    sender::Sender as AppSender,
+    subscription::Subscription,
     view::{
         Align, Insets, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial,
         frame_sink_contain, label,
@@ -46,22 +64,37 @@ use crate::{
 
 use self::worker::{Command, ScrubState, SharedState, bgrx_to_rgba_in_place};
 
-#[derive(Debug, thiserror::Error)]
+/// Why opening, decoding, or encoding a video frame failed.
+#[derive(Debug, Clone, thiserror::Error)]
+#[non_exhaustive]
 pub enum VideoError {
-    #[error(transparent)]
-    Media(#[from] MediaError),
-    #[error(transparent)]
-    Decode(#[from] DecodeError),
-    #[error(transparent)]
-    Io(#[from] io::Error),
+    #[error("video container error: {0}")]
+    Media(#[source] ArcError),
+    #[error("video decode error: {0}")]
+    Decode(#[source] ArcError),
+    #[error("video I/O error: {0}")]
+    Io(#[source] Arc<io::Error>),
     #[error("PNG encoding failed: {0}")]
-    Png(String),
+    Png(#[source] ArcError),
     #[error("video track produced no decoded frame")]
     NoFrames,
+    #[error("invalid video frame dimensions {width}x{height}")]
+    InvalidDimensions { width: u32, height: u32 },
+    #[error("timed out waiting for video decoder to produce a frame")]
+    Timeout,
+    #[error("video decoder produced an unsupported pixel format")]
+    UnsupportedPixelFormat,
+}
+
+impl From<io::Error> for VideoError {
+    fn from(error: io::Error) -> Self {
+        Self::Io(Arc::new(error))
+    }
 }
 
 /// User actions emitted by [`video_player`] and [`VideoPlayer::controls`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum VideoEvent {
     TogglePlay,
     /// Live seek-bar drag preview (updates displayed scrub time without seeking the decoder).
@@ -73,6 +106,7 @@ pub enum VideoEvent {
 
 /// Snapshot of a [`VideoPlayer`]'s playback state for rendering UI controls.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct VideoState {
     pub playing: bool,
     pub ended: bool,
@@ -86,7 +120,8 @@ pub struct VideoState {
 }
 
 /// Decoded first frame of a video file, ready for gallery thumbnails or preview images.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PosterFrame {
     pub width: u32,
     pub height: u32,
@@ -103,12 +138,16 @@ impl PosterFrame {
     /// # Errors
     /// When pixel dimensions do not match `rgba` or PNG encoding fails.
     pub fn to_png(&self) -> Result<Vec<u8>, VideoError> {
+        let invalid = || VideoError::InvalidDimensions {
+            width: self.width,
+            height: self.height,
+        };
         let expected = (self.width as usize)
             .checked_mul(self.height as usize)
             .and_then(|px| px.checked_mul(4))
-            .ok_or(VideoError::NoFrames)?;
+            .ok_or_else(invalid)?;
         if self.width == 0 || self.height == 0 || self.rgba.len() < expected {
-            return Err(VideoError::NoFrames);
+            return Err(invalid());
         }
         let (out_w, out_h, pixels) = transform_rgba(
             &self.rgba[..expected],
@@ -122,13 +161,13 @@ impl PosterFrame {
         encoder.set_depth(png::BitDepth::Eight);
         let mut writer = encoder
             .write_header()
-            .map_err(|err| VideoError::Png(err.to_string()))?;
+            .map_err(|err| VideoError::Png(ArcError::new(err)))?;
         writer
             .write_image_data(&pixels)
-            .map_err(|err| VideoError::Png(err.to_string()))?;
+            .map_err(|err| VideoError::Png(ArcError::new(err)))?;
         writer
             .finish()
-            .map_err(|err| VideoError::Png(err.to_string()))?;
+            .map_err(|err| VideoError::Png(ArcError::new(err)))?;
         Ok(out)
     }
 }
@@ -145,10 +184,14 @@ const POSTER_HARDWARE_DEADLINE: Duration = Duration::from_secs(2);
 /// software decode is unavailable or rejects a profile (such as High-profile
 /// H.264 on OpenH264-only systems).
 ///
+/// Performs synchronous disk I/O and decoding (up to 2 seconds when waiting on
+/// a hardware decoder); call from a background thread or [`crate::Sender::spawn`].
+///
 /// # Errors
 /// When the file cannot be demuxed or decoded by any available decoder.
 pub fn extract_poster(path: impl AsRef<Path>) -> Result<PosterFrame, VideoError> {
-    let (index, mut file) = MediaIndex::open(path)?;
+    let (index, mut file) =
+        MediaIndex::open(path).map_err(|err| VideoError::Media(ArcError::new(err)))?;
     if index.video.samples.is_empty() {
         return Err(VideoError::NoFrames);
     }
@@ -158,7 +201,7 @@ pub fn extract_poster(path: impl AsRef<Path>) -> Result<PosterFrame, VideoError>
             Ok(poster) => return Ok(poster),
             Err(err) => err,
         },
-        Err(err) => VideoError::Decode(err),
+        Err(err) => VideoError::Decode(ArcError::new(err)),
     };
     if let Some(nal_codec) = index.video.codec.as_nal_codec() {
         let largest = index.video.largest_packet_bytes();
@@ -168,7 +211,9 @@ pub fn extract_poster(path: impl AsRef<Path>) -> Result<PosterFrame, VideoError>
             return Ok(poster);
         }
         let mut first_packet = Vec::new();
-        index.read_video_packet(&mut file, 0, true, &mut first_packet)?;
+        index
+            .read_video_packet(&mut file, 0, true, &mut first_packet)
+            .map_err(|err| VideoError::Media(ArcError::new(err)))?;
         if let Some(mut vulkan) = worker::open_vulkan_decoder(
             nal_codec,
             &first_packet,
@@ -192,8 +237,12 @@ fn decode_first_vulkan_poster(
     let mut ready_slot = None;
     for sample_idx in 0..max_probe {
         let include_sets = sample_idx == 0 || index.video.samples[sample_idx].keyframe;
-        index.read_video_packet(file, sample_idx, include_sets, &mut packet)?;
-        let _ = decoder.feed(sample_idx as u64, &packet)?;
+        index
+            .read_video_packet(file, sample_idx, include_sets, &mut packet)
+            .map_err(|err| VideoError::Media(ArcError::new(err)))?;
+        let _ = decoder
+            .feed(sample_idx as u64, &packet)
+            .map_err(|err| VideoError::Decode(ArcError::new(err)))?;
         if let Some((slot, _)) = decoder.take() {
             ready_slot = Some(slot);
             break;
@@ -207,22 +256,17 @@ fn decode_first_vulkan_poster(
     let planes = decoder.buffers().get(slot).ok_or(VideoError::NoFrames)?;
     let width = planes.width;
     let height = planes.height;
-    let stride = planes.planes.first().ok_or(VideoError::NoFrames)?.2 as usize;
-    let raw = decoder
-        .read_back_slot(slot)
-        .map_err(meridian_video::decode::DecodeError::Gpu)?;
-    let row_bytes = (width as usize)
-        .checked_mul(4)
-        .ok_or(VideoError::NoFrames)?;
-    let required_src = stride
-        .checked_mul(height as usize)
-        .ok_or(VideoError::NoFrames)?;
+    let invalid = || VideoError::InvalidDimensions { width, height };
+    let stride = planes.planes.first().ok_or_else(invalid)?.2 as usize;
+    let raw = decoder.read_back_slot(slot).map_err(|err| {
+        VideoError::Decode(ArcError::new(meridian_video::decode::DecodeError::Gpu(err)))
+    })?;
+    let row_bytes = (width as usize).checked_mul(4).ok_or_else(invalid)?;
+    let required_src = stride.checked_mul(height as usize).ok_or_else(invalid)?;
     if stride < row_bytes || raw.len() < required_src {
-        return Err(VideoError::NoFrames);
+        return Err(invalid());
     }
-    let total_dst = row_bytes
-        .checked_mul(height as usize)
-        .ok_or(VideoError::NoFrames)?;
+    let total_dst = row_bytes.checked_mul(height as usize).ok_or_else(invalid)?;
     let mut rgba = vec![0u8; total_dst];
     for row in 0..(height as usize) {
         let src = &raw[row * stride..row * stride + row_bytes];
@@ -274,8 +318,13 @@ fn decode_first_poster(
     let mut sample_idx = 0usize;
     while sample_idx < max_probe {
         let include_sets = sample_idx == 0 || index.video.samples[sample_idx].keyframe;
-        index.read_video_packet(file, sample_idx, include_sets, &mut packet)?;
-        match decoder.feed(sample_idx as u64, &packet)? {
+        index
+            .read_video_packet(file, sample_idx, include_sets, &mut packet)
+            .map_err(|err| VideoError::Media(ArcError::new(err)))?;
+        match decoder
+            .feed(sample_idx as u64, &packet)
+            .map_err(|err| VideoError::Decode(ArcError::new(err)))?
+        {
             Fed::Accepted | Fed::Skipped => {
                 sample_idx += 1;
             }
@@ -285,17 +334,28 @@ fn decode_first_poster(
                 }
             }
         }
-        if let Some((slot, _)) = decoder.take()? {
+        if let Some((slot, _)) = decoder
+            .take()
+            .map_err(|err| VideoError::Decode(ArcError::new(err)))?
+        {
             return read_poster_slot(decoder, slot, index);
         }
     }
-    decoder.flush()?;
+    decoder
+        .flush()
+        .map_err(|err| VideoError::Decode(ArcError::new(err)))?;
     loop {
-        if let Some((slot, _)) = decoder.take()? {
+        if let Some((slot, _)) = decoder
+            .take()
+            .map_err(|err| VideoError::Decode(ArcError::new(err)))?
+        {
             return read_poster_slot(decoder, slot, index);
         }
-        if decoder.ready_on().is_none() || Instant::now() >= deadline {
+        if decoder.ready_on().is_none() {
             return Err(VideoError::NoFrames);
+        }
+        if Instant::now() >= deadline {
+            return Err(VideoError::Timeout);
         }
         poll_decoder_until(decoder, deadline);
     }
@@ -303,6 +363,9 @@ fn decode_first_poster(
 
 /// Extracts the first decodable frame of an MP4, MKV, or `WebM` file directly as
 /// upright PNG bytes and its duration, ready for [`crate::fitted_picture_bytes`].
+///
+/// Performs synchronous disk I/O and decoding; call from a background thread or
+/// [`crate::Sender::spawn`].
 ///
 /// # Errors
 /// When the file cannot be demuxed, decoded, or PNG-encoded.
@@ -374,9 +437,9 @@ fn read_dmabuf_poster(
         release: None,
     };
     let Some(pixels) = frame.read_linear_pixels()? else {
-        return Err(VideoError::NoFrames);
+        return Err(VideoError::UnsupportedPixelFormat);
     };
-    let Some((_, mut rgba)) = crate::camera::camera_pixels_to_argb8888_with_color(
+    let Some((_, mut rgba)) = crate::camera::pixels_to_argb8888_with_color(
         pixels.format,
         planes.width,
         planes.height,
@@ -385,7 +448,7 @@ fn read_dmabuf_poster(
         pixels.full_range,
         &pixels.bytes,
     ) else {
-        return Err(VideoError::NoFrames);
+        return Err(VideoError::UnsupportedPixelFormat);
     };
     bgrx_to_rgba_in_place(&mut rgba);
     Ok(PosterFrame {
@@ -402,24 +465,76 @@ fn read_dmabuf_poster(
 ///
 /// Frames are pushed directly from a background decode thread into `FrameSink`
 /// without rebuilding views; display rotation metadata is applied on the GPU via
-/// [`Transform`].
-pub struct VideoPlayer {
+/// [`Transform`]. Clones share the same underlying playback worker.
+#[derive(Clone)]
+pub struct VideoPlayer(Rc<VideoPlayerInner>);
+
+struct VideoPlayerInner {
     sink: FrameSink,
     coded_size: (u32, u32),
     transform: Transform,
     shared: Arc<SharedState>,
     commands: Sender<Command>,
-    worker: Option<JoinHandle<()>>,
+    worker: RefCell<Option<JoinHandle<()>>>,
+}
+
+impl PartialEq for VideoPlayer {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for VideoPlayer {}
+
+impl Hash for VideoPlayer {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        Rc::as_ptr(&self.0).hash(state);
+    }
+}
+
+impl fmt::Debug for VideoPlayer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("VideoPlayer")
+            .field("coded_size", &self.0.coded_size)
+            .field("transform", &self.0.transform)
+            .finish()
+    }
 }
 
 impl VideoPlayer {
     /// Opens an MP4, MKV, or `WebM` file for playback into `sink`, displaying the
     /// first frame paused.
     ///
+    /// Reads container headers synchronously; prefer [`Self::open_async`] when
+    /// opening files directly on the UI thread.
+    ///
     /// # Errors
     /// When the file cannot be opened or parsed, or the playback thread fails to start.
     pub fn open(path: impl AsRef<Path>, sink: FrameSink) -> Result<Self, VideoError> {
         Self::open_inner(path.as_ref(), sink, None)
+    }
+
+    /// Opens an MP4, MKV, or `WebM` file for playback into `sink` without
+    /// blocking the UI thread while parsing container headers.
+    ///
+    /// # Errors
+    /// When the file cannot be opened or parsed, or the playback thread fails to start.
+    pub async fn open_async(path: impl AsRef<Path>, sink: FrameSink) -> Result<Self, VideoError> {
+        let path = path.as_ref().to_path_buf();
+        let media_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("Video")
+            .to_owned();
+        let (index, file) = meridian_loop::off_thread(move || MediaIndex::open(&path))
+            .await
+            .map_err(|_| {
+                VideoError::Io(Arc::new(io::Error::other(
+                    "video index loader thread panicked",
+                )))
+            })?
+            .map_err(|err| VideoError::Media(ArcError::new(err)))?;
+        Self::from_index(index, file, &media_name, sink, None)
     }
 
     /// Opens an MP4, MKV, or `WebM` file for playback into `sink` and calls `notify`
@@ -441,7 +556,23 @@ impl VideoPlayer {
         sink: FrameSink,
         notify: Option<Box<dyn Fn() + Send + Sync>>,
     ) -> Result<Self, VideoError> {
-        let (index, file) = MediaIndex::open(path)?;
+        let (index, file) =
+            MediaIndex::open(path).map_err(|err| VideoError::Media(ArcError::new(err)))?;
+        let media_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("Video")
+            .to_owned();
+        Self::from_index(index, file, &media_name, sink, notify)
+    }
+
+    fn from_index(
+        index: MediaIndex,
+        file: std::fs::File,
+        media_name: &str,
+        sink: FrameSink,
+        notify: Option<Box<dyn Fn() + Send + Sync>>,
+    ) -> Result<Self, VideoError> {
         if index.video.samples.is_empty() {
             return Err(VideoError::NoFrames);
         }
@@ -459,12 +590,9 @@ impl VideoPlayer {
             duration_ms: AtomicU64::new(duration_ms),
             error: Mutex::new(None),
             notify,
+            watchers: Mutex::new(Vec::new()),
         });
-        let media_name = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("Video")
-            .to_owned();
+        let media_name = media_name.to_owned();
         let pusher = sink.pusher();
         let (commands, rx) = mpsc::channel();
         let worker_shared = Arc::clone(&shared);
@@ -473,29 +601,34 @@ impl VideoPlayer {
             .spawn(move || {
                 worker::run(index, file, pusher, worker_shared, rx, &media_name);
             })?;
-        Ok(Self {
+        Ok(Self(Rc::new(VideoPlayerInner {
             sink,
             coded_size,
             transform,
             shared,
             commands,
-            worker: Some(worker),
-        })
+            worker: RefCell::new(Some(worker)),
+        })))
     }
 
     /// Starts or resumes playback.
     pub fn play(&self) {
-        let _ = self.commands.send(Command::Play);
+        let _ = self.0.commands.send(Command::Play);
     }
 
     /// Pauses playback at the current frame.
     pub fn pause(&self) {
-        let _ = self.commands.send(Command::Pause);
+        let _ = self.0.commands.send(Command::Pause);
+    }
+
+    /// Stops playback immediately and asks the decode worker thread to exit.
+    pub fn stop(&self) {
+        let _ = self.0.commands.send(Command::Stop);
     }
 
     /// Toggles between playing and paused states.
     pub fn toggle_play(&self) {
-        if self.shared.playing.load(Ordering::Acquire) {
+        if self.0.shared.playing.load(Ordering::Acquire) {
             self.pause();
         } else {
             self.play();
@@ -505,25 +638,25 @@ impl VideoPlayer {
     /// Previews a scrub position while dragging the seek bar without seeking the
     /// underlying decoder until [`Self::seek`] is called.
     pub fn scrub(&self, position: Duration) {
-        let _ = self.shared.set_scrub(position);
+        let _ = self.0.shared.set_scrub(position);
     }
 
     /// Seeks to `position` (clamped to the video's duration).
     pub fn seek(&self, position: Duration) {
         // Hold the target position in `scrub` until the worker finishes `seek_to`
         // so the seek bar does not snap back to the pre-seek timestamp mid-decode.
-        let generation = self.shared.set_scrub(position);
-        let _ = self.commands.send(Command::Seek(position, generation));
+        let generation = self.0.shared.set_scrub(position);
+        let _ = self.0.commands.send(Command::Seek(position, generation));
     }
 
     /// Mutes or unmutes audio playback.
     pub fn set_muted(&self, muted: bool) {
-        let _ = self.commands.send(Command::SetMuted(muted));
+        let _ = self.0.commands.send(Command::SetMuted(muted));
     }
 
     /// Toggles audio mute.
     pub fn toggle_mute(&self) {
-        let muted = self.shared.muted.load(Ordering::Acquire);
+        let muted = self.0.shared.muted.load(Ordering::Acquire);
         self.set_muted(!muted);
     }
 
@@ -537,41 +670,48 @@ impl VideoPlayer {
         }
     }
 
+    /// Subscribes to playback state snapshots whenever position, play/pause,
+    /// end-of-stream, or error state changes.
+    pub fn updates(&self) -> Subscription<VideoState> {
+        Subscription::new(self.clone(), watch_updates)
+    }
+
     /// Current playback state snapshot.
     pub fn state(&self) -> VideoState {
         let position_ms = self
+            .0
             .shared
             .scrub_position_ms()
-            .unwrap_or_else(|| self.shared.position_ms.load(Ordering::Acquire));
+            .unwrap_or_else(|| self.0.shared.position_ms.load(Ordering::Acquire));
         VideoState {
-            playing: self.shared.playing.load(Ordering::Acquire),
-            ended: self.shared.ended.load(Ordering::Acquire),
-            muted: self.shared.muted.load(Ordering::Acquire),
-            has_audio: self.shared.has_audio.load(Ordering::Acquire),
+            playing: self.0.shared.playing.load(Ordering::Acquire),
+            ended: self.0.shared.ended.load(Ordering::Acquire),
+            muted: self.0.shared.muted.load(Ordering::Acquire),
+            has_audio: self.0.shared.has_audio.load(Ordering::Acquire),
             position: Duration::from_millis(position_ms),
-            duration: Duration::from_millis(self.shared.duration_ms.load(Ordering::Acquire)),
-            coded_size: self.coded_size,
-            transform: self.transform,
-            error: self.shared.error_message(),
+            duration: Duration::from_millis(self.0.shared.duration_ms.load(Ordering::Acquire)),
+            coded_size: self.0.coded_size,
+            transform: self.0.transform,
+            error: self.0.shared.error_message(),
         }
     }
 
     /// The underlying [`FrameSink`] displaying decoded video frames.
     pub fn sink(&self) -> &FrameSink {
-        &self.sink
+        &self.0.sink
     }
 
     /// Display rotation parsed from the container metadata.
     pub fn transform(&self) -> Transform {
-        self.transform
+        self.0.transform
     }
 
     /// Video picture surface alone (`FrameFit::Contain` + GPU `tkhd` rotation),
     /// suitable as the stage of a [`crate::Lightbox`].
     #[track_caller]
     pub fn surface<M>(&self) -> View<M> {
-        frame_sink_contain(&self.sink)
-            .image_transform(self.transform)
+        frame_sink_contain(&self.0.sink)
+            .image_transform(self.0.transform)
             .expand()
     }
 
@@ -646,13 +786,34 @@ impl VideoPlayer {
     }
 }
 
-impl Drop for VideoPlayer {
+impl Drop for VideoPlayerInner {
     fn drop(&mut self) {
         let _ = self.commands.send(Command::Stop);
         // Detach instead of joining on the UI main loop: the worker may be
         // waiting on main-loop dmabuf release callbacks or PipeWire teardown.
-        drop(self.worker.take());
+        drop(self.worker.borrow_mut().take());
     }
+}
+
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "Subscription::new requires an Option<Box<dyn Any>> starter"
+)]
+fn watch_updates(player: VideoPlayer, sender: AppSender<VideoState>) -> Option<Box<dyn Any>> {
+    let (tx, rx) = async_channel::bounded::<()>(1);
+    player
+        .0
+        .shared
+        .watchers
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(tx);
+    let task = meridian_loop::Task::start(async move {
+        while rx.recv().await.is_ok() {
+            sender.send(player.state());
+        }
+    });
+    Some(Box::new(task))
 }
 
 /// Complete video player widget combining [`VideoPlayer::surface`] with overlaid
@@ -750,7 +911,7 @@ mod tests {
     #[test]
     fn extract_poster_errors_cleanly_on_missing_file() {
         let err = extract_poster("/nonexistent/meridian-video-test.mp4");
-        assert!(matches!(err, Err(VideoError::Media(MediaError::Io(_)))));
+        assert!(matches!(err, Err(VideoError::Media(_))));
     }
 
     #[test]
@@ -783,6 +944,7 @@ mod tests {
             duration_ms: AtomicU64::new(5000),
             error: Mutex::new(None),
             notify: Some(Box::new(move || flag.store(true, Ordering::Release))),
+            watchers: Mutex::new(Vec::new()),
         };
         shared.set_error("decoder failed".to_owned());
         assert!(!shared.playing.load(Ordering::Acquire));
@@ -803,7 +965,8 @@ mod tests {
     #[test]
     fn read_poster_slot_reads_linear_dmabuf_nv12() {
         use meridian_video::{
-            container::MediaVideoTrack, gpu::Planes, mp4::Orientation, nal::ParameterSets,
+            container::MediaVideoTrack, decode::DecodeError, gpu::Planes, mp4::Orientation,
+            nal::ParameterSets,
         };
         use rustix::fs::{MemfdFlags, memfd_create};
         use std::{io::Write, os::fd::OwnedFd};
@@ -870,6 +1033,7 @@ mod tests {
 
     #[test]
     fn poll_decoder_until_waits_past_single_slice_for_async_readiness() {
+        use meridian_video::decode::DecodeError;
         use std::{
             io::Write,
             os::{

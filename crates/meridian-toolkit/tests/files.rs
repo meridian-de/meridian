@@ -21,12 +21,11 @@ fn saver() {
         return;
     }
     let saved = crate::looping::on_loop(|| {
-        crate::looping::block_on(files::save(Saving {
-            title: "Save Log",
-            name: "log.txt",
-            folder: Some(Path::new("/var/tmp/logs")),
-            filters: &[("Text", &["text/plain"])],
-        }))
+        crate::looping::block_on(files::save(
+            Saving::new("Save Log", "log.txt")
+                .folder(Path::new("/var/tmp/logs"))
+                .filter("Text", ["text/plain"]),
+        ))
     })
     .unwrap();
     match saved.unwrap() {

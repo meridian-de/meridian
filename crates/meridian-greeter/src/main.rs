@@ -21,9 +21,12 @@ use meridian_face::{
 };
 use meridian_loop::bus;
 use meridian_toolkit::{
-    Align, Component, Context, Display, Locking, Output, Running, Secret, Sender, SessionLock,
-    Surface, View, WidgetInput, WidgetLayout, WidgetMaterial, avatar, label, lock_surface, row,
+    Align, Context, Display, Secret, Sender, View, Widget, WidgetInput, WidgetLayout, avatar,
+    label, row,
     style::Choices,
+    surface::{
+        Component, Locking, Output, Running, SessionLock, Surface, WidgetMaterial, lock_surface,
+    },
 };
 
 const DM: &str = "the display manager";
@@ -487,7 +490,8 @@ impl Greeter {
             let shown = user.real_name.as_deref().unwrap_or(&user.name);
             menu_row(
                 row![
-                    avatar(PERSON_AVATAR, shown).picture(picture(user).as_deref()),
+                    avatar(shown, PERSON_AVATAR)
+                        .when_some(picture(user).as_deref(), meridian_toolkit::Avatar::picture),
                     label(shown).align(Align::Start, Align::Center),
                 ]
                 .spacing(12.0)

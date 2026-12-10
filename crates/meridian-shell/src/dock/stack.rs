@@ -14,8 +14,8 @@ use meridian_config::groups;
 use meridian_desktop::exec::{path_of_uri, uri_of_path};
 use meridian_files::user;
 use meridian_toolkit::{
-    Align, Axis, Font, Insets, Timer, View, Widget, WidgetInput, WidgetLayout, WidgetLook,
-    WidgetMaterial, column, grid, label, overlay, scroll, style::DIM,
+    Align, Axis, Font, Insets, Timer, View, Widget, WidgetInput, WidgetLayout, WidgetLook, column,
+    grid, label, overlay, scroll, style::DIM, surface::WidgetMaterial,
 };
 
 use super::{Message, Row, STACK_KEY, items::Item, menus::Choice};

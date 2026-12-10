@@ -7,11 +7,17 @@ use crate::{
     view::Widget,
 };
 
-/// What assistive technologies are told of a widget.
+/// What assistive technologies are told of a widget, plus hover tooltips.
+///
+/// See also [`Widget`], [`WidgetLayout`](crate::WidgetLayout),
+/// [`WidgetLook`](crate::WidgetLook), [`WidgetInput`](crate::WidgetInput),
+/// and [`WidgetMotion`](crate::WidgetMotion).
 pub trait WidgetAccess: Widget {
     /// Names what it does in `text`, on a card under it once the pointer
     /// has rested on it a moment, for as long as it stays there; pressed,
     /// it is put away until the pointer comes again.
+    #[doc(alias = "hover_text")]
+    #[doc(alias = "hint")]
     #[must_use]
     fn tooltip(self, text: impl Into<String>) -> Self {
         self.with_view(move |mut view| {

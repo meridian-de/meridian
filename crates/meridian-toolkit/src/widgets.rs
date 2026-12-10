@@ -95,6 +95,10 @@ widget!(
     /// An icon, from [`crate::icon()`] or [`crate::themed_icon()`].
     Icon
 );
+widget!(
+    /// A vector path, from [`crate::path()`] or [`crate::pixel_path()`].
+    Path
+);
 
 /// A text field, from [`crate::entry()`] or [`crate::password_entry()`].
 #[must_use]
@@ -212,6 +216,7 @@ impl<M> Row<M> {
     }
 
     /// Room between its views.
+    #[doc(alias = "gap")]
     pub fn spacing(self, spacing: impl Into<Length>) -> Self {
         Self(self.0.spacing(spacing.into().0))
     }
@@ -232,6 +237,7 @@ impl<M> Column<M> {
     }
 
     /// Room between its views.
+    #[doc(alias = "gap")]
     pub fn spacing(self, spacing: impl Into<Length>) -> Self {
         Self(self.0.spacing(spacing.into().0))
     }
@@ -252,6 +258,7 @@ impl<M> Grid<M> {
     }
 
     /// Room between its columns and between its rows.
+    #[doc(alias = "gap")]
     pub fn spacing(self, spacing: impl Into<Length>) -> Self {
         Self(self.0.spacing(spacing.into().0))
     }
@@ -315,13 +322,14 @@ impl<M> WrapBox<M> {
 
     /// Fits as many uniform columns as have at least `min` pixels each,
     /// stretching items evenly up to `max` pixels wide.
-    pub fn item_width(self, min: f32, max: f32) -> Self {
-        Self(self.0.item_width(min, max))
+    pub fn item_width(self, min: impl Into<Length>, max: impl Into<Length>) -> Self {
+        Self(self.0.item_width(min.into().0, max.into().0))
     }
 }
 
 impl<M> LazyGrid<M> {
     /// Room between its columns and between its rows.
+    #[doc(alias = "gap")]
     pub fn spacing(self, spacing: impl Into<Length>) -> Self {
         Self(self.0.spacing(spacing.into().0))
     }
@@ -416,8 +424,8 @@ impl<M> LazyList<M> {
 impl<M> Scroll<M> {
     /// As long along its axis as its content asks, up to `most`, scrolling
     /// only past that.
-    pub fn max_content_size(self, most: f32) -> Self {
-        Self(self.0.grows_to(most))
+    pub fn max_content_size(self, most: impl Into<Length>) -> Self {
+        Self(self.0.grows_to(most.into().0))
     }
 
     /// Has the component told what `scrolled` makes of how far its content
@@ -486,7 +494,9 @@ impl<M> Scroll<M> {
     /// Keeps scrolled content clear of `top` (such as a floating toolbar)
     /// and `bottom` (such as an action pill or floating composer), matching
     /// the scrollbar ends and top/bottom fades to those insets.
-    pub fn scroll_insets(self, top: f32, bottom: f32) -> Self {
+    pub fn scroll_insets(self, top: impl Into<Length>, bottom: impl Into<Length>) -> Self {
+        let top = top.into().0;
+        let bottom = bottom.into().0;
         let mut view = self
             .0
             .bar_ends_with_corners(
@@ -576,14 +586,18 @@ impl<M> Label<M> {
     /// The bytes of its text in `ranges` drawn as links, a press on one
     /// telling what `pressed` makes of its place among them, in place of
     /// what a press on the view under it tells.
-    pub fn links(self, ranges: Vec<Range<usize>>, pressed: impl Fn(usize) -> M + 'static) -> Self {
-        Self(self.0.links(ranges, pressed))
+    pub fn links(
+        self,
+        ranges: impl IntoIterator<Item = Range<usize>>,
+        pressed: impl Fn(usize) -> M + 'static,
+    ) -> Self {
+        Self(self.0.links(ranges.into_iter().collect(), pressed))
     }
 
     /// Applies inline [`crate::TextSpan`] style overrides (color, weight,
     /// italic, underline, monospace) to byte ranges of the label's text.
-    pub fn spans(self, spans: Vec<crate::view::TextSpan>) -> Self {
-        Self(self.0.spans(spans))
+    pub fn spans(self, spans: impl IntoIterator<Item = crate::view::TextSpan>) -> Self {
+        Self(self.0.spans(spans.into_iter().collect()))
     }
 
     /// Cut short with an ellipsis when it has less room than it needs, so
@@ -614,15 +628,15 @@ impl<M> Label<M> {
 
     /// As large as `largest` pixels, or smaller by as much as its line is
     /// wider than it is high: a word or two fill a square so.
-    pub fn shrink_to_fit(self, largest: f32) -> Self {
-        Self(self.0.fitting(largest))
+    pub fn shrink_to_fit(self, largest: impl Into<Length>) -> Self {
+        Self(self.0.fitting(largest.into().0))
     }
 
     /// Taking no more than `width` when it is given what it asks for, cut
     /// short or wrapped there as it is to be, else as wide as it cannot be
     /// narrower than.
-    pub fn max_text_width(self, width: f32) -> Self {
-        Self(self.0.at_most(width))
+    pub fn max_text_width(self, width: impl Into<Length>) -> Self {
+        Self(self.0.at_most(width.into().0))
     }
 
     /// Wrapped, and broken only between words, a word wider than its line
@@ -654,6 +668,49 @@ impl<M> Icon<M> {
     /// The color of a symbolic icon, in place of the foreground it is in.
     pub fn color(self, paint: impl Into<Paint>) -> Self {
         Self(self.0.color(paint))
+    }
+}
+
+impl<M> Path<M> {
+    /// Sets the winding rule used when filling the path.
+    pub fn fill_rule(mut self, rule: meridian_canvas::FillRule) -> Self {
+        if let crate::view::Kind::Path(path) = &mut self.0.kind {
+            path.fill_rule = rule;
+        }
+        self
+    }
+
+    /// Sets the stroke line-cap style (`Butt`, `Round`, or `Square`).
+    pub fn cap(mut self, cap: meridian_canvas::Cap) -> Self {
+        if let crate::view::Kind::Path(path) = &mut self.0.kind {
+            path.cap = cap;
+        }
+        self
+    }
+
+    /// Sets the stroke corner-join style (`Miter`, `Round`, or `Bevel`).
+    pub fn join(mut self, join: meridian_canvas::Join) -> Self {
+        if let crate::view::Kind::Path(path) = &mut self.0.kind {
+            path.join = join;
+        }
+        self
+    }
+
+    /// Sets the miter limit used with [`meridian_canvas::Join::Miter`].
+    pub fn miter_limit(mut self, limit: f32) -> Self {
+        if let crate::view::Kind::Path(path) = &mut self.0.kind {
+            path.miter_limit = limit;
+        }
+        self
+    }
+
+    /// Sets a stroke dash pattern and starting `offset` in logical pixels.
+    pub fn dashes(mut self, dashes: impl IntoIterator<Item = f32>, offset: f32) -> Self {
+        if let crate::view::Kind::Path(path) = &mut self.0.kind {
+            path.dashes = dashes.into_iter().collect();
+            path.dash_offset = offset;
+        }
+        self
     }
 }
 
@@ -730,8 +787,12 @@ impl<M> Entry<M> {
 
     /// Highlights byte `ranges` behind the text, drawing `active` (index into
     /// `ranges`) with stronger emphasis.
-    pub fn highlights(mut self, ranges: Vec<Range<usize>>, active: Option<usize>) -> Self {
-        self.view = self.view.highlights(ranges, active);
+    pub fn highlights(
+        mut self,
+        ranges: impl IntoIterator<Item = Range<usize>>,
+        active: Option<usize>,
+    ) -> Self {
+        self.view = self.view.highlights(ranges.into_iter().collect(), active);
         self
     }
 
@@ -796,70 +857,104 @@ impl<M> Entry<M> {
     }
 }
 
-/// Gathers the views of a [`crate::row!`], [`crate::column!`] or
-/// [`crate::overlay!`] into `views`.
+/// Gathers the views of [`crate::row!`], [`crate::col!`], [`crate::column!`],
+/// [`crate::overlay!`], [`crate::wrap_box!`], or [`crate::views!`] into `views`.
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __views {
     ($views:ident;) => {};
     ($views:ident; .. $many:expr $(, $($rest:tt)*)?) => {
-        $views.extend(::std::iter::IntoIterator::into_iter($many).map($crate::into_view));
+        $crate::__extend_views(&mut $views, $many);
         $crate::__views!($views; $($($rest)*)?);
     };
     ($views:ident; $one:expr $(, $($rest:tt)*)?) => {
-        $views.extend([$crate::into_view($one)]);
+        $views.push($crate::__into_view($one));
         $crate::__views!($views; $($($rest)*)?);
     };
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __views_count {
+    () => {
+        0usize
+    };
+    (.. $many:expr $(, $($rest:tt)*)?) => {
+        $crate::__views_count!($($($rest)*)?)
+    };
+    ($one:expr $(, $($rest:tt)*)?) => {
+        1usize + $crate::__views_count!($($($rest)*)?)
+    };
+}
+
+/// Collects heterogeneous widgets (and `..option`/`..iter` spreads) into a
+/// `Vec<View<M>>`, for builders like [`crate::stack`], [`crate::grid`],
+/// [`crate::card_list`], [`crate::Page::over`], and [`crate::Body::over`].
+#[macro_export]
+macro_rules! views {
+    () => {
+        ::std::vec::Vec::<$crate::View<_>>::new()
+    };
+    ($($children:tt)+) => {{
+        let mut views = $crate::__views_vec($crate::__views_count!($($children)+));
+        $crate::__views!(views; $($children)+);
+        views
+    }};
 }
 
 /// A [`Row`] of widgets of any kinds; one written after `..` stands for
 /// each widget of an iterator or an `Option`, as in
 /// `row![..icon, label(name), ..suffixes]`.
+#[doc(alias = "horizontal")]
 #[macro_export]
 macro_rules! row {
     ($($children:tt)*) => {
-        $crate::row({
-            let mut views = ::std::vec::Vec::<$crate::View<_>>::new();
-            $crate::__views!(views; $($children)*);
-            views
-        })
+        $crate::row($crate::views![$($children)*])
     };
 }
 
 /// A [`Column`] of widgets of any kinds, as [`crate::row!`] takes them.
+///
+/// Exported in [`crate::prelude`] because it does not collide with
+/// [`std::column!`].
+#[doc(alias = "vertical")]
+#[macro_export]
+macro_rules! col {
+    ($($children:tt)*) => {
+        $crate::column($crate::views![$($children)*])
+    };
+}
+
+/// A [`Column`] of widgets of any kinds, as [`crate::row!`] takes them.
+///
+/// Omitted from [`crate::prelude`] to avoid colliding with [`std::column!`];
+/// use [`crate::col!`] from the prelude or import `meridian_toolkit::column`
+/// explicitly.
+#[doc(alias = "vertical")]
 #[macro_export]
 macro_rules! column {
     ($($children:tt)*) => {
-        $crate::column({
-            let mut views = ::std::vec::Vec::<$crate::View<_>>::new();
-            $crate::__views!(views; $($children)*);
-            views
-        })
+        $crate::column($crate::views![$($children)*])
     };
 }
 
 /// An overlay of widgets of any kinds, the last on top, as
 /// [`crate::row!`] takes them.
+#[doc(alias = "layers")]
 #[macro_export]
 macro_rules! overlay {
     ($($children:tt)*) => {
-        $crate::overlay({
-            let mut views = ::std::vec::Vec::<$crate::View<_>>::new();
-            $crate::__views!(views; $($children)*);
-            views
-        })
+        $crate::overlay($crate::views![$($children)*])
     };
 }
 
 /// A [`WrapBox`] of widgets of any kinds, as [`crate::row!`] takes them.
+#[doc(alias = "flow")]
+#[doc(alias = "flex_wrap")]
 #[macro_export]
 macro_rules! wrap_box {
     ($($children:tt)*) => {
-        $crate::wrap_box({
-            let mut views = ::std::vec::Vec::<$crate::View<_>>::new();
-            $crate::__views!(views; $($children)*);
-            views
-        })
+        $crate::wrap_box($crate::views![$($children)*])
     };
 }
 

@@ -14,6 +14,7 @@ pub struct Selection {
 }
 
 impl Selection {
+    /// Reports whether item `at` is currently selected.
     pub fn is_chosen(&self, at: usize) -> bool {
         self.chosen.contains(&at)
     }
@@ -23,10 +24,12 @@ impl Selection {
         self.chosen.iter().copied()
     }
 
+    /// Number of selected items.
     pub fn len(&self) -> usize {
         self.chosen.len()
     }
 
+    /// Reports whether no items are selected.
     pub fn is_empty(&self) -> bool {
         self.chosen.is_empty()
     }
@@ -63,6 +66,7 @@ impl Selection {
         self.chosen = (0..count).collect();
     }
 
+    /// Deselects all items and clears the Shift-click anchor.
     pub fn clear(&mut self) {
         self.chosen.clear();
         self.anchor = None;

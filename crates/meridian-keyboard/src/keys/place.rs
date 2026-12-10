@@ -8,10 +8,10 @@
 //! larger or smaller there, and further in it moves them.
 
 use meridian_toolkit::{
-    Align, Anchor, Finger, Insets, KeyboardInteractivity, Layer, LayerOptions, Output, Paint,
-    Phase, Touch, View, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, column, empty,
-    overlay,
+    Align, Finger, Insets, Paint, Phase, Touch, View, WidgetInput, WidgetLayout, WidgetLook,
+    column, empty, overlay,
     style::{Style, Tier, alpha},
+    surface::{Anchor, KeyboardInteractivity, Layer, LayerOptions, Output, WidgetMaterial},
 };
 
 use super::{
@@ -252,16 +252,14 @@ impl Keys {
         } else {
             (Anchor::Left | Anchor::Right | Anchor::Bottom, [0; 4])
         };
-        LayerOptions {
-            layer: Layer::Overlay,
-            anchor,
-            margins,
+        LayerOptions::new()
+            .layer(Layer::Overlay)
+            .anchor(anchor)
+            .margins(margins)
             // Its own keys type through the seat.
-            keyboard: KeyboardInteractivity::None,
-            output: Some(display.name.clone()),
-            namespace: NAMESPACE.to_owned(),
-            ..LayerOptions::default()
-        }
+            .keyboard(KeyboardInteractivity::None)
+            .output(display.name.clone())
+            .namespace(NAMESPACE)
     }
 
     pub(super) fn plate(&self, style: &Style, display: &Output) -> View<Message> {
@@ -385,7 +383,7 @@ impl Keys {
                 let to = on_display(&display, at, frame);
                 self.follow_drag(&display, to);
             }
-            Phase::Up | Phase::Cancelled => {
+            Phase::Up | Phase::Canceled => {
                 if self
                     .dragging
                     .as_ref()

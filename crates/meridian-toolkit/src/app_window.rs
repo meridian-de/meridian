@@ -28,10 +28,12 @@ use std::{
 
 use meridian_motion::Spring;
 
+#[cfg(test)]
+use crate::Sender;
 use crate::{
     WidgetInput, WidgetLayout, WidgetMotion,
     about::About,
-    app::{Sender, Surface, window},
+    app::{Surface, window},
     display::Display,
     navigation,
     preferences::{ButtonLayout, Following},
@@ -128,14 +130,12 @@ pub enum AppWindowMessage {
     Open(String),
     /// Nothing opened the link or file the app asked to open.
     NotOpened(String),
-    /// The toast telling so was closed.
-    NotOpenedAway,
     /// The active toast was closed or expired.
     ToastAway,
     /// How many of its buffers' pixels a logical pixel of the window is.
     Scale(f32),
     /// The display output the window is currently on, or `None` if unentered.
-    Output(Option<crate::Output>),
+    Output(Option<crate::surface::Output>),
     /// The toolbar of the page of this title, as above, left these of its
     /// actions out for want of room, by their place among them.
     ActionsLeftOut(String, Vec<usize>),
@@ -189,7 +189,7 @@ pub struct AppWindow {
     inset: Cell<f32>,
     shown: Option<Shown>,
     scale: f32,
-    output: Option<crate::Output>,
+    output: Option<crate::surface::Output>,
     left_out: HashMap<String, Vec<usize>>,
     toolbar_heights: HashMap<String, f32>,
     switcher_dropped: HashMap<String, f32>,
@@ -353,7 +353,8 @@ struct WindowBindings<M> {
 
 impl AppWindow {
     /// A window on `display`, or with none under a test's driver, for a
-    /// [`crate::Component`] that manages one or more windows of its own.
+    /// [`crate::surface::Component`] that manages one or more windows of its own.
+    #[cfg(test)]
     pub fn new<M: 'static>(
         display: Option<&Display>,
         about: About,
@@ -363,6 +364,7 @@ impl AppWindow {
         Self::on(display, about, sender, told)
     }
 
+    #[cfg(test)]
     pub(crate) fn on<M: 'static>(
         display: Option<&Display>,
         about: About,
@@ -393,7 +395,7 @@ impl AppWindow {
             body_shortcut_sections: RefCell::new(None),
             body_shortcuts: RefCell::new(Vec::new()),
             body_bound_shortcuts: RefCell::new(Vec::new()),
-            layout: ButtonLayout::of_session(),
+            layout: ButtonLayout::default(),
             _following: following,
             state: WindowState::default(),
             width: None,
@@ -453,32 +455,6 @@ impl AppWindow {
         self
     }
 
-    /// Starts with the sidebar hidden on wide windows.
-    #[must_use]
-    pub fn sidebar_hidden(mut self, hidden: bool) -> Self {
-        self.sidebar_hidden = hidden;
-        self
-    }
-
-    /// Starts with the info sidebar hidden on wide windows.
-    #[must_use]
-    pub fn info_hidden(mut self, hidden: bool) -> Self {
-        self.info_hidden = hidden;
-        self
-    }
-
-    /// Whether the sidebar is hidden on wide windows.
-    #[must_use]
-    pub fn is_sidebar_hidden(&self) -> bool {
-        self.sidebar_hidden
-    }
-
-    /// Whether the info sidebar is hidden on wide windows.
-    #[must_use]
-    pub fn is_info_hidden(&self) -> bool {
-        self.info_hidden
-    }
-
     /// `cx` with this window's size and narrow state filled in.
     #[must_use]
     pub fn context(&self, cx: &crate::Context) -> crate::Context {
@@ -503,13 +479,6 @@ impl AppWindow {
     #[must_use]
     pub fn narrow(&self) -> bool {
         self.width.is_some_and(|width| width < SPLIT_WIDTH)
-    }
-
-    /// How wide and tall the window was last laid out, once it has been.
-    #[must_use]
-    pub fn size(&self) -> Option<(f32, f32)> {
-        self.size_read.set(true);
-        self.width.zip(self.height)
     }
 
     pub(crate) fn geometry(&self) -> Option<WindowGeometry> {
@@ -553,6 +522,7 @@ impl AppWindow {
     /// made as `options` say, showing `body` with the dialog shown over it.
     /// `close` is told as it is asked to close, by its button, Ctrl+W,
     /// Ctrl+Q or the compositor, unless `body` has another told then.
+    #[cfg(test)]
     pub fn window<M: Clone + 'static>(
         &self,
         key: impl Hash,

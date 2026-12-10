@@ -82,6 +82,8 @@ impl<M> Node<M> {
             kind => (kind, None),
         };
         let (shown, children) = split(kind);
+        #[cfg(debug_assertions)]
+        warn_duplicate_sibling_keys(&children);
         let left_out = view.layout.for_left_out;
         let shapes = view.alternate.map(|alternate| {
             Box::new(Shapes {
@@ -444,6 +446,8 @@ impl<M> Node<M> {
         slide_out: bool,
         child_slide_out: bool,
     ) -> bool {
+        #[cfg(debug_assertions)]
+        warn_duplicate_sibling_keys(&views);
         // Each in its place, as most are from one generation to the next:
         // the nodes are large, and moving them out and back cost more than
         // the rest of taking on what is described.
@@ -577,6 +581,40 @@ fn sort<M>(kind: &Kind<M>) -> u8 {
 
 fn same_site(a: &Location<'static>, b: &Location<'static>) -> bool {
     std::ptr::eq(a, b) || a.line() == b.line() && a.column() == b.column() && a.file() == b.file()
+}
+
+#[cfg(debug_assertions)]
+fn warn_duplicate_sibling_keys<M>(views: &[View<M>]) {
+    if views.len() < 2 {
+        return;
+    }
+    if views.len() <= 16 {
+        for (at, view) in views.iter().enumerate() {
+            let Some(key) = view.key else {
+                continue;
+            };
+            if views[at + 1..].iter().any(|other| other.key == Some(key)) {
+                tracing::warn!(
+                    "duplicate sibling key {key:?} at {} (sibling keys must be unique)",
+                    view.site
+                );
+                return;
+            }
+        }
+        return;
+    }
+    let mut seen = std::collections::HashSet::with_capacity(views.len());
+    for view in views {
+        if let Some(key) = view.key
+            && !seen.insert(key)
+        {
+            tracing::warn!(
+                "duplicate sibling key {key:?} at {} (sibling keys must be unique)",
+                view.site
+            );
+            return;
+        }
+    }
 }
 
 /// Which of `nodes` each of `views` takes on, if any: the one of its kind
@@ -815,6 +853,8 @@ fn update_lazy_grid<M>(lazy: &mut Lazy<M>, new: Lazy<M>) -> bool {
         band: lazy.band,
         laid_window: None,
         laid_raised: None,
+        #[cfg(debug_assertions)]
+        warned_unbounded: lazy.warned_unbounded,
         ..new
     };
     changed
@@ -835,6 +875,8 @@ fn update_lazy_list<M>(lazy: &mut LazyRows<M>, new: LazyRows<M>) -> bool {
         laid_width: lazy.laid_width,
         laid_window: None,
         heights_changed: false,
+        #[cfg(debug_assertions)]
+        warned_unbounded: lazy.warned_unbounded,
         ..new
     };
     lazy.recompute_known();
@@ -960,6 +1002,8 @@ fn split_lazy_grid<M>(grid: crate::view::LazyGrid<M>) -> Shown<M> {
         raised: grid.raised,
         laid_window: None,
         laid_raised: None,
+        #[cfg(debug_assertions)]
+        warned_unbounded: false,
     }))
 }
 
@@ -979,6 +1023,8 @@ fn split_lazy_list<M>(list: crate::view::LazyList<M>) -> Shown<M> {
         laid_width: None,
         laid_window: None,
         heights_changed: false,
+        #[cfg(debug_assertions)]
+        warned_unbounded: false,
     }))
 }
 

@@ -1,8 +1,5 @@
 // ANCHOR: all
-// ANCHOR: use
 use meridian_toolkit::prelude::*;
-use meridian_toolkit::{Align, App, Body, Context, Font, Page, Program, button, column, label};
-// ANCHOR_END: use
 
 // ANCHOR: message
 #[derive(Clone)]
@@ -31,7 +28,7 @@ impl App for Counter {
 
     // ANCHOR: view
     fn body(&self, _: &Context) -> Body<Message> {
-        let content = column![
+        let content = col![
             label(self.count.to_string()).font(Font::TITLE),
             button("Add One").suggested().on_press(Message::Add),
         ]

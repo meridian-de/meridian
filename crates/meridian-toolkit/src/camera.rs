@@ -1,5 +1,15 @@
 //! Camera portal access (`org.freedesktop.portal.Camera`) and PipeWire camera
 //! capture with direct [`FramePusher`] preview presentation.
+//!
+//! Requires the `video` Cargo feature.
+//!
+//! ```no_run
+//! use meridian_toolkit::camera::{self, CameraAccess};
+//!
+//! async fn probe() {
+//!     let _cameras = camera::list(CameraAccess::Auto).await;
+//! }
+//! ```
 
 use std::{collections::HashMap, io, os::fd::OwnedFd, time::Duration};
 
@@ -12,6 +22,7 @@ pub use meridian_pipewire::{
 };
 
 use crate::{
+    error::ArcError,
     image::{ColorEncoding, FramePusher, OwnedDmabuf, OwnedDmabufPlane, YuvMatrix},
     portal::{self, Answer, PortalError},
 };
@@ -20,22 +31,25 @@ const PORTAL: &str = "org.freedesktop.portal.Desktop";
 const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
 const CAMERA_INTERFACE: &str = "org.freedesktop.portal.Camera";
 
-#[derive(Debug, thiserror::Error)]
+/// Why camera discovery, portal permission, or PipeWire streaming failed.
+#[derive(Debug, Clone, thiserror::Error)]
+#[non_exhaustive]
 pub enum CameraError {
     #[error(transparent)]
     Portal(#[from] PortalError),
     #[error("camera access was declined by the user")]
     Declined,
     #[error("D-Bus error requesting camera PipeWire remote: {0}")]
-    Bus(#[from] zbus::Error),
-    #[error(transparent)]
-    PipeWire(#[from] PipeWireError),
+    Bus(#[source] ArcError),
+    #[error("camera PipeWire error: {0}")]
+    PipeWire(#[source] ArcError),
 }
 
 /// How camera access connects to PipeWire.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum CameraAccess {
-    /// Uses `org.freedesktop.portal.Camera` when running in a Flatpak/Snap sandbox
+    /// Uses `org.freedesktop.portal.Camera` when running inside a sandbox
     /// and connects directly to PipeWire when unsandboxed.
     #[default]
     Auto,
@@ -61,7 +75,9 @@ pub async fn request_portal_fd() -> Result<OwnedFd, CameraError> {
     if answer == Answer::Declined {
         return Err(CameraError::Declined);
     }
-    let bus = meridian_loop::bus::session().await?;
+    let bus = meridian_loop::bus::session()
+        .await
+        .map_err(|error| CameraError::Bus(ArcError::new(error)))?;
     let empty: HashMap<&str, Value<'_>> = HashMap::new();
     let reply = bus
         .call_method(
@@ -71,8 +87,12 @@ pub async fn request_portal_fd() -> Result<OwnedFd, CameraError> {
             "OpenPipeWireRemote",
             &(empty,),
         )
-        .await?;
-    let fd: ZbusOwnedFd = reply.body().deserialize()?;
+        .await
+        .map_err(|error| CameraError::Bus(ArcError::new(error)))?;
+    let fd: ZbusOwnedFd = reply
+        .body()
+        .deserialize()
+        .map_err(|error| CameraError::Bus(ArcError::new(error)))?;
     Ok(OwnedFd::from(fd))
 }
 
@@ -98,9 +118,9 @@ pub async fn resolve_pipewire_fd(access: CameraAccess) -> Result<Option<OwnedFd>
 ///
 /// # Errors
 /// When portal access is declined or PipeWire enumeration fails.
-pub async fn list_cameras(access: CameraAccess) -> Result<Vec<CameraDevice>, CameraError> {
+pub async fn list(access: CameraAccess) -> Result<Vec<CameraDevice>, CameraError> {
     let fd = resolve_pipewire_fd(access).await?;
-    list_cameras_on_fd(fd).await
+    list_on_fd(fd).await
 }
 
 /// Enumerates available PipeWire camera devices over an optional already-resolved
@@ -108,13 +128,11 @@ pub async fn list_cameras(access: CameraAccess) -> Result<Vec<CameraDevice>, Cam
 ///
 /// # Errors
 /// When PipeWire enumeration fails.
-pub async fn list_cameras_on_fd(
-    portal_fd: Option<OwnedFd>,
-) -> Result<Vec<CameraDevice>, CameraError> {
+pub async fn list_on_fd(portal_fd: Option<OwnedFd>) -> Result<Vec<CameraDevice>, CameraError> {
     meridian_loop::off_thread(move || meridian_pipewire::list_cameras(portal_fd))
         .await
-        .map_err(|_| PipeWireError::ThreadEnded)?
-        .map_err(CameraError::from)
+        .map_err(|_| CameraError::PipeWire(ArcError::new(PipeWireError::ThreadEnded)))?
+        .map_err(|error| CameraError::PipeWire(ArcError::new(error)))
 }
 
 /// Opens a PipeWire [`CameraStream`] off the UI main loop using `access` (populating
@@ -122,7 +140,7 @@ pub async fn list_cameras_on_fd(
 ///
 /// # Errors
 /// When portal access is declined or starting the PipeWire camera stream fails.
-pub async fn open_camera(
+pub async fn open(
     access: CameraAccess,
     mut config: CameraConfig,
     on_frame: impl FnMut(CameraFrame) + Send + 'static,
@@ -132,15 +150,15 @@ pub async fn open_camera(
     }
     meridian_loop::off_thread(move || CameraStream::start(config, on_frame))
         .await
-        .map_err(|_| PipeWireError::ThreadEnded)?
-        .map_err(CameraError::from)
+        .map_err(|_| CameraError::PipeWire(ArcError::new(PipeWireError::ThreadEnded)))?
+        .map_err(|error| CameraError::PipeWire(ArcError::new(error)))
 }
 
 /// Presents one [`CameraFrame`] into a toolkit [`FramePusher`] (zero-copy DMABUF
 /// when available, or CPU-converted opaque ARGB8888 pixels for preview `PiP`).
 ///
 /// Returns `false` if the sink has been dropped or the frame could not be converted.
-pub fn push_camera_frame(pusher: &FramePusher, frame: CameraFrame) -> bool {
+pub fn push_frame(pusher: &FramePusher, frame: CameraFrame) -> bool {
     let release = frame.release;
     match frame.data {
         CameraFrameData::Dmabuf {
@@ -180,7 +198,7 @@ pub fn push_camera_frame(pusher: &FramePusher, frame: CameraFrame) -> bool {
             full_range,
             bytes,
         } => {
-            let Some((out_stride, argb)) = camera_pixels_to_argb8888_with_color(
+            let Some((out_stride, argb)) = pixels_to_argb8888_with_color(
                 format,
                 frame.width,
                 frame.height,
@@ -199,14 +217,14 @@ pub fn push_camera_frame(pusher: &FramePusher, frame: CameraFrame) -> bool {
 /// Encodes one [`CameraFrame`] (CPU `Pixels` or linear `Dmabuf`) with `encoder`.
 ///
 /// Accepts `&CameraFrame` so callers can also pass the same frame to
-/// [`push_camera_frame`] for local self-view preview. When the camera negotiates
+/// [`push_frame`] for local self-view preview. When the camera negotiates
 /// a tiled DMABUF that cannot be read linearly on the CPU, set
 /// `CameraConfig::prefer_cpu = true` to negotiate shared memory instead.
 ///
 /// # Errors
 /// When the frame size differs from `encoder.size()`, the frame is a non-linear
 /// DMABUF, mapping fails, or encoding fails.
-pub fn encode_camera_frame(
+pub fn encode_frame(
     encoder: &mut LiveVideoEncoder,
     frame: &CameraFrame,
 ) -> Result<EncodedFrame, LiveCodecError> {
@@ -304,14 +322,14 @@ fn yuy2_to_nv12(src: &[u8], width: usize, height: usize, src_stride: usize) -> V
 
 /// Converts a CPU-mapped camera frame to premultiplied opaque ARGB8888 (`BGRA` in
 /// memory) ready for [`FramePusher::push_pixels`], assuming full-range BT.601 for YUV.
-pub fn camera_pixels_to_argb8888(
+pub fn pixels_to_argb8888(
     format: CameraPixelFormat,
     width: u32,
     height: u32,
     stride: u32,
     bytes: &[u8],
 ) -> Option<(u32, Vec<u8>)> {
-    camera_pixels_to_argb8888_with_color(
+    pixels_to_argb8888_with_color(
         format,
         width,
         height,
@@ -324,7 +342,7 @@ pub fn camera_pixels_to_argb8888(
 
 /// Converts a CPU-mapped camera frame to premultiplied opaque ARGB8888 (`BGRA` in
 /// memory) using the negotiated `color_matrix` and `full_range`.
-pub fn camera_pixels_to_argb8888_with_color(
+pub fn pixels_to_argb8888_with_color(
     format: CameraPixelFormat,
     width: u32,
     height: u32,
@@ -540,7 +558,7 @@ mod tests {
         // 2x2 neutral gray NV12
         let nv12 = [128u8, 128, 128, 128, 128, 128];
         let (stride, bgrx) =
-            camera_pixels_to_argb8888(CameraPixelFormat::Nv12, 2, 2, 2, &nv12).expect("nv12");
+            pixels_to_argb8888(CameraPixelFormat::Nv12, 2, 2, 2, &nv12).expect("nv12");
         assert_eq!(stride, 8);
         assert_eq!(bgrx.len(), 16);
         assert_eq!(&bgrx[0..4], &[128, 128, 128, 255]);
@@ -548,14 +566,13 @@ mod tests {
         // 2x1 RGBA -> BGRA opaque
         let rgba = [10u8, 20, 30, 0, 40, 50, 60, 128];
         let (stride, bgrx) =
-            camera_pixels_to_argb8888(CameraPixelFormat::Rgba, 2, 1, 8, &rgba).expect("rgba");
+            pixels_to_argb8888(CameraPixelFormat::Rgba, 2, 1, 8, &rgba).expect("rgba");
         assert_eq!(stride, 8);
         assert_eq!(bgrx, vec![30, 20, 10, 255, 60, 50, 40, 255]);
 
         // 2x1 YUY2 neutral gray
         let yuy2 = [128u8, 128, 128, 128];
-        let (_, bgrx) =
-            camera_pixels_to_argb8888(CameraPixelFormat::Yuy2, 2, 1, 4, &yuy2).expect("yuy2");
+        let (_, bgrx) = pixels_to_argb8888(CameraPixelFormat::Yuy2, 2, 1, 4, &yuy2).expect("yuy2");
         assert_eq!(&bgrx[0..8], &[128, 128, 128, 255, 128, 128, 128, 255]);
 
         // Odd-width 3x2 NV12 (stride 4) preserves chroma on the 3rd column.
@@ -564,7 +581,7 @@ mod tests {
             128, 128, 128, 0, // row 1
             128, 200, 128, 200, // uv row 0: high Cr on both columns
         ];
-        let (stride, bgrx) = camera_pixels_to_argb8888_with_color(
+        let (stride, bgrx) = pixels_to_argb8888_with_color(
             CameraPixelFormat::Nv12,
             3,
             2,
@@ -581,8 +598,8 @@ mod tests {
 
         // Odd-width 3x1 YUY2 leaves trailing column opaque.
         let yuy2_odd = [128u8, 128, 128, 128, 200, 128, 0, 128];
-        let (_, bgrx) = camera_pixels_to_argb8888(CameraPixelFormat::Yuy2, 3, 1, 8, &yuy2_odd)
-            .expect("odd yuy2");
+        let (_, bgrx) =
+            pixels_to_argb8888(CameraPixelFormat::Yuy2, 3, 1, 8, &yuy2_odd).expect("odd yuy2");
         assert_eq!(bgrx.len(), 12);
         assert_eq!(&bgrx[8..12], &[200, 200, 200, 255]);
     }
@@ -591,7 +608,7 @@ mod tests {
     fn respects_limited_vs_full_range_and_color_matrix() {
         // Y=16, U=128, V=128 is pure black in limited range, dark gray in full range.
         let nv12 = [16u8, 16, 16, 16, 128, 128];
-        let (_, limited) = camera_pixels_to_argb8888_with_color(
+        let (_, limited) = pixels_to_argb8888_with_color(
             CameraPixelFormat::Nv12,
             2,
             2,
@@ -601,7 +618,7 @@ mod tests {
             &nv12,
         )
         .expect("limited");
-        let (_, full) = camera_pixels_to_argb8888_with_color(
+        let (_, full) = pixels_to_argb8888_with_color(
             CameraPixelFormat::Nv12,
             2,
             2,
@@ -647,7 +664,7 @@ mod tests {
             },
             release: None,
         };
-        let encoded_yuy2 = encode_camera_frame(&mut encoder, &yuy2_frame).expect("encode yuy2");
+        let encoded_yuy2 = encode_frame(&mut encoder, &yuy2_frame).expect("encode yuy2");
         assert!(!encoded_yuy2.data.is_empty());
 
         // Linear NV12 DMABUF frame (memfd-backed)
@@ -674,7 +691,7 @@ mod tests {
             release: None,
         };
         let encoded_dmabuf =
-            encode_camera_frame(&mut encoder, &dmabuf_frame).expect("encode linear dmabuf");
+            encode_frame(&mut encoder, &dmabuf_frame).expect("encode linear dmabuf");
         assert!(!encoded_dmabuf.data.is_empty());
 
         // Dimension mismatch returns InvalidDimensions.
@@ -692,7 +709,7 @@ mod tests {
             release: None,
         };
         assert!(matches!(
-            encode_camera_frame(&mut encoder, &wrong_size),
+            encode_frame(&mut encoder, &wrong_size),
             Err(LiveCodecError::InvalidDimensions(32, 24))
         ));
     }
@@ -737,7 +754,7 @@ mod tests {
             100_000_000,
         );
         assert!(
-            !encode_camera_frame(&mut encoder, &i420_frame)
+            !encode_frame(&mut encoder, &i420_frame)
                 .expect("i420")
                 .data
                 .is_empty()
@@ -749,7 +766,7 @@ mod tests {
             133_000_000,
         );
         assert!(
-            !encode_camera_frame(&mut encoder, &rgba_frame)
+            !encode_frame(&mut encoder, &rgba_frame)
                 .expect("rgba")
                 .data
                 .is_empty()
@@ -761,7 +778,7 @@ mod tests {
             166_000_000,
         );
         assert!(
-            !encode_camera_frame(&mut encoder, &bgra_frame)
+            !encode_frame(&mut encoder, &bgra_frame)
                 .expect("bgra")
                 .data
                 .is_empty()
@@ -770,7 +787,7 @@ mod tests {
         // Short YUY2 input returns ShortInput.
         let short_yuy2 = pixel_frame(CameraPixelFormat::Yuy2, 128, vec![0u8; 16], 200_000_000);
         assert!(matches!(
-            encode_camera_frame(&mut encoder, &short_yuy2),
+            encode_frame(&mut encoder, &short_yuy2),
             Err(LiveCodecError::ShortInput(64, 48))
         ));
 
@@ -796,7 +813,7 @@ mod tests {
             release: None,
         };
         assert!(matches!(
-            encode_camera_frame(&mut encoder, &tiled_dmabuf),
+            encode_frame(&mut encoder, &tiled_dmabuf),
             Err(LiveCodecError::Io(ref e)) if e.kind() == io::ErrorKind::Unsupported
         ));
     }
@@ -847,7 +864,7 @@ mod tests {
             })),
         };
 
-        assert!(push_camera_frame(&pusher, frame));
+        assert!(push_frame(&pusher, frame));
         assert!(
             !released.load(Ordering::Acquire),
             "DMABUF release must stay held while FramePusher still owns the frame"

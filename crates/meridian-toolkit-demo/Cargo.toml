@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license = "MIT OR Apache-2.0"
-description = "Every widget and pattern of the Meridian toolkit, to try and to copy from"
+description = "Widgets and patterns of the Meridian toolkit, to try and copy from"
 repository.workspace = true
 publish = false
 
@@ -15,6 +15,9 @@ path = "src/main.rs"
 [dependencies]
 meridian-toolkit.workspace = true
 tracing-subscriber.workspace = true
+
+[dev-dependencies]
+meridian-toolkit = { workspace = true, features = ["testing"] }
 
 [lints]
 workspace = true

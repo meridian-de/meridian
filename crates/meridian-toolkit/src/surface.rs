@@ -1,6 +1,23 @@
-//! Surfaces that show a canvas: layer surfaces, along the edges of an
-//! output or over everything, windows, popups beside part of them, and
-//! the surfaces of a session lock, one on each output.
+//! Low-level Wayland surfaces, options, and [`Component`] plumbing for panels,
+//! docks, overlays, session locks, and custom window chrome.
+//!
+//! Regular desktop applications should implement [`App`](crate::App) instead
+//! of constructing [`Surface`] values directly.
+//!
+//! ```
+//! use meridian_toolkit::surface::{Anchor, Layer, LayerOptions, WindowOptions};
+//!
+//! let bar = LayerOptions::new()
+//!     .layer(Layer::Top)
+//!     .anchor(Anchor::Top | Anchor::Left | Anchor::Right)
+//!     .size(0, 36)
+//!     .exclusive_zone(36)
+//!     .namespace("top-bar");
+//! assert_eq!(bar.exclusive_zone, 36);
+//!
+//! let win = WindowOptions::new().title("Viewer").size(960, 640);
+//! assert_eq!(win.size, (960, 640));
+//! ```
 
 mod copy;
 mod layer;
@@ -12,7 +29,7 @@ mod window;
 use std::rc::Rc;
 use std::{
     cell::{Cell, RefCell},
-    io,
+    fmt, io,
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -24,11 +41,7 @@ use meridian_canvas::Edit;
 use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle,
     backend::ObjectId,
-    protocol::{
-        wl_output::WlOutput,
-        wl_region::WlRegion,
-        wl_surface::{self, WlSurface},
-    },
+    protocol::{wl_output::WlOutput, wl_region::WlRegion, wl_surface},
 };
 use wayland_protocols::wp::keyboard_shortcuts_inhibit::zv1::client::zwp_keyboard_shortcuts_inhibitor_v1::ZwpKeyboardShortcutsInhibitorV1;
 use wayland_protocols::ext::session_lock::v1::client::ext_session_lock_surface_v1::{
@@ -46,6 +59,12 @@ use wayland_protocols::xdg::{
 };
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::ZwlrLayerSurfaceV1;
 
+pub use crate::app::{Component, Running, Surface, copy, layer, lock_surface, window};
+pub use crate::export::Exported;
+pub use crate::lock::{Locking, SessionLock};
+pub use crate::outputs::Output;
+pub use crate::view::{Glass, WidgetMaterial};
+pub use wayland_client::protocol::wl_surface::WlSurface;
 pub use wayland_protocols_wlr::layer_shell::v1::client::{
     zwlr_layer_shell_v1::Layer, zwlr_layer_surface_v1::Anchor,
     zwlr_layer_surface_v1::KeyboardInteractivity,
@@ -56,7 +75,7 @@ use self::copy::Copying;
 use crate::drawing::OwnCanvas;
 use crate::{
     display::{Display, Heard},
-    lock::SessionLock,
+    error::ArcError,
     protocol::meridian_canvas_v1::{self, MeridianCanvasV1},
     seat::Input,
     view::{Align, Cursor, Modifiers, Side},
@@ -74,7 +93,9 @@ const FRAME_ROOM: u32 = 24;
 const CORNER_REACH: f32 = 24.0;
 
 /// Where a layer surface goes and how it takes the keyboard.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[must_use]
+#[non_exhaustive]
 pub struct LayerOptions {
     pub layer: Layer,
     pub anchor: Anchor,
@@ -96,6 +117,57 @@ pub struct LayerOptions {
     pub passive: bool,
 }
 
+impl LayerOptions {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn layer(mut self, layer: Layer) -> Self {
+        self.layer = layer;
+        self
+    }
+
+    pub fn anchor(mut self, anchor: Anchor) -> Self {
+        self.anchor = anchor;
+        self
+    }
+
+    pub fn size(mut self, width: u32, height: u32) -> Self {
+        self.size = (width, height);
+        self
+    }
+
+    pub fn exclusive_zone(mut self, exclusive_zone: i32) -> Self {
+        self.exclusive_zone = exclusive_zone;
+        self
+    }
+
+    pub fn margins(mut self, margins: [i32; 4]) -> Self {
+        self.margins = margins;
+        self
+    }
+
+    pub fn keyboard(mut self, keyboard: KeyboardInteractivity) -> Self {
+        self.keyboard = keyboard;
+        self
+    }
+
+    pub fn output(mut self, output: impl Into<String>) -> Self {
+        self.output = Some(output.into());
+        self
+    }
+
+    pub fn namespace(mut self, namespace: impl Into<String>) -> Self {
+        self.namespace = namespace.into();
+        self
+    }
+
+    pub fn passive(mut self, passive: bool) -> Self {
+        self.passive = passive;
+        self
+    }
+}
+
 impl Default for LayerOptions {
     fn default() -> Self {
         Self {
@@ -113,7 +185,9 @@ impl Default for LayerOptions {
 }
 
 /// What a window is and how it opens.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[must_use]
+#[non_exhaustive]
 pub struct WindowOptions {
     pub title: String,
     /// The name of its desktop entry, without `.desktop`.
@@ -146,18 +220,67 @@ pub struct WindowOptions {
 }
 
 impl WindowOptions {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn title(mut self, title: impl Into<String>) -> Self {
+        self.title = title.into();
+        self
+    }
+
+    pub fn app_id(mut self, app_id: impl Into<String>) -> Self {
+        self.app_id = app_id.into();
+        self
+    }
+
     /// Sets the window's `xdg-toplevel-tag-v1` tag so the compositor tracks
     /// its saved size and maximized state separately from other windows of the
     /// same app.
-    #[must_use]
     pub fn tag(mut self, tag: impl Into<String>) -> Self {
         self.tag = Some(tag.into());
+        self
+    }
+
+    pub fn size(mut self, width: u32, height: u32) -> Self {
+        self.size = (width, height);
+        self
+    }
+
+    pub fn min_size(mut self, width: u32, height: u32) -> Self {
+        self.min_size = (width, height);
+        self
+    }
+
+    pub fn maximized(mut self, maximized: bool) -> Self {
+        self.maximized = maximized;
+        self
+    }
+
+    pub fn parent(mut self, parent: impl Into<String>) -> Self {
+        self.parent = Some(parent.into());
+        self
+    }
+
+    pub fn parent_window(mut self, parent_window: crate::view::Key) -> Self {
+        self.parent_window = Some(parent_window);
+        self
+    }
+
+    pub fn modal(mut self, modal: bool) -> Self {
+        self.modal = modal;
+        self
+    }
+
+    pub fn corners(mut self, corners: u32) -> Self {
+        self.corners = corners;
         self
     }
 }
 
 /// How a window is, as the compositor last told.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct WindowState {
     /// It has the keyboard, or is what was last used.
     pub active: bool,
@@ -169,6 +292,38 @@ pub struct WindowState {
     /// The compositor offers no maximizing or restoring: a button for it
     /// would do nothing.
     pub no_maximize: bool,
+}
+
+impl WindowState {
+    #[must_use]
+    pub fn active(mut self, active: bool) -> Self {
+        self.active = active;
+        self
+    }
+
+    #[must_use]
+    pub fn maximized(mut self, maximized: bool) -> Self {
+        self.maximized = maximized;
+        self
+    }
+
+    #[must_use]
+    pub fn fullscreen(mut self, fullscreen: bool) -> Self {
+        self.fullscreen = fullscreen;
+        self
+    }
+
+    #[must_use]
+    pub fn suspended(mut self, suspended: bool) -> Self {
+        self.suspended = suspended;
+        self
+    }
+
+    #[must_use]
+    pub fn no_maximize(mut self, no_maximize: bool) -> Self {
+        self.no_maximize = no_maximize;
+        self
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -407,6 +562,15 @@ pub struct LayerSurface {
     reach: RefCell<Option<Vec<Bounds>>>,
 }
 
+impl fmt::Debug for LayerSurface {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LayerSurface")
+            .field("size", &self.size())
+            .field("closed", &self.closed())
+            .finish()
+    }
+}
+
 showing!(LayerSurface, layer);
 
 struct LayerRole(Option<ZwlrLayerSurfaceV1>);
@@ -530,12 +694,13 @@ pub(crate) struct CopySurface {
 
 /// Why a canvas was not copied.
 #[derive(Debug, Clone, thiserror::Error)]
+#[non_exhaustive]
 pub enum CopyError {
-    #[error("{width}x{height} at {scale}/120 is too large")]
+    #[error("{width}x{height} at {scale}/120 scale exceeds buffer limits")]
     TooLarge { width: u32, height: u32, scale: u32 },
-    #[error("the compositor copies no canvases")]
+    #[error("the compositor does not support meridian_canvas_copy_v1")]
     NotCopied,
-    #[error("the compositor has no wl_shm")]
+    #[error("the compositor does not advertise wl_shm")]
     NoShm,
     #[error("no memory to copy into: {0}")]
     NoMemory(#[source] Arc<io::Error>),
@@ -545,8 +710,8 @@ pub enum CopyError {
     #[error("cannot read what was copied: {0}")]
     Unread(#[source] Arc<io::Error>),
     /// Why the toolkit could not draw it itself.
-    #[error("cannot draw it: {0}")]
-    Undrawn(String),
+    #[error("cannot draw canvas: {0}")]
+    Undrawn(#[source] ArcError),
 }
 
 type CopyTold = Arc<Mutex<Option<Result<(), CopyError>>>>;

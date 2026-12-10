@@ -2,23 +2,26 @@
 //! wrote reads back, and what the GPU writes reaches the CPU once the sync
 //! file handed back to the buffer signals.
 
-#![expect(
-    unsafe_code,
-    reason = "Vulkan commands are recorded through raw function pointers"
-)]
-
 use crate::support;
 use std::os::fd::AsFd;
 
 use ash::vk;
 use gbm::{BufferObject, BufferObjectFlags, Format as GbmFormat, Modifier};
 use meridian_vulkan::{
-    Access, Commands, Device, Dmabuf, Host, Imported, Mapped, Plane, Priority, Semaphore, Timeline,
-    format_of, import_sync_file, modifiers,
+    Access, Affine, Device, Dmabuf, Plane, Priority, Region, Renderer, Texture, format_of,
+    import_sync_file, modifiers,
 };
-use support::{Gpu, gpu};
+use support::gpu;
 
 const SIZE: (u32, u32) = (64, 32);
+
+fn projection((width, height): (u32, u32)) -> Affine {
+    [
+        [2.0 / width as f32, 0.0],
+        [0.0, 2.0 / height as f32],
+        [-1.0, -1.0],
+    ]
+}
 
 fn pattern(x: u32, y: u32) -> [u8; 4] {
     [x as u8 * 3, y as u8 * 7, 0x80, 0xff]
@@ -39,7 +42,7 @@ fn fill(bo: &mut BufferObject<()>) {
     .expect("the buffer maps");
 }
 
-fn import(gpu: &Gpu, bo: &BufferObject<()>, usage: vk::ImageUsageFlags) -> Imported {
+fn import(renderer: &mut Renderer, bo: &BufferObject<()>, target: bool) -> Texture {
     let count = i32::try_from(bo.plane_count()).expect("a plane count");
     let fds: Vec<_> = (0..count)
         .map(|plane| bo.fd_for_plane(plane).expect("the plane exports"))
@@ -62,67 +65,27 @@ fn import(gpu: &Gpu, bo: &BufferObject<()>, usage: vk::ImageUsageFlags) -> Impor
         planes: &planes,
         encoding: meridian_vulkan::Encoding::default(),
     };
-    Imported::new(&gpu.vulkan, &dmabuf, usage).expect("the dmabuf is taken in")
+    renderer
+        .import_dmabuf(&dmabuf, false, target)
+        .expect("the dmabuf is taken in")
 }
 
-fn read_back(gpu: &Gpu, imported: &Imported) -> Vec<u8> {
+fn read_back(renderer: &mut Renderer, texture: &Texture) -> Vec<u8> {
     let (width, height) = SIZE;
-    let readable = Mapped::new(
-        &gpu.vulkan,
-        (width * height * 4) as usize,
-        vk::BufferUsageFlags::TRANSFER_DST,
-        Host::Reads,
-    )
-    .expect("a readable buffer");
-    let timeline = Timeline::new(&gpu.vulkan).expect("a timeline");
-    let commands = Commands::new(&gpu.vulkan, gpu.vulkan.graphics, &timeline).expect("commands");
-    let buffer = commands.begin().expect("recording");
-    imported.acquire(
-        buffer,
-        vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
-        vk::PipelineStageFlags2::COPY,
-        vk::AccessFlags2::TRANSFER_READ,
-    );
-    let region = vk::BufferImageCopy::default()
-        .image_subresource(
-            vk::ImageSubresourceLayers::default()
-                .aspect_mask(vk::ImageAspectFlags::COLOR)
-                .layer_count(1),
+    renderer
+        .read(
+            texture,
+            Region {
+                x: 0,
+                y: 0,
+                width,
+                height,
+            },
         )
-        .image_extent(vk::Extent3D {
-            width,
-            height,
-            depth: 1,
-        });
-    let to_host = vk::MemoryBarrier2::default()
-        .src_stage_mask(vk::PipelineStageFlags2::COPY)
-        .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
-        .dst_stage_mask(vk::PipelineStageFlags2::HOST)
-        .dst_access_mask(vk::AccessFlags2::HOST_READ);
-    // SAFETY: the buffer is recording; the image is in the layout the copy
-    // names and the readable buffer is as large as the region.
-    unsafe {
-        gpu.vulkan.device.cmd_copy_image_to_buffer(
-            buffer,
-            imported.image,
-            vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
-            readable.buffer,
-            &[region],
-        );
-        gpu.vulkan.device.cmd_pipeline_barrier2(
-            buffer,
-            &vk::DependencyInfo::default().memory_barriers(&[to_host]),
-        );
-    }
-    imported.release(
-        buffer,
-        vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
-        vk::PipelineStageFlags2::COPY,
-        vk::AccessFlags2::TRANSFER_READ,
-    );
-    commands.submit(&[], &[]).expect("the copy runs");
-    commands.wait(None).expect("the copy ends");
-    readable.bytes().to_vec()
+        .expect("the copy runs")
+        .stored()
+        .expect("the copy ends")
+        .to_vec()
 }
 
 fn expected() -> Vec<u8> {
@@ -135,6 +98,7 @@ fn expected() -> Vec<u8> {
 #[test]
 fn a_linear_buffer_reads_back_as_written() {
     let gpu = gpu();
+    let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");
     let (width, height) = SIZE;
     let mut bo = gpu
         .gbm
@@ -147,14 +111,15 @@ fn a_linear_buffer_reads_back_as_written() {
         )
         .expect("a linear buffer");
     fill(&mut bo);
-    let imported = import(&gpu, &bo, vk::ImageUsageFlags::TRANSFER_SRC);
-    assert_eq!(imported.modifier, u64::from(Modifier::Linear));
-    assert_eq!(read_back(&gpu, &imported), expected());
+    let imported = import(&mut renderer, &bo, false);
+    assert_eq!(u64::from(bo.modifier()), u64::from(Modifier::Linear));
+    assert_eq!(read_back(&mut renderer, &imported), expected());
 }
 
 #[test]
 fn a_tiled_buffer_reads_back_as_written() {
     let gpu = gpu();
+    let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");
     let format = format_of(GbmFormat::Argb8888 as u32).expect("argb8888 is drawn");
     let wanted = vk::FormatFeatureFlags2::SAMPLED_IMAGE | vk::FormatFeatureFlags2::TRANSFER_SRC;
     let tiled: Vec<Modifier> = modifiers(&gpu.vulkan, format.vk)
@@ -180,14 +145,15 @@ fn a_tiled_buffer_reads_back_as_written() {
         )
         .expect("a tiled buffer");
     fill(&mut bo);
-    let imported = import(&gpu, &bo, vk::ImageUsageFlags::TRANSFER_SRC);
-    assert_ne!(imported.modifier, u64::from(Modifier::Linear));
-    assert_eq!(read_back(&gpu, &imported), expected());
+    let imported = import(&mut renderer, &bo, false);
+    assert_ne!(u64::from(bo.modifier()), u64::from(Modifier::Linear));
+    assert_eq!(read_back(&mut renderer, &imported), expected());
 }
 
 #[test]
 fn a_write_reaches_the_cpu_through_the_sync_file() {
     let gpu = gpu();
+    let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");
     let (width, height) = SIZE;
     let mut bo = gpu
         .gbm
@@ -200,49 +166,18 @@ fn a_write_reaches_the_cpu_through_the_sync_file() {
         )
         .expect("a linear buffer");
     fill(&mut bo);
-    let imported = import(&gpu, &bo, vk::ImageUsageFlags::TRANSFER_DST);
-    let timeline = Timeline::new(&gpu.vulkan).expect("a timeline");
-    let commands = Commands::new(&gpu.vulkan, gpu.vulkan.graphics, &timeline).expect("commands");
-    let done = Semaphore::exportable(&gpu.vulkan).expect("a semaphore");
-    let buffer = commands.begin().expect("recording");
-    imported.acquire(
-        buffer,
-        vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-        vk::PipelineStageFlags2::CLEAR,
-        vk::AccessFlags2::TRANSFER_WRITE,
+    let target = import(&mut renderer, &bo, true);
+    let mut frame = renderer.frame(&target, SIZE).expect("a frame");
+    frame.solid(
+        projection(SIZE),
+        &[[0.0, 0.0, width as f32, height as f32]],
+        [0.0, 1.0, 0.0, 1.0],
+        false,
     );
-    // Blue, green, red, alpha in memory, as B8G8R8A8 reads them.
-    let color = vk::ClearColorValue {
-        float32: [0.0, 1.0, 0.0, 1.0],
-    };
-    // SAFETY: the buffer is recording and the image is in the layout named.
-    unsafe {
-        gpu.vulkan.device.cmd_clear_color_image(
-            buffer,
-            imported.image,
-            vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-            &color,
-            &[meridian_vulkan::color_range()],
-        );
-    }
-    imported.release(
-        buffer,
-        vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-        vk::PipelineStageFlags2::CLEAR,
-        vk::AccessFlags2::TRANSFER_WRITE,
-    );
-    commands
-        .submit(
-            &[],
-            &[done.wait_info(vk::PipelineStageFlags2::ALL_COMMANDS)],
-        )
-        .expect("the clear runs");
-    let sync_file = done
-        .export_sync_file()
-        .expect("the sync file")
-        .expect("a GPU hands one out");
+    let ended = frame.finish().expect("the fill runs");
+    let sync_file = ended.sync_file().expect("a GPU hands one out");
     let fd = bo.fd().expect("the buffer exports");
-    import_sync_file(fd.as_fd(), sync_file.as_fd(), Access::Write).expect("the fence is attached");
+    import_sync_file(fd.as_fd(), sync_file, Access::Write).expect("the fence is attached");
 
     // Mapping waits for the buffer's fences, the one attached among them.
     let pixels = bo
@@ -254,7 +189,7 @@ fn a_write_reaches_the_cpu_through_the_sync_file() {
                 .collect::<Vec<u8>>()
         })
         .expect("the buffer maps");
-    commands.wait(None).expect("the clear ends");
+    ended.wait(None).expect("the fill ends");
     let green: Vec<u8> = std::iter::repeat_n([0x00, 0xff, 0x00, 0xff], (width * height) as usize)
         .flatten()
         .collect();
@@ -269,8 +204,9 @@ fn a_node_with_no_gpu_draws_in_software() {
 }
 
 #[test]
+#[expect(unsafe_code, reason = "tests unsafe import_external_image entry point")]
 fn external_image_and_fenced_guard_work_on_shared_device() {
-    use meridian_vulkan::{Fenced, Renderer};
+    use meridian_vulkan::Fenced;
     use std::sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -292,15 +228,18 @@ fn external_image_and_fenced_guard_work_on_shared_device() {
     let fourcc = u32::from_le_bytes(*b"AR24");
     let format = format_of(fourcc).expect("argb8888");
     let owner = Arc::new(42u32);
-    let ext = renderer.import_external_image(
-        vk::Image::null(),
-        vk::ImageView::null(),
-        format,
-        (16, 16),
-        vk::ImageLayout::GENERAL,
-        false,
-        owner,
-    );
+    // SAFETY: `ext` is only queried for metadata and never submitted to GPU work.
+    let ext = unsafe {
+        renderer.import_external_image(
+            vk::Image::null(),
+            vk::ImageView::null(),
+            format,
+            (16, 16),
+            vk::ImageLayout::GENERAL,
+            false,
+            owner,
+        )
+    };
     assert_eq!(ext.size(), (16, 16));
     assert!(ext.drawable_from());
 

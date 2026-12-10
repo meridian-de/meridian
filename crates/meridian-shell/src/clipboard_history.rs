@@ -21,9 +21,11 @@ use meridian_loop::{
     bus::{self, Refusal, Return},
 };
 use meridian_toolkit::{
-    Align, Axis, Component, Context, Font, Insets, Keysym, Running, Sender, Surface, View,
-    WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, column, label, overlay, row, scroll,
-    style::Choices, swatch,
+    Align, Axis, Context, Font, Insets, Keysym, Sender, View, WidgetInput, WidgetLayout,
+    WidgetLook, column, label, overlay, row, scroll,
+    style::Choices,
+    surface::{Component, Running, Surface, WidgetMaterial},
+    swatch,
 };
 use zbus::{fdo::DBusProxy, message::Message as Call, names::BusName};
 

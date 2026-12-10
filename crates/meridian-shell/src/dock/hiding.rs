@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use meridian_config::groups;
-use meridian_toolkit::Output;
+use meridian_toolkit::surface::Output;
 
 use super::{Message, Row, layout::PLATE_PADDING};
 use crate::{edge::Edge, wayland::Rect};

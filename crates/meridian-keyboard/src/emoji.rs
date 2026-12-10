@@ -6,8 +6,8 @@ use std::rc::Rc;
 
 use meridian_locale::tr;
 use meridian_toolkit::{
-    Align, Axis, Insets, Sender, View, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook,
-    WidgetMaterial, column, grid, icon, label, lazy_grid, overlay, row, scroll,
+    Align, Axis, Insets, Sender, View, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, column,
+    grid, icon, label, lazy_grid, overlay, row, scroll, surface::WidgetMaterial,
 };
 
 use crate::keys::{Message, font};

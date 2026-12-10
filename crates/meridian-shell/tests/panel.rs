@@ -20,8 +20,8 @@ use meridian_testing::{
     SessionBuilder, Song, Switch, TouchAction, Window, WindowId, value, wait_until,
 };
 use meridian_toolkit::{
-    Anchor, Component, Context, Display, Layer, LayerOptions, Running, Surface, WidgetInput,
-    WidgetLayout, WidgetLook, empty, layer,
+    Context, Display, WidgetInput, WidgetLayout, WidgetLook, empty,
+    surface::{Anchor, Component, Layer, LayerOptions, Running, Surface, layer},
 };
 use zbus::zvariant::{OwnedFd, OwnedObjectPath, OwnedValue, Value};
 
@@ -1294,14 +1294,12 @@ impl Component for FileSource {
     fn view(&self, _: &Context) -> Vec<Surface<()>> {
         vec![layer(
             "file",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                size: (100, 100),
-                margins: [300, 0, 0, 300],
-                namespace: "test".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .size(100, 100)
+                .margins([300, 0, 0, 300])
+                .namespace("test"),
             empty()
                 .background([1.0, 0.0, 0.0, 1.0])
                 .draggable_files(vec!["file:///notes.txt".to_owned()], |_| {

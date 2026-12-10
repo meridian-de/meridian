@@ -258,7 +258,7 @@ fn floating_info_sidebar_blocks_scrim_clicks_traps_modal_and_has_close_button() 
             .action(icon_button("edit-find-symbolic", "Find").on_press("find")),
     )
     .shortcut("<Control>f", "ctrl-f")
-    .keys(|k| k.pressed.then_some("bg-key"))
+    .on_key(|k| k.pressed.then_some("bg-key"))
     .info(
         crate::column![
             crate::entry("search")
@@ -1114,9 +1114,10 @@ impl crate::App for SwitcherApp {
             navigation::view_switcher(self.tabs.iter().copied(), self.active, SwitcherMsg::Tab)
                 .on_placed(SwitcherMsg::SwitcherPlaced),
         )
-        .pinned(
+        .when_some(
             self.with_pinned
-                .then(|| label("Notice").on_placed(SwitcherMsg::PinnedPlaced).into()),
+                .then(|| label("Notice").on_placed(SwitcherMsg::PinnedPlaced)),
+            Page::pinned,
         );
         Body::page(page)
     }

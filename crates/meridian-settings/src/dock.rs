@@ -55,13 +55,8 @@ impl Dock {
         Shown::Choose(std::rc::Rc::new(move || {
             let sender = sender.clone();
             meridian_loop::spawn(async move {
-                let chosen = files::open(files::Asked {
-                    title: &tr!("choose-a-folder"),
-                    folder: true,
-                    multiple: false,
-                    filters: &[],
-                })
-                .await;
+                let chosen =
+                    files::open(files::Asked::new(tr!("choose-a-folder")).folder(true)).await;
                 let Some(path) = chosen.ok().and_then(|paths| paths.into_iter().next()) else {
                     return;
                 };

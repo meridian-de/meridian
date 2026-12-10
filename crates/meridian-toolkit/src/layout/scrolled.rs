@@ -11,6 +11,11 @@ use crate::{
     view::{Axis, ScrollOffsetTarget, ScrollTo},
 };
 
+/// Minimum item count before a lazy view laid out without a scroll viewport
+/// emits a one-time debug warning.
+#[cfg(debug_assertions)]
+const UNBOUNDED_LAZY_WARN_COUNT: usize = 64;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RevealMode {
     Start,
@@ -175,6 +180,7 @@ pub(super) fn lay_out_scrolled<M>(
         && let Some(pinned) = rest_children.first_mut()
     {
         let top = scrolled.base_covered;
+        pinned.window = None;
         pinned.allocate(
             Place {
                 x: 0.0,
@@ -615,6 +621,14 @@ pub(super) fn lay_out_cells<M>(
     dropped: &mut Vec<Node<M>>,
     window: Option<(Axis, f32, f32)>,
 ) {
+    #[cfg(debug_assertions)]
+    if window.is_none() && lazy.count > UNBOUNDED_LAZY_WARN_COUNT && !lazy.warned_unbounded {
+        lazy.warned_unbounded = true;
+        tracing::warn!(
+            "lazy_grid with {} items laid out without a scroll viewport; wrap it in scroll() to virtualize",
+            lazy.count
+        );
+    }
     let rows = lazy.count.div_ceil(lazy.laid_columns);
     let (first, last) = match window {
         Some((Axis::Down, start, end)) => {
@@ -677,6 +691,14 @@ pub(super) fn lay_out_rows<M>(
     width: f32,
     typesetter: &mut Typesetter,
 ) {
+    #[cfg(debug_assertions)]
+    if window.is_none() && lazy.count > UNBOUNDED_LAZY_WARN_COUNT && !lazy.warned_unbounded {
+        lazy.warned_unbounded = true;
+        tracing::warn!(
+            "lazy_list with {} items laid out without a scroll viewport; wrap it in scroll() to virtualize",
+            lazy.count
+        );
+    }
     if lazy.laid_width != Some(width.to_bits()) {
         lazy.clear_heights();
         lazy.laid_width = Some(width.to_bits());
@@ -897,5 +919,87 @@ mod tests {
         );
         assert_ne!(lazy.built, initial_built);
         assert!(!node.dropped.is_empty());
+    }
+
+    #[test]
+    fn nested_lazy_list_inside_column_in_scroll_virtualizes_and_follows_scroll() {
+        let view = crate::view::scroll(
+            Axis::Down,
+            crate::column![
+                empty::<()>().min_size(200.0, 100.0),
+                lazy_list(200, 40.0, |at| empty::<()>().min_size(200.0, 40.0).key(at)),
+            ],
+        );
+        let mut root = Node::new(view.into());
+        let mut typesetter = Typesetter::default();
+        let viewport = Place {
+            x: 0.0,
+            y: 0.0,
+            width: 200.0,
+            height: 200.0,
+        };
+        root.allocate_root(viewport, &mut typesetter);
+
+        let initial_built = {
+            let list = &root.children[0].children[1];
+            let Shown::LazyList(lazy) = &list.shown else {
+                unreachable!("nested lazy list");
+            };
+            assert!(
+                lazy.built.len() < 20,
+                "expected virtualized subset, got {} built rows",
+                lazy.built.len()
+            );
+            assert!(lazy.built.contains(&0));
+            lazy.built.clone()
+        };
+
+        if let Shown::Scroll(scrolled) = &mut root.shown {
+            scrolled.offset = 1000.0;
+        }
+        root.allocate_root(viewport, &mut typesetter);
+
+        let list = &root.children[0].children[1];
+        let Shown::LazyList(lazy) = &list.shown else {
+            unreachable!("nested lazy list");
+        };
+        assert!(lazy.built.len() < 20);
+        assert_ne!(lazy.built, initial_built);
+        assert!(lazy.built.contains(&22));
+    }
+
+    #[test]
+    fn nested_lazy_grid_inside_overlay_and_stack_in_scroll_virtualizes() {
+        let view = crate::view::scroll(
+            Axis::Down,
+            crate::overlay![crate::view::stack(
+                "grid",
+                [lazy_grid(2, 400, (50.0, 50.0), |at| {
+                    empty::<()>().min_size(50.0, 50.0).key(at)
+                })
+                .key("grid")]
+            )],
+        );
+        let mut root = Node::new(view.into());
+        let mut typesetter = Typesetter::default();
+        root.allocate_root(
+            Place {
+                x: 0.0,
+                y: 0.0,
+                width: 120.0,
+                height: 200.0,
+            },
+            &mut typesetter,
+        );
+
+        let grid = &root.children[0].children[0].children[0];
+        let Shown::LazyGrid(lazy) = &grid.shown else {
+            unreachable!("nested lazy grid");
+        };
+        assert!(
+            lazy.built.len() <= 10,
+            "expected virtualized cells, got {}",
+            lazy.built.len()
+        );
     }
 }

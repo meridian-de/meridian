@@ -12,10 +12,15 @@ use std::{
 use meridian_config::groups;
 use meridian_toolkit::meridian::OutputPictures;
 use meridian_toolkit::{
-    Align, Anchor, Component, Context, CopyError, Cursor, Display as Connection, Image, Insets,
-    KeyboardInteractivity, Keystroke, Keysym, Layer, LayerOptions, Output, Phase, Pixels, Sender,
-    Side, Surface, Touch, View, WidgetInput, WidgetLayout, WidgetLook, canvas::Color, copy, empty,
-    image, image_part, label, layer, overlay, style::Style,
+    Align, Context, Cursor, Display as Connection, Image, Insets, Keystroke, Keysym, Phase, Pixels,
+    Sender, Side, Touch, View, WidgetInput, WidgetLayout, WidgetLook,
+    canvas::Color,
+    empty, image, image_part, label, overlay,
+    style::Style,
+    surface::{
+        Anchor, Component, CopyError, KeyboardInteractivity, Layer, LayerOptions, Output, Surface,
+        copy, layer,
+    },
 };
 
 use super::{
@@ -884,7 +889,7 @@ impl Tool {
                     return self.clicked(pressed.display, pressed.from, screenshots, sender);
                 }
             }
-            Phase::Cancelled => {
+            Phase::Canceled => {
                 self.pressed = None;
                 self.drag = None;
                 self.drawing = None;
@@ -1294,14 +1299,12 @@ impl Tool {
         let main = &self.displays[self.main].output;
         surfaces.push(layer(
             "screenshot-bar",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top,
-                margins: [BAR_GAP, 0, 0, 0],
-                output: Some(main.name.clone()),
-                namespace: "screenshot-bar".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top)
+                .margins([BAR_GAP, 0, 0, 0])
+                .output(&main.name)
+                .namespace("screenshot-bar"),
             bars::tool_bar(style, self),
         ));
         if let Some(paint) = self.paint_bar(style) {
@@ -1328,15 +1331,13 @@ impl Tool {
         let (left, top) = paint_bar_place(around, size, display.size().0, display.room);
         Some(layer(
             "screenshot-paint",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                exclusive_zone: -1,
-                margins: [top, 0, 0, left],
-                output: Some(display.output.name.clone()),
-                namespace: "screenshot-paint".to_owned(),
-                ..LayerOptions::default()
-            },
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Left)
+                .exclusive_zone(-1)
+                .margins([top, 0, 0, left])
+                .output(&display.output.name)
+                .namespace("screenshot-paint"),
             bars::paint_bar(style, self),
         ))
     }
@@ -1345,19 +1346,17 @@ impl Tool {
         let display = &self.displays[index];
         layer(
             ("screenshot", display.output.name.clone()),
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right,
-                exclusive_zone: -1,
-                keyboard: if index == self.keyboard {
+            LayerOptions::new()
+                .layer(Layer::Overlay)
+                .anchor(Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right)
+                .exclusive_zone(-1)
+                .keyboard(if index == self.keyboard {
                     KeyboardInteractivity::Exclusive
                 } else {
                     KeyboardInteractivity::None
-                },
-                output: Some(display.output.name.clone()),
-                namespace: "screenshot".to_owned(),
-                ..LayerOptions::default()
-            },
+                })
+                .output(&display.output.name)
+                .namespace("screenshot"),
             self.display_view(index),
         )
     }

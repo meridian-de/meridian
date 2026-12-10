@@ -2,10 +2,9 @@ use meridian_testing::{Session, wait_until};
 use std::cell::Cell;
 
 use meridian_toolkit::{
-    About, App, AppWindow, AppWindowMessage, Axis, Body, ButtonLayout, Component, Context, Display,
-    MenuItem, Page, PillAction, Placed, Program, Running, Surface, Widget, WidgetInput,
-    WidgetLayout, WidgetLook, WindowOptions, column, empty, icon_button, lazy_grid, overlay,
-    scroll, style::Choices, windowed::Windowed,
+    About, App, Axis, Body, ButtonLayout, Context, Display, MenuItem, Page, PillAction, Placed,
+    Program, Widget, WidgetInput, WidgetLayout, WidgetLook, column, empty, icon_button, lazy_grid,
+    overlay, scroll, style::Choices, surface::Running, windowed::Windowed,
 };
 
 const GREEN: [f32; 4] = [0.0, 1.0, 0.0, 1.0];
@@ -36,12 +35,10 @@ struct Kit {
 }
 
 fn kit(display: &Display, counting: bool) -> Running<Windowed<Kit>> {
-    let about = About {
-        icon: "org.example.Kit".to_owned(),
-        name: "Kit".to_owned(),
-        version: "1.0".to_owned(),
-        ..About::default()
-    };
+    let about = About::default()
+        .icon("org.example.Kit")
+        .name("Kit")
+        .version("1.0");
     let app = Program::new("org.example.Kit")
         .name("Kit")
         .size(700, 500)
@@ -56,9 +53,7 @@ fn kit(display: &Display, counting: bool) -> Running<Windowed<Kit>> {
     // The buttons at the right, whatever the settings of the user the
     // tests run as say.
     app.with(|windowed| {
-        windowed.send_window_message(AppWindowMessage::Layout(ButtonLayout::parse(
-            "appmenu:minimize,maximize,close",
-        )));
+        windowed.set_button_layout(ButtonLayout::parse("appmenu:minimize,maximize,close"));
     });
     app
 }
@@ -92,7 +87,7 @@ impl App for Kit {
         };
         Body::page(page)
             .menu(menu)
-            .keys(|keystroke| {
+            .on_key(|keystroke| {
                 let held = keystroke.modifiers;
                 (keystroke.pressed && !held.control && !held.alt && !keystroke.text.is_empty())
                     .then(|| Told::Typed(keystroke.text.clone()))
@@ -297,9 +292,7 @@ fn an_action_the_toolbar_has_no_room_for_is_in_the_window_menu() {
             .size(450, 400)
             .show_on(&display, |_, _| Crowded { counted: 0 });
         app.with(|windowed| {
-            windowed.send_window_message(AppWindowMessage::Layout(ButtonLayout::parse(
-                "appmenu:minimize,maximize,close",
-            )));
+            windowed.set_button_layout(ButtonLayout::parse("appmenu:minimize,maximize,close"));
         });
         run_until("the window", || {
             compositor
@@ -876,7 +869,7 @@ impl App for Pinned {
     fn body(&self, _: &Context) -> Body<Placed> {
         let page = Page::scrolled(empty().background(GREEN).min_size(0.0, 3000.0))
             .title("Pinned")
-            .pinned(Some(empty().background(BLUE).min_size(0.0, 40.0)))
+            .pinned(empty().background(BLUE).min_size(0.0, 40.0))
             .on_placed(|placed| placed);
         Body::page(page)
     }
@@ -1052,9 +1045,7 @@ fn an_item_of_the_window_menu_opens_its_submenu_in_its_place_and_the_menu_stays_
             .size(700, 500)
             .show_on(&display, |_, _| Nested::default());
         app.with(|windowed| {
-            windowed.send_window_message(AppWindowMessage::Layout(ButtonLayout::parse(
-                "appmenu:minimize,maximize,close",
-            )));
+            windowed.set_button_layout(ButtonLayout::parse("appmenu:minimize,maximize,close"));
         });
         run_until("the window", || !compositor.windows().is_empty());
         let id = compositor.windows()[0].id;
@@ -1156,52 +1147,20 @@ fn a_band_drawn_on_a_page_from_under_its_items_covers_them_and_leaves_the_window
 
 #[test]
 fn component_window_skips_view_rebuilds_on_same_breakpoint_resizes() {
-    #[derive(Clone)]
-    enum Msg {
-        Window(AppWindowMessage),
-        Close,
-    }
-
     struct Direct {
-        window: AppWindow,
         views: Cell<usize>,
-        last_size: Option<(f32, f32)>,
+        narrow: Cell<bool>,
     }
 
-    impl Component for Direct {
-        type Message = Msg;
+    impl App for Direct {
+        type Message = ();
 
-        fn update(&mut self, message: Msg) {
-            let _ = self.update_changed(message);
-        }
+        fn update(&mut self, (): ()) {}
 
-        fn update_changed(&mut self, message: Msg) -> bool {
-            match message {
-                Msg::Window(msg) => {
-                    if let AppWindowMessage::Sized(w, h) = msg {
-                        self.last_size = Some((w, h));
-                    }
-                    self.window.update_changed(msg)
-                }
-                Msg::Close => true,
-            }
-        }
-
-        fn view(&self, cx: &Context) -> Vec<Surface<Msg>> {
+        fn body(&self, cx: &Context) -> Body<()> {
             self.views.set(self.views.get() + 1);
-            let options = WindowOptions {
-                app_id: "org.example.DirectResize".to_owned(),
-                size: (700, 500),
-                ..WindowOptions::default()
-            };
-            vec![self.window.window(
-                "main",
-                options,
-                Body::page(Page::new(empty().background(GREEN).expand()).title("Direct")),
-                Msg::Window,
-                Msg::Close,
-                cx.style().corner_scale,
-            )]
+            self.narrow.set(cx.narrow());
+            Body::page(Page::new(empty().background(GREEN).expand()).title("Direct"))
         }
     }
 
@@ -1209,11 +1168,12 @@ fn component_window_skips_view_rebuilds_on_same_breakpoint_resizes() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).expect("connect");
-        let app = Running::new(&display, |sender| Direct {
-            window: AppWindow::new(Some(&display), About::default(), &sender, Msg::Window),
-            views: Cell::new(0),
-            last_size: None,
-        });
+        let app = Program::new("org.example.DirectResize")
+            .size(700, 500)
+            .show_on(&display, |_, _| Direct {
+                views: Cell::new(0),
+                narrow: Cell::new(false),
+            });
         let mut id = None;
         run_until("direct window mapped and sized", || {
             id = compositor
@@ -1221,26 +1181,35 @@ fn component_window_skips_view_rebuilds_on_same_breakpoint_resizes() {
                 .into_iter()
                 .find(|w| w.app_id == "org.example.DirectResize")
                 .map(|w| w.id);
-            id.is_some() && app.with(|c| c.last_size == Some((700.0, 500.0)))
+            id.is_some()
+                && app.with(|shown| {
+                    shown
+                        .window_geometry()
+                        .is_some_and(|g| (g.width, g.height) == (700.0, 500.0))
+                })
         });
         let id = id.expect("window id");
-        let baseline_views = app.with(|c| c.views.get());
+        let baseline_views = app.with(|shown| shown.app().views.get());
 
         for (w, h) in [(820, 540), (900, 560)] {
             compositor.resize_window(id, w, h);
             run_until("same-breakpoint resize applied", || {
-                app.with(|c| c.last_size == Some((w as f32, h as f32)))
+                app.with(|shown| {
+                    shown
+                        .window_geometry()
+                        .is_some_and(|g| (g.width, g.height) == (w as f32, h as f32))
+                })
             });
         }
         assert_eq!(
-            app.with(|c| c.views.get()),
+            app.with(|shown| shown.app().views.get()),
             baseline_views,
-            "same-breakpoint resizes must not trigger Component::view()"
+            "same-breakpoint resizes must not trigger App::body()"
         );
 
         compositor.resize_window(id, 500, 560);
         run_until("narrow breakpoint rebuilds view", || {
-            app.with(|c| c.window.narrow() && c.views.get() > baseline_views)
+            app.with(|shown| shown.app().narrow.get() && shown.app().views.get() > baseline_views)
         });
     })
     .expect("on_loop");

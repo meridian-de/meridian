@@ -71,14 +71,12 @@ fn main() -> ExitCode {
             &picture.to_string_lossy(),
         ));
     }
-    let about = About {
-        icon: "org.meridian.Settings".to_owned(),
-        name: tr!("settings-2"),
-        version: env!("CARGO_PKG_VERSION").to_owned(),
-        developer: "Meridian".to_owned(),
-        license: env!("CARGO_PKG_LICENSE").to_owned(),
-        ..About::default()
-    };
+    let about = About::default()
+        .icon("org.meridian.Settings")
+        .name(tr!("settings-2"))
+        .version(env!("CARGO_PKG_VERSION"))
+        .developer("Meridian")
+        .license(env!("CARGO_PKG_LICENSE"));
     let ran = Program::new("org.meridian.Settings")
         .name(tr!("settings-2"))
         .size(960, 680)

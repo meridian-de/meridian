@@ -299,7 +299,7 @@ impl Card for Authentication {
         let mut rows = Vec::new();
         if let [name] = &self.names[..] {
             card.push(
-                avatar(AVATAR, name)
+                avatar(name, AVATAR)
                     .margin(Insets {
                         top: SPACING,
                         ..Insets::default()

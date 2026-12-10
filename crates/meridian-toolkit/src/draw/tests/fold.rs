@@ -111,7 +111,7 @@ fn expander_row_and_search_bar_animate_disclosure() {
         crate::column![
             crate::search_bar(open, crate::search_entry("", "Find", |_| ())).key("search"),
             crate::expander_row("Details", [crate::list_row("Item")])
-                .expanded(open, ())
+                .on_expand(open, ())
                 .key("exp"),
         ]
         .into()
@@ -260,7 +260,7 @@ fn animated_card_list_glides_outer_card_bounds_and_expander_siblings() {
     let list = |expanded: bool, third: bool| -> View<()> {
         let mut rows: Vec<View<()>> = vec![
             crate::expander_row("Section", [crate::list_row("Nested")])
-                .expanded(expanded, ())
+                .on_expand(expanded, ())
                 .key("exp")
                 .into(),
             crate::list_row("Second").key("second").into(),

@@ -1,7 +1,10 @@
 //! A view of one component's messages made into a view of another's, for
 //! a part with messages of its own shown inside its parent.
 
-use std::{any::Any, rc::Rc};
+use std::{
+    any::{Any, TypeId},
+    rc::Rc,
+};
 
 use meridian_style::Style;
 
@@ -15,19 +18,49 @@ type Told<M, N> = Rc<dyn Fn(M) -> N>;
 
 type Maybe<A, M> = Rc<dyn Fn(&A) -> Option<M>>;
 
+#[derive(Clone, Copy)]
+struct MapperMeta {
+    zst: bool,
+    type_id: Option<TypeId>,
+}
+
+impl MapperMeta {
+    const ERASED: Self = Self {
+        zst: false,
+        type_id: None,
+    };
+
+    fn of<F: 'static>() -> Self {
+        Self {
+            zst: std::mem::size_of::<F>() == 0,
+            type_id: Some(TypeId::of::<F>()),
+        }
+    }
+}
+
 impl<M: 'static> View<M> {
     pub(crate) fn mapped<N: 'static>(self, told: &Told<M, N>) -> View<N> {
+        self.mapped_meta(told, MapperMeta::ERASED)
+    }
+
+    pub(crate) fn mapped_fn<N: 'static, F: Fn(M) -> N + 'static>(self, told: F) -> View<N> {
+        let meta = MapperMeta::of::<F>();
+        let told: Told<M, N> = Rc::new(told);
+        self.mapped_meta(&told, meta)
+    }
+
+    fn mapped_meta<N: 'static>(self, told: &Told<M, N>, meta: MapperMeta) -> View<N> {
         View {
             key: self.key,
             site: self.site,
             styling: self.styling,
-            kind: kind(self.kind, told),
+            kind: kind(self.kind, told, meta),
             layout: self.layout,
             look: self.look,
-            handlers: self.handlers.map(|h| handlers(h, told)),
+            handlers: self.handlers.map(|h| handlers(h, told, meta)),
             popover: self.popover.map(|popover| Popover {
                 side: popover.side,
-                root: Box::new(popover.root.mapped(told)),
+                root: Box::new(popover.root.mapped_meta(told, meta)),
             }),
             popover_options: self
                 .popover_options
@@ -37,8 +70,15 @@ impl<M: 'static> View<M> {
     }
 }
 
-fn views<M: 'static, N: 'static>(views: Vec<View<M>>, told: &Told<M, N>) -> Vec<View<N>> {
-    views.into_iter().map(|view| view.mapped(told)).collect()
+fn views<M: 'static, N: 'static>(
+    views: Vec<View<M>>,
+    told: &Told<M, N>,
+    meta: MapperMeta,
+) -> Vec<View<N>> {
+    views
+        .into_iter()
+        .map(|view| view.mapped_meta(told, meta))
+        .collect()
 }
 
 fn then<A: ?Sized + 'static, M: 'static, N: 'static>(
@@ -81,31 +121,31 @@ fn two<M: 'static, N: 'static>(
     Rc::new(move |x, y| told(made(x, y)))
 }
 
-fn kind<M: 'static, N: 'static>(kind: Kind<M>, told: &Told<M, N>) -> Kind<N> {
+fn kind<M: 'static, N: 'static>(kind: Kind<M>, told: &Told<M, N>, meta: MapperMeta) -> Kind<N> {
     match kind {
         Kind::Boxed(boxed) => Kind::Boxed(Boxed {
             axis: boxed.axis,
             spacing: boxed.spacing,
             homogeneous: boxed.homogeneous,
-            children: views(boxed.children, told),
+            children: views(boxed.children, told, meta),
         }),
-        Kind::Overlay(children) => Kind::Overlay(views(children, told)),
-        Kind::Centred(children) => Kind::Centred(views(children, told)),
-        Kind::Form(part, children) => Kind::Form(part, views(children, told)),
+        Kind::Overlay(children) => Kind::Overlay(views(children, told, meta)),
+        Kind::Centred(children) => Kind::Centred(views(children, told, meta)),
+        Kind::Form(part, children) => Kind::Form(part, views(children, told, meta)),
         Kind::Grid(grid) => Kind::Grid(Box::new(Grid {
             spacing: grid.spacing,
             homogeneous: grid.homogeneous,
-            children: views(grid.children, told),
+            children: views(grid.children, told, meta),
         })),
         Kind::Columns(columns) => Kind::Columns(Box::new(Columns {
             count: columns.count,
             spacing: columns.spacing,
-            children: views(columns.children, told),
+            children: views(columns.children, told, meta),
         })),
         Kind::Wrap(wrap) => Kind::Wrap(Box::new(Wrap {
             spacing: wrap.spacing,
             item_width: wrap.item_width,
-            children: views(wrap.children, told),
+            children: views(wrap.children, told, meta),
         })),
         Kind::Stack(stack) => Kind::Stack(Box::new(Stack {
             shown: stack.shown,
@@ -115,12 +155,14 @@ fn kind<M: 'static, N: 'static>(kind: Kind<M>, told: &Told<M, N>) -> Kind<N> {
             size_to_active: stack.size_to_active,
             crossfade: stack.crossfade,
             slide: stack.slide,
-            children: views(stack.children, told),
+            children: views(stack.children, told, meta),
         })),
         Kind::Scroll(scroll) => Kind::Scroll(Box::new(Scroll {
             axis: scroll.axis,
-            content: Box::new(scroll.content.mapped(told)),
-            pinned: scroll.pinned.map(|header| Box::new(header.mapped(told))),
+            content: Box::new(scroll.content.mapped_meta(told, meta)),
+            pinned: scroll
+                .pinned
+                .map(|header| Box::new(header.mapped_meta(told, meta))),
             grows: scroll.grows,
             paged: scroll.paged,
             bar_ends: scroll.bar_ends,
@@ -141,7 +183,7 @@ fn kind<M: 'static, N: 'static>(kind: Kind<M>, told: &Told<M, N>) -> Kind<N> {
                 count: grid.count,
                 cell: grid.cell,
                 spacing: grid.spacing,
-                build: Rc::new(move |at| build(at).mapped(&told)),
+                build: Rc::new(move |at| build(at).mapped_meta(&told, meta)),
                 raised: grid.raised,
             }))
         }
@@ -152,7 +194,7 @@ fn kind<M: 'static, N: 'static>(kind: Kind<M>, told: &Told<M, N>) -> Kind<N> {
                 estimated: list.estimated,
                 spacing: list.spacing,
                 scroll_to: list.scroll_to,
-                build: Rc::new(move |at| build(at).mapped(&told)),
+                build: Rc::new(move |at| build(at).mapped_meta(&told, meta)),
             }))
         }
         Kind::Label(label) => Kind::Label(label),
@@ -160,16 +202,21 @@ fn kind<M: 'static, N: 'static>(kind: Kind<M>, told: &Told<M, N>) -> Kind<N> {
         Kind::Picture(picture) => Kind::Picture(picture),
         Kind::Spinner => Kind::Spinner,
         Kind::Path(path) => Kind::Path(path),
-        Kind::Marquee(content, widest) => Kind::Marquee(Box::new(content.mapped(told)), widest),
+        Kind::Marquee(content, widest) => {
+            Kind::Marquee(Box::new(content.mapped_meta(told, meta)), widest)
+        }
         Kind::Entry(entry) => Kind::Entry(entry),
         Kind::Empty => Kind::Empty,
         Kind::Kept(making) => Kind::Kept(Box::new(Mapped {
             making,
             told: Rc::clone(told),
+            meta,
         })),
         Kind::Styled(make) => {
             let told = Rc::clone(told);
-            Kind::Styled(Box::new(move |style: &Style| make(style).mapped(&told)))
+            Kind::Styled(Box::new(move |style: &Style| {
+                make(style).mapped_meta(&told, meta)
+            }))
         }
     }
 }
@@ -177,16 +224,34 @@ fn kind<M: 'static, N: 'static>(kind: Kind<M>, told: &Told<M, N>) -> Kind<N> {
 struct Mapped<M, N> {
     making: Box<dyn Making<M>>,
     told: Told<M, N>,
+    meta: MapperMeta,
+}
+
+struct MappedKept {
+    type_id: Option<TypeId>,
+    inner: Box<dyn Any>,
 }
 
 impl<M: 'static, N: 'static> Making<N> for Mapped<M, N> {
     fn same(&self, kept: &dyn Any) -> bool {
-        self.making.same(kept)
+        if !self.meta.zst {
+            return false;
+        }
+        let Some(kept) = kept.downcast_ref::<MappedKept>() else {
+            return false;
+        };
+        kept.type_id.is_some()
+            && kept.type_id == self.meta.type_id
+            && self.making.same(&*kept.inner)
     }
 
     fn make(self: Box<Self>) -> (View<N>, Box<dyn Any>) {
         let (made, kept) = self.making.make();
-        (made.mapped(&self.told), kept)
+        let wrapped = MappedKept {
+            type_id: self.meta.type_id,
+            inner: kept,
+        };
+        (made.mapped_meta(&self.told, self.meta), Box::new(wrapped))
     }
 }
 
@@ -194,7 +259,11 @@ impl<M: 'static, N: 'static> Making<N> for Mapped<M, N> {
     clippy::too_many_lines,
     reason = "one field mapping per handler on Handlers"
 )]
-fn handlers<M: 'static, N: 'static>(handlers: Handlers<M>, told: &Told<M, N>) -> Handlers<N> {
+fn handlers<M: 'static, N: 'static>(
+    handlers: Handlers<M>,
+    told: &Told<M, N>,
+    meta: MapperMeta,
+) -> Handlers<N> {
     let message = |message: Option<M>| message.map(|message| told(message));
     Handlers {
         press: message(handlers.press),
@@ -234,7 +303,7 @@ fn handlers<M: 'static, N: 'static>(handlers: Handlers<M>, told: &Told<M, N>) ->
             let (icon, told) = (carries.icon, Rc::clone(told));
             Carries {
                 carried: carries.carried,
-                icon: Rc::new(move |lifting| icon(lifting).mapped(&told)),
+                icon: Rc::new(move |lifting| icon(lifting).mapped_meta(&told, meta)),
                 thrown_away: carries.thrown_away,
                 detach,
             }
@@ -249,7 +318,7 @@ fn handlers<M: 'static, N: 'static>(handlers: Handlers<M>, told: &Told<M, N>) ->
         hover: handlers.hover.map(|hover| owned(hover, told)),
         context_menu: handlers.context_menu.map(|menu| {
             let told = Rc::clone(told);
-            let mapped: Rc<dyn Fn() -> View<N>> = Rc::new(move || menu().mapped(&told));
+            let mapped: Rc<dyn Fn() -> View<N>> = Rc::new(move || menu().mapped_meta(&told, meta));
             mapped
         }),
         lazy_popover: handlers.lazy_popover.map(|lazy| {
@@ -257,7 +326,7 @@ fn handlers<M: 'static, N: 'static>(handlers: Handlers<M>, told: &Told<M, N>) ->
             let build = lazy.build;
             crate::view::LazyPopover {
                 side: lazy.side,
-                build: Rc::new(move || build().mapped(&told_build)),
+                build: Rc::new(move || build().mapped_meta(&told_build, meta)),
                 dismissed: lazy.dismissed.map(|m| told(m)),
             }
         }),
@@ -356,5 +425,91 @@ fn popover_options<M: 'static, N: 'static>(
         owned: options.owned,
         submenu: options.submenu,
         pointer: options.pointer,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::Cell, rc::Rc};
+
+    use crate::{
+        WidgetInput,
+        tree::Node,
+        view::{View, empty, memo},
+    };
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    struct InnerMsg(u32);
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum OuterMsg {
+        First(InnerMsg),
+        Second(InnerMsg),
+        Row(usize, InnerMsg),
+    }
+
+    struct MemoInput {
+        id: u32,
+        builds: Rc<Cell<usize>>,
+    }
+
+    impl PartialEq for MemoInput {
+        fn eq(&self, other: &Self) -> bool {
+            self.id == other.id
+        }
+    }
+
+    fn build_inner(input: &MemoInput) -> View<InnerMsg> {
+        input.builds.set(input.builds.get() + 1);
+        empty().on_press(InnerMsg(input.id))
+    }
+
+    #[test]
+    fn mapped_memo_caches_zst_and_invalidates_capturing_or_changed_mapper() {
+        let press_msg =
+            |node: &Node<OuterMsg>| node.children[0].handlers.get().and_then(|h| h.press);
+        let builds = Rc::new(Cell::new(0_usize));
+        let input = || MemoInput {
+            id: 1,
+            builds: Rc::clone(&builds),
+        };
+        let mut gone = Vec::new();
+
+        let mut node = Node::new(memo(input(), build_inner).mapped_fn(OuterMsg::First));
+        assert_eq!(builds.get(), 1);
+        assert_eq!(press_msg(&node), Some(OuterMsg::First(InnerMsg(1))));
+
+        // Same ZST mapper hits the memo cache.
+        node.update(
+            memo(input(), build_inner).mapped_fn(OuterMsg::First),
+            &mut gone,
+        );
+        assert_eq!(builds.get(), 1);
+        assert_eq!(press_msg(&node), Some(OuterMsg::First(InnerMsg(1))));
+
+        // Switching to a different ZST mapper invalidates the cache.
+        node.update(
+            memo(input(), build_inner).mapped_fn(OuterMsg::Second),
+            &mut gone,
+        );
+        assert_eq!(builds.get(), 2);
+        assert_eq!(press_msg(&node), Some(OuterMsg::Second(InnerMsg(1))));
+
+        // Capturing closures invalidate on every update so captured state stays current.
+        let row = 7_usize;
+        node.update(
+            memo(input(), build_inner).mapped_fn(move |msg| OuterMsg::Row(row, msg)),
+            &mut gone,
+        );
+        assert_eq!(builds.get(), 3);
+        assert_eq!(press_msg(&node), Some(OuterMsg::Row(7, InnerMsg(1))));
+
+        let row = 8_usize;
+        node.update(
+            memo(input(), build_inner).mapped_fn(move |msg| OuterMsg::Row(row, msg)),
+            &mut gone,
+        );
+        assert_eq!(builds.get(), 4);
+        assert_eq!(press_msg(&node), Some(OuterMsg::Row(8, InnerMsg(1))));
     }
 }

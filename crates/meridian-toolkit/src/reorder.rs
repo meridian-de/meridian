@@ -11,8 +11,8 @@ use meridian_motion::Spring;
 use meridian_style::Scheme;
 
 use crate::{
-    Align, Cursor, Drag, DragPhase, Insets, Paint, Placed, View, Widget, WidgetAccess, WidgetInput,
-    WidgetLayout, WidgetLook, WidgetMotion,
+    Align, Cursor, Drag, DragPhase, Insets, IntoView, Paint, Placed, View, Widget, WidgetAccess,
+    WidgetInput, WidgetLayout, WidgetLook, WidgetMotion,
     controls::{LIST_RADIUS, cast},
     paint,
     rows::{ROW_SIDES, row_height},
@@ -39,15 +39,24 @@ pub fn drag_handle<M>() -> View<M> {
 }
 
 /// Events routed from reorderable rows and cards into [`Reorder::update`].
+///
+/// [`Reorder::card`] records row and group geometry automatically; construct
+/// [`ReorderEvent::RowPlaced`] and [`ReorderEvent::GroupPlaced`] only when
+/// driving [`Reorder`] from a custom manual layout.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq)]
 pub enum ReorderEvent<K> {
+    /// Manual-layout hook reporting a row's bounding box; [`Reorder::card`] tracks this internally.
     RowPlaced(K, Placed),
+    /// Manual-layout hook reporting a group card's bounding box; [`Reorder::card`] tracks this internally.
     GroupPlaced(usize, Placed),
+    /// Handle drag movement or completion forwarded from a reorderable group.
     Dragged(Drag),
 }
 
 /// One item in a reorderable group, describing whether it can move and
 /// whether another item can be dropped onto its body.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReorderItem<K> {
     pub id: K,
@@ -86,6 +95,7 @@ impl<K> ReorderItem<K> {
 }
 
 /// Where a dragged row is aimed or landed.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReorderTarget<K> {
     /// Inserted at `index` among the non-dragged items of `group`.
@@ -96,6 +106,7 @@ pub enum ReorderTarget<K> {
 
 /// Completed reorder returned by [`Reorder::update`] when the drag ends on a
 /// valid target.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReorderDrop<K> {
     pub item: K,
@@ -149,6 +160,7 @@ impl<K> Default for Reorder<K> {
 }
 
 impl<K: Clone + Eq + Hash> Reorder<K> {
+    /// Creates an idle reorder controller with no active drag.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
@@ -171,8 +183,15 @@ impl<K: Clone + Eq + Hash> Reorder<K> {
         self.dragging = None;
     }
 
+    /// Processes a [`ReorderEvent`] against a single flat list of movable item
+    /// keys, delegating to [`Self::update`].
+    pub fn update_list(&mut self, event: &ReorderEvent<K>, items: &[K]) -> Option<ReorderDrop<K>> {
+        let group: Vec<ReorderItem<K>> = items.iter().cloned().map(ReorderItem::movable).collect();
+        self.update(event, &[group])
+    }
+
     /// Processes a [`ReorderEvent`] against the current `groups` layout.
-    /// Returns [`Some(ReorderDrop)`] when a drag ends on a valid target.
+    /// Returns [`Some`] with a [`ReorderDrop`] when a drag ends on a valid target.
     pub fn update(
         &mut self,
         event: &ReorderEvent<K>,
@@ -427,8 +446,8 @@ impl<K: Clone + Eq + Hash> Reorder<K> {
     pub fn card<M: 'static>(
         &self,
         group: usize,
-        items: impl IntoIterator<Item = (K, View<M>)>,
-        on_event: impl Fn(ReorderEvent<K>) -> M + Clone + 'static,
+        items: impl IntoIterator<Item = (K, impl IntoView<M>)>,
+        on_event: impl Fn(ReorderEvent<K>) -> M + 'static,
     ) -> View<M>
     where
         K: 'static,
@@ -446,6 +465,7 @@ impl<K: Clone + Eq + Hash> Reorder<K> {
 
         let mut visible: Vec<View<M>> = Vec::new();
         for (id, row) in items {
+            let row: View<M> = row.into();
             if dragged.is_some_and(|d| d.item == id) {
                 continue;
             }
@@ -525,7 +545,8 @@ impl<K: Clone + Eq + Hash> Reorder<K> {
     }
 
     /// The lifted row floating over the window while a drag is active. Place
-    /// this in the window's overlay layer (`AppWindow::over` or equivalent).
+    /// this in the window's overlay layer ([`Body::over`](crate::Body::over)
+    /// or equivalent).
     #[track_caller]
     pub fn lifted<M: 'static>(&self, build_row: impl FnOnce(&K) -> View<M>) -> Option<View<M>> {
         let active = self.dragging.as_ref()?;

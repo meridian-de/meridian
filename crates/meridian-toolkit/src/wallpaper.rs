@@ -1,7 +1,15 @@
-//! Showing a picture as the desktop's wallpaper, through the desktop
-//! portal, which may show it to the person first.
+//! Setting the desktop wallpaper through `org.freedesktop.portal.Wallpaper`,
+//! reading the image file off the UI main loop.
+//!
+//! ```no_run
+//! use meridian_toolkit::wallpaper;
+//!
+//! async fn apply(path: &std::path::Path) -> Result<bool, meridian_toolkit::PortalError> {
+//!     wallpaper::set(path).await
+//! }
+//! ```
 
-use std::path::Path;
+use std::{io, path::Path, sync::Arc};
 
 use zbus::zvariant::{Fd, Value};
 
@@ -15,9 +23,12 @@ const WALLPAPER: &str = "org.freedesktop.portal.Wallpaper";
 /// # Errors
 /// When the file cannot be opened, or the portal cannot be reached or
 /// asked, goes away, or cannot show it.
-pub async fn set(path: &Path) -> Result<bool, PortalError> {
-    let file = std::fs::File::open(path)
-        .map_err(|error| PortalError::Unasked(zbus::Error::InputOutput(error.into())))?;
+pub async fn set(path: impl AsRef<Path>) -> Result<bool, PortalError> {
+    let path = path.as_ref().to_path_buf();
+    let file = meridian_loop::off_thread(move || std::fs::File::open(&path))
+        .await
+        .map_err(|_| PortalError::Io(Arc::new(io::Error::other("wallpaper file reader panicked"))))?
+        .map_err(|error| PortalError::Io(Arc::new(error)))?;
     let options = Options::from([
         ("show-preview", Value::from(false)),
         ("set-on", Value::from("background")),

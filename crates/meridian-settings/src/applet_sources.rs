@@ -14,8 +14,8 @@ use meridian_applets::{
 };
 use meridian_config::groups;
 use meridian_toolkit::{
-    Answer, Sender, Side, View, Widget, WidgetLayout, card_list, icon, list_row, popover_menu,
-    section, spinner,
+    Answer, LaunchError, MenuItem, Sender, Side, View, Widget, WidgetLayout, card_list, icon,
+    list_row, menu, section, spinner,
 };
 
 use crate::{
@@ -131,13 +131,7 @@ impl Sources {
     fn add_folder(&self) {
         let sender = self.sender.clone();
         meridian_loop::spawn(async move {
-            let chosen = files::open(files::Asked {
-                title: &tr!("add-folder"),
-                folder: true,
-                multiple: false,
-                filters: &[],
-            })
-            .await;
+            let chosen = files::open(files::Asked::new(tr!("add-folder")).folder(true)).await;
             match chosen {
                 Ok(paths) => {
                     if let Some(path) = paths.first() {
@@ -322,22 +316,22 @@ impl Sources {
             add = add
                 .popover(
                     Side::Bottom,
-                    popover_menu([
-                        (
+                    menu([[
+                        MenuItem::new(
                             tr!("add-git-repository-2"),
                             Shown::Both(Rc::from([
                                 Shown::Dismiss,
                                 Shown::Sources(Message::AddRepository),
                             ])),
                         ),
-                        (
+                        MenuItem::new(
                             tr!("add-folder-2"),
                             Shown::Both(Rc::from([
                                 Shown::Dismiss,
                                 Shown::Sources(Message::AddFolder),
                             ])),
                         ),
-                    ]),
+                    ]]),
                 )
                 .on_popover_dismissed(Shown::Dismiss);
         }
@@ -433,7 +427,7 @@ enum ShowError {
     #[error("could not save changes: {0}")]
     Folder(#[source] std::io::Error),
     #[error(transparent)]
-    Open(meridian_desktop::launch::Error),
+    Open(LaunchError),
 }
 
 fn update_question(source: &str, newest: &str, update: &Update, left: &[String]) -> Asked {

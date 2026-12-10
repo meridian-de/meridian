@@ -7,7 +7,8 @@ use std::time::Instant;
 
 use meridian_toolkit::{
     Align, Image, Insets, Paint, Spring, View, WidgetAccess, WidgetLayout, WidgetLook,
-    WidgetMaterial, WidgetMotion, column, empty, image, label, overlay, paint, row, style::Tier,
+    WidgetMotion, column, empty, image, label, overlay, paint, row, style::Tier,
+    surface::WidgetMaterial,
 };
 
 use meridian_applets::Lane;

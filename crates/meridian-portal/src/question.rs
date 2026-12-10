@@ -10,11 +10,12 @@ use std::{
 
 use futures_channel::oneshot;
 use meridian_toolkit::{
-    Align, Axis, Component, Context, Display, Font, Insets, Keysym, Running, Surface, View, Widget,
-    WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WindowOptions, button, card_list, check,
-    column, combo_row, fitted_picture, icon, label, list_row, overlay, radio, row, scroll,
+    Align, Axis, Context, Display, Font, Insets, Keysym, View, Widget, WidgetInput, WidgetLayout,
+    WidgetLook, button, card_list, check, column, combo_row, fitted_picture, icon, label, list_row,
+    overlay, radio, row, scroll,
     style::{Choices, DIM},
-    switch, switch_row, window,
+    surface::{Component, Running, Surface, WidgetMaterial, WindowOptions, window},
+    switch, switch_row,
 };
 
 const WIDTH: u32 = 380;
@@ -426,16 +427,16 @@ impl Card {
             (keystroke.pressed && keystroke.keysym == Keysym::Escape)
                 .then_some(Message::Answer(id, false))
         });
-        let options = WindowOptions {
-            title: self.title.clone(),
-            app_id: APP_ID.to_owned(),
-            size: (WIDTH, 0),
-            min_size: (WIDTH, 0),
-            parent: self.parent.clone(),
-            modal: self.modal,
-            corners: 0,
-            ..WindowOptions::default()
-        };
+        let mut options = WindowOptions::new()
+            .title(self.title.clone())
+            .app_id(APP_ID)
+            .size(WIDTH, 0)
+            .min_size(WIDTH, 0)
+            .modal(self.modal)
+            .corners(0);
+        if let Some(parent) = &self.parent {
+            options = options.parent(parent.clone());
+        }
         // Closing the window is a refusal like any other.
         window(id, options, root).on_close(Message::Answer(id, false))
     }

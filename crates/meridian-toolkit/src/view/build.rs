@@ -43,13 +43,15 @@ fn boxed<M>(axis: Axis, children: impl IntoIterator<Item = impl IntoView<M>>) ->
 }
 
 /// `children` side by side. [`crate::row!`] takes widgets of any kinds.
+#[doc(alias = "horizontal")]
 #[track_caller]
 pub fn row<M>(children: impl IntoIterator<Item = impl IntoView<M>>) -> widgets::Row<M> {
     widgets::Row(boxed(Axis::Across, children))
 }
 
-/// `children` one under the other. [`crate::column!`] takes widgets of
-/// any kinds.
+/// `children` one under the other. [`crate::col!`] and [`crate::column!`] take
+/// widgets of any kinds.
+#[doc(alias = "vertical")]
 #[track_caller]
 pub fn column<M>(children: impl IntoIterator<Item = impl IntoView<M>>) -> widgets::Column<M> {
     widgets::Column(boxed(Axis::Down, children))
@@ -85,6 +87,7 @@ pub(crate) fn form_row<M>(
 
 /// `children` over each other, the last on top. [`crate::overlay!`] takes
 /// widgets of any kinds.
+#[doc(alias = "layers")]
 #[track_caller]
 pub fn overlay<M>(children: impl IntoIterator<Item = impl IntoView<M>>) -> widgets::Overlay<M> {
     widgets::Overlay(view(Kind::Overlay(
@@ -114,6 +117,12 @@ pub fn label<M>(text: impl Into<String>) -> widgets::Label<M> {
 }
 
 /// A text field holding `text`, edited by keys and the pointer.
+///
+/// Borrows `text` as `&str` because callers usually pass a string field from
+/// component state on every rebuild.
+#[doc(alias = "text_field")]
+#[doc(alias = "input")]
+#[doc(alias = "textbox")]
 #[track_caller]
 pub fn entry<M>(text: &str) -> widgets::Entry<M> {
     widgets::Entry::new(view(Kind::Entry(Box::new(Entry {
@@ -142,6 +151,7 @@ pub fn entry<M>(text: &str) -> widgets::Entry<M> {
 
 /// A text field holding the secret `text`, a password: it shows a dot for
 /// each character, and what it holds is wiped as it goes.
+#[doc(alias = "secret_input")]
 #[track_caller]
 pub fn password_entry<M>(text: &Secret) -> widgets::Entry<M> {
     widgets::Entry::new(view(Kind::Entry(Box::new(Entry {
@@ -195,6 +205,8 @@ pub fn columns<M>(
 /// `children` flowed across lines, wrapping to the next line when out of
 /// width, or fitted into responsive columns when [`widgets::WrapBox::item_width`]
 /// is set. [`crate::wrap_box!`] takes widgets of any kinds.
+#[doc(alias = "flow")]
+#[doc(alias = "flex_wrap")]
 #[track_caller]
 pub fn wrap_box<M>(children: impl IntoIterator<Item = impl IntoView<M>>) -> widgets::WrapBox<M> {
     widgets::WrapBox(view(Kind::Wrap(Box::new(Wrap {
@@ -319,6 +331,11 @@ pub(crate) const NARROW: &str = "narrow";
 pub(crate) const WIDE: &str = "wide";
 
 /// `content` scrolled along `axis`, cut to the room it is given.
+///
+/// A scroll view has `0 x 0` natural size along its scroll axis unless given
+/// room by `.expand()`, `.min_size(...)`, or [`widgets::Scroll::max_content_size`].
+#[doc(alias = "scroll_view")]
+#[doc(alias = "scrollable")]
 #[track_caller]
 pub fn scroll<M>(axis: Axis, content: impl IntoView<M>) -> widgets::Scroll<M> {
     widgets::Scroll(view(Kind::Scroll(Box::new(super::Scroll {
@@ -344,6 +361,9 @@ pub fn scroll<M>(axis: Axis, content: impl IntoView<M>) -> widgets::Scroll<M> {
 /// view, one showing at a time: turned by a finger or the pointer dragging
 /// them, by the wheel or a touchpad, and coming to rest on one, which it
 /// tells; the first showing until said otherwise.
+///
+/// Has `0 x 0` natural size along its paged axis unless given room with
+/// `.expand()` or `.min_size(...)`.
 #[track_caller]
 pub fn carousel<M>(
     axis: Axis,
@@ -369,6 +389,7 @@ pub fn carousel<M>(
 /// `count` cells `cell` large, `columns` to a row, each made by `build`
 /// from its index only once it comes into the window of the scroll view
 /// it is in, and let go of as it leaves.
+#[doc(alias = "virtual_grid")]
 #[track_caller]
 pub fn lazy_grid<M, W: IntoView<M>>(
     columns: usize,
@@ -376,13 +397,23 @@ pub fn lazy_grid<M, W: IntoView<M>>(
     cell: (f32, f32),
     build: impl Fn(usize) -> W + 'static,
 ) -> widgets::LazyGrid<M> {
+    let cell_w = if cell.0.is_finite() {
+        cell.0.max(1.0)
+    } else {
+        1.0
+    };
+    let cell_h = if cell.1.is_finite() {
+        cell.1.max(1.0)
+    } else {
+        1.0
+    };
     widgets::LazyGrid(view(Kind::LazyGrid(Box::new(LazyGrid {
         columns: columns.max(1),
         fit: None,
         kept_width: false,
         scroll_to: None,
         count,
-        cell: [cell.0, cell.1],
+        cell: [cell_w, cell_h],
         spacing: [0.0; 2],
         build: Rc::new(move |at| build(at).into()),
         raised: None,
@@ -391,15 +422,22 @@ pub fn lazy_grid<M, W: IntoView<M>>(
 
 /// `count` variable-height rows built lazily by `build` only while in sight of
 /// an enclosing [`scroll`] view, using `estimated_height` for unmeasured rows.
+#[doc(alias = "virtual_list")]
 #[track_caller]
 pub fn lazy_list<M, W: IntoView<M>>(
     count: usize,
-    estimated_height: f32,
+    estimated_height: impl Into<Length>,
     build: impl Fn(usize) -> W + 'static,
 ) -> widgets::LazyList<M> {
+    let estimated = estimated_height.into().0;
+    let estimated = if estimated.is_finite() {
+        estimated.max(1.0)
+    } else {
+        1.0
+    };
     widgets::LazyList(view(Kind::LazyList(Box::new(LazyList {
         count,
-        estimated: estimated_height.max(1.0),
+        estimated,
         spacing: 0.0,
         scroll_to: None,
         build: Rc::new(move |at| build(at).into()),
@@ -418,17 +456,27 @@ pub fn icon<M>(name: impl Into<String>, size: impl Into<Length>) -> widgets::Ico
 /// pixels square.
 #[track_caller]
 pub fn themed_icon<M>(
-    names: impl IntoIterator<Item = String>,
+    names: impl IntoIterator<Item = impl Into<String>>,
     size: impl Into<Length>,
 ) -> widgets::Icon<M> {
     let size = size.into().0;
+    let mut kept = Vec::new();
+    for raw in names {
+        let name = raw.into();
+        if meridian_canvas::limits::icon_name(&name) {
+            if kept.len() < meridian_canvas::limits::ICON_NAMES {
+                kept.push(name);
+            }
+        } else {
+            #[cfg(debug_assertions)]
+            if !name.is_empty() {
+                tracing::warn!("rejected invalid icon name {name:?}");
+            }
+        }
+    }
     widgets::Icon(view(Kind::Icon(Box::new(Icon {
         // A name no icon theme has would be refused with the client.
-        names: names
-            .into_iter()
-            .filter(|name| meridian_canvas::limits::icon_name(name))
-            .take(meridian_canvas::limits::ICON_NAMES)
-            .collect(),
+        names: kept,
         size,
         color: None,
     }))))
@@ -447,6 +495,9 @@ pub fn desktop_icon<M>(icon: &meridian_desktop::Icon, size: impl Into<Length>) -
 
 /// The picture in the file at `path`, covering the room it is given,
 /// what is left over cut off evenly; nothing until it is read.
+///
+/// Has `0 x 0` natural size before load; give it explicit dimensions with
+/// `.min_size(...)` or `.expand()` so it does not collapse.
 #[track_caller]
 pub fn picture<M>(path: impl Into<PathBuf>) -> View<M> {
     view(Kind::Picture(Pictured::File(path.into())))
@@ -473,6 +524,9 @@ pub fn thumbnail<M>(path: impl Into<PathBuf>, max_side: u32) -> View<M> {
 
 /// Live video or camera surface backed by `sink`, updated in place without
 /// rebuilding the component's view tree.
+///
+/// Has `0 x 0` natural size before a frame arrives; give it explicit bounds
+/// with `.min_size(...)` or `.expand()` so it does not collapse.
 #[track_caller]
 pub fn frame_sink<M>(sink: &FrameSink) -> View<M> {
     frame_sink_with(
@@ -585,16 +639,48 @@ pub fn image_part<M>(image: &Image, part: (f32, f32, f32, f32), blocks: u8) -> V
 
 /// Something going on: a faint ring with an arc going round it in its
 /// foreground, 16 pixels across or as large as its room up to 64.
+#[doc(alias = "loading")]
 #[track_caller]
 pub fn spinner<M>() -> View<M> {
     view(Kind::Spinner)
 }
 
 /// `segments` drawn across the room it is given as `trace` says, taking
-/// no room of its own.
+/// no room of its own, with coordinates as normalized `0.0..=1.0` shares of
+/// the view's width and height.
 #[track_caller]
-pub fn path<M>(segments: Vec<Segment>, trace: Trace) -> View<M> {
-    view(Kind::Path(Box::new(Path { segments, trace })))
+pub fn path<M>(segments: impl IntoIterator<Item = Segment>, trace: Trace) -> widgets::Path<M> {
+    widgets::Path(view(Kind::Path(Box::new(Path {
+        segments: segments.into_iter().collect(),
+        trace,
+        pixels: false,
+        fill_rule: meridian_canvas::FillRule::NonZero,
+        cap: meridian_canvas::Cap::Round,
+        join: meridian_canvas::Join::Round,
+        miter_limit: 4.0,
+        dashes: Vec::new(),
+        dash_offset: 0.0,
+    }))))
+}
+
+/// `segments` drawn in logical pixel coordinates from the view's top-left
+/// corner as `trace` says.
+#[track_caller]
+pub fn pixel_path<M>(
+    segments: impl IntoIterator<Item = Segment>,
+    trace: Trace,
+) -> widgets::Path<M> {
+    widgets::Path(view(Kind::Path(Box::new(Path {
+        segments: segments.into_iter().collect(),
+        trace,
+        pixels: true,
+        fill_rule: meridian_canvas::FillRule::NonZero,
+        cap: meridian_canvas::Cap::Round,
+        join: meridian_canvas::Join::Round,
+        miter_limit: 4.0,
+        dashes: Vec::new(),
+        dash_offset: 0.0,
+    }))))
 }
 
 /// `content` in a line at most `widest` across: when it is wider, cut to
@@ -607,6 +693,7 @@ pub fn marquee<M>(content: impl IntoView<M>, widest: impl Into<Length>) -> View<
 }
 
 /// Nothing, taking only the room it is given at least.
+#[doc(alias = "spacer")]
 #[track_caller]
 pub fn empty<M>() -> View<M> {
     view(Kind::Empty)

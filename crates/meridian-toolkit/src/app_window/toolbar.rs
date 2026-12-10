@@ -24,6 +24,7 @@ use super::{
 /// styled for the toolbar automatically; other widgets such as segmented
 /// toggles or fields are placed as given.
 pub trait ToolbarItem<M> {
+    /// Converts this widget into a toolbar-ready [`View`].
     fn into_toolbar_item(self) -> View<M>;
 }
 

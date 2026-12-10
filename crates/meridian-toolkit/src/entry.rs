@@ -16,10 +16,12 @@ use crate::view::{Keystroke, Keysym};
 pub struct Secret(Zeroizing<String>);
 
 impl Secret {
+    /// Returns the secret text as a string slice without cloning.
     pub fn as_str(&self) -> &str {
         &self.0
     }
 
+    /// Reports whether the secret text is empty.
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }

@@ -7,8 +7,8 @@ use jiff::{Span, civil};
 use meridian_config::groups;
 use meridian_time::{Clock, Written, ZonedDateTime};
 use meridian_toolkit::{
-    Align, Font, Insets, View, Weight, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook,
-    WidgetMaterial, column, empty, grid, icon, label, overlay, paint, row, style::DIM,
+    Align, Font, Insets, View, Weight, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, column,
+    empty, grid, icon, label, overlay, paint, row, style::DIM, surface::WidgetMaterial,
 };
 
 use super::{Bars, Message};

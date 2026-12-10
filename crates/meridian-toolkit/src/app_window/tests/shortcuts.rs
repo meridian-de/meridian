@@ -313,7 +313,7 @@ fn window_menu_false_still_shows_app_supplied_menu_items() {
     let body = Body::page(Page::new(label("Body")))
         .menu(vec![vec![MenuItem::new("Export", ())]])
         .window_menu(false);
-    let surface: crate::Surface<()> = win.managed_window(
+    let surface: crate::surface::Surface<()> = win.managed_window(
         "custom-menu",
         WindowOptions::default(),
         body,

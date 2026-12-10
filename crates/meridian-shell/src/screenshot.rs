@@ -29,7 +29,10 @@ use std::{
 use futures_util::StreamExt;
 use meridian_config::groups;
 use meridian_files::user;
-use meridian_toolkit::{Output, Pixels, Running, Sender};
+use meridian_toolkit::{
+    Pixels, PngError, Sender,
+    surface::{Output, Running},
+};
 use serde::{Deserialize, Serialize};
 use zbus::zvariant;
 
@@ -235,17 +238,16 @@ impl Screenshots {
             let (written, frame) = picture_window(point, &folder, small).await?;
             let png = written.png.clone();
             let shown = written.part.display().to_string();
-            let decoded = meridian_loop::off_thread(move || Pixels::from_png(&png))
-                .await
-                .map_err(|_| {
-                    png::DecodingError::IoError(std::io::Error::other("screenshot decode panicked"))
-                })
-                .and_then(|res| res);
+            let decoded = meridian_loop::off_thread(move || Pixels::from_png(&png)).await;
             match decoded {
-                Ok(pixels) => Ok((written, pixels, frame)),
-                Err(error) => {
+                Ok(Ok(pixels)) => Ok((written, pixels, frame)),
+                Ok(Err(error)) => {
                     written.discard();
                     Err(ShotError::Unreadable { shown, error })
+                }
+                Err(_) => {
+                    written.discard();
+                    Err(ShotError::DecodePanicked { shown })
                 }
             }
         }
@@ -550,10 +552,9 @@ enum ShotError {
         source: std::io::Error,
     },
     #[error("{shown} cannot be read: {error}")]
-    Unreadable {
-        shown: String,
-        error: png::DecodingError,
-    },
+    Unreadable { shown: String, error: PngError },
+    #[error("{shown} cannot be read: screenshot decode panicked")]
+    DecodePanicked { shown: String },
     #[error("meridian-recorder cannot be run: {0}")]
     Unrecorded(String),
 }

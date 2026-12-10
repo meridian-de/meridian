@@ -5,7 +5,7 @@ use crate::{
     menu::MenuItem,
     shortcuts::ShortcutSection,
     surface::WindowState,
-    view::{Keystroke, Modifiers, View},
+    view::{Keystroke, Length, Modifiers, View},
 };
 
 use super::{Page, ToolbarItem};
@@ -25,14 +25,20 @@ pub(super) enum Panel<M> {
 /// Logical dimensions, compositor state, and active output reported by
 /// [`Body::on_window_change`].
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct WindowGeometry {
     pub width: f32,
     pub height: f32,
     pub state: WindowState,
-    pub output: Option<crate::Output>,
+    pub output: Option<crate::surface::Output>,
 }
 
-/// What an app's window shows.
+/// What an [`App`](crate::App) window shows: a single [`Page`]
+/// ([`Body::page`]), a sidebar beside a page ([`Body::sidebar`]), an adaptive
+/// master-detail split ([`Body::list`]), or a pushed page stack
+/// ([`Body::pages`]), together with window-level menus, shortcuts, overlays,
+/// and close/geometry hooks.
+#[must_use]
 pub struct Body<M> {
     pub(super) panel: Option<Panel<M>>,
     pub(super) page: Option<Page<M>>,
@@ -138,7 +144,6 @@ impl<M> Body<M> {
 
     /// Enables or disables the toolkit's built-in window shortcuts
     /// (`<Control>w`, `<Control>q`, `<Control>question`, `F10`).
-    #[must_use]
     pub fn default_shortcuts(mut self, enabled: bool) -> Self {
         self.default_shortcuts = enabled;
         self
@@ -146,7 +151,6 @@ impl<M> Body<M> {
 
     /// Overrides the Wayland window title (`xdg_toplevel::set_title`) for this
     /// window, replacing [`Program::name`](crate::Program::name) dynamically.
-    #[must_use]
     pub fn window_title(mut self, title: impl Into<String>) -> Self {
         self.window_title = Some(title.into());
         self
@@ -155,7 +159,6 @@ impl<M> Body<M> {
     /// Controls whether the built-in window menu button (Shortcuts / About) is
     /// shown on this window (default `true`). When `false`, the button is
     /// omitted unless the page has its own menu items or overflowed actions.
-    #[must_use]
     pub fn window_menu(mut self, show: bool) -> Self {
         self.window_menu = show;
         self
@@ -164,9 +167,7 @@ impl<M> Body<M> {
     /// `info`, details of what the page shows, in a sidebar at the
     /// window's other side: docked beside the page while there is room,
     /// else floating over it from that edge once shown. F8 and Show Details
-    /// in the window menu hide and show it, as does
-    /// [`AppWindowMessage::Info`](super::AppWindowMessage::Info).
-    #[must_use]
+    /// in the window menu hide and show it.
     pub fn info(mut self, info: impl IntoView<M>) -> Self {
         self.info = Some(info.into());
         self
@@ -174,22 +175,23 @@ impl<M> Body<M> {
 
     /// Minimum and maximum widths for the leading sidebar or list panel,
     /// clamped and rounded to whole pixels.
-    #[must_use]
-    pub fn sidebar_width(mut self, min: f32, max: f32) -> Self {
+    pub fn sidebar_width(mut self, min: impl Into<Length>, max: impl Into<Length>) -> Self {
+        let min = min.into().0;
+        let max = max.into().0;
         self.sidebar_width = Some((min.min(max), max.max(min)));
         self
     }
 
     /// Minimum and maximum widths for the trailing info sidebar, clamped and
     /// rounded to whole pixels.
-    #[must_use]
-    pub fn info_width(mut self, min: f32, max: f32) -> Self {
+    pub fn info_width(mut self, min: impl Into<Length>, max: impl Into<Length>) -> Self {
+        let min = min.into().0;
+        let max = max.into().0;
         self.info_width = Some((min.min(max), max.max(min)));
         self
     }
 
     /// Starts the trailing info sidebar hidden on wide windows until toggled.
-    #[must_use]
     pub fn info_hidden_by_default(mut self) -> Self {
         self.info_hidden_default = true;
         self
@@ -197,7 +199,6 @@ impl<M> Body<M> {
 
     /// Controls whether the trailing info sidebar is open; toggling it via
     /// the window menu, F8, or dismissing a floating sheet sends `on_toggle`.
-    #[must_use]
     pub fn info_open(mut self, open: bool, on_toggle: M) -> Self {
         self.info_open = Some((open, on_toggle));
         self
@@ -205,23 +206,26 @@ impl<M> Body<M> {
 
     /// `items` of the app's own in its window menu, under the page's and
     /// over Keyboard Shortcuts and About.
-    #[must_use]
-    pub fn menu(mut self, items: Vec<Vec<MenuItem<M>>>) -> Self {
-        self.menu = items;
+    pub fn menu(
+        mut self,
+        items: impl IntoIterator<Item = impl IntoIterator<Item = MenuItem<M>>>,
+    ) -> Self {
+        self.menu = items
+            .into_iter()
+            .map(|section| section.into_iter().collect())
+            .collect();
         self
     }
 
     /// Trailing window-menu items placed in their own section after Keyboard
     /// Shortcuts and About (for example a custom Quit action).
-    #[must_use]
-    pub fn menu_footer(mut self, items: Vec<MenuItem<M>>) -> Self {
-        self.menu_footer = items;
+    pub fn menu_footer(mut self, items: impl IntoIterator<Item = MenuItem<M>>) -> Self {
+        self.menu_footer = items.into_iter().collect();
         self
     }
 
     /// `views` over all of the window, under the dialogs of the window's
     /// own: an alert, a dialog, a toast.
-    #[must_use]
     pub fn over(mut self, views: impl IntoIterator<Item = impl IntoView<M>>) -> Self {
         self.over.extend(views.into_iter().map(Into::into));
         self
@@ -229,7 +233,6 @@ impl<M> Body<M> {
 
     /// `item` on the panel's top row, after those before it; a button is flat
     /// unless it is suggested or destructive.
-    #[must_use]
     pub fn action(mut self, item: impl ToolbarItem<M>) -> Self {
         self.actions.push(item.into_toolbar_item());
         self
@@ -237,7 +240,6 @@ impl<M> Body<M> {
 
     /// `item` at the start of the panel's top row, after any leading window
     /// buttons; shown in both wide and narrow layouts.
-    #[must_use]
     pub fn list_leading(mut self, item: impl ToolbarItem<M>) -> Self {
         self.list_leading.push(item.into_toolbar_item());
         self
@@ -245,7 +247,6 @@ impl<M> Body<M> {
 
     /// Title shown centered on the panel's top row in both wide and narrow
     /// layouts.
-    #[must_use]
     pub fn list_title(mut self, title: impl Into<String>) -> Self {
         self.list_title = Some(title.into());
         self
@@ -253,7 +254,6 @@ impl<M> Body<M> {
 
     /// `message` told by `accelerator` whatever the window shows, a page
     /// pushed over the list too.
-    #[must_use]
     pub fn shortcut(mut self, accelerator: &str, message: M) -> Self {
         self.shortcuts.push((accelerator.to_owned(), message));
         self
@@ -261,20 +261,17 @@ impl<M> Body<M> {
 
     /// Sets the shortcut sections shown in the window's Keyboard Shortcuts
     /// dialog, overriding startup sections passed to
-    /// [`Program::shortcuts`](crate::Program::shortcuts) or
-    /// [`AppWindow::shortcuts`](super::AppWindow::shortcuts). Passing an empty
-    /// `Vec` clears startup sections while keeping bindings added with
+    /// [`Program::shortcuts`](crate::Program::shortcuts). Passing an empty
+    /// iterator clears startup sections while keeping bindings added with
     /// [`Self::shortcut_in`].
-    #[must_use]
-    pub fn shortcuts(mut self, sections: Vec<ShortcutSection>) -> Self {
-        self.shortcut_sections = Some(sections);
+    pub fn shortcuts(mut self, sections: impl IntoIterator<Item = ShortcutSection>) -> Self {
+        self.shortcut_sections = Some(sections.into_iter().collect());
         self
     }
 
     /// Registers `accelerator` to send `message` and documents it under
     /// `section` as `label` in the window's Keyboard Shortcuts dialog.
     /// Sections sharing a title (including `"General"`) are merged.
-    #[must_use]
     pub fn shortcut_in(
         mut self,
         section: impl Into<String>,
@@ -291,8 +288,7 @@ impl<M> Body<M> {
 
     /// What `struck` makes of each key no view with the focus takes, as a
     /// keypad typing wherever the focus is.
-    #[must_use]
-    pub fn keys(mut self, struck: impl Fn(&Keystroke) -> Option<M> + 'static) -> Self {
+    pub fn on_key(mut self, struck: impl Fn(&Keystroke) -> Option<M> + 'static) -> Self {
         self.keys = Some(Rc::new(struck));
         self
     }
@@ -301,7 +297,6 @@ impl<M> Body<M> {
     /// by its button, Ctrl+W, Ctrl+Q or the compositor: for an app that
     /// asks first whether to keep what is unsaved, and then closes with
     /// [`Sender::close`](crate::app::Sender::close).
-    #[must_use]
     pub fn on_close(mut self, message: M) -> Self {
         self.close = Some(message);
         self
@@ -311,7 +306,6 @@ impl<M> Body<M> {
     /// while a shortcut is being recorded, and the app told what
     /// `taken_back` makes of the modifiers held as the compositor takes
     /// them back, which it does on a shortcut of its own.
-    #[must_use]
     pub fn keeps_shortcuts(mut self, taken_back: impl Fn(Modifiers) -> M + 'static) -> Self {
         self.taken_back = Some(Rc::new(taken_back));
         self
@@ -322,18 +316,31 @@ impl<M> Body<M> {
     /// [`Sender::toast_action`](crate::app::Sender::toast_action), raising
     /// them above floating bottom bars or composers. Non-finite values keep
     /// the default clearance, and negative values clamp to zero.
-    #[must_use]
-    pub fn toast_bottom(mut self, bottom: f32) -> Self {
+    pub fn toast_bottom(mut self, bottom: impl Into<Length>) -> Self {
+        let bottom = bottom.into().0;
         self.toast_bottom = bottom.is_finite().then(|| bottom.max(0.0));
         self
     }
 
-    /// Tells the app whenever the main window's logical size or compositor
+    /// Tells the app whenever the window's logical size or compositor
     /// [`WindowState`] changes (for example to persist window dimensions and
     /// maximized state across sessions).
-    #[must_use]
     pub fn on_window_change(mut self, changed: impl Fn(WindowGeometry) -> M + 'static) -> Self {
         self.window_change = Some(Rc::new(changed));
         self
+    }
+
+    /// Applies `apply` when `condition` is true, otherwise returns `self` unchanged.
+    pub fn when(self, condition: bool, apply: impl FnOnce(Self) -> Self) -> Self {
+        if condition { apply(self) } else { self }
+    }
+
+    /// Applies `apply` with the inner value when `value` is `Some`, otherwise
+    /// returns `self` unchanged.
+    pub fn when_some<T>(self, value: Option<T>, apply: impl FnOnce(Self, T) -> Self) -> Self {
+        match value {
+            Some(value) => apply(self, value),
+            None => self,
+        }
     }
 }

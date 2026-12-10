@@ -55,13 +55,15 @@ pub fn swatch<M>(color: Color) -> View<M> {
 /// The symbolic icon `name`, `size` pixels across, fading into another
 /// put in its place.
 #[track_caller]
-pub fn symbol<M>(name: &str, size: f32) -> View<M> {
-    stack(name, [icon(name, size).key(name)])
+pub fn symbol<M>(name: impl Into<String>, size: impl Into<Length>) -> View<M> {
+    let name = name.into();
+    stack(&name, [icon(&name, size).key(&name)])
         .crossfade(Spring::QUICK)
         .into()
 }
 
 /// Semantic role of a compact [`badge`].
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum BadgeKind {
     #[default]
@@ -249,6 +251,8 @@ impl<M> Widget for LevelBar<M> {
 }
 
 /// What a battery's icon shows of it.
+#[must_use]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Charge {
     /// How full it is, from 0 to 1.
@@ -260,8 +264,39 @@ pub struct Charge {
     pub written: bool,
 }
 
+impl Charge {
+    /// A battery charge at `level` (clamped to `0.0..=1.0` when drawn).
+    pub const fn new(level: f32) -> Self {
+        Self {
+            level,
+            charging: false,
+            tint: Tint::Plain,
+            written: false,
+        }
+    }
+
+    /// Whether to show the charging bolt beside the battery.
+    pub const fn charging(mut self, charging: bool) -> Self {
+        self.charging = charging;
+        self
+    }
+
+    /// Semantic tint applied to the battery fill.
+    pub const fn tint(mut self, tint: Tint) -> Self {
+        self.tint = tint;
+        self
+    }
+
+    /// Whether to write the numeric percentage inside the battery body.
+    pub const fn written(mut self, written: bool) -> Self {
+        self.written = written;
+        self
+    }
+}
+
 /// What colors a battery: green on its charger, amber saving power or
 /// low, red nearly empty; otherwise the color around it.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tint {
     Plain,
@@ -293,7 +328,8 @@ impl Tint {
 /// percentage written in it when asked, the fill faint under it; and a bolt
 /// after it while it charges.
 #[track_caller]
-pub fn battery<M>(charge: &Charge, height: f32) -> View<M> {
+pub fn battery<M>(charge: &Charge, height: impl Into<Length>) -> View<M> {
+    let height = height.into().0;
     let tinted = match charge.tint {
         Tint::Plain => None,
         Tint::Plugged => Some(paint::SUCCESS_TEXT),
@@ -362,7 +398,8 @@ pub fn battery<M>(charge: &Charge, height: f32) -> View<M> {
                 Trace::Fill(Paint::Foreground(1.0)),
             )
             .min_size(down * 0.6, down)
-            .align(Align::Start, Align::Center),
+            .align(Align::Start, Align::Center)
+            .into(),
         ));
     }
     row(parts).spacing(1.0).into()
@@ -420,6 +457,7 @@ pub fn radio<M>(chosen: bool) -> View<M> {
 
 /// One of a few that may each be chosen: a faint ring, or, checked, a
 /// disc in the accent with a tick in it.
+#[doc(alias = "checkbox")]
 #[track_caller]
 pub fn check<M>(checked: bool) -> View<M> {
     let tick = icon("object-select-symbolic", CHECK_TICK)
@@ -823,6 +861,7 @@ pub(crate) const LIST_RADIUS: f32 = 12.0;
 /// On or off. Off, a ringed track with a small dim knob at its start; on,
 /// the track fills with the accent and the knob, white, grows to nearly
 /// its height as it slides to the end, on [`Spring::SWIFT`].
+#[doc(alias = "toggle")]
 #[track_caller]
 pub fn switch<M>(on: bool) -> View<M> {
     let touch = density::touch_density();
@@ -889,6 +928,7 @@ pub struct CardList<M> {
 /// dividers between rows. Boxed groups are the default, including inside
 /// dialogs; call [`CardList::unboxed`] only for specific surfaces such as a
 /// sidebar panel.
+#[doc(alias = "grouped_list")]
 #[track_caller]
 pub fn card_list<M>(rows: impl IntoIterator<Item = impl IntoView<M>>) -> CardList<M> {
     CardList {
@@ -1194,9 +1234,9 @@ mod tests {
     use meridian_style::{Choices, Scheme, Style, Tier, alpha};
 
     use crate::{
-        WidgetLayout, WidgetLook, WidgetMaterial,
+        WidgetLayout, WidgetLook,
         draw::drawn_edits,
-        view::{View, empty},
+        view::{View, WidgetMaterial, empty},
     };
 
     fn style(glass: bool) -> Style {

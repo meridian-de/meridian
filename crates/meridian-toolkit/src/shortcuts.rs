@@ -32,6 +32,23 @@ pub struct ShortcutSection {
     pub shortcuts: Vec<(String, Vec<String>)>,
 }
 
+impl ShortcutSection {
+    /// A section titled `title` listing `(description, accelerator)` pairs.
+    #[must_use]
+    pub fn new(
+        title: impl Into<String>,
+        shortcuts: impl IntoIterator<Item = (impl Into<String>, impl Into<String>)>,
+    ) -> Self {
+        Self {
+            title: title.into(),
+            shortcuts: shortcuts
+                .into_iter()
+                .map(|(description, accelerator)| (description.into(), vec![accelerator.into()]))
+                .collect(),
+        }
+    }
+}
+
 enum CapEntry {
     Single(Vec<String>),
     Range(Vec<String>, Vec<String>),

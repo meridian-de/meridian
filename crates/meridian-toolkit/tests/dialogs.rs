@@ -1,8 +1,10 @@
 use meridian_testing::{Session, wait_until};
 use meridian_toolkit::{
-    About, Anchor, Answer, Component, Context, Display, KeyboardInteractivity, Layer, LayerOptions,
-    Running, ShortcutSection, Surface, about_dialog, alert, banner, form_dialog, layer, list_row,
-    section, sections, settings_dialog, shortcuts_dialog,
+    About, Answer, Context, Display, ShortcutSection, about_dialog, alert, banner, form_dialog,
+    list_row, section, sections, settings_dialog, shortcuts_dialog,
+    surface::{
+        Anchor, Component, KeyboardInteractivity, Layer, LayerOptions, Running, Surface, layer,
+    },
 };
 
 fn run_until(what: &str, mut done: impl FnMut() -> bool) {
@@ -13,14 +15,12 @@ fn run_until(what: &str, mut done: impl FnMut() -> bool) {
 }
 
 fn options(width: u32) -> LayerOptions {
-    LayerOptions {
-        layer: Layer::Overlay,
-        anchor: Anchor::Top | Anchor::Left,
-        keyboard: KeyboardInteractivity::Exclusive,
-        size: (width, 600),
-        namespace: "test".to_owned(),
-        ..LayerOptions::default()
-    }
+    LayerOptions::new()
+        .layer(Layer::Overlay)
+        .anchor(Anchor::Top | Anchor::Left)
+        .keyboard(KeyboardInteractivity::Exclusive)
+        .size(width, 600)
+        .namespace("test")
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -48,17 +48,14 @@ impl Component for Shown {
     fn view(&self, _: &Context) -> Vec<Surface<Told>> {
         let shown = match self.which {
             "about" => about_dialog(
-                &About {
-                    icon: "org.meridian.Test".to_owned(),
-                    name: "Test".to_owned(),
-                    version: "1.0".to_owned(),
-                    developer: "Someone".to_owned(),
-                    website: Some("https://example.org".to_owned()),
-                    issues: Some("https://example.org/issues".to_owned()),
-                    license: "GPL-3.0-or-later".to_owned(),
-                    copyright: String::new(),
-                    ..About::default()
-                },
+                &About::default()
+                    .icon("org.meridian.Test")
+                    .name("Test")
+                    .version("1.0")
+                    .developer("Someone")
+                    .website("https://example.org")
+                    .issues("https://example.org/issues")
+                    .license("GPL-3.0-or-later"),
                 Told::Close,
                 Told::Open,
             ),

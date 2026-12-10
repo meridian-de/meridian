@@ -5,6 +5,7 @@
 
 use std::{
     cell::{Cell, RefCell},
+    fmt,
     rc::Rc,
     sync::{
         Arc,
@@ -29,6 +30,7 @@ const ROOT: AccessId = AccessId(0);
 
 /// What a view is to assistive technologies, where its kind does not say.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Role {
     Button,
     Switch,
@@ -104,12 +106,32 @@ impl Role {
 
 /// A line or text run reported lazily by a terminal widget to assistive technologies.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct AccessibleTextRun {
     pub text: String,
     pub bounds: [f32; 4],
     pub character_lengths: Vec<u8>,
     pub character_positions: Vec<f32>,
     pub character_widths: Vec<f32>,
+}
+
+impl AccessibleTextRun {
+    #[must_use]
+    pub fn new(
+        text: impl Into<String>,
+        bounds: [f32; 4],
+        character_lengths: Vec<u8>,
+        character_positions: Vec<f32>,
+        character_widths: Vec<f32>,
+    ) -> Self {
+        Self {
+            text: text.into(),
+            bounds,
+            character_lengths,
+            character_positions,
+            character_widths,
+        }
+    }
 }
 
 /// A character offset within a specific [`AccessibleTextRun`].
@@ -121,10 +143,35 @@ pub struct AccessibleTextPosition {
 
 /// Snapshot of a terminal widget's accessible text runs and selection, built lazily.
 #[derive(Debug, Clone, PartialEq, Default)]
+#[must_use]
+#[non_exhaustive]
 pub struct AccessibleTerminal {
     pub name: Option<String>,
     pub runs: Vec<AccessibleTextRun>,
     pub selection: Option<(AccessibleTextPosition, AccessibleTextPosition)>,
+}
+
+impl AccessibleTerminal {
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: Some(name.into()),
+            ..Self::default()
+        }
+    }
+
+    pub fn runs(mut self, runs: impl IntoIterator<Item = AccessibleTextRun>) -> Self {
+        self.runs = runs.into_iter().collect();
+        self
+    }
+
+    pub fn selection(
+        mut self,
+        anchor: AccessibleTextPosition,
+        focus: AccessibleTextPosition,
+    ) -> Self {
+        self.selection = Some((anchor, focus));
+        self
+    }
 }
 
 #[derive(Default)]
@@ -138,12 +185,22 @@ struct AccessHandleInner {
 #[derive(Clone, Default)]
 pub struct AccessHandle(Rc<AccessHandleInner>);
 
+impl fmt::Debug for AccessHandle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AccessHandle")
+            .field("version", &self.0.version.get())
+            .finish()
+    }
+}
+
 impl AccessHandle {
+    /// Creates an unbound [`AccessHandle`] for signaling out-of-band accessibility updates.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Notifies assistive technologies that the widget's accessible text or state changed.
     pub fn notify_changed(&self) {
         self.0.version.set(self.0.version.get().wrapping_add(1));
         if let Some(notify) = self.0.on_notify.borrow().as_ref() {
@@ -868,6 +925,7 @@ pub(crate) fn act<M: Clone>(root: &Node<M>, request: &ActionRequest) -> Option<A
     }
 }
 
+#[cfg(any(test, feature = "testing"))]
 pub(crate) fn view_of<M>(root: &Node<M>, id: AccessId) -> Option<&Node<M>> {
     let scope = modal_framed(root, Frame::SURFACE, false).map_or(root, |(node, ..)| node);
     find(scope, 0, id, None, false).map(|(node, ..)| node)
@@ -999,7 +1057,8 @@ mod tests {
         dialog::{Answer, alert, form_dialog, scrim},
         draw::drawn,
         entry::Secret,
-        rows::{Steps, combo_row, list_row, popover_menu, search_entry, spin_row, switch_row},
+        menu::{MenuItem, menu},
+        rows::{Steps, combo_row, list_row, search_entry, spin_row, switch_row},
         tree::Node,
         view::{Keysym, Side, View, entry, label, password_entry},
     };
@@ -1178,10 +1237,10 @@ mod tests {
 
     #[test]
     fn a_menu_is_told_with_its_items() {
-        let menu = popover_menu([
-            ("Rename".to_owned(), Told::Opened),
-            ("Forget".to_owned(), Told::Closed),
-        ])
+        let menu = menu([[
+            MenuItem::new("Rename", Told::Opened),
+            MenuItem::new("Forget", Told::Closed),
+        ]])
         .styled_in(&style());
         let (root, nodes) = described(menu);
         assert_eq!(with(&nodes, Kind::Menu).len(), 1);
@@ -1703,7 +1762,7 @@ mod tests {
         assert_eq!(header_of(&root).1.is_expanded(), Some(false));
 
         let open_ctrl =
-            View::from(expander_row("Proxy", [list_row("Host")]).expanded(true, Told::Flipped))
+            View::from(expander_row("Proxy", [list_row("Host")]).on_expand(true, Told::Flipped))
                 .styled_in(&style());
         let (open_root, _) = described(open_ctrl);
         let (open_target, _) = header_of(&open_root);
@@ -1714,7 +1773,7 @@ mod tests {
         ));
 
         let closed_ctrl =
-            View::from(expander_row("Proxy", [list_row("Host")]).expanded(false, Told::Flipped))
+            View::from(expander_row("Proxy", [list_row("Host")]).on_expand(false, Told::Flipped))
                 .styled_in(&style());
         let (closed_root, _) = described(closed_ctrl);
         let (closed_target, _) = header_of(&closed_root);

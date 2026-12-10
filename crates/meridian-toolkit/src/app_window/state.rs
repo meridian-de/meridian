@@ -52,6 +52,7 @@ impl AppWindow {
     }
 
     /// Applies `message` to the window's state.
+    #[cfg(test)]
     pub fn update(&mut self, message: AppWindowMessage) {
         let _ = self.update_changed(message);
     }
@@ -129,9 +130,7 @@ impl AppWindow {
                 });
                 true
             }
-            AppWindowMessage::NotOpenedAway | AppWindowMessage::ToastAway => {
-                self.toast.take().is_some()
-            }
+            AppWindowMessage::ToastAway => self.toast.take().is_some(),
         }
     }
 
@@ -546,6 +545,7 @@ mod tests {
     fn rendered_toast_bottom(body: Body<()>) -> (f32, f32) {
         let mut win = AppWindow::on_run(None, About::default(), &noop_run());
         win.show_toast(ToastAsk {
+            target: None,
             text: "Saved".to_owned(),
             action: None,
         });

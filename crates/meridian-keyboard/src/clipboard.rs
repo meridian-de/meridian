@@ -8,8 +8,8 @@ use std::{cell::RefCell, pin::pin, rc::Rc};
 use futures_util::StreamExt;
 use meridian_loop::bus;
 use meridian_toolkit::{
-    Align, Axis, Insets, Sender, View, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial,
-    column, empty, grid, label, overlay, scroll,
+    Align, Axis, Insets, Sender, View, WidgetInput, WidgetLayout, WidgetLook, column, empty, grid,
+    label, overlay, scroll, surface::WidgetMaterial,
 };
 
 use crate::keys::{KEY_MARGIN, KEY_RADIUS, Message, font};

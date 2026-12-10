@@ -635,6 +635,6 @@ fn a_view_reading_fingers_takes_them_ahead_of_what_is_in_it() {
     surface.take(&down(60.0, 20.0));
     assert_eq!(
         surface.take(&Input::Cancelled),
-        [touch(Phase::Cancelled, 10.0, 20.0)]
+        [touch(Phase::Canceled, 10.0, 20.0)]
     );
 }

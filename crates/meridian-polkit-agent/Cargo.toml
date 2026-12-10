@@ -28,6 +28,7 @@ zbus.workspace = true
 
 [dev-dependencies]
 meridian-testing.workspace = true
+meridian-toolkit = { workspace = true, features = ["testing"] }
 tempfile.workspace = true
 
 [lints]

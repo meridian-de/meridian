@@ -1,12 +1,14 @@
-//! A program showing a component, one instance of it in a session: started
-//! again, it hands what it was started with to the one running, whose
-//! window comes forward.
+//! A single-instance desktop application started through [`Program`]:
+//! launching it a second time hands command-line arguments to the running
+//! instance and brings its window forward.
 //!
-//! The one running owns the program's id on the session bus and serves
-//! `org.freedesktop.Application` at the path made of it, as the desktop
-//! entry specification has D-Bus activatable apps do, and
-//! `org.meridian.Program`, whose `CommandLine` takes the arguments of a
-//! second start.
+//! Regular applications implement [`App`] and call [`Program::run`]. Lower-level
+//! desktop components implement [`Component`](crate::surface::Component) and
+//! call [`Program::run_component`].
+//!
+//! The running instance owns its application id on the session bus and serves
+//! `org.freedesktop.Application` alongside `org.meridian.Program`, whose
+//! `CommandLine` method forwards arguments from a second launch.
 
 use std::{
     cell::{Cell, RefCell},
@@ -36,14 +38,55 @@ const TOKEN: &str = "activation-token";
 
 type OnArguments<M> = Box<dyn Fn(&[String]) -> Vec<M>>;
 type OnAction<M> = Box<dyn Fn(Option<OwnedValue>) -> Option<M>>;
+type TargetValidator = fn(Option<&OwnedValue>) -> bool;
+
+mod sealed {
+    use zbus::zvariant::OwnedValue;
+
+    pub trait ActionTargetSealed: Sized {
+        fn from_dbus_value(value: OwnedValue) -> Option<Self>;
+    }
+
+    macro_rules! impl_action_target {
+        ($($ty:ty),+ $(,)?) => {
+            $(
+                impl ActionTargetSealed for $ty {
+                    fn from_dbus_value(value: OwnedValue) -> Option<Self> {
+                        Self::try_from(value).ok()
+                    }
+                }
+            )+
+        };
+    }
+
+    impl_action_target!(String, bool, i32, u32, i64, u64, f64);
+}
+
+/// Values accepted as the target parameter of a desktop action registered with
+/// [`Program::action_with`].
+pub trait ActionTarget: sealed::ActionTargetSealed {}
+
+impl<T: sealed::ActionTargetSealed> ActionTarget for T {}
+
+fn accept_any_target(_: Option<&OwnedValue>) -> bool {
+    true
+}
+
+fn validate_action_target<T: ActionTarget>(target: Option<&OwnedValue>) -> bool {
+    target
+        .and_then(|value| value.try_clone().ok())
+        .and_then(T::from_dbus_value)
+        .is_some()
+}
 
 /// A program known to the session by its app id, running its app or
 /// component on the main thread for as long as that shows anything.
+#[must_use]
 pub struct Program<M> {
     id: String,
     arguments: Option<OnArguments<M>>,
     started: Option<M>,
-    actions: HashMap<String, OnAction<M>>,
+    actions: HashMap<String, (OnAction<M>, TargetValidator)>,
     keeps_running: bool,
     multi_instance: bool,
     name: Option<String>,
@@ -75,7 +118,6 @@ impl<M: Clone + 'static> Program<M> {
 
     /// The app's name, its main window's title, and the name its about
     /// dialog tells unless [`Self::about`] says another.
-    #[must_use]
     pub fn name(mut self, name: impl Into<String>) -> Self {
         self.name = Some(name.into());
         self
@@ -84,7 +126,6 @@ impl<M: Clone + 'static> Program<M> {
     /// How big the app's main window opens, in logical pixels, until the
     /// compositor or the person sizes it; 0 along an axis for what its
     /// body takes.
-    #[must_use]
     pub fn size(mut self, width: u32, height: u32) -> Self {
         self.size = (width, height);
         self
@@ -92,21 +133,18 @@ impl<M: Clone + 'static> Program<M> {
 
     /// The least the app's main window can be made, in logical pixels; 0
     /// along an axis for the least its body takes.
-    #[must_use]
     pub fn min_size(mut self, width: u32, height: u32) -> Self {
         self.min_size = (width, height);
         self
     }
 
     /// Opens the app's main window maximized when `maximized` is true.
-    #[must_use]
     pub fn maximized(mut self, maximized: bool) -> Self {
         self.maximized = maximized;
         self
     }
 
     /// What the about dialog of the app's main window tells.
-    #[must_use]
     pub fn about(mut self, about: About) -> Self {
         self.about = Some(about);
         self
@@ -115,16 +153,14 @@ impl<M: Clone + 'static> Program<M> {
     /// The app's own `shortcuts`, listed in its main window's Keyboard
     /// Shortcuts after those every window has; overridden per frame when
     /// [`crate::Body::shortcuts`] is set.
-    #[must_use]
-    pub fn shortcuts(mut self, shortcuts: Vec<ShortcutSection>) -> Self {
-        self.shortcuts = shortcuts;
+    pub fn shortcuts(mut self, shortcuts: impl IntoIterator<Item = ShortcutSection>) -> Self {
+        self.shortcuts = shortcuts.into_iter().collect();
         self
     }
 
     /// Has the component told what `told` makes of the arguments after the
     /// program's name, each time it is started, the first time too, and of
     /// the files and links it is asked to open.
-    #[must_use]
     pub fn on_arguments(mut self, told: impl Fn(&[String]) -> Vec<M> + 'static) -> Self {
         self.arguments = Some(Box::new(told));
         self
@@ -133,7 +169,6 @@ impl<M: Clone + 'static> Program<M> {
     /// Has the component told `message` each time the program is started,
     /// the first time too, before its first window comes forward: for one
     /// running with no window, to show it.
-    #[must_use]
     pub fn on_started(mut self, message: M) -> Self {
         self.started = Some(message);
         self
@@ -141,32 +176,34 @@ impl<M: Clone + 'static> Program<M> {
 
     /// Has the component told `message` when the program's action `name`
     /// is asked for, as a notification's button asks for `app.NAME`.
-    #[must_use]
     pub fn action(mut self, name: &str, message: M) -> Self {
-        self.actions
-            .insert(name.to_owned(), Box::new(move |_| Some(message.clone())));
+        self.actions.insert(
+            name.to_owned(),
+            (Box::new(move |_| Some(message.clone())), accept_any_target),
+        );
         self
     }
 
     /// Has the component told what `told` makes of the target the
     /// program's action `name` is asked for with, as a notification's
     /// button asks for `app.NAME::TARGET`.
-    #[must_use]
-    pub fn action_with<T: TryFrom<OwnedValue>>(
+    pub fn action_with<T: ActionTarget>(
         mut self,
         name: &str,
         told: impl Fn(T) -> M + 'static,
     ) -> Self {
         self.actions.insert(
             name.to_owned(),
-            Box::new(move |target| T::try_from(target?).ok().map(&told)),
+            (
+                Box::new(move |target| T::from_dbus_value(target?).map(&told)),
+                validate_action_target::<T>,
+            ),
         );
         self
     }
 
     /// Runs on while its component shows nothing, as one waiting for
     /// calls does, until the display is gone.
-    #[must_use]
     pub fn keeps_running(mut self) -> Self {
         self.keeps_running = true;
         self
@@ -174,7 +211,6 @@ impl<M: Clone + 'static> Program<M> {
 
     /// Runs each invocation as an independent process without claiming a
     /// single-instance D-Bus name or forwarding arguments to a running instance.
-    #[must_use]
     pub fn multi_instance(mut self) -> Self {
         self.multi_instance = true;
         self
@@ -233,20 +269,23 @@ impl<M: Clone + 'static> Program<M> {
 
     fn made(&mut self) -> Made {
         let name = self.name.take().unwrap_or_else(|| self.id.clone());
+        let mut about = self.about.take().unwrap_or_default();
+        if about.name.is_empty() {
+            about.name.clone_from(&name);
+        }
+        if about.icon.is_empty() {
+            about.icon.clone_from(&self.id);
+        }
         Made {
             options: WindowOptions {
-                title: name.clone(),
+                title: name,
                 app_id: self.id.clone(),
                 size: self.size,
                 min_size: self.min_size,
                 maximized: self.maximized,
                 ..WindowOptions::default()
             },
-            about: self.about.take().unwrap_or_else(|| About {
-                name,
-                icon: self.id.clone(),
-                ..About::default()
-            }),
+            about,
             shortcuts: std::mem::take(&mut self.shortcuts),
             keeps_running: self.keeps_running,
         }
@@ -275,36 +314,38 @@ impl<M: Clone + 'static> Program<M> {
         let token = std::env::var("XDG_ACTIVATION_TOKEN").ok();
         let (asking, asked) = async_channel::unbounded();
         let path = meridian_desktop::launch::object_path(&self.id);
-        let names: Vec<String> = self.actions.keys().cloned().collect();
-        let bus = if self.multi_instance {
-            None
-        } else {
-            match zbus::block_on(serve(&self.id, &path, asking, names)) {
-                Ok(Served::Owner(bus)) => Some(bus),
-                Ok(Served::Running(bus)) if service => {
-                    drop(bus);
-                    return ExitCode::SUCCESS;
-                }
-                Ok(Served::Running(bus)) => {
-                    return hand_over(&bus, &self.id, &path, &arguments, token.as_deref());
-                }
-                Err(error) => {
-                    tracing::warn!("{} runs without one instance kept: {error}", self.id);
-                    None
-                }
-            }
+        let validators: HashMap<String, TargetValidator> = self
+            .actions
+            .iter()
+            .map(|(name, (_, validator))| (name.clone(), *validator))
+            .collect();
+        let bus = match self.acquire_bus(
+            &path,
+            asking,
+            validators,
+            service,
+            &arguments,
+            token.as_deref(),
+        ) {
+            Ok(bus) => bus,
+            Err(exit) => return exit,
         };
+        let actions: HashMap<String, OnAction<M>> = self
+            .actions
+            .into_iter()
+            .map(|(name, (handler, _))| (name, handler))
+            .collect();
         let mut looping = match meridian_loop::Loop::new() {
             Ok(looping) => looping,
             Err(error) => {
-                tracing::error!("cannot run the program's loop: {error}");
+                report_fatal(&format!("cannot run the program's loop: {error}"));
                 return ExitCode::FAILURE;
             }
         };
         let display = match Display::connect() {
             Ok(display) => display,
             Err(error) => {
-                tracing::error!("cannot show the program's windows: {error}");
+                report_fatal(&format!("cannot show the program's windows: {error}"));
                 return ExitCode::FAILURE;
             }
         };
@@ -341,7 +382,7 @@ impl<M: Clone + 'static> Program<M> {
             app,
             arguments: self.arguments,
             started: self.started,
-            actions: self.actions,
+            actions,
             running: running.clone(),
         });
         if !service {
@@ -356,6 +397,12 @@ impl<M: Clone + 'static> Program<M> {
                 }
             })
         });
+        if !self.keeps_running && !service && running.held.get() == 0 {
+            tracing::warn!(
+                "{} is exiting immediately because no window is shown and keeps_running() is not set",
+                self.id
+            );
+        }
         running.run(&mut looping);
         // The component goes with it, before the program ends.
         drop(answering);
@@ -363,6 +410,39 @@ impl<M: Clone + 'static> Program<M> {
         drop(kept);
         drop(bus);
         ExitCode::SUCCESS
+    }
+
+    fn acquire_bus(
+        &self,
+        path: &str,
+        asking: async_channel::Sender<Asked>,
+        validators: HashMap<String, TargetValidator>,
+        service: bool,
+        arguments: &[String],
+        token: Option<&str>,
+    ) -> Result<Option<zbus::Connection>, ExitCode> {
+        if self.multi_instance {
+            return Ok(None);
+        }
+        match zbus::block_on(serve(&self.id, path, asking, validators)) {
+            Ok(Served::Owner(bus)) => Ok(Some(bus)),
+            Ok(Served::Running(bus)) if service => {
+                drop(bus);
+                Err(ExitCode::SUCCESS)
+            }
+            Ok(Served::Running(bus)) => Err(hand_over(&bus, &self.id, path, arguments, token)),
+            Err(error) => {
+                tracing::warn!("{} runs without one instance kept: {error}", self.id);
+                Ok(None)
+            }
+        }
+    }
+}
+
+fn report_fatal(message: &str) {
+    tracing::error!("{message}");
+    if !tracing::dispatcher::has_been_set() {
+        eprintln!("meridian-toolkit: {message}");
     }
 }
 
@@ -375,7 +455,7 @@ async fn serve(
     id: &str,
     path: &str,
     asking: async_channel::Sender<Asked>,
-    actions: Vec<String>,
+    actions: HashMap<String, TargetValidator>,
 ) -> zbus::Result<Served> {
     let bus = meridian_loop::bus::session().await?;
     let objects = bus.object_server();
@@ -419,7 +499,9 @@ fn hand_over(
     match sent {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            tracing::error!("cannot hand the arguments to {id} running: {error}");
+            report_fatal(&format!(
+                "cannot hand the arguments to {id} running: {error}"
+            ));
             ExitCode::FAILURE
         }
     }
@@ -440,7 +522,7 @@ fn token_in(data: &HashMap<String, OwnedValue>) -> Option<String> {
 
 struct Application {
     asking: async_channel::Sender<Asked>,
-    actions: Vec<String>,
+    actions: HashMap<String, TargetValidator>,
 }
 
 #[zbus::interface(name = "org.freedesktop.Application")]
@@ -464,12 +546,17 @@ impl Application {
         platform_data: HashMap<String, OwnedValue>,
     ) -> fdo::Result<()> {
         let token = token_in(&platform_data);
-        if !self.actions.contains(&action_name) {
+        let Some(validate) = self.actions.get(&action_name) else {
             return Err(fdo::Error::InvalidArgs(format!(
                 "there is no action {action_name}"
             )));
-        }
+        };
         let target = parameter.into_iter().next();
+        if !validate(target.as_ref()) {
+            return Err(fdo::Error::InvalidArgs(format!(
+                "action {action_name} received an invalid or missing target parameter"
+            )));
+        }
         let _ = self
             .asking
             .send(Asked::Action(action_name, target, token))
@@ -557,7 +644,7 @@ impl MainLoop {
         if self.held.get() > 0
             && let Err(error) = looping.run()
         {
-            tracing::error!("the program's loop stopped: {error}");
+            report_fatal(&format!("the program's loop stopped: {error}"));
         }
     }
 }
@@ -569,5 +656,36 @@ impl Drop for Hold {
         if held == 0 {
             meridian_loop::quit();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn about_macro_and_program_made_fill_defaults_and_preserve_overrides() {
+        let info = crate::about!();
+        assert!(info.name.is_empty());
+        assert!(info.icon.is_empty());
+        assert_eq!(info.version, env!("CARGO_PKG_VERSION"));
+
+        let filled = Program::<()>::new("org.example.Demo")
+            .name("Demo App")
+            .about(info)
+            .made();
+        assert_eq!(filled.about.name, "Demo App");
+        assert_eq!(filled.about.icon, "org.example.Demo");
+
+        let overridden = Program::<()>::new("org.example.Demo")
+            .name("Demo App")
+            .about(crate::about!().name("Custom Name").icon("custom-icon"))
+            .made();
+        assert_eq!(overridden.about.name, "Custom Name");
+        assert_eq!(overridden.about.icon, "custom-icon");
+
+        let fallback = Program::<()>::new("org.example.Fallback").made();
+        assert_eq!(fallback.about.name, "org.example.Fallback");
+        assert_eq!(fallback.about.icon, "org.example.Fallback");
     }
 }

@@ -25,11 +25,14 @@ use meridian_config::groups;
 use meridian_desktop::DesktopEntry;
 use meridian_pages::{Needs, Page};
 use meridian_toolkit::{
-    Align, Anchor, Axis, Component, Context, Font, Insets, KeyboardInteractivity, Keysym, Layer,
-    LayerOptions, MenuItem, Output, Paint, Running, Sender, Side, Spring, Surface, View,
-    WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion, column,
-    empty, entry, icon, label, layer, lazy_grid, menu, menu_at, overlay, row, scroll,
+    Align, Axis, Context, Font, Insets, Keysym, MenuItem, Paint, Sender, Side, Spring, View,
+    WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMotion, column, empty, entry, icon,
+    label, lazy_grid, menu, menu_at, overlay, row, scroll,
     style::{Choices, Tier},
+    surface::{
+        Anchor, Component, KeyboardInteractivity, Layer, LayerOptions, Output, Running, Surface,
+        WidgetMaterial, layer,
+    },
 };
 
 use self::{
@@ -1102,25 +1105,19 @@ impl Component for Card {
         } else {
             root.on_press(Message::Close)
         };
-        let surface = layer(
-            ACTION,
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right,
-                exclusive_zone: -1,
-                keyboard: if overview {
-                    KeyboardInteractivity::None
-                } else {
-                    KeyboardInteractivity::Exclusive
-                },
-                output: self.output.clone(),
-                namespace: if self.browsing { APPS } else { ACTION }.to_owned(),
-                passive: overview,
-                ..LayerOptions::default()
-            },
-            root,
-        )
-        .on_shown(Message::Drawn(self.opened));
+        let mut options = LayerOptions::new()
+            .layer(Layer::Overlay)
+            .anchor(Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right)
+            .exclusive_zone(-1)
+            .keyboard(if overview {
+                KeyboardInteractivity::None
+            } else {
+                KeyboardInteractivity::Exclusive
+            })
+            .namespace(if self.browsing { APPS } else { ACTION })
+            .passive(overview);
+        options.output.clone_from(&self.output);
+        let surface = layer(ACTION, options, root).on_shown(Message::Drawn(self.opened));
         // Opened again as it fades out, a card is there at once in place of
         // the going one.
         vec![surface.fading_out(Spring::SWIFT)]

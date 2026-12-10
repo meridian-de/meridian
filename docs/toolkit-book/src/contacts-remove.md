@@ -66,5 +66,5 @@ five seconds:
 
 ## Next
 
-Everything the address book holds is lost when it closes. The last chapter
+Everything the address book holds is lost when it closes. The next chapter
 keeps the contacts in a file.

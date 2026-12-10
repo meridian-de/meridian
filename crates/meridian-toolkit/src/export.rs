@@ -1,18 +1,31 @@
 //! Windows handed to other programs by a handle, for them to put their
 //! own dialogs over.
 
+use std::fmt;
+
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, protocol::wl_surface::WlSurface};
 use wayland_protocols::xdg::foreign::zv2::client::zxdg_exported_v2::{self, ZxdgExportedV2};
 
 use crate::display::{Display, dispatch_until};
 
 /// A window handed out, by its handle while this is kept.
+#[must_use]
 pub struct Exported {
     exported: ZxdgExportedV2,
     handle: String,
 }
 
+impl fmt::Debug for Exported {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Exported")
+            .field("handle", &self.handle)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Exported {
+    /// Returns the opaque `xdg_foreign` handle string for parenting a portal or
+    /// child window to this surface.
     pub fn handle(&self) -> &str {
         &self.handle
     }

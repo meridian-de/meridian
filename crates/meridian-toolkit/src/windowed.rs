@@ -1,7 +1,35 @@
-//! An app with a main window (and optional secondary windows): its state,
-//! its update and the body of each window, with the window chrome itself
-//! (buttons, sidebars, menu, About and Shortcuts dialogs, toasts, and the
-//! keys closing it) kept by the toolkit.
+//! High-level application entry point: [`App`] describes a main window (and
+//! optional [`ExtraWindow`] secondary windows) while the toolkit manages
+//! window chrome, toolbars, sidebars, menus, shortcuts, about dialogs, and
+//! toasts.
+//!
+//! ```no_run
+//! use meridian_toolkit::prelude::*;
+//!
+//! #[derive(Default)]
+//! struct Notes {
+//!     inspector_open: bool,
+//! }
+//!
+//! impl App for Notes {
+//!     type Message = ();
+//!
+//!     fn update(&mut self, (): ()) {}
+//!
+//!     fn body(&self, _cx: &Context) -> Body<()> {
+//!         Body::page(Page::new(label("Main document")).title("Notes"))
+//!     }
+//!
+//!     fn windows(&self) -> Vec<ExtraWindow<()>> {
+//!         if !self.inspector_open {
+//!             return Vec::new();
+//!         }
+//!         vec![ExtraWindow::new("inspector", "Inspector", |_win_cx| {
+//!             Body::page(Page::new(label("Details")).title("Inspector"))
+//!         })]
+//!     }
+//! }
+//! ```
 
 use std::{
     cell::{Cell, RefCell},
@@ -26,56 +54,62 @@ use crate::{
     view::Key,
 };
 
+type ExtraBody<M> = Box<dyn FnOnce(&Context) -> Body<M>>;
+
 /// A secondary window opened alongside an app's main window, returned from
 /// [`App::windows`].
+#[must_use]
 pub struct ExtraWindow<M> {
     pub(crate) key: Key,
     pub(crate) options: WindowOptions,
-    pub(crate) body: Body<M>,
+    pub(crate) body: ExtraBody<M>,
+    pub(crate) window_menu: Option<bool>,
     pub(crate) parent_main: bool,
 }
 
 impl<M> ExtraWindow<M> {
-    /// A secondary window known by `key`, titled `title`, showing `body`.
+    /// A secondary window known by `key`, titled `title`, whose `body` builder
+    /// receives that secondary window's own [`Context`].
     ///
     /// By default it is parented to the main window (`xdg_toplevel::set_parent`)
     /// so auxiliary tool windows keep their own size without colliding with
     /// remembered app sizes. Call [`Self::independent`] for peer document windows.
-    pub fn new(key: impl Hash, title: impl Into<String>, body: Body<M>) -> Self {
+    pub fn new(
+        key: impl Hash,
+        title: impl Into<String>,
+        body: impl FnOnce(&Context) -> Body<M> + 'static,
+    ) -> Self {
         Self {
             key: Key::of(key),
             options: WindowOptions {
                 title: title.into(),
                 ..WindowOptions::default()
             },
-            body,
+            body: Box::new(body),
+            window_menu: None,
             parent_main: true,
         }
     }
 
     /// Initial window size in logical pixels.
-    #[must_use]
     pub fn size(mut self, width: u32, height: u32) -> Self {
         self.options.size = (width, height);
         self
     }
 
     /// Minimum window size in logical pixels.
-    #[must_use]
     pub fn min_size(mut self, width: u32, height: u32) -> Self {
         self.options.min_size = (width, height);
         self
     }
 
     /// Opens the window maximized when `maximized` is true.
-    #[must_use]
     pub fn maximized(mut self, maximized: bool) -> Self {
         self.options.maximized = maximized;
         self
     }
 
     /// Marks the window as modal when `modal` is true.
-    #[must_use]
     pub fn modal(mut self, modal: bool) -> Self {
         self.options.modal = modal;
         self
@@ -83,7 +117,6 @@ impl<M> ExtraWindow<M> {
 
     /// Marks the window as an independent top-level peer instead of transient
     /// for the main window.
-    #[must_use]
     pub fn independent(mut self) -> Self {
         self.parent_main = false;
         self
@@ -91,14 +124,12 @@ impl<M> ExtraWindow<M> {
 
     /// Controls whether the built-in window menu button (Shortcuts / About) is
     /// shown on this window.
-    #[must_use]
     pub fn window_menu(mut self, show: bool) -> Self {
-        self.body = self.body.window_menu(show);
+        self.window_menu = Some(show);
         self
     }
 
     /// Replaces the window's [`WindowOptions`].
-    #[must_use]
     pub fn options(mut self, options: WindowOptions) -> Self {
         self.options = options;
         self
@@ -112,6 +143,7 @@ pub trait App: 'static {
     /// What its views tell it, as they are used.
     type Message: Clone + 'static;
 
+    /// Applies `message` to update the application's state.
     fn update(&mut self, message: Self::Message);
 
     /// What its main window shows. `cx` tells the style and how the window
@@ -119,8 +151,9 @@ pub trait App: 'static {
     fn body(&self, cx: &Context) -> Body<Self::Message>;
 
     /// Secondary windows open alongside the main window, each managed with
-    /// full [`AppWindow`] chrome under its own key.
-    fn windows(&self, _cx: &Context) -> Vec<ExtraWindow<Self::Message>> {
+    /// full window chrome under its own key and receiving its own [`Context`]
+    /// in [`ExtraWindow::new`].
+    fn windows(&self) -> Vec<ExtraWindow<Self::Message>> {
         Vec::new()
     }
 
@@ -150,7 +183,7 @@ enum ChromeEvent {
     Extra(Key, AppWindowMessage),
     CloseMain,
     CloseExtra(Key),
-    Made(WlSurface),
+    Made(Key, WlSurface),
     Toast(ToastAsk),
 }
 
@@ -162,7 +195,7 @@ pub(crate) struct Made {
 }
 
 type OnWindowChange<M> = Rc<dyn Fn(WindowGeometry) -> M>;
-type GeometryKey = (u32, u32, WindowState, Option<crate::Output>);
+type GeometryKey = (u32, u32, WindowState, Option<crate::surface::Output>);
 
 /// An app in its main window (and any secondary windows), run as a
 /// component: what [`Program::show_on`](crate::Program::show_on) shows and
@@ -181,8 +214,12 @@ pub struct Windowed<A: App> {
     options: WindowOptions,
     closed: bool,
     main_shown: Cell<bool>,
+    portal_surfaces: RefCell<HashMap<Key, WlSurface>>,
+    active_portal_key: Cell<Option<Key>>,
     window_change: RefCell<Option<OnWindowChange<A::Message>>>,
     reported_geometry: RefCell<Option<GeometryKey>>,
+    extra_window_changes: RefCell<HashMap<Key, OnWindowChange<A::Message>>>,
+    extra_reported_geometry: RefCell<HashMap<Key, GeometryKey>>,
 }
 
 impl<A: App> Windowed<A> {
@@ -191,12 +228,24 @@ impl<A: App> Windowed<A> {
         &self.app
     }
 
-    #[doc(hidden)]
-    pub fn send_window_message(&self, message: AppWindowMessage) {
+    #[cfg(any(test, feature = "testing"))]
+    pub(crate) fn send_window_message(&self, message: AppWindowMessage) {
         self.chrome_queue
             .borrow_mut()
             .push(ChromeEvent::Main(message));
         (self.wake)();
+    }
+
+    /// Overrides the window's button layout for deterministic tests.
+    #[cfg(feature = "testing")]
+    pub fn set_button_layout(&self, layout: crate::ButtonLayout) {
+        self.send_window_message(AppWindowMessage::Layout(layout));
+    }
+
+    /// Current reported size, state, and output of the main window.
+    #[cfg(feature = "testing")]
+    pub fn window_geometry(&self) -> Option<WindowGeometry> {
+        self.window.geometry()
     }
 
     pub(crate) fn new(
@@ -213,6 +262,19 @@ impl<A: App> Windowed<A> {
         let w = Rc::clone(&wake);
         sender.asks().close.replace(Some(Rc::new(move || {
             q.borrow_mut().push(ChromeEvent::CloseMain);
+            w();
+        })));
+
+        let q = Rc::clone(&chrome_queue);
+        let w = Rc::clone(&wake);
+        let main_key = Key::of("main");
+        sender.asks().close_window.replace(Some(Rc::new(move |key| {
+            let event = if key == main_key {
+                ChromeEvent::CloseMain
+            } else {
+                ChromeEvent::CloseExtra(key)
+            };
+            q.borrow_mut().push(event);
             w();
         })));
 
@@ -253,8 +315,12 @@ impl<A: App> Windowed<A> {
             options: made.options,
             closed: false,
             main_shown: Cell::new(false),
+            portal_surfaces: RefCell::default(),
+            active_portal_key: Cell::new(None),
             window_change: RefCell::default(),
             reported_geometry: RefCell::new(None),
+            extra_window_changes: RefCell::default(),
+            extra_reported_geometry: RefCell::default(),
         }
     }
 
@@ -274,8 +340,60 @@ impl<A: App> Windowed<A> {
         Some(handler(geometry))
     }
 
+    fn next_extra_geometry_message(&self, key: Key, win: &AppWindow) -> Option<A::Message> {
+        let geometry = win.geometry()?;
+        let geo_key = (
+            geometry.width.to_bits(),
+            geometry.height.to_bits(),
+            geometry.state,
+            geometry.output.clone(),
+        );
+        if self.extra_reported_geometry.borrow().get(&key) == Some(&geo_key) {
+            return None;
+        }
+        let handler = self.extra_window_changes.borrow().get(&key)?.clone();
+        self.extra_reported_geometry
+            .borrow_mut()
+            .insert(key, geo_key);
+        Some(handler(geometry))
+    }
+
+    fn set_portal_parent_for(&self, key: Key) {
+        let surface = self
+            .portal_surfaces
+            .borrow()
+            .get(&key)
+            .filter(|surface| surface.is_alive())
+            .cloned();
+        if let (Some(surface), Some(display)) = (surface, self.display.clone()) {
+            portal::over(move || display.export(&surface));
+            self.active_portal_key.set(Some(key));
+        }
+    }
+
+    fn clear_portal_parent_for(&self, key: Key, was_shown: bool) {
+        self.portal_surfaces.borrow_mut().remove(&key);
+        let was_active = self.active_portal_key.get() == Some(key);
+        if !was_active && !was_shown {
+            return;
+        }
+        let fallback = self
+            .portal_surfaces
+            .borrow()
+            .iter()
+            .find(|(_, surface)| surface.is_alive())
+            .map(|(&other, _)| other);
+        if let Some(other) = fallback {
+            self.set_portal_parent_for(other);
+        } else {
+            self.active_portal_key.set(None);
+            portal::over(|| None);
+        }
+    }
+
     fn clear_portal_parent(&self) {
-        if self.main_shown.replace(false) {
+        self.portal_surfaces.borrow_mut().clear();
+        if self.main_shown.replace(false) || self.active_portal_key.replace(None).is_some() {
             portal::over(|| None);
         }
     }
@@ -304,6 +422,88 @@ impl<A: App> Windowed<A> {
             wake();
         })
     }
+
+    fn build_extra_windows(
+        &self,
+        cx: &Context,
+        main_key: Key,
+        surfaces: &mut Vec<Surface<A::Message>>,
+    ) {
+        let extra_specs = self.app.windows();
+        let active_keys: HashSet<Key> = extra_specs.iter().map(|spec| spec.key).collect();
+        self.closed_extras
+            .borrow_mut()
+            .retain(|key| active_keys.contains(key));
+        let mut extras = self.extras.borrow_mut();
+        extras.retain(|key, _| active_keys.contains(key));
+        self.extra_window_changes
+            .borrow_mut()
+            .retain(|key, _| active_keys.contains(key));
+        self.extra_reported_geometry
+            .borrow_mut()
+            .retain(|key, _| active_keys.contains(key));
+        let stale_portal_keys: Vec<Key> = self
+            .portal_surfaces
+            .borrow()
+            .keys()
+            .copied()
+            .filter(|key| *key != main_key && !active_keys.contains(key))
+            .collect();
+        for stale in stale_portal_keys {
+            self.clear_portal_parent_for(stale, false);
+        }
+        for spec in extra_specs {
+            if self.closed_extras.borrow().contains(&spec.key) {
+                continue;
+            }
+            let key = spec.key;
+            let mut options = spec.options;
+            if options.app_id.is_empty() {
+                options.app_id.clone_from(&self.options.app_id);
+            }
+            if spec.parent_main && options.parent.is_none() && options.parent_window.is_none() {
+                options.parent_window = Some(main_key);
+            }
+            let run = Self::dispatch_extra(&self.chrome_queue, &self.wake, key);
+            let win = extras.entry(key).or_insert_with(|| {
+                AppWindow::on_run(self.display.as_ref(), self.about.clone(), &run)
+                    .shortcuts(self.shortcuts.clone())
+            });
+            win.reset_size_read();
+            let win_cx = win.context(cx);
+            let mut body = (spec.body)(&win_cx);
+            win.note_size_read(win_cx.size_read.get());
+            if let Some(show_menu) = spec.window_menu {
+                body = body.window_menu(show_menu);
+            }
+            match body.window_change.take() {
+                Some(handler) => {
+                    self.extra_window_changes.borrow_mut().insert(key, handler);
+                    if let Some(msg) = self.next_extra_geometry_message(key, win) {
+                        self.sender.send(msg);
+                    }
+                }
+                None => {
+                    self.extra_window_changes.borrow_mut().remove(&key);
+                }
+            }
+            let q = Rc::clone(&self.chrome_queue);
+            let w = Rc::clone(&self.wake);
+            let close_extra: Rc<dyn Fn()> = Rc::new(move || {
+                q.borrow_mut().push(ChromeEvent::CloseExtra(key));
+                w();
+            });
+            let q = Rc::clone(&self.chrome_queue);
+            let w = Rc::clone(&self.wake);
+            surfaces.push(
+                win.managed_window(key, options, body, run, close_extra, cx.style.corner_scale)
+                    .on_made_run(move |surface| {
+                        q.borrow_mut().push(ChromeEvent::Made(key, surface));
+                        w();
+                    }),
+            );
+        }
+    }
 }
 
 impl<A: App> Component for Windowed<A> {
@@ -320,43 +520,91 @@ impl<A: App> Component for Windowed<A> {
         }
         let mut changed = false;
         let mut main_event = false;
+        let mut touched_extras = HashSet::new();
+        let main_key = Key::of("main");
         for event in events {
             match event {
                 ChromeEvent::Main(message) => {
+                    let became_active =
+                        matches!(message, AppWindowMessage::State(state) if state.active);
                     changed |= self.window.update_changed(message);
                     main_event = true;
+                    if became_active {
+                        self.set_portal_parent_for(main_key);
+                    }
                 }
                 ChromeEvent::Extra(key, message) => {
+                    let became_active =
+                        matches!(message, AppWindowMessage::State(state) if state.active);
                     if let Some(window) = self.extras.borrow_mut().get_mut(&key) {
                         changed |= window.update_changed(message);
+                        touched_extras.insert(key);
+                    }
+                    if became_active {
+                        self.set_portal_parent_for(key);
                     }
                 }
                 ChromeEvent::CloseMain => {
                     self.closed = true;
-                    self.clear_portal_parent();
+                    let was_shown = self.main_shown.replace(false);
+                    self.clear_portal_parent_for(main_key, was_shown);
                     changed = true;
                 }
                 ChromeEvent::CloseExtra(key) => {
                     self.closed_extras.borrow_mut().insert(key);
+                    self.clear_portal_parent_for(key, false);
                     changed = true;
                 }
-                ChromeEvent::Made(surface) => {
-                    if !self.closed
-                        && self.app.shows()
-                        && surface.is_alive()
-                        && let Some(display) = self.display.clone()
-                    {
-                        portal::over(move || display.export(&surface));
-                        self.main_shown.set(true);
+                ChromeEvent::Made(key, surface) => {
+                    let allowed = if key == main_key {
+                        !self.closed && self.app.shows()
+                    } else {
+                        !self.closed_extras.borrow().contains(&key)
+                    };
+                    if allowed && surface.is_alive() {
+                        self.portal_surfaces.borrow_mut().insert(key, surface);
+                        if key == main_key {
+                            self.main_shown.set(true);
+                        }
+                        if self.active_portal_key.get().is_none() || key == main_key {
+                            self.set_portal_parent_for(key);
+                        }
                     }
                 }
-                ChromeEvent::Toast(ask) => {
-                    self.window.show_toast(ask);
-                    changed = true;
-                }
+                ChromeEvent::Toast(ask) => match ask.target {
+                    None => {
+                        self.window.show_toast(ask);
+                        changed = true;
+                    }
+                    Some(key) if key == main_key => {
+                        self.window.show_toast(ask);
+                        changed = true;
+                    }
+                    Some(key) => {
+                        if let Some(window) = self.extras.borrow_mut().get_mut(&key) {
+                            window.show_toast(ask);
+                            changed = true;
+                        }
+                    }
+                },
             }
         }
         if main_event && let Some(msg) = self.next_geometry_message() {
+            self.app.update(msg);
+            changed = true;
+        }
+        let extra_msgs: Vec<A::Message> = {
+            let extras = self.extras.borrow();
+            touched_extras
+                .into_iter()
+                .filter_map(|key| {
+                    extras
+                        .get(&key)
+                        .and_then(|win| self.next_extra_geometry_message(key, win))
+                })
+                .collect()
+        };
+        for msg in extra_msgs {
             self.app.update(msg);
             changed = true;
         }
@@ -366,6 +614,7 @@ impl<A: App> Component for Windowed<A> {
     fn view(&self, cx: &Context) -> Vec<Surface<Self::Message>> {
         self.window.reset_size_read();
         let main_cx = self.window.context(cx);
+        let main_key = Key::of("main");
         let mut surfaces = Vec::new();
         if !self.closed && self.app.shows() {
             self.main_shown.set(true);
@@ -394,55 +643,16 @@ impl<A: App> Component for Windowed<A> {
                         cx.style.corner_scale,
                     )
                     .on_made_run(move |surface| {
-                        q.borrow_mut().push(ChromeEvent::Made(surface));
+                        q.borrow_mut().push(ChromeEvent::Made(main_key, surface));
                         w();
                     }),
             );
         } else {
-            self.clear_portal_parent();
+            let was_shown = self.main_shown.replace(false);
+            self.clear_portal_parent_for(main_key, was_shown);
         }
-
-        let extra_specs = self.app.windows(&main_cx);
         self.window.note_size_read(main_cx.size_read.get());
-        let active_keys: HashSet<Key> = extra_specs.iter().map(|spec| spec.key).collect();
-        self.closed_extras
-            .borrow_mut()
-            .retain(|key| active_keys.contains(key));
-        let mut extras = self.extras.borrow_mut();
-        extras.retain(|key, _| active_keys.contains(key));
-        for spec in extra_specs {
-            if self.closed_extras.borrow().contains(&spec.key) {
-                continue;
-            }
-            let key = spec.key;
-            let mut options = spec.options;
-            if options.app_id.is_empty() {
-                options.app_id.clone_from(&self.options.app_id);
-            }
-            if spec.parent_main && options.parent.is_none() && options.parent_window.is_none() {
-                options.parent_window = Some(Key::of("main"));
-            }
-            let run = Self::dispatch_extra(&self.chrome_queue, &self.wake, key);
-            let win = extras.entry(key).or_insert_with(|| {
-                AppWindow::on_run(self.display.as_ref(), self.about.clone(), &run)
-                    .shortcuts(self.shortcuts.clone())
-            });
-            let q = Rc::clone(&self.chrome_queue);
-            let w = Rc::clone(&self.wake);
-            let close_extra: Rc<dyn Fn()> = Rc::new(move || {
-                q.borrow_mut().push(ChromeEvent::CloseExtra(key));
-                w();
-            });
-            surfaces.push(win.managed_window(
-                key,
-                options,
-                spec.body,
-                run,
-                close_extra,
-                cx.style.corner_scale,
-            ));
-        }
-
+        self.build_extra_windows(cx, main_key, &mut surfaces);
         surfaces
     }
 
@@ -487,15 +697,13 @@ mod tests {
             Body::page(Page::new(label("Main")))
         }
 
-        fn windows(&self, _: &Context) -> Vec<ExtraWindow<bool>> {
+        fn windows(&self) -> Vec<ExtraWindow<bool>> {
             if !self.show {
                 return Vec::new();
             }
-            vec![ExtraWindow::new(
-                "logs",
-                "Logs",
-                Body::page(Page::new(label("Log lines"))),
-            )]
+            vec![ExtraWindow::new("logs", "Logs", |_| {
+                Body::page(Page::new(label("Log lines")))
+            })]
         }
     }
 
@@ -775,7 +983,7 @@ mod tests {
         assert_eq!(driver.with(|w| w.app().changes.len()), 1);
         assert!(driver.with(|w| w.app().changes[0].output.is_none()));
 
-        let panel = crate::Output {
+        let panel = crate::surface::Output {
             name: "DSI-1".to_owned(),
             description: String::new(),
             x: 0,
@@ -793,7 +1001,7 @@ mod tests {
             Some(panel.clone())
         );
 
-        let rotated = crate::Output {
+        let rotated = crate::surface::Output {
             transform: crate::Transform::Normal,
             width: 900,
             height: 1440,
@@ -873,15 +1081,13 @@ mod tests {
             Body::page(Page::new(label("Main")))
         }
 
-        fn windows(&self, _: &Context) -> Vec<ExtraWindow<bool>> {
+        fn windows(&self) -> Vec<ExtraWindow<bool>> {
             if !self.extra {
                 return Vec::new();
             }
-            vec![ExtraWindow::new(
-                "extra",
-                "Extra",
-                Body::page(Page::new(label("Extra body"))),
-            )]
+            vec![ExtraWindow::new("extra", "Extra", |_| {
+                Body::page(Page::new(label("Extra body")))
+            })]
         }
 
         fn shows(&self) -> bool {

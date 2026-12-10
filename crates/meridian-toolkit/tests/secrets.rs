@@ -279,12 +279,7 @@ fn secret_store_round_trips_store_lookup_delete_and_master_secret_over_secret_se
             assert_eq!(store.lookup("token").await.unwrap().as_deref(), None);
             store.store("token", "Auth Token", b"s3cr3t").await.unwrap();
             assert_eq!(
-                store
-                    .lookup("token")
-                    .await
-                    .unwrap()
-                    .as_deref()
-                    .map(Vec::as_slice),
+                store.lookup("token").await.unwrap().as_deref(),
                 Some(&b"s3cr3t"[..])
             );
             assert!(store.delete("token").await.unwrap());
@@ -373,7 +368,7 @@ fn secret_store_retrieves_secret_and_handles_cancellation_via_portal() {
                 .await
                 .unwrap();
             let err = store.retrieve_app_secret().await.unwrap_err();
-            assert!(matches!(err, SecretError::Cancelled), "got {err:?}");
+            assert!(matches!(err, SecretError::Canceled), "got {err:?}");
             drop(cancel_server);
 
             // A 64 KiB payload written before emitting Response does not deadlock the pipe.

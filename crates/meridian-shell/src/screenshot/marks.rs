@@ -246,27 +246,18 @@ impl Mark {
                     let (x, y) = at(*only);
                     segments.push(Segment::Line(x, y));
                 }
-                path(shares(segments, room), line(*width, *color))
+                path(shares(segments, room), line(*width, *color)).into()
             }
             Self::Arrow {
                 from,
                 to,
                 color,
                 width,
-            } => {
-                let (from, to) = (at(*from), at(*to));
-                let (dx, dy) = (to.0 - from.0, to.1 - from.1);
-                let length = dx.hypot(dy).max(1.0);
-                let (ux, uy) = (dx / length, dy / length);
-                let mut segments = vec![Segment::Move(from.0, from.1), Segment::Line(to.0, to.1)];
-                for side in [-1.0, 1.0] {
-                    // Back along the arrow, and out to one side of it.
-                    let x = to.0 - ARROW_HEAD * width * (ux - side * uy * 0.6);
-                    let y = to.1 - ARROW_HEAD * width * (uy + side * ux * 0.6);
-                    segments.extend([Segment::Move(to.0, to.1), Segment::Line(x, y)]);
-                }
-                path(shares(segments, room), line(*width, *color))
-            }
+            } => path(
+                shares(arrow_segments(at(*from), at(*to), *width), room),
+                line(*width, *color),
+            )
+            .into(),
             Self::Box {
                 from,
                 to,
@@ -287,6 +278,7 @@ impl Mark {
                     ),
                     line(*width, *color),
                 )
+                .into()
             }
             Self::Text {
                 at: from,
@@ -329,6 +321,20 @@ impl Mark {
     }
 }
 
+fn arrow_segments(from: (f32, f32), to: (f32, f32), width: f32) -> Vec<Segment> {
+    let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+    let length = dx.hypot(dy).max(1.0);
+    let (ux, uy) = (dx / length, dy / length);
+    let mut segments = vec![Segment::Move(from.0, from.1), Segment::Line(to.0, to.1)];
+    for side in [-1.0, 1.0] {
+        // Back along the arrow, and out to one side of it.
+        let x = to.0 - ARROW_HEAD * width * (ux - side * uy * 0.6);
+        let y = to.1 - ARROW_HEAD * width * (uy + side * ux * 0.6);
+        segments.extend([Segment::Move(to.0, to.1), Segment::Line(x, y)]);
+    }
+    segments
+}
+
 fn shares(segments: Vec<Segment>, (width, height): (f32, f32)) -> Vec<Segment> {
     let (width, height) = (width.max(1.0), height.max(1.0));
     segments
@@ -336,7 +342,18 @@ fn shares(segments: Vec<Segment>, (width, height): (f32, f32)) -> Vec<Segment> {
         .map(|segment| match segment {
             Segment::Move(x, y) => Segment::Move(x / width, y / height),
             Segment::Line(x, y) => Segment::Line(x / width, y / height),
-            Segment::Close => Segment::Close,
+            Segment::Quad(cx, cy, x, y) => {
+                Segment::Quad(cx / width, cy / height, x / width, y / height)
+            }
+            Segment::Cubic(c1x, c1y, c2x, c2y, x, y) => Segment::Cubic(
+                c1x / width,
+                c1y / height,
+                c2x / width,
+                c2y / height,
+                x / width,
+                y / height,
+            ),
+            other => other,
         })
         .collect()
 }

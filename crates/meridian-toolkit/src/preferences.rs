@@ -17,7 +17,7 @@ use crate::paint;
 use crate::access::Role;
 use crate::rows::ROW_SIDES;
 use crate::view::{
-    Align, Axis, Insets, Paint, View, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook,
+    Align, Axis, Insets, Length, Paint, View, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook,
     WidgetMotion, column, empty, icon, label, scroll,
 };
 
@@ -49,6 +49,7 @@ pub(crate) const SECTION_SPACING: f32 = 6.0;
 pub(crate) const SINGLE_LINE_HEADER: f32 = 34.0;
 
 /// One of the window's own buttons.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowButton {
     Minimize,
@@ -104,12 +105,15 @@ impl ButtonLayout {
     }
 
     /// Tells `told` the layout as the settings portal has it, and again
-    /// each time it changes. Without a portal nothing is told, and
-    /// [`Self::of_session`] stands. Followed until the handle is dropped.
-    #[must_use]
+    /// each time it changes. Without a portal, loads [`Self::of_session`] off
+    /// the UI thread and tells `told`. Followed until the handle is dropped.
     pub fn follow(told: impl Fn(Self) + 'static) -> Following {
         Following(meridian_loop::Task::start(async move {
+            let local = meridian_loop::off_thread(Self::of_session)
+                .await
+                .unwrap_or_default();
             let Ok(bus) = meridian_loop::bus::session().await else {
+                told(local);
                 return;
             };
             let Ok(changes) = meridian_loop::bus::signals(
@@ -119,6 +123,7 @@ impl ButtonLayout {
             )
             .await
             else {
+                told(local);
                 return;
             };
             let mut changes = std::pin::pin!(changes);
@@ -138,6 +143,8 @@ impl ButtonLayout {
                 && let Ok(layout) = String::try_from(layout)
             {
                 told(Self::parse(&layout));
+            } else {
+                told(local);
             }
             while let Some(change) = changes.next().await {
                 if cut.passes(&change)
@@ -155,7 +162,14 @@ impl ButtonLayout {
 }
 
 /// The window buttons' layout followed, while held.
+#[must_use]
 pub struct Following(#[expect(dead_code, reason = "held for its drop")] meridian_loop::Task);
+
+impl std::fmt::Debug for Following {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Following").finish_non_exhaustive()
+    }
+}
 
 /// A section's `title` among a sidebar's pages.
 #[track_caller]
@@ -351,6 +365,7 @@ impl<M> SettingsPage<M> {
 /// [`Self::search`].
 #[must_use]
 pub struct SettingsDialog<M> {
+    sheet: View<M>,
     title: String,
     close: M,
     pages: Vec<SettingsPage<M>>,
@@ -371,6 +386,7 @@ pub fn settings_dialog<M: Clone + 'static>(
     close: M,
 ) -> SettingsDialog<M> {
     SettingsDialog {
+        sheet: crate::dialog::modal_sheet(SETTINGS_DIALOG_WIDTH),
         title: title.into(),
         close,
         pages: Vec::new(),
@@ -427,14 +443,14 @@ impl<M: Clone + 'static> SettingsDialog<M> {
     }
 
     /// Overrides the dialog width (default 640 px).
-    pub fn width(mut self, width: f32) -> Self {
-        self.width = width;
+    pub fn width(mut self, width: impl Into<Length>) -> Self {
+        self.width = width.into().0;
         self
     }
 
     /// Overrides the maximum scrolled page height (default 560 px).
-    pub fn max_height(mut self, max_height: f32) -> Self {
-        self.max_height = max_height;
+    pub fn max_height(mut self, max_height: impl Into<Length>) -> Self {
+        self.max_height = max_height.into().0;
         self
     }
 
@@ -501,13 +517,16 @@ fn view_matches<M>(view: &mut View<M>, needle: &str, style: &Style) -> bool {
         }
         Kind::Marquee(child, _) => view_matches(child, needle, style),
         Kind::Styled(_) => unreachable!("styled views are materialized above"),
+        Kind::Entry(entry) => {
+            entry.placeholder.to_lowercase().contains(needle)
+                || (!entry.secret && entry.text.as_str().to_lowercase().contains(needle))
+        }
         Kind::LazyGrid(_)
         | Kind::LazyList(_)
         | Kind::Icon(_)
         | Kind::Picture(_)
         | Kind::Spinner
         | Kind::Path(_)
-        | Kind::Entry(_)
         | Kind::Empty
         | Kind::Kept(_) => false,
     }
@@ -547,6 +566,7 @@ fn owned_tab_switcher<M: 'static>(names: &[String], active: usize) -> View<M> {
 impl<M: Clone + 'static> From<SettingsDialog<M>> for View<M> {
     fn from(settings: SettingsDialog<M>) -> Self {
         let SettingsDialog {
+            sheet,
             title,
             close,
             pages,
@@ -624,7 +644,7 @@ impl<M: Clone + 'static> From<SettingsDialog<M>> for View<M> {
             }
             None => crate::carousel(Axis::Across, [main_view]).page(0).into(),
         };
-        let mut dlg = crate::dialog::dialog(title, close, content).width(width);
+        let mut dlg = crate::dialog::dialog_on_sheet(sheet, title, close, content).width(width);
         if let Some(back) = subpage_back {
             dlg = dlg.on_escape(back);
         }
@@ -746,6 +766,17 @@ fn settings_tabs<M: 'static>(
 }
 
 impl<M: Clone + 'static> IntoView<M> for SettingsDialog<M> {}
+
+impl<M: Clone + 'static> Widget for SettingsDialog<M> {
+    type Message = M;
+
+    fn with_view(self, change: impl FnOnce(View<M>) -> View<M>) -> Self {
+        Self {
+            sheet: change(self.sheet),
+            ..self
+        }
+    }
+}
 
 enum SectionItem<M> {
     Rows(Vec<View<M>>),
@@ -991,7 +1022,10 @@ mod tests {
     #[test]
     fn settings_dialog_switches_tabs_uncontrolled_and_filters_by_search() {
         use crate::{
-            Component, Context, Surface, WindowOptions, rows::list_row, testing::Driver, window,
+            Context,
+            rows::list_row,
+            surface::{Component, Surface, WindowOptions, window},
+            testing::Driver,
         };
 
         struct Host {
@@ -1056,7 +1090,10 @@ mod tests {
     #[test]
     fn settings_dialog_subpage_slides_in_and_returns_on_back() {
         use crate::{
-            Component, Context, Surface, WindowOptions, rows::list_row, testing::Driver, window,
+            Context,
+            rows::list_row,
+            surface::{Component, Surface, WindowOptions, window},
+            testing::Driver,
         };
 
         #[derive(Clone)]
@@ -1313,7 +1350,11 @@ mod tests {
 
     #[test]
     fn settings_dialog_search_traverses_wrap_box_and_styled_views() {
-        use crate::{Component, Context, Surface, WindowOptions, testing::Driver, window};
+        use crate::{
+            Context,
+            surface::{Component, Surface, WindowOptions, window},
+            testing::Driver,
+        };
 
         struct Host {
             query: String,

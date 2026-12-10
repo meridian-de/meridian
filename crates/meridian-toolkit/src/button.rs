@@ -59,17 +59,13 @@ pub fn button<M>(text: impl Into<String>) -> Button<M> {
 /// A button showing the symbolic icon `name`, called `called` by
 /// assistive technologies and in its tooltip.
 #[track_caller]
-pub fn icon_button<M>(name: &str, called: impl Into<String>) -> Button<M> {
+pub fn icon_button<M>(name: impl Into<String>, called: impl Into<String>) -> Button<M> {
+    let name = name.into();
     let called = called.into();
-    let symbol = icon(name, SYMBOL).align(Align::Center, Align::Center);
-    Button::made(
-        crate::overlay![symbol].into(),
-        true,
-        None,
-        Some(name.to_owned()),
-    )
-    .accessible_name(called.clone())
-    .tooltip(called)
+    let symbol = icon(&name, SYMBOL).align(Align::Center, Align::Center);
+    Button::made(crate::overlay![symbol].into(), true, None, Some(name))
+        .accessible_name(called.clone())
+        .tooltip(called)
 }
 
 fn labelled_content<M>(text: &str, icon_name: Option<&str>, ellipsize: bool) -> View<M> {

@@ -21,11 +21,11 @@ use meridian_config::{
 };
 use meridian_control::{Follower, Keys, Layouts};
 use meridian_toolkit::{
-    Align, Display, Font, Insets, Keysym, Output, Secret, Sender, Spring, Timer, View, Weight,
-    Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion,
-    avatar, battery,
+    Align, Display, Font, Insets, Keysym, Secret, Sender, Spring, Timer, View, Weight, Widget,
+    WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMotion, avatar, battery,
     canvas::{DropShadow, Point},
     column, empty, grid, icon, label, overlay, paint, password_entry, radio, row, spinner, stack,
+    surface::{Output, WidgetMaterial},
 };
 
 pub use crate::battery::Level;
@@ -590,7 +590,8 @@ impl Face {
         let line = self.hint_line();
         let pad = (self.pin.is_some() && self.touchscreen).then(|| self.number_pad(wrap));
         column![
-            avatar(AVATAR, &self.name).picture(self.picture.as_deref()),
+            avatar(&self.name, AVATAR)
+                .when_some(self.picture.as_deref(), meridian_toolkit::Avatar::picture),
             name,
             typing.align(Align::Center, Align::Start),
             line,

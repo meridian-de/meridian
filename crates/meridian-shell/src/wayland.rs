@@ -586,14 +586,13 @@ fn live_image(
         offset: buffer.offset,
         stride: buffer.stride,
     }];
-    let dmabuf = Dmabuf {
-        width: u32::try_from(buffer.width).ok()?,
-        height: u32::try_from(buffer.height).ok()?,
-        fourcc: buffer.fourcc,
-        modifier: buffer.modifier,
-        planes: &planes,
-        encoding: meridian_toolkit::ColorEncoding::default(),
-    };
+    let dmabuf = Dmabuf::new(
+        u32::try_from(buffer.width).ok()?,
+        u32::try_from(buffer.height).ok()?,
+        buffer.fourcc,
+        buffer.modifier,
+        &planes,
+    );
     let kept = Arc::clone(buffer);
     display.image_from_dmabuf(dmabuf, move || {
         release();

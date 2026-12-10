@@ -2651,6 +2651,20 @@ mod tests {
         focus.keyboard(true);
         tap(&mut focus, &mut root, Keysym::Tab, false);
 
+        // `lazy_grid` clamps cell height to >= 1.0, so a 100 px viewport fits all rows.
+        assert_eq!(
+            tap(&mut focus, &mut root, Keysym::Page_Down, false),
+            [Told::Stepped(9, false)]
+        );
+        assert_eq!(
+            tap(&mut focus, &mut root, Keysym::Page_Up, false),
+            [Told::Stepped(0, false)]
+        );
+
+        // Even if a zero cell height reaches layout directly, `stepped` falls back to 1 row.
+        if let Shown::LazyGrid(lazy) = &mut root.children[0].shown {
+            lazy.cell[1] = 0.0;
+        }
         assert_eq!(
             tap(&mut focus, &mut root, Keysym::Page_Down, false),
             [Told::Stepped(4, false)]

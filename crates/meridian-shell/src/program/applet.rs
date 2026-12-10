@@ -12,11 +12,12 @@ use std::{
 
 use meridian_toolkit::{
     Align, Display, Font, Insets, IntoView, KeptPicture, MenuItem, Paint, Segment, Sender, Timer,
-    Trace, View, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial,
-    column, empty, fitted, icon, label, menu, overlay, paint, path, picture, progress, row, slider,
-    spinner,
+    Trace, View, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, column, empty,
+    fitted, icon, label, menu, overlay, paint, path, picture, progress, row, slider, spinner,
     style::{DIM, Tier},
-    submenu, switch,
+    submenu,
+    surface::WidgetMaterial,
+    switch,
 };
 use serde_json::{Value, json};
 

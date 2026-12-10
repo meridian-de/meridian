@@ -10,6 +10,7 @@ use crate::{
 
 /// What the motor is made to feel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Haptic {
     /// A long press took hold.
     Press,
