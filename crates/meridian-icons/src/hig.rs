@@ -404,13 +404,15 @@ fn svgs(folder: &Path, keep: &dyn Fn(&Path) -> bool, found: &mut Vec<std::path::
 
 fn ink(group: &usvg::Group, into: &mut Option<usvg::Rect>) {
     for child in group.children() {
-        let bounds = match child {
+        let Some(bounds) = (match child {
             usvg::Node::Group(inner) => {
                 ink(inner, into);
                 continue;
             }
             usvg::Node::Path(path) => path.abs_stroke_bounding_box(),
             _ => child.abs_bounding_box(),
+        }) else {
+            continue;
         };
         *into = Some(match into {
             Some(rect) => usvg::Rect::from_ltrb(
@@ -646,7 +648,9 @@ fn ink_in(group: &usvg::Group, colours: &[u32], into: &mut Option<usvg::Rect>) {
                 {
                     continue;
                 }
-                let bounds = path.abs_stroke_bounding_box();
+                let Some(bounds) = path.abs_stroke_bounding_box() else {
+                    continue;
+                };
                 *into = Some(match into {
                     Some(rect) => usvg::Rect::from_ltrb(
                         rect.left().min(bounds.left()),
