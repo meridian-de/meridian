@@ -562,7 +562,9 @@ fn copy_out(gpu: &mut Gpu, shared: &Shared, damage: &[Rectangle<i32, Physical>])
     let width = image.width as usize;
     for (line, row) in image.pixels.chunks_exact(width * 4).enumerate() {
         let argb: Vec<u8> = row
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .flat_map(|pixel| [pixel[2], pixel[1], pixel[0], pixel[3]])
             .collect();
         let at = (y + line) * stride + x * 4;

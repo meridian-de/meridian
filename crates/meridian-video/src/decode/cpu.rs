@@ -585,7 +585,7 @@ mod tests {
         };
         let mut target = vec![0u8; 2 * 2 * 4];
         yuv_planes_to_bgrx(&planes, &mut target, (2, 2)).expect("matching size converts");
-        for pixel in target.chunks_exact(4) {
+        for pixel in target.as_chunks::<4>().0 {
             assert_eq!(pixel[3], 0xff);
             assert_eq!(pixel[0], pixel[1]);
             assert_eq!(pixel[1], pixel[2]);

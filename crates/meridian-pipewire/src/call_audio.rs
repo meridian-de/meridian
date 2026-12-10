@@ -827,7 +827,7 @@ fn build_capture_stream(
                 scratch.resize(sample_count, 0.0);
                 shared.input_level_bits.store(0, Ordering::Release);
             } else {
-                for chunk in slice.chunks_exact(size_of::<f32>()) {
+                for chunk in slice.as_chunks::<{ size_of::<f32>() }>().0 {
                     scratch.push(f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
                 }
                 let rms = compute_rms(&scratch);
@@ -911,7 +911,9 @@ fn build_playback_stream(
             scratch.resize(total_samples, 0.0);
             shared.pull_playback(&mut scratch);
             for (dst, &sample) in bytes[..frames * stride]
-                .chunks_exact_mut(size_of::<f32>())
+                .as_chunks_mut::<{ size_of::<f32>() }>()
+                .0
+                .iter_mut()
                 .zip(scratch.iter())
             {
                 dst.copy_from_slice(&sample.to_le_bytes());

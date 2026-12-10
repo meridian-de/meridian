@@ -150,7 +150,7 @@ impl Pixels {
             .saturating_mul(4);
         let mut straight = Vec::with_capacity(capacity.min(available_bytes));
         for line in self.bytes.chunks(row).take(self.height as usize) {
-            for pixel in line.chunks_exact(4).take(self.width as usize) {
+            for pixel in line.as_chunks::<4>().0.iter().take(self.width as usize) {
                 let [alpha, red, green, blue] =
                     u32::from_ne_bytes([pixel[0], pixel[1], pixel[2], pixel[3]]).to_be_bytes();
                 let unmultiplied = |channel: u8| match alpha {

@@ -320,7 +320,9 @@ impl Painted {
         let mut read = vec![0; bytes as usize];
         file.read_exact_at(&mut read, 0).expect("the copy read");
         Ok(read
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|pixel| u32::from_le_bytes([pixel[0], pixel[1], pixel[2], pixel[3]]))
             .collect())
     }

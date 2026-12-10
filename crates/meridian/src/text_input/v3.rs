@@ -119,7 +119,9 @@ impl Requests<ZwpTextInputV3> for FieldData {
             zwp_text_input_v3::Request::HideInputPanel => state.keys_asked(&id, false),
             zwp_text_input_v3::Request::SetAvailableActions { available_actions } => {
                 let actions: Vec<u32> = available_actions
-                    .chunks_exact(4)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
                     .map(|bytes| u32::from_ne_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
                     .collect();
                 let repeated = actions

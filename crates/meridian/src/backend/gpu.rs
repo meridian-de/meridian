@@ -585,7 +585,7 @@ impl Gpu {
             Rectangle::from_size((width.cast_signed(), height.cast_signed()).into()),
         )
         .ok()?;
-        for pixel in image.pixels.chunks_exact_mut(4) {
+        for pixel in image.pixels.as_chunks_mut::<4>().0 {
             let alpha = u16::from(pixel[3]);
             for channel in &mut pixel[..3] {
                 if let Some(straight) = (u16::from(*channel) * 255).checked_div(alpha) {

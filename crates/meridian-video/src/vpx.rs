@@ -624,7 +624,7 @@ impl VpxEncoder {
             let src = &chroma[row * stride..row * stride + uv_width * 2];
             let u_row = &mut self.u_scratch[row * uv_width..(row + 1) * uv_width];
             let v_row = &mut self.v_scratch[row * uv_width..(row + 1) * uv_width];
-            for (idx, pair) in src.chunks_exact(2).enumerate() {
+            for (idx, pair) in src.as_chunks::<2>().0.iter().enumerate() {
                 u_row[idx] = pair[0];
                 v_row[idx] = pair[1];
             }

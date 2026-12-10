@@ -1266,7 +1266,9 @@ impl Dispatch<ZwpLinuxDmabufFeedbackV1, ()> for Heard {
                 let mut table = vec![0; size as usize];
                 heard.format_table = match File::from(fd).read_exact_at(&mut table, 0) {
                     Ok(()) => table
-                        .chunks_exact(16)
+                        .as_chunks::<16>()
+                        .0
+                        .iter()
                         .map(|entry| {
                             let (format, modifier) = entry.split_at(8);
                             (
@@ -1291,7 +1293,7 @@ impl Dispatch<ZwpLinuxDmabufFeedbackV1, ()> for Heard {
                     flags.contains(zwp_linux_dmabuf_feedback_v1::TrancheFlags::Scanout);
             }
             zwp_linux_dmabuf_feedback_v1::Event::TrancheFormats { indices } => {
-                for index in indices.chunks_exact(2) {
+                for index in indices.as_chunks::<2>().0 {
                     let index = usize::from(u16::from_ne_bytes([index[0], index[1]]));
                     if let Some(&format) = heard.format_table.get(index) {
                         if !heard.offered.contains(&format) {

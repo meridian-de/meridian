@@ -31,8 +31,10 @@ fn differing(drawn: &Image, fresh: &Image) -> (usize, Option<(u32, u32)>) {
     let mut first = None;
     for (index, (a, b)) in drawn
         .pixels
-        .chunks_exact(4)
-        .zip(fresh.pixels.chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(fresh.pixels.as_chunks::<4>().0.iter())
         .enumerate()
     {
         if a.iter().zip(b).any(|(a, b)| a.abs_diff(*b) > 2) {

@@ -906,13 +906,13 @@ fn clone_owned_dmabuf(planes: &Planes) -> std::io::Result<OwnedDmabuf> {
 }
 
 pub(super) fn set_opaque_alpha_in_place(bytes: &mut [u8]) {
-    for pixel in bytes.chunks_exact_mut(4) {
+    for pixel in bytes.as_chunks_mut::<4>().0 {
         pixel[3] = 0xff;
     }
 }
 
 pub(super) fn bgrx_to_rgba_in_place(bytes: &mut [u8]) {
-    for pixel in bytes.chunks_exact_mut(4) {
+    for pixel in bytes.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
         pixel[3] = 0xff;
     }

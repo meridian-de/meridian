@@ -1004,7 +1004,9 @@ fn loudest_in(path: &Path) -> i32 {
     bytes
         .get(1024..)
         .unwrap_or_default()
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|sample| i32::from(i16::from_le_bytes([sample[0], sample[1]])).abs())
         .max()
         .unwrap_or(0)

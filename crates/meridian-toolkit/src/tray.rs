@@ -222,7 +222,7 @@ impl TrayPixmap {
             return None;
         }
         let mut argb32 = Vec::with_capacity(expected);
-        for pixel in rgba[..expected].chunks_exact(4) {
+        for pixel in rgba[..expected].as_chunks::<4>().0 {
             argb32.extend_from_slice(&[pixel[3], pixel[0], pixel[1], pixel[2]]);
         }
         Some(Self {

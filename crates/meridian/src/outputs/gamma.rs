@@ -67,7 +67,9 @@ fn read_ramps(file: &File, size: usize) -> Option<Ramps> {
     let mut bytes = vec![0; size * 3 * 2];
     file.read_exact_at(&mut bytes, 0).ok()?;
     let entries: Vec<u16> = bytes
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|pair| u16::from_ne_bytes([pair[0], pair[1]]))
         .collect();
     let mut channels = entries.chunks_exact(size).map(<[u16]>::to_vec);

@@ -108,7 +108,9 @@ fn decoded(png: &[u8]) -> Option<(Vec<u8>, (u32, u32))> {
     let pixels = match info.color_type {
         png::ColorType::Rgba => pixels,
         png::ColorType::GrayscaleAlpha => pixels
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .flat_map(|pixel| [pixel[0], pixel[0], pixel[0], pixel[1]])
             .collect(),
         _ => return None,

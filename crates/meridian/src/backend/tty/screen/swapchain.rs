@@ -236,7 +236,9 @@ fn copy_out(
     // RGBA as read back to the little-endian XRGB words of the buffer.
     let pixels: Vec<u8> = image
         .pixels
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .flat_map(|pixel| [pixel[2], pixel[1], pixel[0], u8::MAX])
         .collect();
     let at = (

@@ -571,8 +571,10 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, ()> for Docked {
             }
             Event::State { state } => {
                 let flags = state
-                    .chunks_exact(4)
-                    .map(|flag| u32::from_ne_bytes(flag.try_into().unwrap()));
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|&flag| u32::from_ne_bytes(flag));
                 toplevel.states = States::default();
                 for flag in flags {
                     match WEnum::<State>::from(flag) {

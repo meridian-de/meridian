@@ -66,7 +66,7 @@ fn shrink_rows(
                 }
             }
         }
-        for (pixel, sum) in line_out.chunks_exact_mut(4).zip(&sums) {
+        for (pixel, sum) in line_out.as_chunks_mut::<4>().0.iter_mut().zip(&sums) {
             if sum[3] > 0.0 {
                 for (channel, total) in pixel[..3].iter_mut().zip(&sum[..3]) {
                     *channel = channel_of(total / sum[3]);

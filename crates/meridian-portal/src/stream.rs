@@ -541,8 +541,10 @@ impl Inner {
             }
             StreamEvent::Session(Session::DmabufFormat { format, modifiers }) => {
                 let modifiers = modifiers
-                    .chunks_exact(8)
-                    .filter_map(|bytes| bytes.try_into().ok().map(u64::from_ne_bytes))
+                    .as_chunks::<8>()
+                    .0
+                    .iter()
+                    .map(|&bytes| u64::from_ne_bytes(bytes))
                     .collect();
                 self.offered.dmabuf.push((format, modifiers));
             }

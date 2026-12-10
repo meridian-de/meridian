@@ -484,9 +484,10 @@ impl Dispatch<XdgToplevel, Shared> for Heard {
                 told.suspended = false;
                 told.resizing = false;
                 for named in states
-                    .chunks_exact(4)
-                    .filter_map(|bytes| bytes.try_into().ok())
-                    .map(u32::from_ne_bytes)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|&bytes| u32::from_ne_bytes(bytes))
                     .filter_map(|named| xdg_toplevel::State::try_from(named).ok())
                 {
                     match named {
@@ -510,9 +511,10 @@ impl Dispatch<XdgToplevel, Shared> for Heard {
             xdg_toplevel::Event::WmCapabilities { capabilities } => {
                 let maximize = u32::from(xdg_toplevel::WmCapabilities::Maximize);
                 told.no_maximize = !capabilities
-                    .chunks_exact(4)
-                    .filter_map(|bytes| bytes.try_into().ok())
-                    .any(|bytes| u32::from_ne_bytes(bytes) == maximize);
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|&bytes| u32::from_ne_bytes(bytes) == maximize);
             }
             xdg_toplevel::Event::Close => told.close_asked = true,
             _ => return,

@@ -183,8 +183,10 @@ impl Dispatch<ExtWorkspaceHandleV1, ()> for Told {
             ext_workspace_handle_v1::Event::Name { name } => workspace.name = name,
             ext_workspace_handle_v1::Event::Coordinates { coordinates } => {
                 workspace.coordinates = coordinates
-                    .chunks_exact(4)
-                    .map(|bytes| u32::from_ne_bytes(bytes.try_into().unwrap()))
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|&bytes| u32::from_ne_bytes(bytes))
                     .collect();
             }
             ext_workspace_handle_v1::Event::State { state } => {

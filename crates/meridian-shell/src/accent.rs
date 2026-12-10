@@ -144,7 +144,7 @@ fn shrunk(frame: &Frame) -> (Vec<[u8; 3]>, usize) {
         .enumerate()
     {
         let down = y * height / frame.height;
-        for (x, pixel) in row.chunks_exact(4).take(frame.width).enumerate() {
+        for (x, pixel) in row.as_chunks::<4>().0.iter().take(frame.width).enumerate() {
             let (sum, count) = &mut sums[down * width + x * width / frame.width];
             for (channel, &value) in sum.iter_mut().zip(&pixel[..3]) {
                 *channel += u32::from(value);

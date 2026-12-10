@@ -432,7 +432,9 @@ fn image_file(image: &Image) -> io::Result<OwnedFd> {
     // RGBA in memory to argb8888, which little-endian lays out as BGRA.
     let pixels: Vec<u8> = image
         .pixels
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .flat_map(|pixel| [pixel[2], pixel[1], pixel[0], pixel[3]])
         .collect();
     file.write_all(&pixels)?;

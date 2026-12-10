@@ -178,7 +178,7 @@ fn tracks(file: &[u8]) -> Vec<Track> {
             let trun = child(traf, *b"trun");
             let count = u32::from_be_bytes(trun[4..8].try_into().unwrap()) as usize;
             let mut at = start + u32::from_be_bytes(trun[8..12].try_into().unwrap()) as usize;
-            for sample in trun[12..].chunks_exact(12).take(count) {
+            for sample in trun[12..].as_chunks::<12>().0.iter().take(count) {
                 let size = u32::from_be_bytes(sample[4..8].try_into().unwrap()) as usize;
                 let flags = u32::from_be_bytes(sample[8..12].try_into().unwrap());
                 tracks[track - 1]

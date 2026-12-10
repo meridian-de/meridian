@@ -696,7 +696,9 @@ impl Dispatch<ZwpLinuxDmabufFeedbackV1, ()> for State {
                     return;
                 }
                 state.format_table = table
-                    .chunks_exact(TABLE_ENTRY)
+                    .as_chunks::<TABLE_ENTRY>()
+                    .0
+                    .iter()
                     .filter_map(|entry| {
                         Some((
                             u32::from_ne_bytes(entry[..4].try_into().ok()?),
@@ -707,9 +709,11 @@ impl Dispatch<ZwpLinuxDmabufFeedbackV1, ()> for State {
             }
             zwp_linux_dmabuf_feedback_v1::Event::TrancheFormats { indices } => {
                 let found = indices
-                    .chunks_exact(2)
-                    .filter_map(|index| {
-                        let index = u16::from_ne_bytes(index.try_into().ok()?);
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .filter_map(|&index| {
+                        let index = u16::from_ne_bytes(index);
                         state.format_table.get(usize::from(index)).copied()
                     })
                     .collect::<Vec<_>>();

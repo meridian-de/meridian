@@ -663,8 +663,10 @@ fn sink_stream(
                 return;
             };
             let samples = pcm_chunk(bytes, offset, size)
-                .chunks_exact(size_of::<f32>())
-                .map(|sample| f32::from_le_bytes(sample.try_into().unwrap_or_default()));
+                .as_chunks::<{ size_of::<f32>() }>()
+                .0
+                .iter()
+                .map(|&sample| f32::from_le_bytes(sample));
             if let Ok(mut held) = heard.samples.try_lock() {
                 for sample in samples {
                     if held.len() == MAX_HELD {
@@ -842,7 +844,12 @@ fn run_speakers(
                 let _ = stream.flush(true);
             }
             draining = rests;
-            for (bytes, sample) in bytes.chunks_exact_mut(size_of::<f32>()).zip(samples.iter()) {
+            for (bytes, sample) in bytes
+                .as_chunks_mut::<{ size_of::<f32>() }>()
+                .0
+                .iter_mut()
+                .zip(samples.iter())
+            {
                 bytes.copy_from_slice(&sample.to_le_bytes());
             }
             let chunk = data.chunk_mut();

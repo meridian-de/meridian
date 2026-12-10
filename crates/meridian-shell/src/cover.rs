@@ -119,7 +119,13 @@ fn shrunk(pixels: &Pixels, cells: u32) -> Vec<[f32; 4]> {
     let mut sums = vec![([0.0_f32; 4], 0_u32); cells * cells];
     for (y, row) in bytes.chunks(*stride).take(*height as usize).enumerate() {
         let down = y * cells / (*height).max(1) as usize;
-        for (x, pixel) in row.chunks_exact(4).take(*width as usize).enumerate() {
+        for (x, pixel) in row
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .take(*width as usize)
+            .enumerate()
+        {
             let (sum, count) = &mut sums[down * cells + x * cells / (*width).max(1) as usize];
             let alpha = f32::from(pixel[3]) / 255.0;
             for (channel, &value) in sum.iter_mut().zip(&pixel[..3]) {

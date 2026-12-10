@@ -1265,7 +1265,7 @@ async fn convert_decoded(
 
 fn in_shared_memory_order(mut picture: meridian_picture::Picture) -> Pixels {
     picture.premultiply();
-    for pixel in picture.pixels.chunks_exact_mut(4) {
+    for pixel in picture.pixels.as_chunks_mut::<4>().0 {
         let [red, green, blue, alpha] = [pixel[0], pixel[1], pixel[2], pixel[3]];
         let ordered = if cfg!(target_endian = "little") {
             [blue, green, red, alpha]

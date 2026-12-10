@@ -102,8 +102,10 @@ fn decoded(ended: &Ended) -> Vec<Vec<u8>> {
     );
     output
         .stdout
-        .chunks_exact(WIDTH * HEIGHT * 3)
-        .map(<[u8]>::to_vec)
+        .as_chunks::<{ WIDTH * HEIGHT * 3 }>()
+        .0
+        .iter()
+        .map(|frame| frame.to_vec())
         .collect()
 }
 

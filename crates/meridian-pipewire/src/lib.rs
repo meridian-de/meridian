@@ -199,8 +199,10 @@ pub fn f32_samples(bytes: &[u8], offset: u32, size: u32) -> impl Iterator<Item =
     let start = (offset as usize).min(bytes.len());
     let end = start.saturating_add(size as usize).min(bytes.len());
     bytes[start..end]
-        .chunks_exact(size_of::<f32>())
-        .map(|sample| f32::from_le_bytes(sample.try_into().unwrap_or_default()))
+        .as_chunks::<{ size_of::<f32>() }>()
+        .0
+        .iter()
+        .map(|&sample| f32::from_le_bytes(sample))
 }
 
 #[cfg(test)]

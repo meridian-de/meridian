@@ -315,7 +315,9 @@ pub fn write_into(buffer: &WlBuffer, image: &Image) -> bool {
     // RGBA as read back to the little-endian ARGB words of the buffer.
     let rows = image.pixels.chunks_exact(width * 4).map(|source| {
         source[..columns * 4]
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .flat_map(|pixel| [pixel[2], pixel[1], pixel[0], pixel[3]])
             .collect::<Vec<u8>>()
     });

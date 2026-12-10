@@ -86,7 +86,7 @@ impl Playout {
             self.playing = true;
             self.starved = None;
         }
-        for frame in out.chunks_exact_mut(CHANNELS) {
+        for frame in out.as_chunks_mut::<CHANNELS>().0 {
             if self.samples.is_empty() {
                 self.quiet = self.quiet.saturating_add(1);
             }

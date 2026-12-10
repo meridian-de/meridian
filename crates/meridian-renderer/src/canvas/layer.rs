@@ -1102,7 +1102,9 @@ mod tests {
         crate::gpu::testing::read(&mut gpu.renderer, &texture, whole)
             .expect("read back")
             .pixels
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|pixel| pixel[3])
             .collect()
     }

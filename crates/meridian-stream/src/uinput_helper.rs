@@ -351,10 +351,8 @@ impl FrameBuffer {
                 }
             }
         }
-        let chunks = slice.chunks_exact(EVENT_BYTES);
-        let rem = chunks.remainder();
-        for chunk in chunks {
-            let packet: [u8; EVENT_BYTES] = chunk.try_into().expect("8-byte chunk");
+        let (chunks, rem) = slice.as_chunks::<EVENT_BYTES>();
+        for &packet in chunks {
             let (kind, code, value) = decode_event(packet);
             if !on_event(kind, code, value) {
                 return false;

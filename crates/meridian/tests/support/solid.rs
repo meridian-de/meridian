@@ -2270,15 +2270,15 @@ impl Dispatch<xdg_toplevel::XdgToplevel, usize> for Client {
                 height,
                 states,
             } => {
-                client.windows[index].maximized = states.chunks_exact(4).any(|state| {
-                    state.try_into().ok().map(u32::from_ne_bytes)
-                        == Some(xdg_toplevel::State::Maximized.into())
+                client.windows[index].maximized = states.as_chunks::<4>().0.iter().any(|&state| {
+                    u32::from_ne_bytes(state) == u32::from(xdg_toplevel::State::Maximized)
                 });
                 let held = states
-                    .chunks_exact(4)
-                    .filter_map(|state| {
-                        xdg_toplevel::State::try_from(u32::from_ne_bytes(state.try_into().ok()?))
-                            .ok()
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .filter_map(|&state| {
+                        xdg_toplevel::State::try_from(u32::from_ne_bytes(state)).ok()
                     })
                     .any(|state| {
                         use xdg_toplevel::State::{
@@ -2308,9 +2308,11 @@ impl Dispatch<xdg_toplevel::XdgToplevel, usize> for Client {
             }
             xdg_toplevel::Event::WmCapabilities { capabilities } => {
                 let can = |capability: xdg_toplevel::WmCapabilities| {
-                    capabilities.chunks_exact(4).any(|word| {
-                        word.try_into().ok().map(u32::from_ne_bytes) == Some(u32::from(capability))
-                    })
+                    capabilities
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .any(|&word| u32::from_ne_bytes(word) == u32::from(capability))
                 };
                 client.hear(Heard::Maximizable(can(
                     xdg_toplevel::WmCapabilities::Maximize,

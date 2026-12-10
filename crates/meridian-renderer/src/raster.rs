@@ -500,7 +500,13 @@ mod tests {
             Rectangle::new((3, 5).into(), size.into()),
         )
         .expect("read back");
-        image.pixels.chunks_exact(4).map(|pixel| pixel[0]).collect()
+        image
+            .pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|pixel| pixel[0])
+            .collect()
     }
 
     fn rectangle(outline: &mut Outline, x: f32, y: f32, width: f32, height: f32) {
