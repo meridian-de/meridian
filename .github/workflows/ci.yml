@@ -56,7 +56,7 @@ jobs:
           pipewire-devel pam-devel systemd-devel wayland-devel libxkbcommon-devel
           cmake fontconfig-devel glslang spirv-tools
           mesa-vulkan-drivers vulkan-loader vulkan-validation-layers
-          dbus-daemon google-noto-color-emoji-fonts
+          dbus-daemon google-noto-color-emoji-fonts dejavu-sans-fonts
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
