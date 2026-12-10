@@ -98,7 +98,7 @@ impl fmt::Debug for OpusEncoder {
         f.debug_struct("OpusEncoder")
             .field("sample_rate", &self.sample_rate)
             .field("channels", &self.channels)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -216,7 +216,7 @@ impl fmt::Debug for OpusDecoder {
         f.debug_struct("OpusDecoder")
             .field("sample_rate", &self.sample_rate)
             .field("channels", &self.channels)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
