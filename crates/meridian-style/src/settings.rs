@@ -376,6 +376,11 @@ impl Portal {
                 Some("SettingChanged"),
             )
             .await
+            .inspect_err(|error| {
+                tracing::debug!(
+                    "settings portal signal subscription failed, falling back to local config: {error}"
+                );
+            })
             .ok()?,
         );
         let namespaces = vec![
@@ -393,9 +398,19 @@ impl Portal {
         let (read,): (Namespaces,) =
             meridian_loop::bus::draining(read_all, &mut changes, |change| early.push(change))
                 .await
+                .inspect_err(|error| {
+                    tracing::debug!(
+                        "settings portal ReadAll failed, falling back to local config: {error}"
+                    );
+                })
                 .ok()?
                 .body()
                 .deserialize()
+                .inspect_err(|error| {
+                    tracing::debug!(
+                        "settings portal reply invalid, falling back to local config: {error}"
+                    );
+                })
                 .ok()?;
         Some((read, futures_util::stream::iter(early).chain(changes)))
     }
@@ -641,7 +656,10 @@ async fn start_session_portal(weak: Weak<Portal>) {
     .await;
     match buses {
         Ok((followed, read_on)) => start_portal(weak, followed, read_on).await,
-        Err(_) => {
+        Err(error) => {
+            tracing::debug!(
+                "session bus unavailable for settings portal, falling back to local config: {error}"
+            );
             if let Some(portal) = weak.upgrade() {
                 portal.mark_failed();
             }
@@ -726,7 +744,7 @@ mod tests {
             ("font-name", "Inter 11".into()),
             ("text-scaling-factor", 1.25.into()),
             ("font-hinting", "full".into()),
-            ("icon-theme", "Papirus".into()),
+            ("icon-theme", "example-icons".into()),
         ]);
         let meridian = values(vec![
             ("corners", "large".into()),
@@ -752,7 +770,7 @@ mod tests {
             session.rendering(),
             Rendering {
                 hinting: "full".to_owned(),
-                icon_theme: "Papirus".to_owned(),
+                icon_theme: "example-icons".to_owned(),
                 animations: true,
                 speed: 2.0,
                 reduced_motion: true,

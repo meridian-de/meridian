@@ -14,6 +14,7 @@ settings = [
     "dep:meridian-config",
     "dep:meridian-dirs",
     "dep:meridian-loop",
+    "dep:tracing",
     "dep:zbus",
     "meridian-accent/config",
 ]
@@ -24,6 +25,7 @@ meridian-accent.workspace = true
 meridian-config = { workspace = true, optional = true }
 meridian-dirs = { workspace = true, optional = true }
 meridian-loop = { workspace = true, optional = true }
+tracing = { workspace = true, optional = true }
 zbus = { workspace = true, optional = true }
 
 [dev-dependencies]

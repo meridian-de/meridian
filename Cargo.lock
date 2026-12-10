@@ -3720,6 +3720,7 @@ dependencies = [
  "meridian-loop",
  "meridian-testing",
  "tempfile",
+ "tracing",
  "zbus",
 ]
 
