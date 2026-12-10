@@ -51,16 +51,23 @@ pub fn get<G: Group>() -> G {
 /// Changes group `G` as `change` does, after the writes asked for before.
 pub fn change<G: Group + Send>(change: impl FnOnce(&mut G) + Clone + Send + 'static) {
     let was = get::<G>();
-    WRITER.with_borrow_mut(|writer| {
-        let writer = writer.get_or_insert_with(|| {
-            SettingsWriter::start(|_, _| {
+    WRITER.with_borrow_mut(|slot| {
+        let writer = match slot.as_ref() {
+            Some(writer) => writer,
+            None => match SettingsWriter::start(|_, _| {
                 REFRESH.with_borrow(|refresh| {
                     if let Some(refresh) = refresh {
                         refresh.send(Message::Refresh);
                     }
                 });
-            })
-        });
+            }) {
+                Ok(writer) => slot.insert(writer),
+                Err(error) => {
+                    tracing::warn!("the settings writer's thread did not start: {error}");
+                    return;
+                }
+            },
+        };
         writer.change(store(), &was, change);
     });
 }
