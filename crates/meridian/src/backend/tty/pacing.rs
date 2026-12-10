@@ -399,8 +399,8 @@ const WORTH_KEEPING_AWAKE: Duration = Duration::from_millis(1);
 const UNPAIRED: usize = 8;
 
 /// How long the GPU waits before it runs a frame handed to it, by how long
-/// it rested before: one that powered down wakes first (5.7 ms on the
-/// tablet's Adreno after 50 ms), and drawing has to start early enough for
+/// it rested before: one that powered down wakes first (up to ~6 ms after a
+/// 50 ms idle on mobile GPUs), and drawing has to start early enough for
 /// that too. Learned from the frames shown, each rest on its own, so that
 /// the rare frames after a rest are not forgotten among the many in a row.
 #[derive(Debug, Default)]

@@ -3925,9 +3925,10 @@ fn add_controls_and_reset_split_from_the_seam_between_them() {
 }
 
 #[test]
-fn a_symbol_the_icon_theme_draws_off_its_picture_is_adwaita_s() {
-    // Drawn off its picture but for a group's transform, which GTK's
-    // symbolic icons leave out, as Papirus draws Night Light.
+fn a_symbol_the_icon_theme_draws_off_its_picture_falls_back_to_default() {
+    // Drawn outside the viewBox until a group's transform shifts it back into
+    // frame, matching icon themes that author symbolic icons with an offset
+    // group transform.
     let center = Center::start_with_icons(&[(
         "night-light-symbolic",
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16">

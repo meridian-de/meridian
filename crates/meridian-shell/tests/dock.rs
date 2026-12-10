@@ -1413,8 +1413,8 @@ fn the_overview_keeps_its_card_above_the_dock_that_comes_out_for_it() {
 const SPIRAL: &str = "io.github.sachesi.spiral";
 
 /// How wide the plate is with `pinned`, or the pins the schema gives, Alpha
-/// being the default browser and Beta the default terminal; Spiral is
-/// hidden over any the system has unless `spiral`.
+/// being the default browser and Beta the default terminal; the default file
+/// manager is hidden over any the system has unless `spiral`.
 fn width_of_pins(pinned: Option<Vec<String>>, spiral: bool) -> i32 {
     let mut builder = Session::builder()
         .size(1280, 800)
@@ -1454,7 +1454,7 @@ fn the_browser_spiral_and_the_terminal_are_pinned_by_default_and_a_missing_one_l
     );
     assert!(
         all > without_spiral,
-        "Spiral is pinned: {without_spiral} then {all}"
+        "default file manager is pinned: {without_spiral} then {all}"
     );
     assert_eq!(
         without_spiral, two,

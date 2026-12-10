@@ -270,8 +270,8 @@ fn a_stand_in_without_a_portal_file_is_not_reached() {
     let Some(frontend) = Frontend::start_with(&["gtk"]) else {
         return;
     };
-    // Running on the bus under the name Spiral would have, but not
-    // installed as far as the frontend knows.
+    // Running on the bus under a configured portal name without an installed
+    // portal descriptor file.
     let not_installed = Service::builder("org.example.stub.spiral")
         .object(OBJECT, CHOOSER_XML, |_| Ok(Reply::empty()))
         .start(frontend.portal.session.session_bus().address());

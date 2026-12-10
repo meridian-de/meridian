@@ -234,7 +234,7 @@ mod tests {
     fn initials_are_the_first_letters_of_the_first_and_last_words_in_capitals() {
         assert_eq!(initials("ada lovelace").as_deref(), Some("AL"));
         assert_eq!(initials("  Grace Brewster Hopper ").as_deref(), Some("GH"));
-        assert_eq!(initials("sachesi").as_deref(), Some("S"));
+        assert_eq!(initials("single").as_deref(), Some("S"));
         assert_eq!(initials("e\u{301}mile zola").as_deref(), Some("\u{c9}Z"));
         assert_eq!(initials("trailing ").as_deref(), Some("T"));
         assert_eq!(initials("   "), None);
