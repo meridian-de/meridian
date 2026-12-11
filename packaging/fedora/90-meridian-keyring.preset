@@ -1,0 +1,2 @@
+enable meridian-keyring.socket
+enable meridian-keyring-ssh.socket
