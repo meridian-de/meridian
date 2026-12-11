@@ -9,13 +9,21 @@ pub mod drawn;
 use std::{
     collections::{HashMap, HashSet},
     ffi::{OsStr, OsString},
-    path::{Path, PathBuf},
-    sync::{Arc, Mutex, OnceLock, PoisonError},
+    path::{Component, Path, PathBuf},
+    sync::{
+        Arc, Mutex, OnceLock, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
     time::SystemTime,
 };
 
 const EXTENSIONS: [&str; 2] = ["png", "svg"];
 const FALLBACK: &str = "hicolor";
+// Covers full system and user icon themes while bounding malformed index.theme files.
+const MAX_WATCHED_PATHS: usize = 4096;
+
+static CACHE: OnceLock<Mutex<HashMap<String, Arc<IconTheme>>>> = OnceLock::new();
+static REVISION: AtomicU64 = AtomicU64::new(0);
 
 /// A theme and all it inherits from, in the order icons are looked for.
 #[derive(Debug, Default)]
@@ -24,6 +32,7 @@ pub struct IconTheme {
     bases: Vec<Folder>,
     base_paths: Vec<PathBuf>,
     watched: Vec<(PathBuf, Option<SystemTime>)>,
+    revision: u64,
 }
 
 #[derive(Debug)]
@@ -103,30 +112,62 @@ impl IconTheme {
     }
 
     /// The theme called `name`, reused across calls until the search paths
-    /// or any base, theme root, or index file changes on disk.
+    /// or any watched base, theme root, icon folder, or index file changes
+    /// on disk.
     pub fn cached(name: &str) -> Arc<Self> {
-        static CACHE: OnceLock<Mutex<HashMap<String, Arc<IconTheme>>>> = OnceLock::new();
         let cache = CACHE.get_or_init(Mutex::default);
         let existing = cache
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .get(name)
             .cloned();
-        if let Some(theme) = existing
-            && theme.is_current()
-        {
-            return theme;
+        if let Some(theme) = existing {
+            let current = Self::revision();
+            if theme.revision == current && theme.is_current() {
+                return theme;
+            }
+            if theme.revision == current {
+                REVISION.fetch_add(1, Ordering::AcqRel);
+            }
         }
         let loaded = Arc::new(Self::load(name));
-        cache
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(name.to_owned(), Arc::clone(&loaded));
+        if loaded.revision == Self::revision() {
+            cache
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(name.to_owned(), Arc::clone(&loaded));
+        }
         loaded
     }
 
+    /// Monotonic counter that advances whenever cached themes are invalidated
+    /// or reloaded after an on-disk change.
+    pub fn revision() -> u64 {
+        REVISION.load(Ordering::Acquire)
+    }
+
+    /// The [`Self::revision`] value when this theme was loaded from disk.
+    pub fn loaded_revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Drops cached themes and advances [`Self::revision`] so the next lookup
+    /// reloads from disk.
+    pub fn invalidate_cache() {
+        REVISION.fetch_add(1, Ordering::AcqRel);
+        if let Some(cache) = CACHE.get() {
+            cache.lock().unwrap_or_else(PoisonError::into_inner).clear();
+        }
+    }
+
+    /// The deduplicated paths whose on-disk changes invalidate this theme.
+    pub fn watched_paths(&self) -> impl Iterator<Item = &Path> {
+        self.watched.iter().map(|(path, _)| path.as_path())
+    }
+
     /// Whether the search paths and the watched base directories, theme
-    /// roots, and index files are unchanged since this theme was loaded.
+    /// roots, icon folders, and index files are unchanged since this theme
+    /// was loaded.
     pub fn is_current(&self) -> bool {
         self.base_paths == base_directories() && self.watched_current()
     }
@@ -138,11 +179,13 @@ impl IconTheme {
     }
 
     fn load_in(base_paths: Vec<PathBuf>, name: &str) -> Self {
-        let mut watched = Vec::new();
+        let revision = Self::revision();
+        let mut watched = Watched::default();
         for base in &base_paths {
-            watched.push((base.clone(), modified(base)));
+            watched.push(base.clone());
         }
         let mut themes = Vec::new();
+        let mut theme_roots = Vec::new();
         let mut seen = HashSet::new();
         let mut pending = vec![name.to_owned()];
         while let Some(name) = pending.pop() {
@@ -150,27 +193,28 @@ impl IconTheme {
                 continue;
             }
             for base in &base_paths {
-                let root = base.join(&name);
-                watched.push((root.clone(), modified(&root)));
+                watched.push(base.join(&name));
             }
-            let Some((theme, inherits, index_path)) = Theme::read(&base_paths, &name) else {
+            let Some((theme, inherits, index_path, roots)) = Theme::read(&base_paths, &name) else {
                 continue;
             };
-            watched.push((index_path.clone(), modified(&index_path)));
+            watched.push(index_path);
+            theme_roots.push((themes.len(), roots));
             themes.push(theme);
             // Parents in their order, each before the next one's parents.
             pending.extend(inherits.into_iter().rev());
         }
         if !seen.contains(FALLBACK) {
             for base in &base_paths {
-                let root = base.join(FALLBACK);
-                watched.push((root.clone(), modified(&root)));
+                watched.push(base.join(FALLBACK));
             }
-            if let Some((theme, _, index_path)) = Theme::read(&base_paths, FALLBACK) {
-                watched.push((index_path.clone(), modified(&index_path)));
+            if let Some((theme, _, index_path, roots)) = Theme::read(&base_paths, FALLBACK) {
+                watched.push(index_path);
+                theme_roots.push((themes.len(), roots));
                 themes.push(theme);
             }
         }
+        watch_theme_folders(&themes, &theme_roots, &mut watched);
         let bases = base_paths
             .iter()
             .filter(|base| base.is_dir())
@@ -181,7 +225,8 @@ impl IconTheme {
             themes,
             bases,
             base_paths,
-            watched,
+            watched: watched.entries,
+            revision,
         }
     }
 
@@ -258,7 +303,7 @@ pub fn in_folder(folder: &Path, icon: &str, size: u32, scale: u32) -> Option<Pat
 }
 
 impl Theme {
-    fn read(bases: &[PathBuf], name: &str) -> Option<(Self, Vec<String>, PathBuf)> {
+    fn read(bases: &[PathBuf], name: &str) -> Option<(Self, Vec<String>, PathBuf, Vec<PathBuf>)> {
         let roots: Vec<PathBuf> = bases
             .iter()
             .map(|base| base.join(name))
@@ -270,7 +315,7 @@ impl Theme {
         })?;
         let (specs, inherits) = parse_index(&index);
         let directories = directories_for(&specs, &roots);
-        Some((Self { specs, directories }, inherits, index_path))
+        Some((Self { specs, directories }, inherits, index_path, roots))
     }
 
     fn find(&self, icon: &str, size: u32, scale: u32) -> Option<PathBuf> {
@@ -354,6 +399,68 @@ impl Spec {
             wanted.saturating_sub(high)
         }
     }
+}
+
+#[derive(Default)]
+struct Watched {
+    entries: Vec<(PathBuf, Option<SystemTime>)>,
+    seen: HashSet<PathBuf>,
+}
+
+impl Watched {
+    fn push(&mut self, path: PathBuf) {
+        if self.entries.len() < MAX_WATCHED_PATHS && self.seen.insert(path.clone()) {
+            let mtime = modified(&path);
+            self.entries.push((path, mtime));
+        }
+    }
+}
+
+fn watch_theme_folders(
+    themes: &[Theme],
+    theme_roots: &[(usize, Vec<PathBuf>)],
+    watched: &mut Watched,
+) {
+    // Existing leaf folders go first so real icon directories keep priority
+    // if a theme hits MAX_WATCHED_PATHS.
+    for theme in themes {
+        for directory in &theme.directories {
+            for folder in &directory.folders {
+                watched.push(folder.path.clone());
+            }
+        }
+    }
+    for (index, roots) in theme_roots {
+        for spec in &themes[*index].specs {
+            if !is_relative_subpath(Path::new(&spec.path)) {
+                continue;
+            }
+            for root in roots {
+                let target = root.join(&spec.path);
+                if !target.is_dir()
+                    && let Some(ancestor) = nearest_existing_ancestor(root, &target)
+                {
+                    watched.push(ancestor);
+                }
+            }
+        }
+    }
+}
+
+fn is_relative_subpath(path: &Path) -> bool {
+    path.components()
+        .all(|component| matches!(component, Component::Normal(_)))
+}
+
+fn nearest_existing_ancestor(root: &Path, target: &Path) -> Option<PathBuf> {
+    let mut current = target.parent()?;
+    while current != root && current.starts_with(root) {
+        if current.is_dir() {
+            return Some(current.to_owned());
+        }
+        current = current.parent()?;
+    }
+    None
 }
 
 fn modified(path: &Path) -> Option<SystemTime> {
@@ -550,6 +657,107 @@ mod tests {
             .set_modified(later)
             .unwrap();
         assert!(!theme.watched_current());
+    }
+
+    #[test]
+    fn leaf_icon_folder_changes_invalidate_without_touching_theme_root() {
+        let base = tempfile::tempdir().unwrap();
+        let hicolor = base.path().join("hicolor");
+        let apps = hicolor.join("scalable/apps");
+        std::fs::create_dir_all(&apps).unwrap();
+        std::fs::write(
+            hicolor.join("index.theme"),
+            "[Icon Theme]\nDirectories=scalable/apps,scalable/actions\n\
+             [scalable/apps]\nSize=48\nType=Scalable\nMinSize=8\nMaxSize=512\n\
+             [scalable/actions]\nSize=48\nType=Scalable\nMinSize=8\nMaxSize=512\n",
+        )
+        .unwrap();
+        let hicolor_mtime = modified(&hicolor);
+        let apps_mtime = modified(&apps);
+        let theme = IconTheme::load_in(vec![base.path().to_owned()], "Meridian");
+        assert_eq!(theme.find("demo", 48, 1), None);
+        assert!(theme.watched_current());
+
+        std::fs::write(apps.join("demo.svg"), "<svg/>").unwrap();
+        if modified(&apps) == apps_mtime {
+            let later = SystemTime::now() + std::time::Duration::from_secs(2);
+            std::fs::File::open(&apps)
+                .unwrap()
+                .set_modified(later)
+                .unwrap();
+        }
+        assert_eq!(
+            modified(&hicolor),
+            hicolor_mtime,
+            "writing into scalable/apps leaves hicolor mtime unchanged"
+        );
+        assert!(
+            !theme.watched_current(),
+            "adding an svg to preexisting scalable/apps invalidates the theme"
+        );
+        let reloaded = IconTheme::load_in(vec![base.path().to_owned()], "Meridian");
+        assert_eq!(reloaded.find("demo", 48, 1), Some(apps.join("demo.svg")));
+    }
+
+    #[test]
+    fn missing_spec_folder_watches_nearest_existing_ancestor() {
+        let base = tempfile::tempdir().unwrap();
+        let hicolor = base.path().join("hicolor");
+        let scalable = hicolor.join("scalable");
+        std::fs::create_dir_all(&scalable).unwrap();
+        std::fs::write(
+            hicolor.join("index.theme"),
+            "[Icon Theme]\nDirectories=scalable/apps\n\
+             [scalable/apps]\nSize=48\nType=Scalable\nMinSize=8\nMaxSize=512\n",
+        )
+        .unwrap();
+        let hicolor_mtime = modified(&hicolor);
+        let scalable_mtime = modified(&scalable);
+        let theme = IconTheme::load_in(vec![base.path().to_owned()], "Meridian");
+        assert!(theme.watched_current());
+
+        let apps = scalable.join("apps");
+        std::fs::create_dir(&apps).unwrap();
+        if modified(&scalable) == scalable_mtime {
+            let later = SystemTime::now() + std::time::Duration::from_secs(2);
+            std::fs::File::open(&scalable)
+                .unwrap()
+                .set_modified(later)
+                .unwrap();
+        }
+        assert_eq!(modified(&hicolor), hicolor_mtime);
+        assert!(
+            !theme.watched_current(),
+            "creating scalable/apps under preexisting scalable invalidates the theme"
+        );
+    }
+
+    #[test]
+    fn invalidate_cache_advances_revision_and_watched_paths_deduplicate() {
+        let base = tempfile::tempdir().unwrap();
+        let hicolor = base.path().join("hicolor");
+        std::fs::create_dir_all(hicolor.join("scalable/apps")).unwrap();
+        std::fs::write(
+            hicolor.join("index.theme"),
+            "[Icon Theme]\nDirectories=scalable/apps,scalable/apps,../outside\n\
+             [scalable/apps]\nSize=48\nType=Scalable\nMinSize=8\nMaxSize=512\n\
+             [../outside]\nSize=48\n",
+        )
+        .unwrap();
+        let before = IconTheme::revision();
+        let theme = IconTheme::load_in(
+            vec![base.path().to_owned(), base.path().to_owned()],
+            "hicolor",
+        );
+        assert_eq!(theme.loaded_revision(), before);
+        let watched: Vec<&Path> = theme.watched_paths().collect();
+        let unique: HashSet<&Path> = watched.iter().copied().collect();
+        assert_eq!(watched.len(), unique.len());
+        assert!(unique.contains(hicolor.join("scalable/apps").as_path()));
+        assert!(!unique.contains(base.path().join("outside").as_path()));
+
+        IconTheme::invalidate_cache();
+        assert!(IconTheme::revision() > before);
     }
 
     #[test]
