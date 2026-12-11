@@ -987,6 +987,7 @@ mod tests {
             duration_ms: AtomicU64::new(1000),
             error: Mutex::new(None),
             notify: None,
+            watchers: Mutex::new(Vec::new()),
         });
         let (cmd_tx, cmd_rx) = mpsc::channel();
         let (release_tx, release_rx) = mpsc::channel();

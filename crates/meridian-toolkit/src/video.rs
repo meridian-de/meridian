@@ -57,7 +57,7 @@ use crate::{
     sender::Sender as AppSender,
     subscription::Subscription,
     view::{
-        Align, Insets, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial,
+        Align, Insets, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial,
         frame_sink_contain, label,
     },
 };
@@ -719,71 +719,84 @@ impl VideoPlayer {
     /// total duration, mute toggle), suitable for [`crate::Lightbox::bottom`].
     #[track_caller]
     pub fn controls<M: Clone + 'static>(&self, map: impl Fn(VideoEvent) -> M + 'static) -> View<M> {
-        let state = self.state();
-        let map = std::rc::Rc::new(map);
-        let (play_icon, play_label) = if state.playing {
-            ("media-playback-pause-symbolic", tr!("pause"))
-        } else if state.ended {
-            ("view-refresh-symbolic", tr!("replay"))
+        controls_view(&self.state(), map)
+    }
+}
+
+#[track_caller]
+fn controls_view<M: Clone + 'static>(
+    state: &VideoState,
+    map: impl Fn(VideoEvent) -> M + 'static,
+) -> View<M> {
+    let map = std::rc::Rc::new(map);
+    let (play_icon, play_label) = if state.playing {
+        ("media-playback-pause-symbolic", tr!("pause"))
+    } else if state.ended {
+        ("view-refresh-symbolic", tr!("replay"))
+    } else {
+        ("media-playback-start-symbolic", tr!("play"))
+    };
+    let play_btn = icon_button(play_icon, play_label)
+        .flat()
+        .on_glass()
+        .on_press(map(VideoEvent::TogglePlay))
+        .key("play");
+
+    let total_ms = state.duration.as_millis() as f32;
+    let fraction = if total_ms > 0.0 {
+        (state.position.as_millis() as f32 / total_ms).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let seek_map = std::rc::Rc::clone(&map);
+    let seek_duration = state.duration;
+    let seek_bar = slider(fraction, move |share, held| {
+        let target = Duration::from_secs_f64(seek_duration.as_secs_f64() * f64::from(share));
+        if held {
+            seek_map(VideoEvent::Scrub(target))
         } else {
-            ("media-playback-start-symbolic", tr!("play"))
+            seek_map(VideoEvent::Seek(target))
+        }
+    })
+    .accessible_name(tr!("seek"))
+    .expand_width();
+
+    let elapsed = label(format_time(state.position))
+        .font(Font::SMALL.tabular())
+        .align(Align::Center, Align::Center)
+        .key("elapsed");
+    let total = label(format_time(state.duration))
+        .font(Font::SMALL.tabular())
+        .align(Align::Center, Align::Center)
+        .key("duration");
+
+    let mute_btn = state.has_audio.then(|| {
+        let icon_name = if state.muted {
+            "audio-volume-muted-symbolic"
+        } else {
+            "audio-volume-high-symbolic"
         };
-        let play_btn = icon_button(play_icon, play_label)
+        let mute_label = if state.muted {
+            tr!("unmute")
+        } else {
+            tr!("mute")
+        };
+        icon_button(icon_name, mute_label)
             .flat()
             .on_glass()
-            .on_press(map(VideoEvent::TogglePlay));
+            .on_press(map(VideoEvent::ToggleMute))
+            .key("mute")
+    });
 
-        let total_ms = state.duration.as_millis() as f32;
-        let fraction = if total_ms > 0.0 {
-            (state.position.as_millis() as f32 / total_ms).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        let seek_map = std::rc::Rc::clone(&map);
-        let seek_duration = state.duration;
-        let seek_bar = slider(fraction, move |share, held| {
-            let target = Duration::from_secs_f64(seek_duration.as_secs_f64() * f64::from(share));
-            if held {
-                seek_map(VideoEvent::Scrub(target))
-            } else {
-                seek_map(VideoEvent::Seek(target))
-            }
-        })
-        .accessible_name(tr!("seek"))
-        .expand_width();
-
-        let elapsed = label(format_time(state.position))
-            .font(Font::SMALL.tabular())
-            .align(Align::Center, Align::Center);
-        let total = label(format_time(state.duration))
-            .font(Font::SMALL.tabular())
-            .align(Align::Center, Align::Center);
-
-        let mute_btn = state.has_audio.then(|| {
-            let icon_name = if state.muted {
-                "audio-volume-muted-symbolic"
-            } else {
-                "audio-volume-high-symbolic"
-            };
-            let mute_label = if state.muted {
-                tr!("unmute")
-            } else {
-                tr!("mute")
-            };
-            icon_button(icon_name, mute_label)
-                .flat()
-                .on_glass()
-                .on_press(map(VideoEvent::ToggleMute))
-        });
-
-        crate::row![play_btn, elapsed, seek_bar, total, ..mute_btn]
-            .spacing(10.0)
-            .align(Align::Fill, Align::Center)
-            .margin(Insets::xy(12.0, 6.0))
-            .part(Tier::Menu)
-            .radius(14.0)
-            .into()
-    }
+    let controls = crate::row![play_btn, elapsed, seek_bar, total, ..mute_btn]
+        .spacing(10.0)
+        .align(Align::Fill, Align::Center)
+        .margin(Insets::xy(12.0, 6.0));
+    crate::overlay![controls]
+        .part(Tier::Menu)
+        .radius(14.0)
+        .input_region()
+        .into()
 }
 
 impl Drop for VideoPlayerInner {
@@ -1086,5 +1099,129 @@ mod tests {
             !poll_decoder_until(&idle, Instant::now() + Duration::from_millis(30)),
             "poll_decoder_until must return false once the deadline expires"
         );
+    }
+
+    fn keyed_node<M>(
+        node: &crate::tree::Node<M>,
+        key: crate::view::Key,
+    ) -> Option<&crate::tree::Node<M>> {
+        if node.key == Some(key) {
+            return Some(node);
+        }
+        node.children
+            .iter()
+            .find_map(|child| keyed_node(child, key))
+    }
+
+    fn bounds_of<M>(root: &crate::tree::Node<M>, name: &'static str) -> (f32, f32, f32, f32) {
+        let id = keyed_node(root, crate::view::Key::of(name))
+            .and_then(crate::input::id_of)
+            .expect("keyed node");
+        let (node, frame) =
+            crate::input::find(root, id, crate::input::Frame::SURFACE).expect("framed node");
+        (frame.x, frame.y, node.place.width, node.place.height)
+    }
+
+    fn click_node<M: Clone>(
+        fingers: &mut crate::input::Fingers,
+        root: &mut crate::tree::Node<M>,
+        (x, y): (f32, f32),
+    ) -> Vec<M> {
+        let now = Instant::now();
+        let mut told = Vec::new();
+        for input in [
+            crate::seat::Input::Down {
+                by: crate::Finger::Pointer,
+                x,
+                y,
+                keys: crate::view::Modifiers::default(),
+            },
+            crate::seat::Input::Up {
+                by: crate::Finger::Pointer,
+            },
+        ] {
+            fingers.take(root, &input, now, now, &mut told, &mut Vec::new());
+        }
+        told
+    }
+
+    #[test]
+    fn video_controls_pad_trailing_duration_and_absorb_presses_in_lightbox() {
+        use meridian_style::{Choices, Style};
+
+        use crate::{Widget, WidgetLayout, empty, input::Fingers, lightbox};
+
+        #[derive(Debug, Clone, PartialEq, Eq)]
+        enum Msg {
+            Close,
+            Video(VideoEvent),
+        }
+
+        let style = Style::new(Choices::default());
+        for has_audio in [false, true] {
+            let state = VideoState {
+                playing: false,
+                ended: false,
+                muted: false,
+                has_audio,
+                position: Duration::from_secs(0),
+                duration: Duration::from_secs(4),
+                coded_size: (640, 360),
+                transform: Transform::Normal,
+                error: None,
+            };
+            let controls = controls_view(&state, Msg::Video)
+                .clamp(440.0, 440.0)
+                .align(Align::Fill, Align::End)
+                .margin(Insets::xy(16.0, 16.0))
+                .key("controls");
+            let view: View<Msg> = lightbox(
+                empty()
+                    .min_size(120.0, 80.0)
+                    .align(Align::Center, Align::Center),
+                Msg::Close,
+            )
+            .bottom(controls)
+            .into();
+            let mut root = crate::draw::drawn(view.styled_in(&style), 600.0, 400.0);
+
+            let (pill_x, _, pill_w, _) = bounds_of(&root, "controls");
+            let (play_x, play_y, play_w, play_h) = bounds_of(&root, "play");
+            let trailing_key = if has_audio { "mute" } else { "duration" };
+            let (end_x, end_y, end_w, end_h) = bounds_of(&root, trailing_key);
+            let left_inset = play_x - pill_x;
+            let right_inset = (pill_x + pill_w) - (end_x + end_w);
+            assert!(
+                left_inset >= 11.5 && (left_inset - right_inset).abs() < 0.5,
+                "has_audio={has_audio}: expected symmetric controls pill padding >= 12px, got left={left_inset} right={right_inset}"
+            );
+
+            let mut fingers = Fingers::default();
+            let (dur_x, dur_y, dur_w, dur_h) = bounds_of(&root, "duration");
+            assert_eq!(
+                click_node(
+                    &mut fingers,
+                    &mut root,
+                    (dur_x + dur_w / 2.0, dur_y + dur_h / 2.0)
+                ),
+                []
+            );
+            assert_eq!(
+                click_node(&mut fingers, &mut root, (pill_x + 4.0, end_y + end_h / 2.0)),
+                []
+            );
+            assert_eq!(
+                click_node(
+                    &mut fingers,
+                    &mut root,
+                    (play_x + play_w / 2.0, play_y + play_h / 2.0)
+                ),
+                [Msg::Video(VideoEvent::TogglePlay)]
+            );
+            assert_eq!(
+                click_node(&mut fingers, &mut root, (20.0, dur_y + dur_h / 2.0)),
+                [Msg::Close]
+            );
+        }
     }
 }
