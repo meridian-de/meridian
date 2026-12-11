@@ -40,6 +40,21 @@ jobs:
           persist-credentials: false
       - name: Lint
         run: just check
+      - name: Docs
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+        run: |
+          cargo doc --no-deps --locked \
+            -p meridian-canvas -p meridian-config -p meridian-config-derive \
+            -p meridian-desktop -p meridian-device -p meridian-dirs \
+            -p meridian-files -p meridian-i18n -p meridian-icons \
+            -p meridian-loop -p meridian-motion -p meridian-picture \
+            -p meridian-picture-loader -p meridian-pipewire -p meridian-renderer \
+            -p meridian-text -p meridian-time -p meridian-video -p meridian-vulkan
+          cargo doc --no-deps --locked --all-features \
+            -p meridian-accent -p meridian-network -p meridian-protocols \
+            -p meridian-style
+          cargo doc --no-deps --locked -p meridian-toolkit --features testing
 
   # Hosted runners have no GPU: the tests inside the crates draw on lavapipe, and those
   # that start a compositor run on a machine with one.
@@ -64,6 +79,10 @@ jobs:
         env:
           MERIDIAN_TESTS_WITHOUT_GPU: "1"
         run: just unit-test
+      - name: Doc-tests
+        env:
+          MERIDIAN_TESTS_WITHOUT_GPU: "1"
+        run: cargo test --workspace --doc --locked
 
   msrv:
     name: Minimum Rust version
