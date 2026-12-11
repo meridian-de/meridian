@@ -35,6 +35,19 @@ pub(crate) const MONOSPACE: &[FontFamilyName<'static>] = &[
     FontFamilyName::Generic(GenericFamily::Emoji),
 ];
 
+const EMOJI_MONOSPACE: &[FontFamilyName<'static>] = &[
+    FontFamilyName::Generic(GenericFamily::Emoji),
+    FontFamilyName::Generic(GenericFamily::Monospace),
+    FontFamilyName::Generic(GenericFamily::SansSerif),
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Role {
+    Custom,
+    Interface,
+    Monospace,
+}
+
 const TABULAR: FontFeature = FontFeature::new(Tag::new(b"tnum"), 1);
 
 const OVERRIDE_WEIGHT: u8 = 1 << 0;
@@ -59,7 +72,7 @@ pub struct StyleSpan {
 pub struct Font {
     families: Cow<'static, [FontFamilyName<'static>]>,
     pub(crate) stack: Cow<'static, [FontFamilyName<'static>]>,
-    pub(crate) interface: bool,
+    pub(crate) role: Role,
     pub(crate) weight: FontWeight,
     pub(crate) style: FontStyle,
     pub(crate) width: FontWidth,
@@ -75,7 +88,7 @@ impl Font {
     pub const BODY: Self = Self {
         families: Cow::Borrowed(&[]),
         stack: Cow::Borrowed(&[]),
-        interface: true,
+        role: Role::Interface,
         weight: FontWeight::NORMAL,
         style: FontStyle::Normal,
         width: FontWidth::NORMAL,
@@ -98,7 +111,7 @@ impl Font {
     pub const MONOSPACE: Self = Self {
         families: Cow::Borrowed(&[FontFamilyName::Generic(GenericFamily::Monospace)]),
         stack: Cow::Borrowed(MONOSPACE),
-        interface: false,
+        role: Role::Monospace,
         weight: FontWeight::NORMAL,
         style: FontStyle::Normal,
         width: FontWidth::NORMAL,
@@ -143,7 +156,7 @@ impl Font {
         }
         self.families = Cow::Owned(families);
         self.stack = Cow::Owned(stack);
-        self.interface = false;
+        self.role = Role::Custom;
         self
     }
 
@@ -192,11 +205,19 @@ impl Font {
     }
 
     pub(crate) fn features(&self) -> Cow<'_, [FontFeature]> {
-        match (self.tabular, self.features.is_empty()) {
-            (false, _) => Cow::Borrowed(&self.features),
-            (true, true) => Cow::Borrowed(&[TABULAR]),
-            (true, false) => Cow::Owned([&self.features[..], &[TABULAR]].concat()),
+        if !self.tabular {
+            return Cow::Borrowed(&self.features);
         }
+        if self.features.is_empty() {
+            return Cow::Borrowed(&[TABULAR]);
+        }
+        let mut merged = self.features.clone();
+        if let Some(existing) = merged.iter_mut().find(|item| item.tag == TABULAR.tag) {
+            *existing = TABULAR;
+        } else {
+            merged.push(TABULAR);
+        }
+        Cow::Owned(merged)
     }
 
     /// What a description names, as it is written: its families, its style
@@ -230,7 +251,16 @@ impl Font {
     }
 
     fn style_word(&mut self, word: &str) -> bool {
-        let word = word.replace('-', "").to_ascii_lowercase();
+        let lower = word.to_ascii_lowercase();
+        if let Some(weight) = parse_numeric_weight(&lower) {
+            self.weight = weight;
+            return true;
+        }
+        if let Some(style) = parse_angled_style(&lower) {
+            self.style = style;
+            return true;
+        }
+        let word = lower.replace('-', "");
         if let Some(weight) = parse_weight(&word) {
             self.weight = weight;
             return true;
@@ -257,32 +287,99 @@ impl std::fmt::Display for Font {
                 FontFamilyName::Generic(generic) => generic.to_string(),
             })
             .collect();
-        let weight = match self.weight.value() {
-            100.0 => Some("Thin"),
-            200.0 => Some("ExtraLight"),
-            300.0 => Some("Light"),
-            350.0 => Some("SemiLight"),
-            500.0 => Some("Medium"),
-            600.0 => Some("SemiBold"),
-            700.0 => Some("Bold"),
-            800.0 => Some("ExtraBold"),
-            900.0 => Some("Black"),
-            950.0 => Some("ExtraBlack"),
-            _ => None,
-        };
         let points = (self.size / PIXELS_A_POINT * 100.0).round() / 100.0;
         let mut words = vec![families.join(", ")];
-        words.extend(weight.map(str::to_owned));
-        if self.style == FontStyle::Italic {
-            words.push("Italic".to_owned());
+        if let Some(width) = format_width(self.width) {
+            words.push(width.to_owned());
+        }
+        if let Some(weight) = format_weight(self.weight) {
+            words.push(weight);
+        }
+        if let Some(style) = format_style(self.style) {
+            words.push(style);
         }
         words.push(points.to_string());
-        if self.tabular {
-            words.push("#tnum=1".to_owned());
+        if !self.variations.is_empty() {
+            let axes: Vec<String> = self
+                .variations
+                .iter()
+                .map(|axis| format!("{}={}", axis.tag, axis.value))
+                .collect();
+            words.push(format!("@{}", axes.join(",")));
+        }
+        let features = self.features();
+        if !features.is_empty() {
+            let settings: Vec<String> = features
+                .iter()
+                .map(|setting| format!("{}={}", setting.tag, setting.value))
+                .collect();
+            words.push(format!("#{}", settings.join(",")));
         }
         words.retain(|word| !word.is_empty());
         formatter.write_str(&words.join(" "))
     }
+}
+
+fn format_weight(weight: FontWeight) -> Option<String> {
+    let value = weight.value();
+    let named = match value {
+        100.0 => Some("Thin"),
+        200.0 => Some("ExtraLight"),
+        300.0 => Some("Light"),
+        350.0 => Some("SemiLight"),
+        380.0 => Some("Book"),
+        400.0 => return None,
+        500.0 => Some("Medium"),
+        600.0 => Some("SemiBold"),
+        700.0 => Some("Bold"),
+        800.0 => Some("ExtraBold"),
+        900.0 => Some("Black"),
+        950.0 => Some("ExtraBlack"),
+        _ => None,
+    };
+    Some(named.map_or_else(|| format!("Weight={value}"), str::to_owned))
+}
+
+fn format_width(width: FontWidth) -> Option<&'static str> {
+    if width == FontWidth::ULTRA_CONDENSED {
+        Some("UltraCondensed")
+    } else if width == FontWidth::EXTRA_CONDENSED {
+        Some("ExtraCondensed")
+    } else if width == FontWidth::CONDENSED {
+        Some("Condensed")
+    } else if width == FontWidth::SEMI_CONDENSED {
+        Some("SemiCondensed")
+    } else if width == FontWidth::SEMI_EXPANDED {
+        Some("SemiExpanded")
+    } else if width == FontWidth::EXPANDED {
+        Some("Expanded")
+    } else if width == FontWidth::EXTRA_EXPANDED {
+        Some("ExtraExpanded")
+    } else if width == FontWidth::ULTRA_EXPANDED {
+        Some("UltraExpanded")
+    } else {
+        None
+    }
+}
+
+fn format_style(style: FontStyle) -> Option<String> {
+    match style {
+        FontStyle::Normal => None,
+        FontStyle::Italic => Some("Italic".to_owned()),
+        FontStyle::Oblique(None) => Some("Oblique".to_owned()),
+        FontStyle::Oblique(Some(angle)) => Some(format!("Oblique={angle}")),
+    }
+}
+
+fn parse_numeric_weight(word: &str) -> Option<FontWeight> {
+    let value: f32 = word.strip_prefix("weight=")?.parse().ok()?;
+    (value.is_finite() && (1.0..=1000.0).contains(&value)).then(|| FontWeight::new(value))
+}
+
+fn parse_angled_style(word: &str) -> Option<FontStyle> {
+    let value: f32 = word.strip_prefix("oblique=")?.parse().ok()?;
+    (value.is_finite() && (-90.0..=90.0).contains(&value))
+        .then_some(FontStyle::Oblique(Some(value)))
 }
 
 fn parse_weight(word: &str) -> Option<FontWeight> {
@@ -400,7 +497,7 @@ fn emoji_first(stack: &[FontFamilyName<'static>]) -> Vec<FontFamilyName<'static>
 
 fn parse_description(description: &str) -> (Font, bool) {
     let mut font = Font {
-        interface: false,
+        role: Role::Custom,
         size: 10.0 * PIXELS_A_POINT,
         ..Font::BODY
     };
@@ -449,13 +546,26 @@ impl SessionFace {
         description: &str,
         default_stack: &'static [FontFamilyName<'static>],
         default_emoji: &'static [FontFamilyName<'static>],
+        fallback_generic: Option<GenericFamily>,
     ) -> Self {
         let (chosen, has_size) = parse_description(description);
         let (stack, emoji_stack) = if chosen.families.is_empty() {
             (Cow::Borrowed(default_stack), Cow::Borrowed(default_emoji))
         } else {
-            let emoji_stack = Cow::Owned(emoji_first(&chosen.stack));
-            (chosen.stack, emoji_stack)
+            let mut stack = chosen.stack.into_owned();
+            if let Some(generic) = fallback_generic {
+                let fallback = FontFamilyName::Generic(generic);
+                if !stack.contains(&fallback) {
+                    let sans = FontFamilyName::Generic(GenericFamily::SansSerif);
+                    let at = stack
+                        .iter()
+                        .position(|item| *item == sans)
+                        .unwrap_or(stack.len());
+                    stack.insert(at, fallback);
+                }
+            }
+            let emoji_stack = Cow::Owned(emoji_first(&stack));
+            (Cow::Owned(stack), emoji_stack)
         };
         let ratio = if has_size || !chosen.families.is_empty() {
             chosen.size / Font::BODY.size
@@ -545,6 +655,7 @@ pub(crate) struct ResolvedFont<'a> {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SessionFonts {
     interface: SessionFace,
+    monospace: SessionFace,
     scale: f32,
 }
 
@@ -561,27 +672,82 @@ impl Default for SessionFonts {
                 variations: Vec::new(),
                 features: Vec::new(),
             },
+            monospace: SessionFace {
+                stack: Cow::Borrowed(MONOSPACE),
+                emoji_stack: Cow::Borrowed(EMOJI_MONOSPACE),
+                ratio: 1.0,
+                weight: FontWeight::NORMAL,
+                style: FontStyle::Normal,
+                width: FontWidth::NORMAL,
+                variations: Vec::new(),
+                features: Vec::new(),
+            },
             scale: 1.0,
         }
     }
 }
 
 impl SessionFonts {
+    #[cfg(test)]
     pub(crate) fn from_interface(interface: &str, scale: f64) -> Self {
+        Self::from_descriptions(interface, "", scale)
+    }
+
+    pub(crate) fn from_descriptions(interface: &str, monospace: &str, scale: f64) -> Self {
         let scale = if scale.is_finite() && scale > 0.0 {
             scale as f32
         } else {
             1.0
         };
         Self {
-            interface: SessionFace::from_description(interface, SANS, EMOJI_SANS),
+            interface: SessionFace::from_description(interface, SANS, EMOJI_SANS, None),
+            monospace: SessionFace::from_description(
+                monospace,
+                MONOSPACE,
+                EMOJI_MONOSPACE,
+                Some(GenericFamily::Monospace),
+            ),
             scale,
         }
     }
 
+    pub(crate) fn with_interface(&self, interface: &str, scale: f64) -> Self {
+        let scale = if scale.is_finite() && scale > 0.0 {
+            scale as f32
+        } else {
+            1.0
+        };
+        Self {
+            interface: SessionFace::from_description(interface, SANS, EMOJI_SANS, None),
+            monospace: self.monospace.clone(),
+            scale,
+        }
+    }
+
+    pub(crate) fn with_monospace(&self, monospace: &str) -> Self {
+        Self {
+            interface: self.interface.clone(),
+            monospace: SessionFace::from_description(
+                monospace,
+                MONOSPACE,
+                EMOJI_MONOSPACE,
+                Some(GenericFamily::Monospace),
+            ),
+            scale: self.scale,
+        }
+    }
+
+    pub(crate) fn monospace_stack(&self) -> &[FontFamilyName<'static>] {
+        &self.monospace.stack
+    }
+
     pub(crate) fn resolve<'a>(&'a self, font: &'a Font) -> ResolvedFont<'a> {
-        if font.interface {
-            let face = &self.interface;
+        let face = match font.role {
+            Role::Interface => Some(&self.interface),
+            Role::Monospace => Some(&self.monospace),
+            Role::Custom => None,
+        };
+        if let Some(face) = face {
             ResolvedFont {
                 stack: &face.stack,
                 size: font.size * face.ratio * self.scale,
@@ -620,8 +786,10 @@ impl SessionFonts {
         &'a self,
         font: &'a Font,
     ) -> Cow<'a, [FontFamilyName<'static>]> {
-        if font.interface {
-            return Cow::Borrowed(&self.interface.emoji_stack);
+        match font.role {
+            Role::Interface => return Cow::Borrowed(&self.interface.emoji_stack),
+            Role::Monospace => return Cow::Borrowed(&self.monospace.emoji_stack),
+            Role::Custom => {}
         }
         if font.stack.first() == Some(&FontFamilyName::Generic(GenericFamily::Emoji)) {
             return Cow::Borrowed(&font.stack);
@@ -864,6 +1032,20 @@ mod tests {
         let font = Font::from_description("Noto Sans Semi-Bold Italic 9.5");
         assert_eq!(font.to_string(), "Noto Sans SemiBold Italic 9.5");
         assert_eq!(Font::from_description(&font.to_string()), font);
+
+        let full = Font::from_description(
+            "Cantarell, monospace Condensed Book Oblique 14px @wght=650,wdth=90 #tnum=1,zero=1,ss01=1",
+        );
+        assert_eq!(Font::from_description(&full.to_string()), full);
+
+        let arbitrary = Font::from_description("Inter 11").weight(Weight::new(450.0));
+        let reparsed = Font::from_description(&arbitrary.to_string());
+        assert_eq!(reparsed.weight, Weight::new(450.0));
+        assert_eq!(reparsed.to_string(), arbitrary.to_string());
+
+        let slanted = Font::from_description("Inter Oblique=-10 12");
+        assert_eq!(slanted.style, FontStyle::Oblique(Some(-10.0)));
+        assert_eq!(Font::from_description(&slanted.to_string()), slanted);
     }
 
     #[test]
@@ -903,14 +1085,48 @@ mod tests {
             1
         );
 
-        let owned = custom.emoji_stack_for(&monospace);
+        let mono_borrowed = custom.emoji_stack_for(&monospace);
+        assert!(matches!(mono_borrowed, Cow::Borrowed(_)));
+        assert_eq!(mono_borrowed.as_ref(), &[emoji.clone(), mono, sans.clone()]);
+
+        let custom_font = Font::from_description("Inter 11");
+        let owned = custom.emoji_stack_for(&custom_font);
         assert!(matches!(owned, Cow::Owned(_)));
-        assert_eq!(owned.as_ref(), &[emoji.clone(), mono, sans]);
+        assert_eq!(owned.first(), Some(&emoji));
 
         let emoji_font = Font::from_description("emoji 11");
         let already_emoji = custom.emoji_stack_for(&emoji_font);
         assert!(matches!(already_emoji, Cow::Borrowed(_)));
         assert_eq!(already_emoji.first(), Some(&emoji));
+    }
+
+    #[test]
+    fn session_monospace_routes_font_monospace_and_inline_spans() {
+        let session = SessionFonts::from_descriptions("Inter 11", "JetBrains Mono Medium 14", 1.0);
+        let mono_font = Font::MONOSPACE;
+        let resolved = session.resolve(&mono_font);
+        assert_eq!(
+            resolved.stack,
+            &[
+                FontFamilyName::Named("JetBrains Mono".into()),
+                FontFamilyName::Generic(GenericFamily::Monospace),
+                FontFamilyName::Generic(GenericFamily::SansSerif),
+                FontFamilyName::Generic(GenericFamily::Emoji),
+            ]
+        );
+        assert_eq!(resolved.weight, FontWeight::MEDIUM);
+        assert!((resolved.size - 14.0 * PIXELS_A_POINT).abs() < 0.01);
+
+        let mut typesetter = Typesetter::default();
+        assert!(!typesetter.follow_monospace(""));
+        assert!(typesetter.follow_monospace("Serif 16"));
+        let mono_set = typesetter.set("code", &Font::MONOSPACE, None);
+        assert!((mono_set.runs[0].size - 16.0 * PIXELS_A_POINT).abs() < 0.01);
+        let body_set = typesetter.set("body", &Font::BODY, None);
+        assert!((body_set.runs[0].size - Font::BODY.pixels()).abs() < 0.01);
+        assert!(typesetter.follow_session_fonts("Sans 12", "Serif 15", 1.0));
+        let updated_mono = typesetter.set("code", &Font::MONOSPACE, None);
+        assert!((updated_mono.runs[0].size - 15.0 * PIXELS_A_POINT).abs() < 0.01);
     }
 
     #[test]

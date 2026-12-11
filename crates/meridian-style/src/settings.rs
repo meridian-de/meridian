@@ -68,6 +68,7 @@ pub struct Session(Source);
 struct Cached {
     choices: Option<Choices>,
     text: Option<(String, f64)>,
+    monospace: Option<String>,
     rendering: Option<Rendering>,
 }
 
@@ -75,6 +76,7 @@ impl Cached {
     fn clear(&mut self) {
         self.choices = None;
         self.text = None;
+        self.monospace = None;
         self.rendering = None;
     }
 }
@@ -106,10 +108,11 @@ const MERIDIAN_APPEARANCE: &str = "org.meridian.appearance";
 const MERIDIAN_GLASS: &str = "org.meridian.glass";
 const MERIDIAN_MOTION: &str = "org.meridian.motion";
 const MERIDIAN_SURFACES: &str = "org.meridian.surfaces";
-const LOOK_KEYS: [&str; 19] = [
+const LOOK_KEYS: [&str; 20] = [
     "color-scheme",
     "accent-color",
     "font-name",
+    "monospace-font-name",
     "text-scaling-factor",
     "font-hinting",
     "icon-theme",
@@ -141,6 +144,10 @@ const FOLLOWED_GROUPS: &[&str] = &[
 fn config_text(config: &Store) -> (String, f64) {
     let fonts = config.get::<Fonts>();
     (fonts.interface, fonts.text_scaling)
+}
+
+fn config_monospace(config: &Store) -> String {
+    config.get::<Fonts>().monospace
 }
 
 fn config_rendering(config: &Store) -> Rendering {
@@ -185,6 +192,15 @@ fn cached_text(config: &Store, watched: bool, cache: &RefCell<Cached>) -> (Strin
         watched,
         |cached| &mut cached.text,
         || config_text(config),
+    )
+}
+
+fn cached_monospace(config: &Store, watched: bool, cache: &RefCell<Cached>) -> String {
+    read_cached(
+        cache,
+        watched,
+        |cached| &mut cached.monospace,
+        || config_monospace(config),
     )
 }
 
@@ -267,6 +283,25 @@ impl Session {
                     .unwrap_or(1.0);
                 (font, scale)
             }
+        }
+    }
+
+    /// The monospace font as its description, empty when none is set.
+    pub fn monospace_font(&self) -> String {
+        match &self.0 {
+            Source::Settings {
+                config,
+                following,
+                cached,
+            } => cached_monospace(config, !following.borrow().is_empty(), cached),
+            Source::Portal(portal) if !portal.ready.get() => cached_monospace(
+                &portal.fallback,
+                !portal.following.borrow().is_empty(),
+                &portal.cached,
+            ),
+            Source::Portal(_) => self
+                .string(INTERFACE, "monospace-font-name")
+                .unwrap_or_default(),
         }
     }
 
@@ -954,14 +989,18 @@ mod tests {
         config
             .update::<Fonts>(|fonts| {
                 fonts.interface = "Inter 12".to_owned();
+                fonts.monospace = "JetBrains Mono 11".to_owned();
                 fonts.text_scaling = 1.25;
             })
             .expect("update fonts");
         wait_for_notification(&mut looping, &notified, before + 1);
         assert!(cached.borrow().text.is_none());
+        assert!(cached.borrow().monospace.is_none());
         assert!(cached.borrow().rendering.is_none());
         assert_eq!(session.text(), ("Inter 12".to_owned(), 1.25));
+        assert_eq!(session.monospace_font(), "JetBrains Mono 11");
         assert!(cached.borrow().text.is_some());
+        assert!(cached.borrow().monospace.is_some());
 
         let before = notified.get();
         config

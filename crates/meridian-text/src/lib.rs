@@ -23,7 +23,7 @@ pub use set::{Glyph, Run, Set, Spot};
 pub use wrap::{Breaks, Justify};
 
 use cache::SetCache;
-use font::{MONOSPACE, SessionFonts};
+use font::SessionFonts;
 use set::Kept;
 
 /// Sets text in the session's fonts, found through its font
@@ -63,7 +63,31 @@ impl Typesetter {
     /// asks: whether that changed what text is set in. With no family named
     /// the interface font is the session's sans-serif.
     pub fn follow_session(&mut self, interface: &str, scale: f64) -> bool {
-        let session = SessionFonts::from_interface(interface, scale);
+        let session = self.session.with_interface(interface, scale);
+        if session == self.session {
+            return false;
+        }
+        self.session = session;
+        self.sets.clear();
+        true
+    }
+
+    /// Sets [`Font::MONOSPACE`] and monospace inline spans in `monospace`,
+    /// returning whether that changed what text is set in.
+    pub fn follow_monospace(&mut self, monospace: &str) -> bool {
+        let session = self.session.with_monospace(monospace);
+        if session == self.session {
+            return false;
+        }
+        self.session = session;
+        self.sets.clear();
+        true
+    }
+
+    /// Sets the session's interface and monospace fonts and global text
+    /// `scale`, returning whether anything changed.
+    pub fn follow_session_fonts(&mut self, interface: &str, monospace: &str, scale: f64) -> bool {
+        let session = SessionFonts::from_descriptions(interface, monospace, scale);
         if session == self.session {
             return false;
         }
@@ -168,7 +192,7 @@ impl Typesetter {
             Breaks::Anywhere => OverflowWrap::Anywhere,
             Breaks::BetweenWords => OverflowWrap::Normal,
         }));
-        push_style_spans(&mut builder, line, spans);
+        push_style_spans(&mut builder, line, spans, self.session.monospace_stack());
         match (presentation, emoji_stack.as_deref()) {
             (emoji::Presentation::Whole, Some(emoji_stack)) if has_monospace_span => {
                 builder.push(
@@ -193,7 +217,12 @@ impl Typesetter {
     }
 }
 
-fn push_style_spans(builder: &mut RangedBuilder<'_, ()>, line: &str, spans: &[StyleSpan]) {
+fn push_style_spans(
+    builder: &mut RangedBuilder<'_, ()>,
+    line: &str,
+    spans: &[StyleSpan],
+    monospace: &[parley::FontFamilyName<'static>],
+) {
     for span in spans {
         let start = line.floor_char_boundary(span.range.start.min(line.len()));
         let end = line.ceil_char_boundary(span.range.end.min(line.len()));
@@ -208,7 +237,7 @@ fn push_style_spans(builder: &mut RangedBuilder<'_, ()>, line: &str, spans: &[St
         }
         if span.monospace {
             builder.push(
-                StyleProperty::FontFamily(FontFamily::List(Cow::Borrowed(MONOSPACE))),
+                StyleProperty::FontFamily(FontFamily::List(Cow::Borrowed(monospace))),
                 start..end,
             );
         }

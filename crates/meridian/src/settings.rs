@@ -251,6 +251,8 @@ pub struct Look {
     pub dark: bool,
     pub buttons: ButtonLayout,
     pub title_font: Font,
+    /// Configured monospace font description for compositor overlays.
+    pub monospace_font: String,
     /// Where the titlebar buttons' icons come from.
     pub icon_theme: String,
     /// What the desktop picks things out in, `0xRRGGBB`.
@@ -302,6 +304,7 @@ impl Default for Look {
             dark: false,
             buttons: ButtonLayout::default(),
             title_font: Font::HEADING,
+            monospace_font: String::new(),
             icon_theme: "Adwaita".to_owned(),
             accent: meridian_accent::NAMED[0].color,
             glass_tint: 0.0,

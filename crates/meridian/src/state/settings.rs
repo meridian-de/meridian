@@ -91,6 +91,7 @@ impl State {
             self.set_canvas_pace(std::time::Instant::now());
         }
         let look = &self.shell.desktop.look;
+        self.shell.typesetter.follow_monospace(&look.monospace_font);
         self.shell
             .cursor
             .set_theme(&look.cursor_theme, look.cursor_size);

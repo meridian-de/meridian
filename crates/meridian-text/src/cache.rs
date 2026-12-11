@@ -2,7 +2,7 @@ use std::collections::{HashMap, VecDeque};
 
 use parley::{FontFamilyName, FontStyle, setting::Tag};
 
-use crate::{Font, Set};
+use crate::{Font, Set, font::Role};
 
 // Holds the full emoji catalog and typical UI labels/headers on a surface without unbounded growth.
 pub(crate) const MAX_CACHED_SETS: usize = 2048;
@@ -29,7 +29,7 @@ impl StyleKey {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FontKey {
-    interface: bool,
+    role: Role,
     size: u32,
     weight: u32,
     style: StyleKey,
@@ -44,7 +44,7 @@ pub(crate) struct FontKey {
 impl FontKey {
     pub(crate) fn from_font(font: &Font) -> Self {
         Self {
-            interface: font.interface,
+            role: font.role,
             size: font.size.to_bits(),
             weight: font.weight.value().to_bits(),
             style: StyleKey::from_style(font.style),
@@ -66,7 +66,7 @@ impl FontKey {
     }
 
     pub(crate) fn matches(&self, font: &Font) -> bool {
-        self.interface == font.interface
+        self.role == font.role
             && self.size == font.size.to_bits()
             && self.weight == font.weight.value().to_bits()
             && self.style == StyleKey::from_style(font.style)
