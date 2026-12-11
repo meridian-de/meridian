@@ -31,6 +31,8 @@ pub struct Text {
 pub struct Run {
     pub face: Arc<Face>,
     pub size: f64,
+    pub skew: f32,
+    pub embolden: bool,
     pub glyphs: Vec<Glyph>,
 }
 
@@ -72,6 +74,8 @@ impl Typesetter {
                 Some(Run {
                     face,
                     size: f64::from(run.size),
+                    skew: run.skew,
+                    embolden: run.embolden,
                     glyphs: run.glyphs,
                 })
             })

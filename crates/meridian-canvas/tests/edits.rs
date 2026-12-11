@@ -102,6 +102,8 @@ fn every_kind() -> Vec<Edit> {
             font: FontId(7),
             size: 14.67,
             color: [1.0; 4],
+            skew: 0.0,
+            embolden: false,
             glyphs: vec![
                 Glyph {
                     id: 41,
@@ -112,6 +114,18 @@ fn every_kind() -> Vec<Edit> {
                     offset: Point { x: 8.25, y: 0.0 },
                 },
             ],
+        }),
+        NodeData::Text(Text {
+            origin: Point { x: 12.0, y: 34.0 },
+            font: FontId(7),
+            size: 14.67,
+            color: [1.0; 4],
+            skew: 14.0,
+            embolden: true,
+            glyphs: vec![Glyph {
+                id: 42,
+                offset: Point { x: 0.0, y: 0.0 },
+            }],
         }),
         NodeData::Icon(Icon {
             rect: RECT,
@@ -404,6 +418,8 @@ fn past_their_limits() -> Vec<Edit> {
             font: FontId(1),
             size: 0.0,
             color,
+            skew: nan,
+            embolden: true,
             glyphs: vec![
                 Glyph {
                     id: 1,
@@ -814,6 +830,8 @@ fn a_list_longer_than_its_bytes_could_hold_is_refused_before_it_is_read() {
             font: FontId(0),
             size: 10.0,
             color: [1.0; 4],
+            skew: 0.0,
+            embolden: false,
             glyphs: Vec::new(),
         }),
     }]);
@@ -1204,4 +1222,77 @@ fn any_bytes_are_read_and_applied_without_panicking() {
             let _ = tree.apply(edit, &mut effects);
         }
     }
+}
+
+#[test]
+fn plain_text_keeps_opcode_20_and_synthesized_text_uses_opcode_25() {
+    let plain = Edit::Node {
+        id: id(1),
+        node: NodeData::Text(Text {
+            origin: Point { x: 4.0, y: 8.0 },
+            font: FontId(2),
+            size: 16.0,
+            color: [1.0; 4],
+            skew: 0.0,
+            embolden: false,
+            glyphs: vec![Glyph {
+                id: 9,
+                offset: Point { x: 0.0, y: 0.0 },
+            }],
+        }),
+    };
+    let plain_wire = bytes(std::slice::from_ref(&plain));
+    assert_eq!(plain_wire[0], 20, "plain text must keep 0.1.1 opcode 20");
+    assert_eq!(decoded(&plain_wire).expect("decoded legacy text"), [plain]);
+
+    let slanted = Edit::Node {
+        id: id(2),
+        node: NodeData::Text(Text {
+            origin: Point { x: 4.0, y: 8.0 },
+            font: FontId(2),
+            size: 16.0,
+            color: [1.0; 4],
+            skew: 14.0,
+            embolden: false,
+            glyphs: vec![Glyph {
+                id: 9,
+                offset: Point { x: 0.0, y: 0.0 },
+            }],
+        }),
+    };
+    let slanted_wire = bytes(std::slice::from_ref(&slanted));
+    assert_eq!(slanted_wire[0], 25);
+    assert_eq!(decoded(&slanted_wire).expect("decoded slanted"), [slanted]);
+
+    let bad_skew = Edit::Node {
+        id: id(3),
+        node: NodeData::Text(Text {
+            origin: Point::default(),
+            font: FontId(1),
+            size: 12.0,
+            color: [1.0; 4],
+            skew: 90.0,
+            embolden: false,
+            glyphs: Vec::new(),
+        }),
+    };
+    assert_eq!(
+        decoded(&bytes(std::slice::from_ref(&bad_skew)))
+            .expect_err("skew out of bounds")
+            .what,
+        "a skew is out of bounds"
+    );
+    let mut clamped = Vec::new();
+    bad_skew.write_within_limits(&mut clamped);
+    let clamped_edits = decoded(&clamped).expect("clamped skew");
+    let [
+        Edit::Node {
+            node: NodeData::Text(text),
+            ..
+        },
+    ] = clamped_edits.as_slice()
+    else {
+        panic!("expected text edit");
+    };
+    assert!((text.skew - limits::SKEW).abs() < f32::EPSILON);
 }

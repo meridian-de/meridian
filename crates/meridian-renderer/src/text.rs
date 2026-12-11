@@ -13,13 +13,15 @@ use meridian_vulkan::{Renderer, Texture, VulkanError};
 use skrifa::{
     GlyphId, MetadataProvider,
     instance::Size as Ppem,
-    outline::{DrawSettings, Engine, HintingInstance, HintingOptions, SmoothMode, Target},
+    outline::{
+        DrawSettings, Engine, HintingInstance, HintingOptions, OutlinePen, SmoothMode, Target,
+    },
 };
 
 use super::{
     OutputElement,
     color_glyphs::{self, Painted},
-    raster::{Rasterizer, Rule, Shape, extent},
+    raster::{Outline, Rasterizer, Rule, Shape, extent},
     shelves::Shelves,
     strikes::{self, Strike},
 };
@@ -43,8 +45,9 @@ const SUBPIXELS: f64 = 4.0;
 const PADDING: i32 = 1;
 
 /// A glyph as rasterized: of which face, at what size and stretch across,
-/// in 64ths and 256ths, and at which step across a pixel; a color glyph
-/// painted in the color of its text, in that color too.
+/// in 64ths and 256ths, at which step across a pixel, and with what
+/// synthetic slant and bolding; a color glyph painted in the color of its
+/// text, in that color too.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Key {
     face: u64,
@@ -52,6 +55,8 @@ pub struct Key {
     ppem: u32,
     stretch: u32,
     step: u8,
+    skew: i16,
+    embolden: bool,
     tint: [u32; 4],
 }
 
@@ -121,6 +126,8 @@ pub struct Run<'a> {
     pub face: &'a Arc<Face>,
     pub ppem: f64,
     pub stretch: f64,
+    pub skew: f32,
+    pub embolden: bool,
     pub foreground: [f32; 4],
 }
 
@@ -224,6 +231,11 @@ impl Glyphs {
             return Ok((placed, large));
         }
         let snap_x = atlas.hinting == Hinting::Full;
+        let skew = if run.skew.is_finite() {
+            (run.skew.clamp(-85.0, 85.0) * 100.0).round() as i16
+        } else {
+            0
+        };
         for (glyph, pen) in pens {
             let (pixel_x, step) = if snap_x {
                 (pen.x.round() as i32, 0)
@@ -241,6 +253,8 @@ impl Glyphs {
                 ppem: ppem as u32,
                 stretch: stretch as u32,
                 step,
+                skew,
+                embolden: run.embolden,
                 tint: [0; 4],
             };
             let generation = atlas.generation;
@@ -465,7 +479,7 @@ impl Atlas {
         let glyph = outlines.get(GlyphId::new(key.glyph))?;
         let stretch = key.stretch as f32 / 256.0;
         let shift = f32::from(key.step) / SUBPIXELS as f32;
-        let mut pen = crate::raster::Pen::new(|x, y| (x * stretch + shift, -y));
+        let shear = (f32::from(key.skew) / 100.0).to_radians().tan();
         let options = match self.hinting {
             Hinting::None => None,
             Hinting::Slight => Some(HintingOptions {
@@ -495,15 +509,19 @@ impl Atlas {
             *used = generation;
             hinter.as_ref()
         });
-        let drawn = match hinter {
-            Some(hinter) => glyph.draw(DrawSettings::hinted(hinter, false), &mut pen),
-            None => glyph.draw(
-                DrawSettings::unhinted(Ppem::new(ppem), face.location()),
-                &mut pen,
-            ),
+        let settings = match hinter {
+            Some(hinter) => DrawSettings::hinted(hinter, false),
+            None => DrawSettings::unhinted(Ppem::new(ppem), face.location()),
         };
-        drawn.ok()?;
-        let mut lines = pen.outline.lines();
+        let mut lines = if key.embolden {
+            let mut pen = ContourPen::new(stretch);
+            glyph.draw(settings, &mut pen).ok()?;
+            embolden_contours(&pen.finish(), ppem, stretch, shear, shift)
+        } else {
+            let mut pen = crate::raster::Pen::new(|x, y| ((x + y * shear) * stretch + shift, -y));
+            glyph.draw(settings, &mut pen).ok()?;
+            pen.outline.lines()
+        };
         let reach = extent(&lines)?;
         let (x, y) = (
             (reach.loc.x - PADDING) as f32,
@@ -593,6 +611,192 @@ impl Atlas {
             }
         }
     }
+}
+
+const FLATTEN_TOLERANCE: f32 = 0.05;
+const FLATTEN_MAX_STEPS: f32 = 1024.0;
+
+struct ContourPen {
+    contours: Vec<Vec<(f32, f32)>>,
+    current: Vec<(f32, f32)>,
+    at: (f32, f32),
+    stretch: f32,
+}
+
+impl ContourPen {
+    fn new(stretch: f32) -> Self {
+        Self {
+            contours: Vec::new(),
+            current: Vec::new(),
+            at: (0.0, 0.0),
+            stretch,
+        }
+    }
+
+    fn push(&mut self, x: f32, y: f32) {
+        if self
+            .current
+            .last()
+            .is_none_or(|&(px, py)| (x - px).hypot(y - py) >= 1e-4)
+        {
+            self.current.push((x, y));
+        }
+        self.at = (x, y);
+    }
+
+    fn flush_contour(&mut self) {
+        if let (Some(&first), Some(&last)) = (self.current.first(), self.current.last())
+            && self.current.len() > 1
+            && (first.0 - last.0).hypot(first.1 - last.1) < 1e-4
+        {
+            self.current.pop();
+        }
+        if self.current.len() >= 3 {
+            self.contours.push(std::mem::take(&mut self.current));
+        } else {
+            self.current.clear();
+        }
+    }
+
+    fn finish(mut self) -> Vec<Vec<(f32, f32)>> {
+        self.flush_contour();
+        self.contours
+    }
+}
+
+impl OutlinePen for ContourPen {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.flush_contour();
+        self.push(x * self.stretch, -y);
+    }
+
+    fn line_to(&mut self, x: f32, y: f32) {
+        self.push(x * self.stretch, -y);
+    }
+
+    fn quad_to(&mut self, cx0: f32, cy0: f32, x: f32, y: f32) {
+        let (x0, y0) = self.at;
+        let (x1, y1) = (cx0 * self.stretch, -cy0);
+        let (x2, y2) = (x * self.stretch, -y);
+        let bend = (x0 - 2.0 * x1 + x2).hypot(y0 - 2.0 * y1 + y2);
+        let steps = (bend / (4.0 * FLATTEN_TOLERANCE))
+            .sqrt()
+            .ceil()
+            .clamp(1.0, FLATTEN_MAX_STEPS);
+        for step in 1..=steps as u32 {
+            let t = step as f32 / steps;
+            let u = 1.0 - t;
+            self.push(
+                u * u * x0 + 2.0 * u * t * x1 + t * t * x2,
+                u * u * y0 + 2.0 * u * t * y1 + t * t * y2,
+            );
+        }
+    }
+
+    fn curve_to(&mut self, cx0: f32, cy0: f32, cx1: f32, cy1: f32, x: f32, y: f32) {
+        let (x0, y0) = self.at;
+        let (x1, y1) = (cx0 * self.stretch, -cy0);
+        let (x2, y2) = (cx1 * self.stretch, -cy1);
+        let (x3, y3) = (x * self.stretch, -y);
+        let bend = (x0 - 2.0 * x1 + x2)
+            .hypot(y0 - 2.0 * y1 + y2)
+            .max((x1 - 2.0 * x2 + x3).hypot(y1 - 2.0 * y2 + y3));
+        let steps = (0.75 * bend / FLATTEN_TOLERANCE)
+            .sqrt()
+            .ceil()
+            .clamp(1.0, FLATTEN_MAX_STEPS);
+        for step in 1..=steps as u32 {
+            let t = step as f32 / steps;
+            let u = 1.0 - t;
+            let (first, second, third, last) =
+                (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
+            self.push(
+                first * x0 + second * x1 + third * x2 + last * x3,
+                first * y0 + second * y1 + third * y2 + last * y3,
+            );
+        }
+    }
+
+    fn close(&mut self) {
+        self.flush_contour();
+    }
+}
+
+fn contour_signed_area(contour: &[(f32, f32)]) -> f32 {
+    let count = contour.len();
+    (0..count)
+        .map(|i| {
+            let (x0, y0) = contour[i];
+            let (x1, y1) = contour[(i + 1) % count];
+            x0 * y1 - x1 * y0
+        })
+        .sum()
+}
+
+fn edge_normal(from: (f32, f32), to: (f32, f32), orientation: f32) -> (f32, f32) {
+    let dx = to.0 - from.0;
+    let dy = to.1 - from.1;
+    let len = dx.hypot(dy);
+    if len < 1e-6 {
+        (0.0, 0.0)
+    } else {
+        (orientation * dy / len, -orientation * dx / len)
+    }
+}
+
+fn embolden_contours(
+    contours: &[Vec<(f32, f32)>],
+    ppem: f32,
+    stretch: f32,
+    shear: f32,
+    shift: f32,
+) -> Vec<[f32; 4]> {
+    let total_area: f32 = contours.iter().map(|c| contour_signed_area(c)).sum();
+    let orientation = if total_area >= 0.0 { 1.0_f32 } else { -1.0_f32 };
+    let radius = (ppem / 48.0).max(0.25);
+    let rx = radius * stretch;
+    let ry = radius;
+    let mut outline = Outline::default();
+    let project = |(x, y): (f32, f32)| (x - y * shear * stretch + shift, y);
+
+    for contour in contours {
+        let count = contour.len();
+        if count < 3 {
+            continue;
+        }
+        let mut started = false;
+        for i in 0..count {
+            let prev = contour[(i + count - 1) % count];
+            let curr = contour[i];
+            let next = contour[(i + 1) % count];
+            let n_in = edge_normal(prev, curr, orientation);
+            let n_out = edge_normal(curr, next, orientation);
+            let denom = 1.0 + n_in.0 * n_out.0 + n_in.1 * n_out.1;
+            let mut emit = |pt: (f32, f32)| {
+                let (px, py) = project(pt);
+                if started {
+                    outline.line_to(px, py);
+                } else {
+                    outline.move_to(px, py);
+                    started = true;
+                }
+            };
+            if denom > 0.5 {
+                let scale = 1.0 / denom;
+                emit((
+                    curr.0 + (n_in.0 + n_out.0) * scale * rx + rx,
+                    curr.1 + (n_in.1 + n_out.1) * scale * ry,
+                ));
+            } else {
+                emit((curr.0 + n_in.0 * rx + rx, curr.1 + n_in.1 * ry));
+                emit((curr.0 + n_out.0 * rx + rx, curr.1 + n_out.1 * ry));
+            }
+        }
+        if started {
+            outline.close();
+        }
+    }
+    outline.lines()
 }
 
 /// Glyphs placed, drawn [`RUN`] of a page to an element in `color`,
@@ -735,6 +939,8 @@ mod tests {
                 ppem: 64,
                 stretch: 256,
                 step: 0,
+                skew: 0,
+                embolden: false,
                 tint: [0; 4],
             },
             Entry {
@@ -799,6 +1005,8 @@ mod tests {
             face: &face,
             ppem: 32.0,
             stretch: 1.0,
+            skew: 0.0,
+            embolden: false,
             foreground: [0.0, 0.0, 0.0, 1.0],
         };
         let (placed, large) = glyphs
@@ -960,6 +1168,8 @@ mod tests {
             face: &face,
             ppem: 16.0,
             stretch: 1.0,
+            skew: 0.0,
+            embolden: false,
             foreground: [1.0; 4],
         };
         let bounds = Rectangle::from_size((200, 100).into());
@@ -1010,6 +1220,119 @@ mod tests {
             slight.0.borrow().entries.len(),
             3,
             "slight hinting must preserve distinct subpixel steps"
+        );
+    }
+
+    fn rasterized_glyph(
+        gpu: &mut Gpu,
+        face: &Arc<Face>,
+        glyph_id: u32,
+        ppem: f64,
+        skew: f32,
+        embolden: bool,
+    ) -> (Placed, Vec<u8>) {
+        let glyphs = Glyphs::default();
+        glyphs.prepare(Hinting::Slight);
+        let run = Run {
+            face,
+            ppem,
+            stretch: 1.0,
+            skew,
+            embolden,
+            foreground: [1.0; 4],
+        };
+        let (placed, _) = glyphs
+            .place(
+                &mut gpu.renderer,
+                run,
+                [(glyph_id, Point::from((40.0, 80.0)))],
+                Rectangle::from_size((200, 200).into()),
+            )
+            .expect("placed glyph");
+        glyphs
+            .flush(&mut gpu.renderer, &mut Rasterizer::default())
+            .expect("rasterized glyph");
+        let placed = placed.into_iter().next().expect("one placed glyph");
+        let image = crate::gpu::testing::read(
+            &mut gpu.renderer,
+            &placed.page,
+            Rectangle::new(placed.source, placed.place.size),
+        )
+        .expect("read back");
+        let pixels = image
+            .pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|px| px[0])
+            .collect();
+        (placed, pixels)
+    }
+
+    fn row_centroid(pixels: &[u8], width: usize, row: usize) -> Option<f64> {
+        let start = row * width;
+        let (sum_wx, sum_w) = pixels[start..start + width].iter().enumerate().fold(
+            (0.0_f64, 0.0_f64),
+            |(wx, w), (x, &cov)| {
+                let cov = f64::from(cov);
+                (wx + cov * x as f64, w + cov)
+            },
+        );
+        (sum_w > 0.0).then_some(sum_wx / sum_w)
+    }
+
+    #[test]
+    fn synthetic_oblique_slants_manrope_and_embolden_thickens_glyph() {
+        let mut gpu = Gpu::any().expect("a GPU");
+        let manrope_path = std::path::Path::new("/usr/share/meridian/fonts/Manrope[wght].ttf");
+        let face = if manrope_path.is_file() {
+            let bytes = std::fs::read(manrope_path).expect("Manrope font");
+            let font_data = meridian_text::FontData::new(meridian_text::Blob::from(bytes), 0);
+            Arc::new(Face::of(&font_data, &[]).expect("Manrope face"))
+        } else {
+            test_face()
+        };
+        let stem_glyph = face.font().charmap().map('I').expect("glyph I").to_u32();
+
+        let (upright_placed, upright_px) =
+            rasterized_glyph(&mut gpu, &face, stem_glyph, 48.0, 0.0, false);
+        let (slanted_placed, slanted_px) =
+            rasterized_glyph(&mut gpu, &face, stem_glyph, 48.0, 14.0, false);
+
+        let upright_w = upright_placed.place.size.w as usize;
+        let upright_h = upright_placed.place.size.h as usize;
+        let slanted_w = slanted_placed.place.size.w as usize;
+        let slanted_h = slanted_placed.place.size.h as usize;
+
+        let upright_top = row_centroid(&upright_px, upright_w, 3).expect("upright top");
+        let upright_bot = row_centroid(&upright_px, upright_w, upright_h - 4).expect("upright bot");
+        let slanted_top = row_centroid(&slanted_px, slanted_w, 3).expect("slanted top");
+        let slanted_bot = row_centroid(&slanted_px, slanted_w, slanted_h - 4).expect("slanted bot");
+
+        assert!(
+            (upright_top - upright_bot).abs() < 1.0,
+            "upright stem should be vertical: top={upright_top} bot={upright_bot}"
+        );
+        assert!(
+            slanted_top - slanted_bot > 4.0,
+            "14-degree synthetic oblique must lean top right of bottom: top={slanted_top} bot={slanted_bot}"
+        );
+
+        let bold_glyph = face.font().charmap().map('H').expect("glyph H").to_u32();
+        let (reg_placed, reg_px) = rasterized_glyph(&mut gpu, &face, bold_glyph, 48.0, 0.0, false);
+        let (bold_placed, bold_px) = rasterized_glyph(&mut gpu, &face, bold_glyph, 48.0, 0.0, true);
+
+        let reg_cov: u64 = reg_px.iter().map(|&v| u64::from(v)).sum();
+        let bold_cov: u64 = bold_px.iter().map(|&v| u64::from(v)).sum();
+        assert!(
+            bold_placed.place.size.w > reg_placed.place.size.w,
+            "emboldened glyph must be wider: bold={} vs reg={}",
+            bold_placed.place.size.w,
+            reg_placed.place.size.w
+        );
+        assert!(
+            bold_cov > reg_cov + reg_cov / 10,
+            "emboldened glyph must carry substantially more coverage: bold={bold_cov} vs reg={reg_cov}"
         );
     }
 }

@@ -288,6 +288,8 @@ fn sans(line: &str, size: f32, origin: Point) -> NodeData {
         font: FontId(1),
         size,
         color: [0.1, 0.1, 0.12, 1.0],
+        skew: 0.0,
+        embolden: false,
         glyphs,
     })
 }

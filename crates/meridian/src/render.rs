@@ -768,6 +768,8 @@ impl<'a> Painter<'a> {
                 face: &run.face,
                 ppem: run.size * down,
                 stretch: across / down,
+                skew: run.skew,
+                embolden: run.embolden,
             };
             let pens = run.glyphs.iter().map(|glyph| {
                 let pen = Point::from((

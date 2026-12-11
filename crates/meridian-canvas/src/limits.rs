@@ -21,6 +21,8 @@ pub const FROST: u8 = 6;
 pub const BLOCKS: u8 = 16;
 /// The largest text, in logical pixels.
 pub const FONT_SIZE: f32 = 4096.0;
+/// The furthest synthetic oblique skew may lean either way, in degrees.
+pub const SKEW: f32 = 85.0;
 /// The widest stroke, and the largest miter limit.
 pub const STROKE_WIDTH: f32 = 1.0e4;
 pub const MITER_LIMIT: f32 = 1.0e3;
