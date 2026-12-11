@@ -13,8 +13,8 @@ use super::{
     gestures::{ended, felt_touch, moved, set_share, touched},
     hit::{
         band_under, bar_at, cursor, deepest, drawn_over, edge_in, find, finger_menu, gesture,
-        holder, reading_fingers, scroll_at_edge, scroll_taker, scrolled, take_thumb, turned,
-        zoomed,
+        holder, reading_fingers, scroll_at_edge, scroll_taker, scrolled, take_thumb,
+        takes_text_pointer, turned, zoomed,
     },
     hover::{Resting, left_tooltips, mark, pointed, pointed_with, rested, rested_long, resting_in},
     scroll::{rest, rest_bars, speed, stop_glides, wheel},
@@ -553,15 +553,18 @@ impl Fingers {
 
     pub(crate) fn secondary_on_window<M>(&mut self, root: &Node<M>, at: (f32, f32)) {
         let handle = deepest(root, Frame::SURFACE, at, &|node| {
-            node.handlers.get().is_some_and(|h| {
-                h.moves_window || h.secondary.is_some() || h.context_menu.is_some()
-            })
+            takes_text_pointer(node)
+                || node.handlers.get().is_some_and(|h| {
+                    h.moves_window || h.secondary.is_some() || h.context_menu.is_some()
+                })
         })
         .and_then(|id| find(root, id, Frame::SURFACE));
         if handle.is_some_and(|(node, _)| {
-            node.handlers
-                .get()
-                .is_none_or(|h| h.secondary.is_none() && h.context_menu.is_none())
+            !takes_text_pointer(node)
+                && node
+                    .handlers
+                    .get()
+                    .is_none_or(|h| h.secondary.is_none() && h.context_menu.is_none())
         }) {
             self.asks.push(WindowAsk::Menu(at.0, at.1));
         }

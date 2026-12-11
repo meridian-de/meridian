@@ -438,8 +438,15 @@ pub(super) fn cursor<M>(root: &Node<M>, at: (f32, f32)) -> Cursor {
         .unwrap_or(Cursor::Text)
 }
 
+pub(super) fn takes_text_pointer<M>(node: &Node<M>) -> bool {
+    matches!(node.shown, Shown::Entry(_))
+        || matches!(&node.shown, Shown::Label(text) if text.label.selectable)
+}
+
 pub(super) fn pressable<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
-    deepest(root, Frame::SURFACE, at, &|node| node.handlers.gestures())
+    deepest(root, Frame::SURFACE, at, &|node| {
+        node.handlers.gestures() || takes_text_pointer(node)
+    })
 }
 
 pub(crate) enum Secondary<M> {
@@ -585,7 +592,7 @@ fn backdrop<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
     let text = deepest(root, Frame::SURFACE, at, &|node| {
         node.handlers.get().is_some_and(|h| h.cursor.is_some())
             || node.look.focus_within
-            || matches!(node.shown, Shown::Entry(_))
+            || takes_text_pointer(node)
     });
     id_of(root).filter(|_| root.handlers.backdrop() && text.is_none())
 }
