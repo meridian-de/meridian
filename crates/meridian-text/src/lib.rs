@@ -135,7 +135,7 @@ impl Typesetter {
         alignment: Alignment,
         spans: &[StyleSpan],
     ) -> Layout<()> {
-        let (stack, size) = self.session.of(font);
+        let resolved = self.session.resolve(font);
         let presentation = emoji::presentation(line);
         let has_monospace_span = spans.iter().any(|span| span.monospace);
         let emoji_stack = match &presentation {
@@ -146,24 +146,23 @@ impl Typesetter {
         };
         let default_stack = match (&presentation, emoji_stack.as_deref()) {
             (emoji::Presentation::Whole, Some(emoji_stack)) if !has_monospace_span => emoji_stack,
-            _ => stack,
+            _ => resolved.stack,
         };
-        let features = font.features();
         let mut builder = self
             .layouts
             .ranged_builder(&mut self.fonts, line, 1.0, true);
         builder.push_default(StyleProperty::FontFamily(FontFamily::List(Cow::Borrowed(
             default_stack,
         ))));
-        builder.push_default(StyleProperty::FontSize(size));
-        builder.push_default(StyleProperty::FontWeight(font.weight));
-        builder.push_default(StyleProperty::FontStyle(font.style));
-        builder.push_default(StyleProperty::FontWidth(font.width));
+        builder.push_default(StyleProperty::FontSize(resolved.size));
+        builder.push_default(StyleProperty::FontWeight(resolved.weight));
+        builder.push_default(StyleProperty::FontStyle(resolved.style));
+        builder.push_default(StyleProperty::FontWidth(resolved.width));
         builder.push_default(StyleProperty::FontVariations(FontVariations::List(
-            Cow::Borrowed(&font.variations),
+            Cow::Borrowed(&resolved.variations),
         )));
         builder.push_default(StyleProperty::FontFeatures(FontFeatures::List(
-            Cow::Borrowed(&features),
+            Cow::Borrowed(&resolved.features),
         )));
         builder.push_default(StyleProperty::OverflowWrap(match breaks {
             Breaks::Anywhere => OverflowWrap::Anywhere,

@@ -37,6 +37,10 @@ pub(crate) const MONOSPACE: &[FontFamilyName<'static>] = &[
 
 const TABULAR: FontFeature = FontFeature::new(Tag::new(b"tnum"), 1);
 
+const OVERRIDE_WEIGHT: u8 = 1 << 0;
+const OVERRIDE_STYLE: u8 = 1 << 1;
+const OVERRIDE_WIDTH: u8 = 1 << 2;
+
 /// Inline typographic style override for a byte range of a text string.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StyleSpan {
@@ -63,6 +67,7 @@ pub struct Font {
     pub(crate) variations: Vec<FontVariation>,
     pub(crate) features: Vec<FontFeature>,
     pub(crate) tabular: bool,
+    pub(crate) overrides: u8,
 }
 
 impl Font {
@@ -78,6 +83,7 @@ impl Font {
         variations: Vec::new(),
         features: Vec::new(),
         tabular: false,
+        overrides: 0,
     };
     /// A heading, a group's title.
     pub const HEADING: Self = Self::BODY.bold();
@@ -100,6 +106,7 @@ impl Font {
         variations: Vec::new(),
         features: Vec::new(),
         tabular: false,
+        overrides: 0,
     };
 
     /// The font a description in the session's settings names, as
@@ -108,34 +115,7 @@ impl Font {
     /// OpenType features as "#tnum=1,zero". What it leaves out is the
     /// regular face at 10 points.
     pub fn from_description(description: &str) -> Self {
-        let mut font = Self {
-            interface: false,
-            size: 10.0 * PIXELS_A_POINT,
-            ..Self::BODY
-        };
-        let mut words: Vec<&str> = description.split_whitespace().collect();
-        while let Some(word) = words.last() {
-            if let Some(axes) = word.strip_prefix('@') {
-                font.variations
-                    .extend(axes.split(',').filter_map(variation));
-            } else if let Some(features) = word.strip_prefix('#') {
-                font.features
-                    .extend(features.split(',').filter_map(feature));
-            } else {
-                break;
-            }
-            words.pop();
-        }
-        if let Some(size) = words.last().and_then(|word| size(word)) {
-            font.size = size;
-            words.pop();
-        }
-        while let Some(word) = words.last()
-            && font.style_word(word)
-        {
-            words.pop();
-        }
-        font.family(&words.join(" "))
+        parse_description(description).0
     }
 
     /// The same font in `families`, a list as "Cantarell, sans-serif", as a
@@ -185,6 +165,7 @@ impl Font {
     #[must_use]
     pub const fn weight(mut self, weight: Weight) -> Self {
         self.weight = weight;
+        self.overrides |= OVERRIDE_WEIGHT;
         self
     }
 
@@ -198,6 +179,7 @@ impl Font {
     #[must_use]
     pub const fn italic(mut self) -> Self {
         self.style = FontStyle::Italic;
+        self.overrides |= OVERRIDE_STYLE;
         self
     }
 
@@ -416,20 +398,169 @@ fn emoji_first(stack: &[FontFamilyName<'static>]) -> Vec<FontFamilyName<'static>
     out
 }
 
+fn parse_description(description: &str) -> (Font, bool) {
+    let mut font = Font {
+        interface: false,
+        size: 10.0 * PIXELS_A_POINT,
+        ..Font::BODY
+    };
+    let mut words: Vec<&str> = description.split_whitespace().collect();
+    while let Some(word) = words.last() {
+        if let Some(axes) = word.strip_prefix('@') {
+            font.variations
+                .extend(axes.split(',').filter_map(variation));
+        } else if let Some(features) = word.strip_prefix('#') {
+            font.features
+                .extend(features.split(',').filter_map(feature));
+        } else {
+            break;
+        }
+        words.pop();
+    }
+    let has_size = if let Some(size) = words.last().and_then(|word| size(word)) {
+        font.size = size;
+        words.pop();
+        true
+    } else {
+        false
+    };
+    while let Some(word) = words.last()
+        && font.style_word(word)
+    {
+        words.pop();
+    }
+    (font.family(&words.join(" ")), has_size)
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct SessionFace {
+    stack: Cow<'static, [FontFamilyName<'static>]>,
+    emoji_stack: Cow<'static, [FontFamilyName<'static>]>,
+    ratio: f32,
+    weight: FontWeight,
+    style: FontStyle,
+    width: FontWidth,
+    variations: Vec<FontVariation>,
+    features: Vec<FontFeature>,
+}
+
+impl SessionFace {
+    fn from_description(
+        description: &str,
+        default_stack: &'static [FontFamilyName<'static>],
+        default_emoji: &'static [FontFamilyName<'static>],
+    ) -> Self {
+        let (chosen, has_size) = parse_description(description);
+        let (stack, emoji_stack) = if chosen.families.is_empty() {
+            (Cow::Borrowed(default_stack), Cow::Borrowed(default_emoji))
+        } else {
+            let emoji_stack = Cow::Owned(emoji_first(&chosen.stack));
+            (chosen.stack, emoji_stack)
+        };
+        let ratio = if has_size || !chosen.families.is_empty() {
+            chosen.size / Font::BODY.size
+        } else {
+            1.0
+        };
+        Self {
+            stack,
+            emoji_stack,
+            ratio,
+            weight: chosen.weight,
+            style: chosen.style,
+            width: chosen.width,
+            variations: chosen.variations,
+            features: chosen.features,
+        }
+    }
+
+    fn merge_variations<'a>(&'a self, font: &'a Font) -> Cow<'a, [FontVariation]> {
+        if self.variations.is_empty() {
+            return Cow::Borrowed(&font.variations);
+        }
+        let overrides = font.overrides & (OVERRIDE_WEIGHT | OVERRIDE_STYLE | OVERRIDE_WIDTH);
+        if font.variations.is_empty() && overrides == 0 {
+            return Cow::Borrowed(&self.variations);
+        }
+        let wght = Tag::new(b"wght");
+        let ital = Tag::new(b"ital");
+        let slnt = Tag::new(b"slnt");
+        let wdth = Tag::new(b"wdth");
+        let mut merged: Vec<FontVariation> = self
+            .variations
+            .iter()
+            .copied()
+            .filter(|axis| {
+                !((overrides & OVERRIDE_WEIGHT != 0 && axis.tag == wght)
+                    || (overrides & OVERRIDE_STYLE != 0 && (axis.tag == ital || axis.tag == slnt))
+                    || (overrides & OVERRIDE_WIDTH != 0 && axis.tag == wdth))
+            })
+            .collect();
+        for &axis in &font.variations {
+            if let Some(existing) = merged.iter_mut().find(|item| item.tag == axis.tag) {
+                *existing = axis;
+            } else {
+                merged.push(axis);
+            }
+        }
+        Cow::Owned(merged)
+    }
+
+    fn merge_features<'a>(&'a self, font: &'a Font) -> Cow<'a, [FontFeature]> {
+        if self.features.is_empty() {
+            return font.features();
+        }
+        if font.features.is_empty() && !font.tabular {
+            return Cow::Borrowed(&self.features);
+        }
+        let mut merged = self.features.clone();
+        for &setting in &font.features {
+            if let Some(existing) = merged.iter_mut().find(|item| item.tag == setting.tag) {
+                *existing = setting;
+            } else {
+                merged.push(setting);
+            }
+        }
+        if font.tabular {
+            if let Some(existing) = merged.iter_mut().find(|item| item.tag == TABULAR.tag) {
+                *existing = TABULAR;
+            } else {
+                merged.push(TABULAR);
+            }
+        }
+        Cow::Owned(merged)
+    }
+}
+
+pub(crate) struct ResolvedFont<'a> {
+    pub(crate) stack: &'a [FontFamilyName<'static>],
+    pub(crate) size: f32,
+    pub(crate) weight: FontWeight,
+    pub(crate) style: FontStyle,
+    pub(crate) width: FontWidth,
+    pub(crate) variations: Cow<'a, [FontVariation]>,
+    pub(crate) features: Cow<'a, [FontFeature]>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SessionFonts {
-    interface: Cow<'static, [FontFamilyName<'static>]>,
-    emoji_interface: Cow<'static, [FontFamilyName<'static>]>,
-    ratio: f32,
+    interface: SessionFace,
     scale: f32,
 }
 
 impl Default for SessionFonts {
     fn default() -> Self {
         Self {
-            interface: Cow::Borrowed(SANS),
-            emoji_interface: Cow::Borrowed(EMOJI_SANS),
-            ratio: 1.0,
+            interface: SessionFace {
+                stack: Cow::Borrowed(SANS),
+                emoji_stack: Cow::Borrowed(EMOJI_SANS),
+                ratio: 1.0,
+                weight: FontWeight::NORMAL,
+                style: FontStyle::Normal,
+                width: FontWidth::NORMAL,
+                variations: Vec::new(),
+                features: Vec::new(),
+            },
             scale: 1.0,
         }
     }
@@ -437,33 +568,51 @@ impl Default for SessionFonts {
 
 impl SessionFonts {
     pub(crate) fn from_interface(interface: &str, scale: f64) -> Self {
-        let chosen = Font::from_description(interface);
         let scale = if scale.is_finite() && scale > 0.0 {
             scale as f32
         } else {
             1.0
         };
-        if chosen.families.is_empty() {
-            Self {
-                scale,
-                ..Self::default()
-            }
-        } else {
-            let emoji_interface = Cow::Owned(emoji_first(&chosen.stack));
-            Self {
-                ratio: chosen.size / Font::BODY.size,
-                interface: chosen.stack,
-                emoji_interface,
-                scale,
-            }
+        Self {
+            interface: SessionFace::from_description(interface, SANS, EMOJI_SANS),
+            scale,
         }
     }
 
-    pub(crate) fn of<'a>(&'a self, font: &'a Font) -> (&'a [FontFamilyName<'static>], f32) {
+    pub(crate) fn resolve<'a>(&'a self, font: &'a Font) -> ResolvedFont<'a> {
         if font.interface {
-            (&self.interface, font.size * self.ratio * self.scale)
+            let face = &self.interface;
+            ResolvedFont {
+                stack: &face.stack,
+                size: font.size * face.ratio * self.scale,
+                weight: if font.overrides & OVERRIDE_WEIGHT != 0 {
+                    font.weight
+                } else {
+                    face.weight
+                },
+                style: if font.overrides & OVERRIDE_STYLE != 0 {
+                    font.style
+                } else {
+                    face.style
+                },
+                width: if font.overrides & OVERRIDE_WIDTH != 0 {
+                    font.width
+                } else {
+                    face.width
+                },
+                variations: face.merge_variations(font),
+                features: face.merge_features(font),
+            }
         } else {
-            (&font.stack, font.size * self.scale)
+            ResolvedFont {
+                stack: &font.stack,
+                size: font.size * self.scale,
+                weight: font.weight,
+                style: font.style,
+                width: font.width,
+                variations: Cow::Borrowed(&font.variations),
+                features: font.features(),
+            }
         }
     }
 
@@ -472,7 +621,7 @@ impl SessionFonts {
         font: &'a Font,
     ) -> Cow<'a, [FontFamilyName<'static>]> {
         if font.interface {
-            return Cow::Borrowed(&self.emoji_interface);
+            return Cow::Borrowed(&self.interface.emoji_stack);
         }
         if font.stack.first() == Some(&FontFamilyName::Generic(GenericFamily::Emoji)) {
             return Cow::Borrowed(&font.stack);
@@ -762,5 +911,92 @@ mod tests {
         let already_emoji = custom.emoji_stack_for(&emoji_font);
         assert!(matches!(already_emoji, Cow::Borrowed(_)));
         assert_eq!(already_emoji.first(), Some(&emoji));
+    }
+
+    #[test]
+    fn session_interface_applies_size_only_ratio_and_attribute_defaults_with_overrides() {
+        let mut typesetter = Typesetter::default();
+        assert!(typesetter.follow_session("13", 1.0));
+        let sized = typesetter.set("Mg", &Font::BODY, None);
+        assert!(
+            (sized.runs[0].size - 13.0 * PIXELS_A_POINT).abs() < 0.01,
+            "size-only interface description must scale Font::BODY: got {}",
+            sized.runs[0].size
+        );
+        let small = typesetter.set("Mg", &Font::SMALL, None);
+        assert!(
+            (small.runs[0].size - Font::SMALL.pixels() * (13.0 / 11.0)).abs() < 0.01,
+            "size-only ratio must scale Font::SMALL proportionally"
+        );
+
+        let session = SessionFonts::from_interface(
+            "Inter Medium Condensed Italic 12 @wght=550,opsz=12 #tnum=0,zero=1",
+            1.0,
+        );
+        let body_font = Font::BODY;
+        let body = session.resolve(&body_font);
+        assert_eq!(body.weight, FontWeight::MEDIUM);
+        assert_eq!(body.width, FontWidth::CONDENSED);
+        assert_eq!(body.style, FontStyle::Italic);
+        assert!((body.size - 12.0 * PIXELS_A_POINT).abs() < 0.01);
+        assert_eq!(
+            body.variations.as_ref(),
+            &[
+                FontVariation::new(Tag::new(b"wght"), 550.0),
+                FontVariation::new(Tag::new(b"opsz"), 12.0),
+            ]
+        );
+        assert_eq!(
+            body.features.as_ref(),
+            &[
+                FontFeature::new(Tag::new(b"tnum"), 0),
+                FontFeature::new(Tag::new(b"zero"), 1),
+            ]
+        );
+
+        let title_font = Font::TITLE;
+        let title = session.resolve(&title_font);
+        assert_eq!(title.weight, FontWeight::EXTRA_BOLD);
+        assert_eq!(title.width, FontWidth::CONDENSED);
+        assert_eq!(title.style, FontStyle::Italic);
+        assert_eq!(
+            title.variations.as_ref(),
+            &[FontVariation::new(Tag::new(b"opsz"), 12.0)]
+        );
+        assert!((title.size - Font::TITLE.pixels() * (12.0 / 11.0)).abs() < 0.01);
+
+        let tabular_body = Font::BODY.tabular();
+        let resolved_tabular = session.resolve(&tabular_body);
+        assert_eq!(
+            resolved_tabular.features.as_ref(),
+            &[
+                FontFeature::new(Tag::new(b"tnum"), 1),
+                FontFeature::new(Tag::new(b"zero"), 1),
+            ]
+        );
+
+        let upright_session = SessionFonts::from_interface("Inter Medium 11", 1.0);
+        let italic_body = Font::BODY.italic();
+        let resolved_italic = upright_session.resolve(&italic_body);
+        assert_eq!(resolved_italic.style, FontStyle::Italic);
+        assert_eq!(resolved_italic.weight, FontWeight::MEDIUM);
+
+        let mut styled = Typesetter::default();
+        assert!(styled.follow_session("Sans Bold 11", 1.0));
+        let bold_set = styled.set("Mg", &Font::BODY, None);
+        let normal_override = styled.set("Mg", &Font::BODY.weight(Weight::NORMAL), None);
+        let title_override = styled.set("Mg", &Font::TITLE, None);
+        assert_ne!(
+            (bold_set.runs[0].font.data.id(), &bold_set.runs[0].coords),
+            (
+                normal_override.runs[0].font.data.id(),
+                &normal_override.runs[0].coords
+            ),
+            "interface bold default must apply to Font::BODY while explicit Weight::NORMAL overrides it"
+        );
+        assert!(
+            (title_override.runs[0].size - Font::TITLE.pixels()).abs() < 0.01,
+            "title size matches 11pt interface ratio"
+        );
     }
 }

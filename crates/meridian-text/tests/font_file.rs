@@ -42,4 +42,10 @@ fn features_a_description_turns_on_change_the_glyphs() {
     assert!(ones < zeros - 1.0, "{ones} and {zeros}");
     let [ones, zeros] = widths(&mut typesetter, &Font::BODY.tabular());
     assert!((ones - zeros).abs() < 1e-3, "{ones} and {zeros}");
+    typesetter.follow_session(&format!("{proportional} #tnum=1"), 1.0);
+    let [ones, zeros] = widths(&mut typesetter, &Font::BODY);
+    assert!(
+        (ones - zeros).abs() < 1e-3,
+        "interface #tnum=1 must propagate to Font::BODY: {ones} and {zeros}"
+    );
 }
