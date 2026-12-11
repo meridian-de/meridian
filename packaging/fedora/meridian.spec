@@ -8,7 +8,7 @@
 %global __provides_exclude_from ^%{_libdir}/security/.*\\.so$
 
 Name:           meridian
-Version:        0.1.0
+Version:        0.1.1
 Release:        1%{?dist}
 Summary:        Wayland desktop environment and compositor
 
@@ -672,5 +672,11 @@ test -s %{buildroot}%{_datadir}/spiral/item-menu/meridian-wallpaper.desktop
 %{_datadir}/spiral/item-menu/meridian-wallpaper.desktop
 
 %changelog
+* Fri Dec 11 2026 sachesi <xsachesi@pm.me> - 0.1.1-1
+- Route vertical wheel events past nested horizontal scroll views
+- Add App::update_changed forwarding in Windowed
+- Preserve widened tile bounds when compositing rotated or scaled canvas groups
+- Search leading full-color icon names across themes and base dirs before symbolic fallbacks
+
 * Fri Dec 11 2026 sachesi <xsachesi@pm.me> - 0.1.0-1
 - Initial Fedora package
