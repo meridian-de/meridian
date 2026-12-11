@@ -22,7 +22,7 @@
     DEALINGS IN THE SOFTWARE.
   </copyright>
 
-  <interface name="meridian_canvas_manager_v1" version="10">
+  <interface name="meridian_canvas_manager_v1" version="11">
     <description summary="surfaces drawn by the compositor from a tree of nodes">
       A canvas gives a surface its content as a tree of nodes the compositor
       keeps and draws: rectangles, shadows, glass, text, icons, images and
@@ -138,7 +138,7 @@
     </enum>
   </interface>
 
-  <interface name="meridian_canvas_v1" version="9">
+  <interface name="meridian_canvas_v1" version="11">
     <description summary="a surface's tree of nodes">
       Edits are double-buffered: they are taken in the order they are sent
       and applied, in that order, by the surface's next commit. The edits of

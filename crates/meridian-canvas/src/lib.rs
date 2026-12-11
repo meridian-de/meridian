@@ -71,6 +71,7 @@
 //! | 22 | image | id, rectangle, image `u32`, source rectangle option, radii, blocks `u8` |
 //! | 23 | path | id, list of elements, paint |
 //! | 24 | spinner | id, rectangle, color |
+//! | 25 | synthesized text | id, x, y, font `u32`, size, color, skew `f32`, embolden `u8`, list of glyphs (id `u32`, x, y) |
 //!
 //! A channel is 0 translation (two values), 1 scale (two), 2 opacity (one),
 //! 3 bounds (four) or 4 color (four); its target and velocity hold as many
@@ -331,6 +332,10 @@ pub struct Text {
     /// In logical pixels.
     pub size: f32,
     pub color: Color,
+    /// Synthetic oblique slant in degrees, positive leaning right.
+    pub skew: f32,
+    /// Synthetic bold outline thickening.
+    pub embolden: bool,
     pub glyphs: Vec<Glyph>,
 }
 

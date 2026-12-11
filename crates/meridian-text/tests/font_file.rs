@@ -49,3 +49,40 @@ fn features_a_description_turns_on_change_the_glyphs() {
         "interface #tnum=1 must propagate to Font::BODY: {ones} and {zeros}"
     );
 }
+
+#[test]
+fn upright_only_fonts_preserve_synthetic_skew_and_static_fonts_preserve_embolden() {
+    let manrope = Path::new("/usr/share/meridian/fonts/Manrope[wght].ttf");
+    if manrope.is_file() {
+        register_font_file(manrope).expect("Manrope font");
+        let mut typesetter = Typesetter::default();
+        let italic = typesetter.set("Italic", &Font::from_description("Manrope Italic 16"), None);
+        assert!(
+            (italic.runs[0].skew - 14.0).abs() < 0.01,
+            "Manrope italic must carry synthetic 14-deg skew, got {}",
+            italic.runs[0].skew
+        );
+        let upright = typesetter.set("Regular", &Font::from_description("Manrope 16"), None);
+        assert!(upright.runs[0].skew.abs() < f32::EPSILON);
+    }
+
+    let static_regular =
+        Path::new("/usr/share/fonts/google-droid-sans-fonts/DroidSansFallbackFull.ttf");
+    if static_regular.is_file() {
+        register_font_file(static_regular).expect("static regular font");
+        let mut typesetter = Typesetter::default();
+        let bold = typesetter.set(
+            "Bold",
+            &Font::from_description("Droid Sans Fallback Bold 16"),
+            None,
+        );
+        if typesetter.source(&bold.runs[0].font).map(|(p, _)| p)
+            == Some(static_regular.to_path_buf())
+        {
+            assert!(
+                bold.runs[0].embolden,
+                "static regular-only font asked for Bold must request synthetic embolden"
+            );
+        }
+    }
+}

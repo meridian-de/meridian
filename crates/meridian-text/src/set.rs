@@ -12,6 +12,10 @@ pub struct Run {
     pub coords: Vec<i16>,
     /// In logical pixels.
     pub size: f32,
+    /// Synthetic oblique slant in degrees, positive leaning right.
+    pub skew: f32,
+    /// Synthetic bold outline thickening.
+    pub embolden: bool,
     /// Line bounds in logical pixels from the top of the text.
     pub top: f32,
     pub bottom: f32,
@@ -158,6 +162,7 @@ impl Set {
                         }
                     })
                     .collect();
+                let synthesis = run.synthesis();
                 self.runs.push(Run {
                     font: run.font().clone(),
                     coords: run
@@ -166,6 +171,8 @@ impl Set {
                         .map(|coord| coord.to_bits())
                         .collect(),
                     size: run.font_size(),
+                    skew: synthesis.skew().unwrap_or(0.0),
+                    embolden: synthesis.embolden(),
                     top: line_top,
                     bottom: line_bottom,
                     glyphs: positioned,

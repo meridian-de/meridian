@@ -1584,6 +1584,8 @@ fn text(glyph: u32, size: f32, origin: (f32, f32), offsets: &[f32]) -> NodeData 
         font: FontId(1),
         size,
         color: BLACK,
+        skew: 0.0,
+        embolden: false,
         glyphs: offsets
             .iter()
             .map(|&x| Glyph {

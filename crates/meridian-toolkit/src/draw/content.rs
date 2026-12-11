@@ -612,6 +612,8 @@ impl Drawing<'_> {
                 font,
                 size: run.size,
                 color,
+                skew: run.skew,
+                embolden: run.embolden,
                 glyphs: run
                     .glyphs
                     .iter()

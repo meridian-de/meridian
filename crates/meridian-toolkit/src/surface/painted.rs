@@ -122,9 +122,30 @@ impl Painted {
     }
 
     pub(super) fn edit(&self, edits: &[Edit], ack: impl FnOnce(u32)) {
+        let strip_synthesis = matches!(
+            &self.canvas,
+            Some(Canvas::Compositor(canvas)) if canvas.version() < 11
+        );
         let mut bytes = Vec::new();
         for edit in edits {
-            edit.write_within_limits(&mut bytes);
+            if strip_synthesis
+                && let Edit::Node {
+                    id,
+                    node: meridian_canvas::NodeData::Text(text),
+                } = edit
+                && (text.skew != 0.0 || text.embolden)
+            {
+                let mut plain = text.clone();
+                plain.skew = 0.0;
+                plain.embolden = false;
+                Edit::Node {
+                    id: *id,
+                    node: meridian_canvas::NodeData::Text(plain),
+                }
+                .write_within_limits(&mut bytes);
+            } else {
+                edit.write_within_limits(&mut bytes);
+            }
         }
         match &self.canvas {
             Some(Canvas::Compositor(canvas)) => {

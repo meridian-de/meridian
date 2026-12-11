@@ -834,6 +834,8 @@ fn written(resources: &mut Resources) -> (u32, NodeData) {
         font: meridian_canvas::FontId(1),
         size: 15.0,
         color: [0.0, 0.0, 0.0, 1.0],
+        skew: 0.0,
+        embolden: false,
         glyphs,
     });
     (60, text)

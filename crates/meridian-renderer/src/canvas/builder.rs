@@ -364,6 +364,8 @@ impl Building<'_, '_> {
             face: &face,
             ppem: f64::from(text.size) * down,
             stretch: across / down,
+            skew: text.skew,
+            embolden: text.embolden,
         };
         let pens = text.glyphs.iter().map(|glyph| {
             let at = placing.at(

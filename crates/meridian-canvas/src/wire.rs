@@ -25,6 +25,7 @@ const ICON: u8 = 21;
 const IMAGE: u8 = 22;
 const PATH: u8 = 23;
 const SPINNER: u8 = 24;
+const SYNTHESIZED_TEXT: u8 = 25;
 
 /// Bytes that are not edits, or edits with values out of their bounds.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -410,12 +411,22 @@ impl Writer<'_> {
                 self.length(glass.fade);
             }
             NodeData::Text(text) => {
-                self.u8(TEXT);
+                let skew = if self.fit {
+                    kept(text.skew, -limits::SKEW, limits::SKEW)
+                } else {
+                    text.skew
+                };
+                let synthesized = skew != 0.0 || text.embolden;
+                self.u8(if synthesized { SYNTHESIZED_TEXT } else { TEXT });
                 self.id(id);
                 self.point(text.origin);
                 self.u32(text.font.0);
                 self.positive(text.size, limits::FONT_SIZE);
                 self.color(text.color);
+                if synthesized {
+                    self.f32(skew);
+                    self.bool(text.embolden);
+                }
                 let count = self.count(text.glyphs.len(), limits::GLYPHS);
                 for glyph in &text.glyphs[..count] {
                     self.u32(glyph.id);
@@ -777,7 +788,11 @@ impl Reader<'_, '_> {
             },
             TEXT => Edit::Node {
                 id: self.id()?,
-                node: NodeData::Text(self.text()?),
+                node: NodeData::Text(self.text(false)?),
+            },
+            SYNTHESIZED_TEXT => Edit::Node {
+                id: self.id()?,
+                node: NodeData::Text(self.text(true)?),
             },
             ICON => Edit::Node {
                 id: self.id()?,
@@ -1064,11 +1079,19 @@ impl Reader<'_, '_> {
         })
     }
 
-    fn text(&mut self) -> Read<Text> {
+    fn text(&mut self, synthesized: bool) -> Read<Text> {
         let origin = self.point()?;
         let font = FontId(self.u32()?);
         let size = self.positive(limits::FONT_SIZE, "a font size is out of bounds")?;
         let color = self.color()?;
+        let (skew, embolden) = if synthesized {
+            (
+                self.within(-limits::SKEW, limits::SKEW, "a skew is out of bounds")?,
+                self.bool()?,
+            )
+        } else {
+            (0.0, false)
+        };
         let count = self.count(limits::GLYPHS, 12)?;
         let glyphs = (0..count)
             .map(|_| {
@@ -1083,6 +1106,8 @@ impl Reader<'_, '_> {
             font,
             size,
             color,
+            skew,
+            embolden,
             glyphs,
         })
     }
