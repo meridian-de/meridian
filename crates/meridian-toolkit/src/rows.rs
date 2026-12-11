@@ -426,6 +426,7 @@ impl<M> From<EntryRow<M>> for View<M> {
         ]
         .min_size(0.0, SPIN_BUTTON_HEIGHT)
         .radius(SPIN_BUTTON_RADIUS)
+        .clip()
         .background(Paint::Foreground(0.1))
         .color_transition(Spring::QUICK)
         .focus_within()
@@ -1299,6 +1300,7 @@ impl<M: 'static> From<SpinRow<M>> for View<M> {
         ]
         .min_size(SPIN_FIELD, SPIN_BUTTON)
         .radius(crate::button::SMALL_RADIUS)
+        .clip()
         .background(Paint::Foreground(0.1))
         .focus_within()
         .align(Align::End, Align::Center)
@@ -1705,6 +1707,7 @@ pub fn text_area<M>(text: &str) -> TextArea<M> {
     TextArea {
         box_view: crate::overlay(Vec::<View<M>>::new())
             .radius(LIST_RADIUS)
+            .clip()
             .background(Paint::Foreground(0.08))
             .focus_within()
             .into(),
@@ -1901,6 +1904,7 @@ pub fn search_entry<M: 'static>(
         pill: crate::overlay(Vec::<View<M>>::new())
             .min_size(0.0, SPIN_BUTTON_HEIGHT)
             .radius(SPIN_BUTTON_RADIUS)
+            .clip()
             .background(Paint::Foreground(0.1))
             .focus_within()
             .into(),
@@ -2972,5 +2976,86 @@ mod tests {
                 .any(|(_, node)| node.is_expanded() == Some(false)),
             "controlled ExpanderRow with enable_switch(true) keeps expanded state"
         );
+    }
+
+    fn collect_ring_rects<M>(
+        node: &Node<M>,
+        found: &mut Vec<(meridian_canvas::Rect, crate::tree::Place)>,
+    ) {
+        if let Some((_, meridian_canvas::NodeData::Rectangle(rect))) = &node.sent.ring {
+            found.push((rect.rect, node.place));
+        }
+        for child in &node.children {
+            collect_ring_rects(child, found);
+        }
+    }
+
+    #[test]
+    fn entry_pill_focus_rings_stay_within_bounds_like_spin_button() {
+        use meridian_style::{Choices, Style};
+
+        use crate::draw::{Ids, drawn_with};
+
+        let style = Style::new(Choices::default());
+        let steps = Steps::new(0.0, 10.0, 1.0);
+        let cases: Vec<(&str, crate::View<()>)> = vec![
+            ("spin_button", super::spin_button(1.0, steps, |_| ()).into()),
+            (
+                "entry_row",
+                super::entry_row("Display Name", crate::entry("Alice")).into(),
+            ),
+            (
+                "spin_row",
+                super::spin_row("Port", 1.0, steps, |_| ()).into(),
+            ),
+            (
+                "search_entry",
+                super::search_entry("", "Search", |_| ()).into(),
+            ),
+            ("text_area", super::text_area("Notes").into()),
+            (
+                "color_chooser",
+                crate::dialog::color_chooser("Color", None, "#112233", |_| (), |_| (), ()),
+            ),
+        ];
+
+        for (name, view) in cases {
+            let mut node = drawn(view.styled_in(&style), 400.0, 400.0);
+            let mut focus = crate::focus::Focus::default();
+            let mut typesetter = meridian_text::Typesetter::default();
+            focus.keyboard(true);
+            focus.show();
+            let entry_id = find_entry_id(&node).expect("entry inside pill");
+            focus.focus_on(entry_id);
+            focus.mark(&mut node);
+            drawn_with(
+                &mut node,
+                &mut typesetter,
+                &mut Ids::default(),
+                &mut Vec::new(),
+            );
+
+            let mut rings = Vec::new();
+            collect_ring_rects(&node, &mut rings);
+            assert!(!rings.is_empty(), "{name}: expected a drawn focus ring");
+            for (ring, place) in rings {
+                assert!(
+                    ring.x >= 0.0
+                        && ring.y >= 0.0
+                        && (ring.width - place.width).abs() < 0.01
+                        && (ring.height - place.height).abs() < 0.01,
+                    "{name}: focus ring {ring:?} must stay within pill bounds {}x{}",
+                    place.width,
+                    place.height
+                );
+            }
+        }
+    }
+
+    fn find_entry_id<M>(node: &Node<M>) -> Option<meridian_canvas::NodeId> {
+        if matches!(node.shown, crate::tree::Shown::Entry(_)) {
+            return crate::input::id_of(node);
+        }
+        node.children.iter().find_map(find_entry_id)
     }
 }
