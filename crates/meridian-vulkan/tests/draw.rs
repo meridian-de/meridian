@@ -1743,3 +1743,57 @@ fn warm_shared_block_steps_reuses_retains_reserve_and_frees_on_pressure() {
     renderer.let_go_of_spares(until);
     assert_eq!(renderer.gpu_memory().1, 0);
 }
+
+#[test]
+fn partial_draw_into_fresh_texture_clears_uncovered_pixels() {
+    let gpu = gpu();
+    let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");
+    let size = (64, 64);
+
+    // Fill and free a suballocated texture so the next one reuses dirty bytes.
+    let prior = renderer
+        .create_texture(ABGR, size, "prior")
+        .expect("prior texture");
+    let mut fill = renderer.frame(&prior, size).expect("fill frame");
+    fill.solid(
+        projection(size),
+        &[whole(size)],
+        [1.0, 0.0, 0.0, 1.0],
+        false,
+    );
+    fill.finish().expect("fill finished");
+    let _ = read(&mut renderer, &prior);
+    drop(prior);
+    renderer.keep_awake().expect("reap finished runs");
+    assert_eq!(renderer.gpu_memory().0.len(), 0, "prior slot is free");
+
+    let fresh = renderer
+        .create_texture(ABGR, size, "fresh")
+        .expect("fresh texture");
+    let mut partial = renderer.frame(&fresh, size).expect("partial frame");
+    partial.within(
+        Region {
+            x: 0,
+            y: 0,
+            width: 32,
+            height: 32,
+        },
+        false,
+    );
+    partial.solid(
+        projection(size),
+        &[[0.0, 0.0, 16.0, 16.0]],
+        [0.0, 1.0, 0.0, 1.0],
+        false,
+    );
+    partial.finish().expect("partial finished");
+
+    let pixels = read(&mut renderer, &fresh);
+    let at = |x: usize, y: usize| -> [u8; 4] {
+        let base = (y * 64 + x) * 4;
+        pixels[base..base + 4].try_into().expect("four bytes")
+    };
+    assert_eq!(at(8, 8), [0, 255, 0, 255]);
+    assert_eq!(at(24, 24), [0, 0, 0, 0]);
+    assert_eq!(at(48, 48), [0, 0, 0, 0]);
+}

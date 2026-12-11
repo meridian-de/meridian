@@ -449,17 +449,20 @@ impl Frame<'_> {
             .iter()
             .map(|texture| before(&mut recording, texture, Use::Sampled))
             .collect();
-        barriers.push(before(&mut recording, &target, Use::Target));
+        let target_barrier = before(&mut recording, &target, Use::Target);
+        let target_undefined = target_barrier.old_layout == vk::ImageLayout::UNDEFINED;
+        barriers.push(target_barrier);
         renderer.barriers(buffer, &barriers);
         for texture in &sampled {
             recording.touch(texture, Use::Sampled);
         }
         recording.touch(&target, Use::Target);
 
+        let pass = pass_area(target.size(), size, area, target_undefined);
         record(
             renderer,
             buffer,
-            (&target, size, area),
+            (&target, size, pass),
             &draws,
             &pipelines,
             &sampled,
@@ -561,28 +564,21 @@ unsafe fn push_sets(
     }
 }
 
-fn record(
-    renderer: &Renderer,
-    buffer: vk::CommandBuffer,
-    (target, size, within): (&Texture, (u32, u32), Option<(Region, bool)>),
-    draws: &[Draw],
-    pipelines: &[(vk::Pipeline, Option<Ycbcr>)],
-    sampled: &[Texture],
-    (arena, base): (vk::Buffer, usize),
-) {
-    let raw = &renderer.device().device;
+struct PassArea {
+    load: vk::AttachmentLoadOp,
+    render_area: vk::Rect2D,
+    scissor: vk::Rect2D,
+}
+
+fn pass_area(
+    target_size: (u32, u32),
+    size: (u32, u32),
+    within: Option<(Region, bool)>,
+    target_undefined: bool,
+) -> PassArea {
     let (width, height) = size;
-    let load = if within.is_some_and(|(_, covered)| covered) {
-        vk::AttachmentLoadOp::DONT_CARE
-    } else {
-        vk::AttachmentLoadOp::LOAD
-    };
-    let attachments = [vk::RenderingAttachmentInfo::default()
-        .image_view(target.drawn_view())
-        .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
-        .load_op(load)
-        .store_op(vk::AttachmentStoreOp::STORE)];
-    let bounds = within.map_or_else(
+    let (target_width, target_height) = target_size;
+    let scissor = within.map_or_else(
         || vk::Rect2D::default().extent(vk::Extent2D { width, height }),
         |(within, _)| {
             vk::Rect2D::default()
@@ -596,8 +592,57 @@ fn record(
                 })
         },
     );
+    let full_covered = within.is_some_and(|(area, covered)| {
+        covered
+            && area.x == 0
+            && area.y == 0
+            && area.width == target_width
+            && area.height == target_height
+    });
+    // Loading an UNDEFINED target reads uninitialized memory or compression
+    // metadata; clear the full image once on first partial use while keeping
+    // the caller's scissor bounds.
+    let (load, render_area) = if target_undefined && !full_covered {
+        (
+            vk::AttachmentLoadOp::CLEAR,
+            vk::Rect2D::default().extent(vk::Extent2D {
+                width: target_width,
+                height: target_height,
+            }),
+        )
+    } else if within.is_some_and(|(_, covered)| covered) {
+        (vk::AttachmentLoadOp::DONT_CARE, scissor)
+    } else {
+        (vk::AttachmentLoadOp::LOAD, scissor)
+    };
+    PassArea {
+        load,
+        render_area,
+        scissor,
+    }
+}
+
+fn record(
+    renderer: &Renderer,
+    buffer: vk::CommandBuffer,
+    (target, size, pass): (&Texture, (u32, u32), PassArea),
+    draws: &[Draw],
+    pipelines: &[(vk::Pipeline, Option<Ycbcr>)],
+    sampled: &[Texture],
+    (arena, base): (vk::Buffer, usize),
+) {
+    let raw = &renderer.device().device;
+    let (width, height) = size;
+    let attachments = [vk::RenderingAttachmentInfo::default()
+        .image_view(target.drawn_view())
+        .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+        .load_op(pass.load)
+        .store_op(vk::AttachmentStoreOp::STORE)
+        .clear_value(vk::ClearValue {
+            color: vk::ClearColorValue { float32: [0.0; 4] },
+        })];
     let rendering = vk::RenderingInfo::default()
-        .render_area(bounds)
+        .render_area(pass.render_area)
         .layer_count(1)
         .color_attachments(&attachments);
     let format = target.format().vk;
@@ -620,7 +665,7 @@ fn record(
                 max_depth: 1.0,
             }],
         );
-        raw.cmd_set_scissor(buffer, 0, &[bounds]);
+        raw.cmd_set_scissor(buffer, 0, &[pass.scissor]);
         if arena != vk::Buffer::null() {
             raw.cmd_bind_vertex_buffers(buffer, 0, &[arena], &[base as u64]);
         }

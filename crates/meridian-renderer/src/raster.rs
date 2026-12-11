@@ -245,16 +245,24 @@ impl Rasterizer {
             .filter(|(shape, _)| !shape.size.is_empty())
             .flat_map(|(shape, at)| bands(shape, in_scratch(Rectangle::new(*at, shape.size)).loc))
             .collect();
-        let cleared: Vec<_> = rects.iter().copied().map(in_scratch).collect();
         let (width, height) = scratch.size();
         let scratch_size = Size::from((width.cast_signed(), height.cast_signed()));
+        // Clear the whole batch extent plus a 1-px guard border so bilinear
+        // sampling on shape edges never reads NaN or stale winding sums from gaps.
+        let clear = Rectangle::from_size(
+            (
+                region.size.w.saturating_add(1).min(scratch_size.w),
+                region.size.h.saturating_add(1).min(scratch_size.h),
+            )
+                .into(),
+        );
         let drawn = Drawn {
-            damage: cleared.clone(),
+            damage: vec![clear],
             draws: summed
                 .iter()
                 .map(|element| (element, vec![element.geometry]))
                 .collect(),
-            clear: cleared,
+            clear: vec![clear],
             held: Vec::new(),
         };
         let mut frame = renderer.frame(&scratch, scratch.size())?;
@@ -621,5 +629,105 @@ mod tests {
             assert!(at(x, 4).abs_diff(128) <= 1, "{x}: {}", at(x, 4));
         }
         assert_eq!(at(300, 9), 0);
+    }
+
+    #[test]
+    fn gaps_in_scratch_do_not_bleed_into_batched_shapes() {
+        let mut gpu = crate::gpu::testing::Gpu::any().expect("a GPU");
+        let target = crate::gpu::texture_of(
+            &mut gpu.renderer,
+            "raster target",
+            DrmFourcc::R8,
+            (128, 128),
+        )
+        .expect("target");
+        let mut raster = Rasterizer::default();
+        // Non-power-of-two height mirrors a shelf batch whose texture
+        // coordinates can sample an adjacent gap texel on boundary rows.
+        let scratch = raster
+            .scratch(&mut gpu.renderer, Size::from((80, 63)))
+            .expect("scratch");
+        let (sw, sh) = scratch.size();
+        for poison in [[f32::NAN; 4], [60_000.0, 0.0, 0.0, 0.0]] {
+            let mut frame = gpu.renderer.frame(&scratch, (sw, sh)).expect("frame");
+            let proj = [[2.0 / sw as f32, 0.0], [0.0, 2.0 / sh as f32], [-1.0, -1.0]];
+            frame.solid(proj, &[[0.0, 0.0, sw as f32, sh as f32]], poison, false);
+            frame.finish().expect("poisoned scratch");
+
+            let mut upper = Outline::default();
+            rectangle(&mut upper, 2.0, 2.0, 12.0, 12.0);
+            let upper_lines = upper.lines();
+            let mut lower = Outline::default();
+            rectangle(&mut lower, 2.0, 2.0, 16.0, 20.0);
+            let lower_lines = lower.lines();
+            let shapes = [
+                (
+                    Shape {
+                        lines: &upper_lines,
+                        size: Size::from((16, 16)),
+                        rule: Rule::NonZero,
+                    },
+                    Point::from((0, 0)),
+                ),
+                (
+                    Shape {
+                        lines: &lower_lines,
+                        size: Size::from((20, 24)),
+                        rule: Rule::NonZero,
+                    },
+                    Point::from((0, 25)),
+                ),
+                (
+                    Shape {
+                        lines: &lower_lines,
+                        size: Size::from((20, 24)),
+                        rule: Rule::NonZero,
+                    },
+                    Point::from((25, 25)),
+                ),
+            ];
+            raster
+                .rasterize(&mut gpu.renderer, &target, &shapes)
+                .expect("rasterized");
+
+            for origin in [(0, 25), (25, 25)] {
+                let image = crate::gpu::testing::read(
+                    &mut gpu.renderer,
+                    &target,
+                    Rectangle::new(origin.into(), (20, 24).into()),
+                )
+                .expect("read back");
+                let pixels: Vec<u8> = image
+                    .pixels
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|pixel| pixel[0])
+                    .collect();
+                for x in 0..20usize {
+                    assert_eq!(
+                        pixels[x], 0,
+                        "poison={poison:?} origin={origin:?} top padding x={x}"
+                    );
+                    assert_eq!(
+                        pixels[23 * 20 + x],
+                        0,
+                        "poison={poison:?} origin={origin:?} bottom padding x={x}"
+                    );
+                }
+                for y in 0..24usize {
+                    assert_eq!(
+                        pixels[y * 20],
+                        0,
+                        "poison={poison:?} origin={origin:?} left padding y={y}"
+                    );
+                    assert_eq!(
+                        pixels[y * 20 + 19],
+                        0,
+                        "poison={poison:?} origin={origin:?} right padding y={y}"
+                    );
+                }
+            }
+        }
     }
 }
