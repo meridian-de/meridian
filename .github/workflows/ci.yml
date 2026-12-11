@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
   # Weekly, for advisories published since the last push, and against Rawhide, for what
   # the next Fedora's libraries and toolchain will break.
@@ -123,3 +124,21 @@ jobs:
       - uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
         with:
           advanced-security: false
+
+  release:
+    name: Release
+    needs: [check, unit-test, msrv, deny, workflows]
+    if: startsWith(github.ref, 'refs/tags/v')
+    uses: $/.github/workflows/release.yml
+    permissions:
+      contents: write
+
+  copr:
+    name: Copr
+    needs: release
+    if: startsWith(github.ref, 'refs/tags/v')
+    uses: $/.github/workflows/copr.yml
+    permissions:
+      contents: read
+    secrets:
+      COPR_WEBHOOK: ${{ secrets.COPR_WEBHOOK }}
