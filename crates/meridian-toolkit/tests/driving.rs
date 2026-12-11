@@ -775,3 +775,91 @@ fn sender_clipboard_copies_and_reads_text_image_and_files() {
     assert_eq!(app.with(|a| a.read_images.clone()), vec![None, Some(image)]);
     assert_eq!(app.with(|a| a.read_files.clone()), vec![None, Some(files)]);
 }
+
+struct SearchComboApp {
+    choices: Vec<meridian_toolkit::Choice>,
+    chosen: Option<usize>,
+    search: String,
+    closed: usize,
+}
+
+#[derive(Debug, Clone)]
+enum SearchComboMsg {
+    Searched(String),
+    Picked(usize),
+    Closed,
+}
+
+impl App for SearchComboApp {
+    type Message = SearchComboMsg;
+
+    fn update(&mut self, message: SearchComboMsg) {
+        match message {
+            SearchComboMsg::Searched(text) => self.search = text,
+            SearchComboMsg::Picked(index) => self.chosen = Some(index),
+            SearchComboMsg::Closed => self.closed += 1,
+        }
+    }
+
+    fn body(&self, _: &Context) -> Body<SearchComboMsg> {
+        let row = meridian_toolkit::search_combo_row(
+            "Device",
+            &self.choices,
+            self.chosen,
+            &self.search,
+            SearchComboMsg::Searched,
+            SearchComboMsg::Picked,
+        )
+        .on_close(SearchComboMsg::Closed);
+        Body::page(Page::new(meridian_toolkit::card_list([row])).title("Hardware"))
+    }
+}
+
+#[test]
+fn search_combo_row_return_picks_first_match_and_ignores_empty_matches() {
+    let mut app = AppDriver::new(|_| SearchComboApp {
+        choices: vec![
+            meridian_toolkit::Choice::new("CPU"),
+            meridian_toolkit::Choice::new("GPU"),
+            meridian_toolkit::Choice::new("NPU"),
+        ],
+        chosen: Some(0),
+        search: String::new(),
+        closed: 0,
+    });
+
+    app.press("Device");
+    assert!(app.shows("Search"), "popover should open with search entry");
+
+    // Zero matches: Return leaves the popover open and selection unchanged.
+    app.type_into("Search", "ZZZ");
+    app.shortcut("Return");
+    assert!(
+        app.shows("Search"),
+        "zero-match Return must keep popover open"
+    );
+    assert_eq!(app.with(|a| (a.chosen, a.closed)), (Some(0), 0));
+
+    // Matching filter: Return selects the first matching choice and closes.
+    app.type_into("Search", "GPU");
+    app.shortcut("Return");
+    assert_eq!(app.with(|a| (a.chosen, a.closed)), (Some(1), 1));
+    assert!(
+        !app.shows("Search"),
+        "popover should close after Return picks"
+    );
+
+    // Highlighted choice via Tab into list + Down: Return selects it and closes.
+    app.press("Device");
+    app.type_into("Search", "PU");
+    app.shortcut("Tab");
+    app.shortcut("Tab");
+    app.shortcut("Down");
+    app.shortcut("Down");
+    app.shortcut("Return");
+    assert_eq!(app.with(|a| (a.chosen, a.closed)), (Some(2), 2));
+    assert!(
+        !app.shows("Search"),
+        "popover should close after Return picks highlighted item"
+    );
+}

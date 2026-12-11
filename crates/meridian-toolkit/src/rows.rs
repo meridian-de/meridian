@@ -925,59 +925,66 @@ pub fn search_combo_row<M: 'static>(
     }
     let menu = several.then(|| {
         let wanted = search.trim().to_lowercase();
-        let items = choices.iter().enumerate().filter_map(|(at, choice)| {
-            if !wanted.is_empty() && !choice.name.to_lowercase().contains(&wanted) {
-                return None;
-            }
-            let mut parts: Vec<View<M>> = choice
-                .icon
-                .iter()
-                .map(|icon| desktop_icon(icon, CHOICE_ICON))
-                .collect();
-            parts.push(
-                label(choice.name.clone())
-                    .ellipsize()
-                    .align(Align::Start, Align::Center)
-                    .expand_width()
-                    .into(),
-            );
-            parts.push(
-                icon("object-select-symbolic", 16.0)
-                    .opacity(if Some(at) == chosen { 1.0 } else { 0.0 })
-                    .into(),
-            );
-            Some(
-                View::from(
-                    crate::overlay![row(parts).spacing(8.0).margin(Insets {
-                        top: 0.0,
-                        right: MENU_ROW_SIDES,
-                        bottom: 0.0,
-                        left: MENU_ROW_SIDES,
-                    })]
-                    .min_size(0.0, crate::menu::item_height()),
+        let mut first_match = None;
+        let items: Vec<View<M>> = choices
+            .iter()
+            .enumerate()
+            .filter_map(|(at, choice)| {
+                if !wanted.is_empty() && !choice.name.to_lowercase().contains(&wanted) {
+                    return None;
+                }
+                first_match.get_or_insert(at);
+                let mut parts: Vec<View<M>> = choice
+                    .icon
+                    .iter()
+                    .map(|icon| desktop_icon(icon, CHOICE_ICON))
+                    .collect();
+                parts.push(
+                    label(choice.name.clone())
+                        .ellipsize()
+                        .align(Align::Start, Align::Center)
+                        .expand_width()
+                        .into(),
+                );
+                parts.push(
+                    icon("object-select-symbolic", 16.0)
+                        .opacity(if Some(at) == chosen { 1.0 } else { 0.0 })
+                        .into(),
+                );
+                Some(
+                    View::from(
+                        crate::overlay![row(parts).spacing(8.0).margin(Insets {
+                            top: 0.0,
+                            right: MENU_ROW_SIDES,
+                            bottom: 0.0,
+                            left: MENU_ROW_SIDES,
+                        })]
+                        .min_size(0.0, crate::menu::item_height()),
+                    )
+                    .styled(crate::menu::item_corners)
+                    .hover_background(paint::ROW_HOVER)
+                    .pressed_background(paint::LIST_ROW_PRESSED)
+                    .color_transition(Spring::QUICK)
+                    .on_press(picked(at))
+                    .accessible_name(choice.name.clone())
+                    .role(Role::MenuItemRadio)
+                    .toggled(Some(at) == chosen)
+                    .key(("choice", at)),
                 )
-                .styled(crate::menu::item_corners)
-                .hover_background(paint::ROW_HOVER)
-                .pressed_background(paint::LIST_ROW_PRESSED)
-                .color_transition(Spring::QUICK)
-                .on_press(picked(at))
-                .accessible_name(choice.name.clone())
-                .role(Role::MenuItemRadio)
-                .toggled(Some(at) == chosen)
-                .key(("choice", at)),
-            )
-        });
+            })
+            .collect();
         let list = scroll(
             Axis::Down,
             column(items).arrow_navigation().role(Role::Menu),
         )
         .max_content_size(SEARCHED_LIST);
-        let menu = crate::column![
-            search_entry(search, "", searched).autofocus().key("search"),
-            list.key("list"),
-        ]
-        .spacing(MENU_PADDING)
-        .margin(Insets::all(MENU_PADDING));
+        let mut filter = search_entry(search, "", searched).autofocus().key("search");
+        if let Some(at) = first_match {
+            filter = filter.on_submit(picked(at));
+        }
+        let menu = crate::column![filter, list.key("list")]
+            .spacing(MENU_PADDING)
+            .margin(Insets::all(MENU_PADDING));
         View::from(
             crate::overlay![menu]
                 .min_size(SEARCHED_MENU_WIDTH, 0.0)
