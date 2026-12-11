@@ -375,22 +375,30 @@ impl Drawing<'_> {
         }
         visible_links.sort_unstable_by_key(|link| link.start);
         visible_spans.sort_unstable_by_key(|&(order, span)| (span.range.start, order));
-        let (buckets, underline_buckets) = classify_spots(
+        let link_color = alpha(self.link, dim);
+        let underline_buckets = classify_underlines(
             &set.spots,
             &visible_links,
             &visible_spans,
             base_color,
             self.foreground,
-            alpha(self.link, dim),
+            link_color,
             dim,
         );
-        if buckets.is_empty() && underline_buckets.is_empty() {
+        let (plain, colored_buckets) = partition_runs(
+            set,
+            &visible_links,
+            &visible_spans,
+            base_color,
+            self.foreground,
+            link_color,
+            dim,
+        );
+        if colored_buckets.is_empty() && underline_buckets.is_empty() {
             return self.glyphs(set, origin, base_color);
         }
-        let spot_rows = build_spot_lines(&buckets);
-        let (plain, bucket_sets) = partition_runs(set, &spot_rows, buckets.len());
         let mut nodes = self.glyphs(&plain, origin, base_color);
-        for ((bucket_color, _), colored) in buckets.iter().zip(bucket_sets.iter()) {
+        for (bucket_color, colored) in &colored_buckets {
             nodes.extend(self.glyphs(colored, origin, *bucket_color));
         }
         for (line_color, spots) in &underline_buckets {
@@ -710,12 +718,6 @@ fn fitted(source: Rect, place: Place) -> Rect {
 
 type ColorBucket<'a> = (Color, Vec<&'a Spot>);
 
-struct SpotLine {
-    top: f32,
-    bottom: f32,
-    spots: Vec<(f32, f32, usize)>,
-}
-
 fn visible_byte_range(spots: &[Spot]) -> Option<(usize, usize)> {
     spots
         .iter()
@@ -740,28 +742,28 @@ fn push_bucket<'a>(buckets: &mut Vec<ColorBucket<'a>>, color: Color, spot: &'a S
     }
 }
 
-fn classify_spots<'a>(
-    spots: &'a [Spot],
+fn resolve_ranges(
+    ranges: &[std::ops::Range<usize>],
     links: &[&std::ops::Range<usize>],
     spans: &[(usize, &view::TextSpan)],
     base_color: Color,
     foreground: Color,
     link_color: Color,
     dim: f32,
-) -> (Vec<ColorBucket<'a>>, Vec<ColorBucket<'a>>) {
-    let mut order: Vec<usize> = (0..spots.len())
-        .filter(|&i| !spots[i].text.is_empty())
+) -> Vec<Option<(Color, bool)>> {
+    let mut order: Vec<usize> = (0..ranges.len())
+        .filter(|&i| !ranges[i].is_empty())
         .collect();
-    order.sort_unstable_by_key(|&i| spots[i].text.start);
+    order.sort_unstable_by_key(|&i| ranges[i].start);
 
-    let mut resolved: Vec<Option<(Color, bool)>> = vec![None; spots.len()];
+    let mut resolved: Vec<Option<(Color, bool)>> = vec![None; ranges.len()];
     let mut link_cursor = 0_usize;
     let mut span_cursor = 0_usize;
     let mut active_links: Vec<&std::ops::Range<usize>> = Vec::new();
     let mut active_spans: Vec<(usize, &view::TextSpan)> = Vec::new();
 
-    for spot_idx in order {
-        let range = &spots[spot_idx].text;
+    for idx in order {
+        let range = &ranges[idx];
         while link_cursor < links.len() && links[link_cursor].start <= range.start {
             if links[link_cursor].end > range.start {
                 active_links.push(links[link_cursor]);
@@ -778,7 +780,7 @@ fn classify_spots<'a>(
             span_cursor += 1;
         }
         active_spans.retain(|(_, span)| span.range.end > range.start);
-        resolved[spot_idx] = if is_link {
+        resolved[idx] = if is_link {
             let color = resolve_spot_span(&active_spans, range, link_color, foreground, dim)
                 .map_or(link_color, |(c, _)| c);
             Some((color, true))
@@ -786,19 +788,29 @@ fn classify_spots<'a>(
             resolve_spot_span(&active_spans, range, base_color, foreground, dim)
         };
     }
+    resolved
+}
 
-    let mut buckets = Vec::new();
+fn classify_underlines<'a>(
+    spots: &'a [Spot],
+    links: &[&std::ops::Range<usize>],
+    spans: &[(usize, &view::TextSpan)],
+    base_color: Color,
+    foreground: Color,
+    link_color: Color,
+    dim: f32,
+) -> Vec<ColorBucket<'a>> {
+    let ranges: Vec<std::ops::Range<usize>> = spots.iter().map(|spot| spot.text.clone()).collect();
+    let resolved = resolve_ranges(
+        &ranges, links, spans, base_color, foreground, link_color, dim,
+    );
     let mut underline_buckets = Vec::new();
     for (spot, entry) in spots.iter().zip(resolved) {
-        let Some((color, underlined)) = entry else {
-            continue;
-        };
-        push_bucket(&mut buckets, color, spot);
-        if underlined {
+        if let Some((color, true)) = entry {
             push_bucket(&mut underline_buckets, color, spot);
         }
     }
-    (buckets, underline_buckets)
+    underline_buckets
 }
 
 fn resolve_spot_span(
@@ -824,66 +836,67 @@ fn resolve_spot_span(
     (chosen.is_some() || underlined).then(|| (chosen.map_or(base_color, |(_, c)| c), underlined))
 }
 
-fn build_spot_lines(buckets: &[ColorBucket<'_>]) -> Vec<SpotLine> {
-    let mut lines: Vec<SpotLine> = Vec::new();
-    for (bucket_idx, (_, spots)) in buckets.iter().enumerate() {
-        for spot in spots {
-            let entry = (spot.left, spot.right, bucket_idx);
-            if let Some(line) = lines.iter_mut().find(|line| {
-                line.top.to_bits() == spot.top.to_bits()
-                    && line.bottom.to_bits() == spot.bottom.to_bits()
-            }) {
-                line.spots.push(entry);
-            } else {
-                lines.push(SpotLine {
-                    top: spot.top,
-                    bottom: spot.bottom,
-                    spots: vec![entry],
-                });
-            }
-        }
+fn color_bucket_index(buckets: &mut Vec<(Color, Set)>, color: Color, template: &Set) -> usize {
+    let key = color.map(f32::to_bits);
+    if let Some(idx) = buckets
+        .iter()
+        .position(|(existing, _)| existing.map(f32::to_bits) == key)
+    {
+        return idx;
     }
-    lines.sort_unstable_by(|a, b| a.top.total_cmp(&b.top));
-    for line in &mut lines {
-        line.spots.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
-    }
-    lines
+    buckets.push((
+        color,
+        Set {
+            width: template.width,
+            height: template.height,
+            runs: Vec::new(),
+            spots: Vec::new(),
+        },
+    ));
+    buckets.len() - 1
 }
 
-fn bucket_at(lines: &[SpotLine], x: f32, y: f32) -> Option<usize> {
-    let start = lines.partition_point(|line| line.bottom <= y);
-    for line in &lines[start..] {
-        if line.top > y {
-            break;
-        }
-        if y >= line.bottom {
-            continue;
-        }
-        let end = line.spots.partition_point(|&(left, _, _)| left <= x);
-        for &(left, right, bucket) in line.spots[..end].iter().rev() {
-            if x >= left && x < right {
-                return Some(bucket);
-            }
-        }
-    }
-    None
-}
-
-fn partition_runs(set: &Set, lines: &[SpotLine], bucket_count: usize) -> (Set, Vec<Set>) {
-    let empty_set = || Set {
+fn partition_runs(
+    set: &Set,
+    links: &[&std::ops::Range<usize>],
+    spans: &[(usize, &view::TextSpan)],
+    base_color: Color,
+    foreground: Color,
+    link_color: Color,
+    dim: f32,
+) -> (Set, Vec<(Color, Set)>) {
+    let ranges: Vec<std::ops::Range<usize>> = set
+        .runs
+        .iter()
+        .flat_map(|run| run.glyphs.iter().map(meridian_text::Glyph::text))
+        .collect();
+    let resolved = resolve_ranges(
+        &ranges, links, spans, base_color, foreground, link_color, dim,
+    );
+    let base_key = base_color.map(f32::to_bits);
+    let mut plain = Set {
         width: set.width,
         height: set.height,
         runs: Vec::new(),
         spots: Vec::new(),
     };
-    let mut plain = empty_set();
-    let mut colored: Vec<Set> = (0..bucket_count).map(|_| empty_set()).collect();
+    let mut colored: Vec<(Color, Set)> = Vec::new();
+    let mut cursor = 0_usize;
+
     for run in &set.runs {
         let mut plain_glyphs = Vec::new();
-        let mut bucket_glyphs: Vec<Vec<meridian_text::Glyph>> = vec![Vec::new(); bucket_count];
+        let mut bucket_glyphs: Vec<Vec<meridian_text::Glyph>> = vec![Vec::new(); colored.len()];
         for glyph in &run.glyphs {
-            if let Some(bucket) = bucket_at(lines, glyph.x, glyph.y) {
-                bucket_glyphs[bucket].push(*glyph);
+            let entry = resolved[cursor];
+            cursor += 1;
+            if let Some((color, _)) = entry
+                && color.map(f32::to_bits) != base_key
+            {
+                let idx = color_bucket_index(&mut colored, color, set);
+                if bucket_glyphs.len() < colored.len() {
+                    bucket_glyphs.resize_with(colored.len(), Vec::new);
+                }
+                bucket_glyphs[idx].push(*glyph);
             } else {
                 plain_glyphs.push(*glyph);
             }
@@ -893,7 +906,7 @@ fn partition_runs(set: &Set, lines: &[SpotLine], bucket_count: usize) -> (Set, V
             next.glyphs = plain_glyphs;
             plain.runs.push(next);
         }
-        for (bucket_set, glyphs) in colored.iter_mut().zip(bucket_glyphs) {
+        for ((_, bucket_set), glyphs) in colored.iter_mut().zip(bucket_glyphs) {
             if !glyphs.is_empty() {
                 let mut next = run.clone();
                 next.glyphs = glyphs;
@@ -945,5 +958,107 @@ mod tests {
         assert!((flat_dst.height - 225.0).abs() <= 0.01);
         assert!(flat_dst.x.abs() <= 0.01);
         assert!((flat_dst.y - 288.0).abs() <= 1.0, "y {}", flat_dst.y);
+    }
+
+    #[test]
+    fn styled_glyphs_attribute_negative_offset_combining_and_boundary_glyphs_by_cluster() {
+        let mut typesetter = meridian_text::Typesetter::default();
+        let text = "ae\u{0301}bc";
+        let mut set = typesetter.set(text, &meridian_text::Font::BODY, None);
+        assert!(!set.runs.is_empty());
+
+        // Simulate negative HarfBuzz x-offset on the second cluster ("e\u{0301}") and
+        // 1-ULP boundary drift on the third cluster ("b").
+        let accent_spot = set
+            .spots
+            .iter()
+            .find(|spot| spot.text == (1..4))
+            .expect("combining cluster spot")
+            .clone();
+        let b_spot = set
+            .spots
+            .iter()
+            .find(|spot| spot.text == (4..5))
+            .expect("b spot")
+            .clone();
+
+        let mut moved_accent = false;
+        let mut moved_b = false;
+        for run in &mut set.runs {
+            for glyph in &mut run.glyphs {
+                if !moved_accent && glyph.x >= accent_spot.left && glyph.x < accent_spot.right {
+                    glyph.x = accent_spot.left - 1.5;
+                    moved_accent = true;
+                } else if !moved_b && glyph.x >= b_spot.left && glyph.x < b_spot.right {
+                    glyph.x = b_spot.left.next_down();
+                    moved_b = true;
+                }
+            }
+        }
+        assert!(moved_accent && moved_b);
+
+        let red = [1.0, 0.0, 0.0, 1.0];
+        let green = [0.0, 1.0, 0.0, 1.0];
+        let blue = [0.0, 0.0, 1.0, 1.0];
+        let base = [0.0, 0.0, 0.0, 1.0];
+        let spans = vec![
+            view::TextSpan::new(0..1).color(red),
+            view::TextSpan::new(1..4).color(green),
+            view::TextSpan::new(4..5).color(blue),
+        ];
+
+        let mut fonts = crate::draw::Unnamed;
+        let mut pictures = crate::draw::Framed;
+        let mut ids = crate::draw::Ids::default();
+        let mut edits = Vec::new();
+        let mut drawing = Drawing {
+            typesetter: &mut typesetter,
+            fonts: &mut fonts,
+            pictures: &mut pictures,
+            ids: &mut ids,
+            edits: &mut edits,
+            signals: [base; 3],
+            foreground: base,
+            focus_ring: (base, 1.0),
+            selection: base,
+            link: blue,
+            default_link: blue,
+            transition: None,
+            recolor: None,
+            parent_fade: None,
+            held: false,
+            hover_revealed: false,
+            afresh: false,
+            leaving: crate::draw::Leaving::Allowed,
+            scale: 1.0,
+            now: std::time::Instant::now(),
+            blinks_until: None,
+            surface: None,
+        };
+
+        let nodes = drawing.styled_glyphs(&set, Point::default(), base, &[], &spans, 1.0);
+        let count_color = |target: Color| -> usize {
+            let key = target.map(f32::to_bits);
+            nodes
+                .iter()
+                .filter_map(|node| match node {
+                    NodeData::Text(t) if t.color.map(f32::to_bits) == key => Some(t.glyphs.len()),
+                    _ => None,
+                })
+                .sum()
+        };
+
+        // "a" has 1 glyph (red), "e\u{0301}" has >=1 glyph (green), "b" has 1 glyph (blue), "c" has 1 glyph (base).
+        assert_eq!(count_color(red), 1, "only 'a' belongs in red span");
+        assert!(
+            count_color(green) >= 1,
+            "combining cluster with negative x-offset must stay in green span"
+        );
+        assert_eq!(
+            count_color(blue),
+            1,
+            "1-ULP boundary glyph 'b' must stay in blue span"
+        );
+        assert_eq!(count_color(base), 1, "only 'c' belongs in base color");
     }
 }
