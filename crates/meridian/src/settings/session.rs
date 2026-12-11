@@ -347,6 +347,7 @@ fn read_fonts(look: &mut super::Look, fonts: &meridian_config::groups::Fonts) {
         ("", interface) => Font::from_description(interface).bold(),
         (title, _) => Font::from_description(title),
     };
+    look.monospace_font.clone_from(&fonts.monospace);
     look.hinting = Hinting::parse(fonts.hinting.name());
 }
 

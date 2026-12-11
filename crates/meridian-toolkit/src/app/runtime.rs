@@ -121,7 +121,11 @@ impl<C: Component + 'static> Runtime<C> {
     fn restyle(&self, state: &mut State<C>) {
         self.follow_choices(state, true);
         let (interface, scale) = self.session.text();
-        if state.typesetter.follow_session(&interface, scale) {
+        let monospace = self.session.monospace_font();
+        if state
+            .typesetter
+            .follow_session_fonts(&interface, &monospace, scale)
+        {
             for shown in &mut state.shown {
                 shown.root.retypeset();
             }

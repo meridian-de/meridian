@@ -44,6 +44,11 @@ struct Setting {
 }
 
 impl Typesetter {
+    /// Updates the session monospace font used for [`Font::MONOSPACE`].
+    pub fn follow_monospace(&self, monospace: &str) {
+        self.0.borrow_mut().typesetter.follow_monospace(monospace);
+    }
+
     /// `text` in `font`, a line for each of its lines, each cut short with
     /// an ellipsis where wider than `width`.
     pub fn set(&self, text: &str, font: &Font, width: Option<f64>) -> Text {
