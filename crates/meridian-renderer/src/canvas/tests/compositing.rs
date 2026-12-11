@@ -599,3 +599,256 @@ fn zero_scale_ancestor_disables_resize_without_nan() {
     );
     assert!(drawn.is_empty());
 }
+
+fn green_pixels(pixels: &[u8], width: i32, (x0, y0, x1, y1): (i32, i32, i32, i32)) -> usize {
+    (y0..y1)
+        .flat_map(|y| (x0..x1).map(move |x| ((y * width + x) * 4 + 1) as usize))
+        .filter(|&offset| pixels[offset] > 100)
+        .count()
+}
+
+fn turned_bar_group(at: (f32, f32), turn: f32) -> meridian_canvas::Edit {
+    meridian_canvas::Edit::Node {
+        id: node_id(3),
+        node: NodeData::Group(Group {
+            translation: At { x: at.0, y: at.1 },
+            turn,
+            pivot: At { x: 8.0, y: 8.0 },
+            opacity: 0.62,
+            ..Group::default()
+        }),
+    }
+}
+
+fn tiled_turned_bar_model((width, height): (u32, u32), at: (f32, f32), scroll_y: f32) -> Model {
+    let mut model = Model::default();
+    let mut effects = Vec::new();
+    let clip = meridian_canvas::Clip {
+        rect: Rect {
+            x: 0.0,
+            y: 0.0,
+            width: width as f32,
+            height: height as f32,
+        },
+        radii: [8.0; 4],
+        fade: At { x: 0.0, y: 16.0 },
+    };
+    let bar = Filled {
+        rect: Rect {
+            x: 1.0,
+            y: 5.0,
+            width: 14.0,
+            height: 6.0,
+        },
+        radii: [0.0; 4],
+        color: [0.0, 1.0, 0.0, 1.0],
+        bottom: None,
+        border: None,
+    };
+    let backdrop = Filled {
+        rect: Rect {
+            x: 0.0,
+            y: -20.0,
+            width: width as f32,
+            height: 1400.0,
+        },
+        radii: [0.0; 4],
+        color: [0.0, 0.0, 0.2, 1.0],
+        bottom: None,
+        border: None,
+    };
+    for edit in [
+        meridian_canvas::Edit::Size { width, height },
+        meridian_canvas::Edit::Node {
+            id: node_id(1),
+            node: NodeData::Group(Group {
+                clip: Some(clip),
+                ..Group::default()
+            }),
+        },
+        meridian_canvas::Edit::Node {
+            id: node_id(2),
+            node: NodeData::Group(Group {
+                translation: At {
+                    x: 0.0,
+                    y: scroll_y,
+                },
+                ..Group::default()
+            }),
+        },
+        turned_bar_group(at, 90.0),
+        meridian_canvas::Edit::Node {
+            id: node_id(4),
+            node: NodeData::Rectangle(bar),
+        },
+        meridian_canvas::Edit::Children {
+            group: node_id(3),
+            children: vec![node_id(4)],
+        },
+        meridian_canvas::Edit::Node {
+            id: node_id(5),
+            node: NodeData::Rectangle(backdrop),
+        },
+        meridian_canvas::Edit::Children {
+            group: node_id(2),
+            children: vec![node_id(5), node_id(3)],
+        },
+        meridian_canvas::Edit::Children {
+            group: node_id(1),
+            children: vec![node_id(2)],
+        },
+        meridian_canvas::Edit::Root(Some(node_id(1))),
+    ] {
+        model.tree.apply(edit, &mut effects).expect("applied");
+    }
+    model
+}
+
+fn tile_texture_at(
+    elements: &[crate::OutputElement],
+    origin: Point<i32, crate::geometry::Physical>,
+) -> meridian_vulkan::Texture {
+    elements
+        .iter()
+        .find_map(|element| {
+            (element.geometry.loc == origin).then(|| match &element.draw {
+                crate::scene::Draw::Texture(sampled)
+                | crate::scene::Draw::Effect {
+                    input: crate::scene::Input::Texture(sampled),
+                    ..
+                } => sampled.image.clone(),
+                crate::scene::Draw::Solid(_) | crate::scene::Draw::Effect { .. } => {
+                    panic!("expected tiled texture element")
+                }
+            })
+        })
+        .expect("matching tile element")
+}
+
+#[test]
+fn turned_group_renders_in_offset_tile_and_tile_seam() {
+    let mut gpu = Gpu::any().expect("a GPU");
+    let drawing = (Glyphs::default(), Icons::default(), RefCell::default());
+    let resources = Resources::default();
+    let now = Instant::now();
+
+    let mut offset_tile = tiled_turned_bar_model((1000, 1000), (640.0, 640.0), 0.0);
+    let drawn = elements(
+        &mut offset_tile,
+        &resources,
+        &mut gpu.renderer,
+        at_one(),
+        painting_at(now, &drawing),
+    );
+    assert!(drawn.iter().all(|element| element.kind() != "turned"));
+    let pixels = shown(&mut gpu, drawn);
+    assert!(green_pixels(&pixels, DISPLAY.0, (646, 641, 650, 644)) > 0);
+    assert_eq!(green_pixels(&pixels, DISPLAY.0, (641, 646, 644, 650)), 0);
+
+    let mut scaled_tile = tiled_turned_bar_model((650, 650), (400.0, 400.0), 0.0);
+    let spot = Spot {
+        origin: Point::from((20.0, 30.0)),
+        scale: Scale::from(1.75),
+        alpha: 1.0,
+    };
+    let drawn = elements(
+        &mut scaled_tile,
+        &resources,
+        &mut gpu.renderer,
+        spot,
+        painting_at(now, &drawing),
+    );
+    let pixels = shown(&mut gpu, drawn);
+    assert!(green_pixels(&pixels, DISPLAY.0, (716, 726, 756, 766)) > 0);
+
+    let mut straddling = tiled_turned_bar_model((1000, 1000), (504.0, 504.0), 0.0);
+    let drawn = elements(
+        &mut straddling,
+        &resources,
+        &mut gpu.renderer,
+        at_one(),
+        painting_at(now, &drawing),
+    );
+    let pixels = shown(&mut gpu, drawn);
+    assert!(green_pixels(&pixels, DISPLAY.0, (509, 505, 515, 512)) > 0);
+    assert!(green_pixels(&pixels, DISPLAY.0, (509, 512, 515, 519)) > 0);
+}
+
+fn read_tile_pixels(
+    gpu: &mut Gpu,
+    drawn: &[crate::OutputElement],
+    origin: Point<i32, crate::geometry::Physical>,
+) -> (i32, Vec<u8>) {
+    let tile = tile_texture_at(drawn, origin);
+    let (raw_w, raw_h) = tile.size();
+    let (tile_w, tile_h) = (raw_w.cast_signed(), raw_h.cast_signed());
+    let pixels = crate::gpu::testing::read(
+        &mut gpu.renderer,
+        &tile,
+        Rectangle::from_size(Size::from((tile_w, tile_h))),
+    )
+    .expect("read tile")
+    .pixels;
+    (tile_w, pixels)
+}
+
+#[test]
+fn turned_group_renders_in_scrolled_tile_overhang_past_surface_bounds() {
+    let mut gpu = Gpu::any().expect("a GPU");
+    let drawing = (Glyphs::default(), Icons::default(), RefCell::default());
+    let resources = Resources::default();
+    let now = Instant::now();
+
+    let mut overhang = tiled_turned_bar_model((600, 400), (80.0, 450.0), -10.0);
+    let drawn = elements(
+        &mut overhang,
+        &resources,
+        &mut gpu.renderer,
+        at_one(),
+        painting_at(now, &drawing),
+    );
+    let (tile_w, pixels) = read_tile_pixels(&mut gpu, &drawn, Point::from((0, -10)));
+    assert!(green_pixels(&pixels, tile_w, (86, 451, 90, 454)) > 0);
+    assert_eq!(green_pixels(&pixels, tile_w, (81, 456, 84, 460)), 0);
+}
+
+#[test]
+fn resizing_group_renders_in_scrolled_tile_overhang_past_surface_bounds() {
+    let mut gpu = Gpu::any().expect("a GPU");
+    let drawing = (Glyphs::default(), Icons::default(), RefCell::default());
+    let resources = Resources::default();
+    let now = Instant::now();
+
+    let mut overhang = tiled_turned_bar_model((600, 400), (80.0, 450.0), -10.0);
+    let mut bytes = Vec::new();
+    meridian_canvas::Edit::Node {
+        id: node_id(3),
+        node: NodeData::Group(Group {
+            translation: At { x: 80.0, y: 450.0 },
+            scale: At { x: 0.5, y: 0.5 },
+            opacity: 0.62,
+            ..Group::default()
+        }),
+    }
+    .write(&mut bytes);
+    meridian_canvas::Edit::Animate(meridian_canvas::Animation {
+        node: node_id(3),
+        channel: Channel::Scale,
+        target: [1.0, 1.0, 0.0, 0.0],
+        velocity: None,
+        curve: meridian_canvas::Curve::Spring { response: 1.0 },
+        cookie: 1,
+    })
+    .write(&mut bytes);
+    overhang.apply(&bytes, now, model::Pace::default());
+
+    let drawn = elements(
+        &mut overhang,
+        &resources,
+        &mut gpu.renderer,
+        at_one(),
+        painting_at(now + std::time::Duration::from_millis(50), &drawing),
+    );
+    let (tile_w, pixels) = read_tile_pixels(&mut gpu, &drawn, Point::from((0, -10)));
+    assert!(green_pixels(&pixels, tile_w, (80, 450, 96, 466)) > 0);
+}

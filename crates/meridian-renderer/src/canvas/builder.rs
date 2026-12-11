@@ -226,10 +226,17 @@ impl Building<'_, '_> {
         resize: Option<(Placing, Resize)>,
         turned: bool,
     ) -> (Placing, Rectangle<i32, Physical>) {
+        let whole = || {
+            if self.bounds.is_empty() {
+                self.surface
+            } else {
+                self.bounds.merge(self.surface)
+            }
+        };
         if let Some((rest, _)) = resize {
-            (rest, self.surface)
+            (rest, whole())
         } else if turned {
-            (self.spot.snapped(placing.within(group)), self.surface)
+            (self.spot.snapped(placing.within(group)), whole())
         } else {
             let within = self.kept_in_sight(placing.within(group), group.sticky, placing);
             (self.spot.snapped(within), self.bounds)
