@@ -1,0 +1,2 @@
+enable meridian-dmem.service
+enable meridian-ddc.socket
