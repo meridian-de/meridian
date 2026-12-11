@@ -563,3 +563,46 @@ fn touch_overscroll_damps_past_bounds_and_springs_back_on_release() {
         "releasing overscroll starts spring back to clamped offset"
     );
 }
+
+#[test]
+fn unclipped_rounded_children_inside_scroll_keep_square_window_clip() {
+    let view: View<()> = crate::scroll(
+        crate::Axis::Down,
+        crate::column![
+            empty()
+                .min_size(120.0, 60.0)
+                .radius(18.0)
+                .key("unclipped-row"),
+            empty()
+                .min_size(120.0, 60.0)
+                .radius(18.0)
+                .clip()
+                .key("clipped-row"),
+        ],
+    )
+    .into();
+    let mut canvas = Canvas::new(view);
+    let _ = canvas.draw(None);
+
+    let column = &canvas.root.children[0];
+    let unclipped = &column.children[0];
+    let clipped = &column.children[1];
+
+    let Some((_, NodeData::Group(unclipped_group))) = &unclipped.sent.group else {
+        panic!("expected group for unclipped row");
+    };
+    let unclipped_clip = unclipped_group
+        .clip
+        .as_ref()
+        .expect("scroll window reports bounds for fade tracking");
+    assert_eq!(unclipped_clip.radii, [0.0; 4]);
+
+    let Some((_, NodeData::Group(clipped_group))) = &clipped.sent.group else {
+        panic!("expected group for clipped row");
+    };
+    let clipped_clip = clipped_group
+        .clip
+        .as_ref()
+        .expect("explicit clip stays present");
+    assert_eq!(clipped_clip.radii, [18.0; 4]);
+}

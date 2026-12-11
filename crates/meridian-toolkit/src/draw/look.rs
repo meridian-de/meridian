@@ -105,6 +105,9 @@ pub(super) fn group_of<M>(
         base_opacity
     };
     let turn = effective_turn(node);
+    let own_clip = look.clip && !casts_out(node)
+        || matches!(node.shown, Shown::Entry(_) | Shown::Marquee(_))
+        || matches!(&node.shown, Shown::Scroll(scrolled) if scrolled.paged.is_some());
     NodeData::Group(Group {
         translation,
         scale,
@@ -122,14 +125,15 @@ pub(super) fn group_of<M>(
         filter: filter(look, node.touched),
         opacity,
         // A scroll view's content is cut in a group of its own, under its
-        // bar; pages come and go whole.
-        clip: (look.clip && !casts_out(node)
-            || node.window.is_some()
-            || matches!(node.shown, Shown::Entry(_) | Shown::Marquee(_))
-            || matches!(&node.shown, Shown::Scroll(scrolled) if scrolled.paged.is_some()))
-        .then_some(Clip {
+        // bar; pages come and go whole. Scroll-window descendants only report
+        // rectangular bounds for edge fades unless they clip themselves.
+        clip: (own_clip || node.window.is_some()).then_some(Clip {
             rect: whole,
-            radii: look.drawn_radii(whole.width, whole.height),
+            radii: if own_clip {
+                look.drawn_radii(whole.width, whole.height)
+            } else {
+                [0.0; 4]
+            },
             fade: match &node.shown {
                 Shown::Marquee(_) => Point {
                     x: MARQUEE_FADE,
