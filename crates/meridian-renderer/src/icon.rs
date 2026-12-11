@@ -11,6 +11,8 @@
 //! The widgets' own icons are drawn for Meridian: found before the theme's,
 //! their strokes worked out at once and drawn on the GPU as the rest.
 
+mod watch;
+
 use std::{
     cell::RefCell,
     collections::hash_map::Entry,
@@ -144,6 +146,7 @@ type Key = (Vec<String>, Drawing);
 
 struct Drawn {
     theme: String,
+    revision: u64,
     key: Key,
     pixels: Option<(Picture, bool)>,
     accent: Option<u32>,
@@ -175,6 +178,7 @@ pub struct Icons(RefCell<Kept>);
 
 struct Kept {
     theme: String,
+    theme_revision: u64,
     accent: u32,
     generation: u64,
     loaded: HashMap<Key, Loaded>,
@@ -212,6 +216,7 @@ impl Default for Icons {
         let (sender, drawn) = mpsc::channel();
         Self(RefCell::new(Kept {
             theme: String::new(),
+            theme_revision: IconTheme::revision(),
             accent: 0,
             generation: 0,
             loaded: HashMap::new(),
@@ -357,10 +362,11 @@ impl Icons {
             return (0, 0);
         }
         let kept = &mut *self.0.borrow_mut();
+        kept.sync_revision();
         let mut taken = 0;
         let mut painting = Vec::new();
         while let Ok(drawn) = kept.drawn.try_recv() {
-            if drawn.theme != kept.theme {
+            if drawn.theme != kept.theme || drawn.revision != kept.theme_revision {
                 continue;
             }
             if drawn.accent.is_some_and(|accent| accent != kept.accent) {
@@ -466,11 +472,7 @@ impl Kept {
         }
     }
 
-    fn follow(&mut self, theme: &str) {
-        if self.theme == theme {
-            return;
-        }
-        theme.clone_into(&mut self.theme);
+    fn clear_theme_cache(&mut self) {
         self.changes += 1;
         self.loaded.clear();
         self.coming.clear();
@@ -482,6 +484,24 @@ impl Kept {
             .unwrap_or_else(PoisonError::into_inner)
             .sizes
             .clear();
+    }
+
+    fn sync_revision(&mut self) {
+        let revision = IconTheme::revision();
+        if self.theme_revision != revision {
+            self.theme_revision = revision;
+            self.clear_theme_cache();
+        }
+    }
+
+    fn follow(&mut self, theme: &str) {
+        let revision = IconTheme::revision();
+        if self.theme == theme && self.theme_revision == revision {
+            return;
+        }
+        theme.clone_into(&mut self.theme);
+        self.theme_revision = revision;
+        self.clear_theme_cache();
     }
 
     fn ask(&mut self, names: &[String], drawing: Drawing) -> bool {
@@ -500,6 +520,7 @@ impl Kept {
         {
             let drawn = Drawn {
                 theme: self.theme.clone(),
+                revision: self.theme_revision,
                 key: (names.to_vec(), drawing),
                 pixels: svg::stroked(
                     strokes,
@@ -573,6 +594,8 @@ fn draw_wanted(wanted: &Wanted, sender: &mpsc::Sender<Drawn>, wake: Option<&Wake
             }
         };
         let icons = IconTheme::cached(&theme);
+        watch::follow(&theme, &icons, wake);
+        let revision = icons.loaded_revision();
         let widget = names
             .iter()
             .enumerate()
@@ -601,6 +624,7 @@ fn draw_wanted(wanted: &Wanted, sender: &mpsc::Sender<Drawn>, wake: Option<&Wake
             pixels: made.map(|(picture, symbolic, _)| (picture, symbolic)),
             accent: accented.then_some(accent),
             theme,
+            revision,
             key: (names, drawing),
         };
         if sender.send(drawn).is_err() {
@@ -939,6 +963,99 @@ mod tests {
         let before = icons.changes();
         icons.prepare("Other");
         assert!(icons.changes() > before, "another theme");
+    }
+
+    #[test]
+    fn theme_reload_with_same_name_clears_cached_icons_and_advances_changes() {
+        let icons = Icons::default();
+        icons.prepare("Meridian");
+        let names = vec![
+            "org.example.DemoApp".to_owned(),
+            "application-x-executable-symbolic".to_owned(),
+        ];
+        let drawing = at_one((64, 64));
+        {
+            let mut kept = icons.0.borrow_mut();
+            let used = kept.generation;
+            kept.loaded.insert(
+                (names.clone(), drawing),
+                Loaded {
+                    icon: None,
+                    used,
+                    accented: false,
+                },
+            );
+            kept.coming.insert(names.clone(), drawing);
+            #[cfg(debug_assertions)]
+            kept.warned_missing.insert(names.clone());
+            kept.wanted
+                .asked
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .sizes
+                .insert(("Meridian".to_owned(), names.clone()), drawing);
+        }
+        let before = icons.changes();
+        // Simulate an on-disk reload advancing IconTheme::revision() without
+        // mutating process-global state observed by parallel tests.
+        {
+            let mut kept = icons.0.borrow_mut();
+            kept.theme_revision = kept.theme_revision.wrapping_sub(1);
+        }
+        icons.prepare("Meridian");
+        assert!(
+            icons.changes() > before,
+            "same theme name must advance changes when the theme reloads on disk"
+        );
+        let kept = icons.0.borrow();
+        assert!(kept.loaded.is_empty(), "cached entries cleared on reload");
+        assert!(
+            kept.coming.is_empty(),
+            "in-flight requests cleared on reload"
+        );
+        #[cfg(debug_assertions)]
+        assert!(
+            kept.warned_missing.is_empty(),
+            "missing-icon warnings cleared on reload"
+        );
+        assert!(
+            kept.wanted
+                .asked
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .sizes
+                .is_empty(),
+            "queued worker requests cleared on reload"
+        );
+    }
+
+    #[test]
+    fn stale_revision_drawn_icon_is_discarded_by_take_up() {
+        let mut gpu = crate::gpu::testing::Gpu::any().expect("a GPU");
+        let icons = Icons::default();
+        icons.prepare("Meridian");
+        let stale_revision = icons.0.borrow().theme_revision.wrapping_sub(1);
+        let key = (vec!["demo".to_owned()], at_one((16, 16)));
+        icons
+            .0
+            .borrow()
+            .sender
+            .send(Drawn {
+                theme: "Meridian".to_owned(),
+                revision: stale_revision,
+                key: key.clone(),
+                pixels: None,
+                accent: None,
+            })
+            .expect("send stale drawn");
+        assert_eq!(
+            icons.take_up(&mut gpu.renderer, &mut Rasterizer::default()),
+            (0, 0)
+        );
+        assert!(
+            !icons.0.borrow().loaded.contains_key(&key),
+            "stale-revision result must not enter cache"
+        );
     }
 
     #[test]
