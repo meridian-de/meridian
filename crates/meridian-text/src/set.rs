@@ -19,12 +19,21 @@ pub struct Run {
 }
 
 /// A glyph and where its pen is, its baseline down from the top of the
-/// text, in logical pixels.
+/// text, in logical pixels, with the byte range of its cluster in the text.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Glyph {
     pub id: u32,
     pub x: f32,
     pub y: f32,
+    pub start: usize,
+    pub end: usize,
+}
+
+impl Glyph {
+    #[must_use]
+    pub const fn text(&self) -> Range<usize> {
+        self.start..self.end
+    }
 }
 
 /// Text set: how much room it takes, in logical pixels, its glyphs, and
@@ -101,28 +110,54 @@ impl Set {
         let top = self.height;
         for line in lines {
             let metrics = line.metrics();
+            let line_top = top + metrics.block_min_coord;
+            let line_bottom = top + metrics.block_max_coord;
+            let mut current_run: Option<usize> = None;
+            let mut glyph_ranges: Vec<Range<usize>> = Vec::new();
+            let mut range_cursor = 0_usize;
             for item in line.items() {
                 let PositionedLayoutItem::GlyphRun(glyphs) = item else {
                     continue;
                 };
                 let run = glyphs.run();
                 let font_metrics = run.font_metrics();
-                let line_top = top + metrics.block_min_coord;
-                let line_bottom = top + metrics.block_max_coord;
-                let mut x = glyphs.offset();
-                for cluster in run.visual_clusters() {
-                    let right = x + cluster.advance();
-                    self.spots.push(Spot {
-                        text: kept.of(cluster.text_range(), at),
-                        left: x,
-                        right,
-                        top: line_top,
-                        bottom: line_bottom,
-                        underline: top + glyphs.baseline() - font_metrics.underline_offset,
-                        underline_size: font_metrics.underline_size,
-                    });
-                    x = right;
+                if current_run != Some(run.index()) {
+                    current_run = Some(run.index());
+                    glyph_ranges.clear();
+                    range_cursor = 0;
+                    let mut x = glyphs.offset();
+                    for cluster in run.visual_clusters() {
+                        let right = x + cluster.advance();
+                        let range = kept.of(cluster.text_range(), at);
+                        self.spots.push(Spot {
+                            text: range.clone(),
+                            left: x,
+                            right,
+                            top: line_top,
+                            bottom: line_bottom,
+                            underline: top + glyphs.baseline() - font_metrics.underline_offset,
+                            underline_size: font_metrics.underline_size,
+                        });
+                        for _ in cluster.glyphs() {
+                            glyph_ranges.push(range.clone());
+                        }
+                        x = right;
+                    }
                 }
+                let positioned = glyphs
+                    .positioned_glyphs()
+                    .map(|glyph| {
+                        let range = glyph_ranges.get(range_cursor).cloned().unwrap_or(at..at);
+                        range_cursor += 1;
+                        Glyph {
+                            id: glyph.id,
+                            x: glyph.x,
+                            y: top + glyph.y,
+                            start: range.start,
+                            end: range.end,
+                        }
+                    })
+                    .collect();
                 self.runs.push(Run {
                     font: run.font().clone(),
                     coords: run
@@ -133,14 +168,7 @@ impl Set {
                     size: run.font_size(),
                     top: line_top,
                     bottom: line_bottom,
-                    glyphs: glyphs
-                        .positioned_glyphs()
-                        .map(|glyph| Glyph {
-                            id: glyph.id,
-                            x: glyph.x,
-                            y: top + glyph.y,
-                        })
-                        .collect(),
+                    glyphs: positioned,
                 });
             }
         }

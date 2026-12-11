@@ -295,7 +295,7 @@ impl Editable {
                 para.set
                     .runs
                     .iter()
-                    .filter_map(|run| shift_run(run, para.y_top, band)),
+                    .filter_map(|run| shift_run(run, para.y_top, para.byte_start, band)),
             );
             spots.extend(
                 para.set
@@ -509,7 +509,7 @@ impl Editable {
     }
 }
 
-fn shift_run(run: &Run, y_top: f32, band: Option<(f32, f32)>) -> Option<Run> {
+fn shift_run(run: &Run, y_top: f32, byte_start: usize, band: Option<(f32, f32)>) -> Option<Run> {
     let top = run.top + y_top;
     let bottom = run.bottom + y_top;
     if run.glyphs.is_empty() || band.is_some_and(|(min_y, max_y)| bottom < min_y || top > max_y) {
@@ -518,9 +518,11 @@ fn shift_run(run: &Run, y_top: f32, band: Option<(f32, f32)>) -> Option<Run> {
     let mut shifted = run.clone();
     shifted.top = top;
     shifted.bottom = bottom;
-    if y_top != 0.0 {
+    if y_top != 0.0 || byte_start != 0 {
         for glyph in &mut shifted.glyphs {
             glyph.y += y_top;
+            glyph.start += byte_start;
+            glyph.end += byte_start;
         }
     }
     Some(shifted)
