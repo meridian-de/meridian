@@ -146,6 +146,13 @@ pub trait App: 'static {
     /// Applies `message` to update the application's state.
     fn update(&mut self, message: Self::Message);
 
+    /// Applies `message` and reports whether [`Self::body`] needs to run again.
+    /// Override to return `false` for no-op messages.
+    fn update_changed(&mut self, message: Self::Message) -> bool {
+        self.update(message);
+        true
+    }
+
     /// What its main window shows. `cx` tells the style and how the window
     /// is: whether it is narrow, suspended, and how big.
     fn body(&self, cx: &Context) -> Body<Self::Message>;
@@ -513,6 +520,10 @@ impl<A: App> Component for Windowed<A> {
         self.app.update(message);
     }
 
+    fn update_changed(&mut self, message: Self::Message) -> bool {
+        self.app.update_changed(message)
+    }
+
     fn poll_internal(&mut self) -> bool {
         let events = std::mem::take(&mut *self.chrome_queue.borrow_mut());
         if events.is_empty() {
@@ -590,8 +601,7 @@ impl<A: App> Component for Windowed<A> {
             }
         }
         if main_event && let Some(msg) = self.next_geometry_message() {
-            self.app.update(msg);
-            changed = true;
+            changed |= self.app.update_changed(msg);
         }
         let extra_msgs: Vec<A::Message> = {
             let extras = self.extras.borrow();
@@ -605,8 +615,7 @@ impl<A: App> Component for Windowed<A> {
                 .collect()
         };
         for msg in extra_msgs {
-            self.app.update(msg);
-            changed = true;
+            changed |= self.app.update_changed(msg);
         }
         changed
     }
@@ -1171,5 +1180,75 @@ mod tests {
             dropped.get(),
             "closing the main window must clear the portal parent exporter"
         );
+    }
+
+    struct FilteredApp {
+        count: u32,
+        builds: Rc<Cell<u32>>,
+    }
+
+    impl App for FilteredApp {
+        type Message = Option<u32>;
+
+        fn update(&mut self, message: Self::Message) {
+            if let Some(value) = message {
+                self.count = value;
+            }
+        }
+
+        fn update_changed(&mut self, message: Self::Message) -> bool {
+            let Some(value) = message else {
+                return false;
+            };
+            if self.count == value {
+                return false;
+            }
+            self.count = value;
+            true
+        }
+
+        fn body(&self, _: &Context) -> Body<Self::Message> {
+            self.builds.set(self.builds.get() + 1);
+            Body::page(Page::new(label(format!("Count {}", self.count)))).on_window_change(|_| None)
+        }
+    }
+
+    #[test]
+    fn app_update_changed_false_skips_body_rebuild() {
+        let builds = Rc::new(Cell::new(0));
+        let tracked = Rc::clone(&builds);
+        let mut driver = Driver::new(|sender| {
+            Windowed::new(
+                &sender,
+                None,
+                Made {
+                    options: WindowOptions::default(),
+                    about: About::default(),
+                    shortcuts: Vec::new(),
+                    keeps_running: false,
+                },
+                move |_| FilteredApp {
+                    count: 1,
+                    builds: tracked,
+                },
+            )
+        });
+        let initial = builds.get();
+        driver.send(None);
+        driver.send(Some(1));
+        assert_eq!(builds.get(), initial);
+
+        driver.with(|windowed| {
+            windowed
+                .chrome_queue
+                .borrow_mut()
+                .push(ChromeEvent::Main(AppWindowMessage::Sized(920.0, 620.0)));
+        });
+        driver.settle();
+        assert_eq!(builds.get(), initial);
+
+        driver.send(Some(2));
+        assert_eq!(builds.get(), initial + 1);
+        assert!(driver.shows("Count 2"));
     }
 }
