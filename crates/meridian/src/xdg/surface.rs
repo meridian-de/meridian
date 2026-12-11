@@ -450,7 +450,6 @@ impl Requests<XdgSurface> for Object {
                 if let Some(parent) = parent {
                     popup.adopt(&parent);
                 }
-                state.popup_made(&popup);
             }
             Request::SetWindowGeometry {
                 x,

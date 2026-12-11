@@ -75,6 +75,15 @@ impl TextLoupe {
     }
 }
 
+fn can_point_from_popup(
+    anchor_height: i32,
+    same_client: bool,
+    has_text_field: bool,
+    has_menu_grab: bool,
+) -> bool {
+    anchor_height >= MIN_LINE && same_client && has_text_field && !has_menu_grab
+}
+
 fn along(cursor: Rectangle<f64, Logical>, at: Point<f64, Logical>) -> bool {
     let middle = cursor.loc.x + cursor.size.w / 2.0;
     let below = at.y - (cursor.loc.y + cursor.size.h);
@@ -103,6 +112,12 @@ fn placed(
 }
 
 impl Shell {
+    fn has_text_field(&self, client_of: &WlSurface) -> bool {
+        self.text_input
+            .field_surface()
+            .is_some_and(|surface| surface.id().same_client_as(&client_of.id()))
+    }
+
     fn cursor_of(&self, client_of: &WlSurface) -> Option<Rectangle<i32, Logical>> {
         let (surface, cursor) = self.text_input.cursor()?;
         if !surface.id().same_client_as(&client_of.id()) {
@@ -179,8 +194,11 @@ impl State {
         let Some(finger) = &self.shell.text_loupe.finger else {
             return;
         };
-        if anchor.size.h < MIN_LINE || !finger.surface.id().same_client_as(&popup.wl_surface().id())
-        {
+        let popup_surface = popup.wl_surface();
+        let same_client = finger.surface.id().same_client_as(&popup_surface.id());
+        let has_text_field = self.shell.has_text_field(popup_surface);
+        let has_menu_grab = self.open_menus().is_some() || popup.has_grab();
+        if !can_point_from_popup(anchor.size.h, same_client, has_text_field, has_menu_grab) {
             return;
         }
         let Some(window) = popup
@@ -263,5 +281,14 @@ mod tests {
         assert!((source.loc.y + source.size.h / 2.0 - 210.0).abs() < 1e-9);
         let (at_edge, _) = placed(rect(0.0, 10.0, 2.0, 20.0), 5.0, area);
         assert_eq!((at_edge.loc.x, at_edge.loc.y), (0.0, 0.0));
+    }
+
+    #[test]
+    fn popup_pointing_requires_active_text_field_and_no_menu_grab() {
+        assert!(can_point_from_popup(18, true, true, false));
+        assert!(!can_point_from_popup(56, true, false, false));
+        assert!(!can_point_from_popup(18, true, true, true));
+        assert!(!can_point_from_popup(18, false, true, false));
+        assert!(!can_point_from_popup(MIN_LINE - 1, true, true, false));
     }
 }

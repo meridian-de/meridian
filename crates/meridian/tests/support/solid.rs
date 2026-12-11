@@ -217,6 +217,7 @@ pub struct Solid {
     /// Points a popup at its text field's line under a finger moving on
     /// it, like GTK's text magnifier, without moving the cursor.
     pub pointing_popup: bool,
+    pub touch_context_popup: bool,
     /// Asks to be moved by the press of each finger down on it, as a
     /// titlebar does.
     pub moving_on_touch: bool,
@@ -429,6 +430,7 @@ impl Solid {
             text_cursor: TEXT_CURSOR,
             text_cursor_following: false,
             pointing_popup: false,
+            touch_context_popup: false,
             moving_on_touch: false,
             moving_once_dragged: false,
             filling_bounds: false,
@@ -807,6 +809,12 @@ impl Solid {
     pub fn pointing_popup(mut self) -> Self {
         self.pointing_popup = true;
         self
+    }
+
+    /// Opens an ungrabbed context-menu popup anchored around the touch point.
+    pub fn touch_context_popup(mut self) -> Self {
+        self.touch_context_popup = true;
+        self.with_input()
     }
 
     pub fn moving_on_touch(mut self) -> Self {
@@ -2760,8 +2768,11 @@ impl Dispatch<wl_touch::WlTouch, ()> for Client {
             text_input.set_content_type(hint, zwp_text_input_v3::ContentPurpose::Normal);
             text_input.commit();
         }
-        if let wl_touch::Event::Down { serial, .. } = event {
+        if let wl_touch::Event::Down { serial, x, y, .. } = event {
             client.hear(Heard::Touched { serial });
+            if client.options.touch_context_popup && client.windows.len() == 1 {
+                client.open_popup(handle, 0, (x as i32 - 12, y as i32 - 28, 24, 56));
+            }
             if client.options.moving_once_dragged {
                 client.to_move_by = Some(serial);
             }
