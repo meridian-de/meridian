@@ -192,42 +192,45 @@ impl IconTheme {
 
     /// The first of `names` the theme has and its file, before any a theme
     /// it inherits from has, as the names of a file's type go from its own
-    /// to generic ones. Symbolic names leading the list are looked for
-    /// through every theme first, so that a theme's full-color icon is
-    /// never shown where a symbolic one was asked for.
+    /// to generic ones. Leading names sharing the first name's symbolic or
+    /// full-color form are searched through every theme and base directory
+    /// before falling back to trailing names of the other form.
     pub fn find_first<'a, N: AsRef<str>>(
         &self,
         names: &'a [N],
         size: u32,
         scale: u32,
     ) -> Option<(&'a str, PathBuf)> {
+        let first_symbolic = names
+            .first()
+            .is_some_and(|name| name.as_ref().ends_with("-symbolic"));
         let leading = names
             .iter()
-            .take_while(|name| name.as_ref().ends_with("-symbolic"))
+            .take_while(|name| name.as_ref().ends_with("-symbolic") == first_symbolic)
             .count();
         let rounds = if leading == 0 || leading == names.len() {
             [names, &[]]
         } else {
             [&names[..leading], &names[leading..]]
         };
-        rounds
-            .into_iter()
-            .find_map(|names| {
-                self.themes.iter().find_map(|theme| {
-                    names.iter().find_map(|name| {
+        rounds.into_iter().find_map(|round| {
+            self.themes
+                .iter()
+                .find_map(|theme| {
+                    round.iter().find_map(|name| {
                         let name = name.as_ref();
                         Some((name, theme.find(name, size, scale)?))
                     })
                 })
-            })
-            .or_else(|| {
-                names.iter().find_map(|name| {
-                    let name = name.as_ref();
-                    self.bases
-                        .iter()
-                        .find_map(|base| base.file(name).map(|file| (name, file)))
+                .or_else(|| {
+                    round.iter().find_map(|name| {
+                        let name = name.as_ref();
+                        self.bases
+                            .iter()
+                            .find_map(|base| base.file(name).map(|file| (name, file)))
+                    })
                 })
-            })
+        })
     }
 }
 
@@ -604,6 +607,23 @@ mod tests {
                 at("Parent/b/specific-symbolic.svg")
             )),
             "a symbolic icon asked for first"
+        );
+        assert_eq!(
+            first(&["specific", "generic-symbolic"]),
+            Some(("specific".to_owned(), at("Parent/b/specific.svg"))),
+            "a full-color icon in an inherited theme comes before a symbolic fallback"
+        );
+        assert_eq!(
+            first(&["loose", "generic-symbolic"]),
+            Some(("loose".to_owned(), at("pixmaps/loose.png"))),
+            "a full-color icon in a base directory comes before a symbolic fallback"
+        );
+        assert_eq!(
+            first(&["missing", "generic-symbolic"]),
+            Some((
+                "generic-symbolic".to_owned(),
+                at("Child/a/generic-symbolic.svg")
+            ))
         );
         assert_eq!(
             first(&["plain", "plain-symbolic"]),
