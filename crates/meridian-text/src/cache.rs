@@ -35,6 +35,7 @@ pub(crate) struct FontKey {
     style: StyleKey,
     width: u32,
     tabular: bool,
+    overrides: u8,
     stack: Box<[FontFamilyName<'static>]>,
     variations: Box<[(Tag, u32)]>,
     features: Box<[(Tag, u16)]>,
@@ -49,6 +50,7 @@ impl FontKey {
             style: StyleKey::from_style(font.style),
             width: font.width.ratio().to_bits(),
             tabular: font.tabular,
+            overrides: font.overrides,
             stack: font.stack.as_ref().into(),
             variations: font
                 .variations
@@ -70,6 +72,7 @@ impl FontKey {
             && self.style == StyleKey::from_style(font.style)
             && self.width == font.width.ratio().to_bits()
             && self.tabular == font.tabular
+            && self.overrides == font.overrides
             && self.stack.as_ref() == font.stack.as_ref()
             && self.variations.len() == font.variations.len()
             && self
