@@ -510,18 +510,20 @@ impl Editable {
 }
 
 fn shift_run(run: &Run, y_top: f32, band: Option<(f32, f32)>) -> Option<Run> {
+    let top = run.top + y_top;
+    let bottom = run.bottom + y_top;
+    if run.glyphs.is_empty() || band.is_some_and(|(min_y, max_y)| bottom < min_y || top > max_y) {
+        return None;
+    }
     let mut shifted = run.clone();
+    shifted.top = top;
+    shifted.bottom = bottom;
     if y_top != 0.0 {
         for glyph in &mut shifted.glyphs {
             glyph.y += y_top;
         }
     }
-    if let Some((min_y, max_y)) = band {
-        shifted
-            .glyphs
-            .retain(|glyph| glyph.y >= min_y && glyph.y <= max_y);
-    }
-    (!shifted.glyphs.is_empty()).then_some(shifted)
+    Some(shifted)
 }
 
 fn shift_spot(
@@ -704,11 +706,12 @@ mod tests {
         assert!(band_lines.len() <= 7, "got {} lines", band_lines.len());
         let band_set = editable.runs_in_band(Some((band_top, band_bot)));
         assert!(!band_set.runs.is_empty());
-        assert!(band_set.runs.iter().all(|run| {
-            run.glyphs
+        assert!(
+            band_set
+                .runs
                 .iter()
-                .all(|glyph| glyph.y >= band_top && glyph.y <= band_bot)
-        }));
+                .all(|run| run.bottom >= band_top && run.top <= band_bot)
+        );
 
         // Empty paragraphs report the full line height instead of a 1 px floor.
         let with_blank = typesetter.editable_in("first\n\nthird", &font, Some(400.0));
@@ -757,6 +760,56 @@ mod tests {
         assert_eq!(
             editable.update_styled(&mut typesetter, text, &Font::BODY, None, &[mono_span]),
             1
+        );
+    }
+
+    #[test]
+    fn runs_in_band_retains_lines_whose_ascenders_or_descenders_enter_band() {
+        let mut typesetter = Typesetter::default();
+        let editable = typesetter.editable_in("Hg\nHg\nHg", &Font::BODY, Some(400.0));
+        let full = editable.runs_in_band(None);
+        assert_eq!(full.runs.len(), 3);
+
+        let middle_run = &full.runs[1];
+        let baseline = middle_run.glyphs[0].y;
+        let middle_spot = full
+            .spots
+            .iter()
+            .find(|spot| spot.top <= baseline && baseline <= spot.bottom)
+            .expect("spot for middle line");
+        assert!(middle_spot.top + 2.0 < baseline);
+        assert!(baseline + 2.0 < middle_spot.bottom);
+
+        // Band intersecting only the ascender region above the middle baseline.
+        let ascender_band = (middle_spot.top, baseline - 1.0);
+        let ascender_set = editable.runs_in_band(Some(ascender_band));
+        assert!(
+            ascender_set
+                .runs
+                .iter()
+                .any(|run| (run.glyphs[0].y - baseline).abs() < 0.01),
+            "middle line ascender must not be culled when baseline lies below band"
+        );
+
+        // Band intersecting only the descender region below the middle baseline.
+        let descender_band = (baseline + 1.0, middle_spot.bottom);
+        let descender_set = editable.runs_in_band(Some(descender_band));
+        assert!(
+            descender_set
+                .runs
+                .iter()
+                .any(|run| (run.glyphs[0].y - baseline).abs() < 0.01),
+            "middle line descender must not be culled when baseline lies above band"
+        );
+
+        // Band strictly below the middle line must exclude it.
+        let below_set = editable.runs_in_band(Some((middle_spot.bottom + 1.0, editable.height())));
+        assert!(
+            below_set
+                .runs
+                .iter()
+                .all(|run| (run.glyphs[0].y - baseline).abs() > 0.5),
+            "middle line must be culled when band starts past its line bottom"
         );
     }
 }
