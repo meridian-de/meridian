@@ -109,6 +109,7 @@ struct Laid<M> {
     root: Node<M>,
     ids: Ids,
     focus: Focus,
+    popover_focus: Option<(meridian_canvas::NodeId, Focus)>,
 }
 
 /// Settling is what the driver does after each message, so nothing waits
@@ -502,10 +503,19 @@ impl<C: Component + 'static> Driver<C> {
             .position(|laid| laid.focus.focused().is_some())
             .unwrap_or(0);
         let mut told = Vec::new();
-        let clip = {
+        let (clip, popover_changed) = {
             let laid = &mut self.surfaces[at];
-            laid.focus
-                .key(&mut laid.root, &keystroke, &mut self.typesetter, &mut told)
+            if let Some((clip, changed)) =
+                popover_shortcut(laid, &keystroke, &mut self.typesetter, &mut told)
+            {
+                (clip, changed)
+            } else {
+                (
+                    laid.focus
+                        .key(&mut laid.root, &keystroke, &mut self.typesetter, &mut told),
+                    false,
+                )
+            }
         };
         match clip {
             Some(Clip::Copy(text)) => self.clipboard_text = Some(text),
@@ -513,12 +523,21 @@ impl<C: Component + 'static> Driver<C> {
                 if let Some(text) = self.clipboard_text.clone() {
                     let laid = &mut self.surfaces[at];
                     let pasted = crate::entry::Secret::from(text.as_str());
-                    laid.focus.paste(&mut laid.root, id, &pasted, &mut told);
+                    if let Some(anchor_id) = topmost_popover_id(&laid.root)
+                        && let Some((focused_anchor, focus)) = &mut laid.popover_focus
+                        && *focused_anchor == anchor_id
+                        && let Some(anchor) = crate::app::anchor_of(&mut laid.root, anchor_id)
+                        && let Some(popover) = &mut anchor.popover
+                    {
+                        focus.paste(&mut popover.root, id, &pasted, &mut told);
+                    } else {
+                        laid.focus.paste(&mut laid.root, id, &pasted, &mut told);
+                    }
                 }
             }
             None => {}
         }
-        let changed = self.apply_focus_pressed(at);
+        let changed = popover_changed || self.apply_focus_pressed(at);
         if changed {
             self.relayout(at);
         }
@@ -718,6 +737,7 @@ impl<C: Component + 'static> Driver<C> {
         let mut focus_told = Vec::new();
         laid.focus.tell(&mut laid.root, &mut focus_told);
         laid.focus.mark(&mut laid.root);
+        sync_popover_focus(laid, &mut focus_told);
         self.inbox.borrow_mut().extend(focus_told);
     }
 
@@ -1014,6 +1034,7 @@ impl<C: Component + 'static> Driver<C> {
                     root,
                     ids: Ids::default(),
                     focus,
+                    popover_focus: None,
                 }
             };
             let (width, height) = laid.size;
@@ -1032,6 +1053,7 @@ impl<C: Component + 'static> Driver<C> {
             let mut told = Vec::new();
             laid.focus.tell(&mut laid.root, &mut told);
             laid.focus.mark(&mut laid.root);
+            sync_popover_focus(&mut laid, &mut told);
             laid.root.tell_laid_out(&mut told);
             self.inbox.borrow_mut().extend(told);
             laid_out.push(laid);
@@ -1231,6 +1253,81 @@ fn scroll_for_target<M>(
         return TargetScroll::Done;
     }
     state
+}
+
+fn popover_focus_mut(
+    slot: &mut Option<(meridian_canvas::NodeId, Focus)>,
+    anchor_id: meridian_canvas::NodeId,
+) -> &mut Focus {
+    if slot.as_ref().is_none_or(|(id, _)| *id != anchor_id) {
+        let mut focus = Focus::default();
+        focus.keyboard(true);
+        *slot = Some((anchor_id, focus));
+    }
+    &mut slot.as_mut().expect("popover focus").1
+}
+
+fn popover_shortcut<M: Clone>(
+    laid: &mut Laid<M>,
+    keystroke: &Keystroke,
+    typesetter: &mut Typesetter,
+    told: &mut Vec<M>,
+) -> Option<(Option<Clip>, bool)> {
+    let anchor_id = topmost_popover_id(&laid.root)?;
+    let anchor = crate::app::anchor_of(&mut laid.root, anchor_id)?;
+    let focus = popover_focus_mut(&mut laid.popover_focus, anchor_id);
+    let telling = told.len();
+    let clip = {
+        let popover = anchor.popover.as_mut()?;
+        focus.key(&mut popover.root, keystroke, typesetter, told)
+    };
+    let picked = std::mem::take(&mut focus.pressed.picked);
+    let escaped = keystroke.pressed && keystroke.keysym == Keysym::Escape && told.len() == telling;
+    let mut closed = false;
+    if picked || escaped {
+        let owned = anchor
+            .popover
+            .as_ref()
+            .is_some_and(|popover| popover.options.owned);
+        if owned {
+            anchor.close_popover(told);
+        } else if let Some(dismissed) = anchor
+            .popover
+            .as_ref()
+            .and_then(|popover| popover.options.dismissed.clone())
+        {
+            told.push(dismissed);
+        }
+        laid.popover_focus = None;
+        closed = true;
+    }
+    Some((clip, closed))
+}
+
+fn topmost_popover_id<M>(node: &Node<M>) -> Option<meridian_canvas::NodeId> {
+    if let Some(found) = node.children.iter().rev().find_map(topmost_popover_id) {
+        return Some(found);
+    }
+    if let Some(popover) = &node.popover {
+        return topmost_popover_id(&popover.root).or_else(|| crate::input::id_of(node));
+    }
+    None
+}
+
+fn sync_popover_focus<M>(laid: &mut Laid<M>, told: &mut Vec<M>) {
+    let Some(anchor_id) = topmost_popover_id(&laid.root) else {
+        laid.popover_focus = None;
+        return;
+    };
+    let Some(anchor) = crate::app::anchor_of(&mut laid.root, anchor_id) else {
+        laid.popover_focus = None;
+        return;
+    };
+    let focus = popover_focus_mut(&mut laid.popover_focus, anchor_id);
+    if let Some(popover) = &mut anchor.popover {
+        focus.tell(&mut popover.root, told);
+        focus.mark(&mut popover.root);
+    }
 }
 
 fn layout_popovers<M>(node: &mut Node<M>, typesetter: &mut Typesetter, ids: &mut Ids) {
