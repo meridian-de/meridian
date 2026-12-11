@@ -356,6 +356,10 @@ impl Popup {
             .refuse(xdg_wm_base::Error::NotTheTopmostPopup, message);
     }
 
+    pub(crate) fn has_grab(&self) -> bool {
+        self.inner().grab.is_some()
+    }
+
     pub(super) fn take_grab(&self) -> Option<Serial> {
         self.inner().grab.take()
     }

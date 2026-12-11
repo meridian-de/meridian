@@ -201,10 +201,6 @@ impl State {
         }
     }
 
-    pub(super) fn popup_made(&mut self, popup: &Popup) {
-        self.text_loupe_pointed(popup, popup.positioner().anchor_rect);
-    }
-
     pub(super) fn popup_destroyed(&mut self, popup: &Popup) {
         if !popup.dismissed() {
             self.play_menu_closing(popup);
