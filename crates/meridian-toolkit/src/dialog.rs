@@ -219,6 +219,25 @@ impl<M> Lightbox<M> {
     }
 }
 
+fn absorb_chrome_presses<M>(view: &mut View<M>) {
+    let paints_surface = view.look.fill.is_some()
+        || view.look.glass.is_some()
+        || view.look.border.is_some()
+        || !view.styling.is_empty();
+    if paints_surface {
+        view.handlers_mut().solid = true;
+    }
+    if let Some(children) = view.kind.children_mut() {
+        for child in children {
+            absorb_chrome_presses(child);
+        }
+    } else if let Kind::Scroll(scroll) = &mut view.kind {
+        absorb_chrome_presses(&mut scroll.content);
+    } else if let Kind::Marquee(child, _) = &mut view.kind {
+        absorb_chrome_presses(child);
+    }
+}
+
 impl<M: Clone> From<Lightbox<M>> for View<M> {
     fn from(lightbox: Lightbox<M>) -> Self {
         let backdrop: View<M> = empty()
@@ -234,7 +253,8 @@ impl<M: Clone> From<Lightbox<M>> for View<M> {
             .key("lightbox-stage")
             .into();
         let mut layers: Vec<View<M>> = vec![backdrop, stage];
-        if let Some(top) = lightbox.top {
+        if let Some(mut top) = lightbox.top {
+            absorb_chrome_presses(&mut top);
             layers.push(
                 crate::overlay![top]
                     .align(Align::Fill, Align::Start)
@@ -243,7 +263,8 @@ impl<M: Clone> From<Lightbox<M>> for View<M> {
                     .into(),
             );
         }
-        if let Some(bottom) = lightbox.bottom {
+        if let Some(mut bottom) = lightbox.bottom {
+            absorb_chrome_presses(&mut bottom);
             layers.push(
                 crate::overlay![bottom]
                     .align(Align::Fill, Align::End)
@@ -1684,6 +1705,133 @@ mod tests {
             (scrolled.bar_ends.1 - super::SHEET_RADIUS * 2.0).abs() < 1e-4,
             "dialog scrollbar end should clear scaled sheet corner: {:?}",
             scrolled.bar_ends
+        );
+    }
+
+    fn click_surface<M: Clone>(
+        fingers: &mut crate::input::Fingers,
+        root: &mut crate::tree::Node<M>,
+        (x, y): (f32, f32),
+    ) -> Vec<M> {
+        let now = std::time::Instant::now();
+        let mut told = Vec::new();
+        for input in [
+            crate::seat::Input::Down {
+                by: crate::Finger::Pointer,
+                x,
+                y,
+                keys: crate::view::Modifiers::default(),
+            },
+            crate::seat::Input::Up {
+                by: crate::Finger::Pointer,
+            },
+        ] {
+            fingers.take(root, &input, now, now, &mut told, &mut Vec::new());
+        }
+        told
+    }
+
+    fn center_of<M>(root: &crate::tree::Node<M>, name: &'static str) -> (f32, f32) {
+        let id = keyed(root, crate::view::Key::of(name))
+            .and_then(crate::input::id_of)
+            .expect("keyed node");
+        let (node, frame) =
+            crate::input::find(root, id, crate::input::Frame::SURFACE).expect("framed node");
+        (
+            frame.x + node.place.width / 2.0,
+            frame.y + node.place.height / 2.0,
+        )
+    }
+
+    #[test]
+    fn lightbox_chrome_pills_absorb_presses_while_exposed_scrim_dismisses() {
+        use meridian_style::Tier;
+
+        use crate::{
+            Align, Insets, Widget, WidgetInput, WidgetLayout, WidgetLook, capsule, icon_button,
+            input::Fingers,
+            pill,
+            view::{WidgetMaterial, empty, label},
+        };
+
+        #[derive(Debug, Clone, PartialEq, Eq)]
+        enum Event {
+            CloseScrim,
+            CloseButton,
+            Play,
+        }
+
+        let style = Style::new(Choices::default());
+        let top = crate::row![
+            crate::overlay![
+                pill(label("photo.jpg"), Insets::xy(12.0, 0.0))
+                    .align(Align::Start, Align::Center)
+                    .key("title-pill")
+            ]
+            .expand_width(),
+            capsule([icon_button("window-close-symbolic", "Close")
+                .small()
+                .flat()
+                .on_press(Event::CloseButton)
+                .key("close-btn")])
+            .key("close-pill"),
+        ]
+        .spacing(8.0)
+        .align(Align::Fill, Align::Center)
+        .margin(Insets::xy(12.0, 10.0));
+
+        let bottom = crate::overlay![
+            crate::row![
+                icon_button("media-playback-start-symbolic", "Play")
+                    .flat()
+                    .on_press(Event::Play)
+                    .key("play-btn"),
+                label("0:04").key("duration"),
+            ]
+            .spacing(10.0)
+            .align(Align::Fill, Align::Center)
+            .margin(Insets::xy(12.0, 6.0))
+        ]
+        .part(Tier::Menu)
+        .radius(14.0)
+        .clamp(280.0, 280.0)
+        .align(Align::Fill, Align::End)
+        .margin(Insets::xy(16.0, 16.0))
+        .key("controls-pill");
+
+        let view: View<Event> = super::lightbox(
+            empty()
+                .min_size(120.0, 80.0)
+                .align(Align::Center, Align::Center),
+            Event::CloseScrim,
+        )
+        .top(top)
+        .bottom(bottom)
+        .into();
+        let mut root = crate::draw::drawn(view.styled_in(&style), 600.0, 400.0);
+        let mut fingers = Fingers::default();
+
+        let title_pt = center_of(&root, "title-pill");
+        let duration_pt = center_of(&root, "duration");
+        let play_pt = center_of(&root, "play-btn");
+        let close_pt = center_of(&root, "close-btn");
+        assert_eq!(click_surface(&mut fingers, &mut root, title_pt), []);
+        assert_eq!(click_surface(&mut fingers, &mut root, duration_pt), []);
+        assert_eq!(
+            click_surface(&mut fingers, &mut root, play_pt),
+            [Event::Play]
+        );
+        assert_eq!(
+            click_surface(&mut fingers, &mut root, close_pt),
+            [Event::CloseButton]
+        );
+        assert_eq!(
+            click_surface(&mut fingers, &mut root, (300.0, title_pt.1)),
+            [Event::CloseScrim]
+        );
+        assert_eq!(
+            click_surface(&mut fingers, &mut root, (20.0, duration_pt.1)),
+            [Event::CloseScrim]
         );
     }
 }

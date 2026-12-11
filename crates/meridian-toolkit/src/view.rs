@@ -941,7 +941,7 @@ pub(crate) enum Kind<M> {
 }
 
 impl<M> Kind<M> {
-    fn children_mut(&mut self) -> Option<&mut [View<M>]> {
+    pub(crate) fn children_mut(&mut self) -> Option<&mut [View<M>]> {
         match self {
             Self::Boxed(Boxed { children, .. })
             | Self::Overlay(children)
