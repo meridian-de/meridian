@@ -223,18 +223,24 @@ impl Glyphs {
         {
             return Ok((placed, large));
         }
+        let snap_x = atlas.hinting == Hinting::Full;
         for (glyph, pen) in pens {
-            let steps = ((pen.x - pen.x.floor()) * SUBPIXELS).round();
-            let pixel = Point::<i32, Physical>::from((
-                (pen.x.floor() + (steps / SUBPIXELS).floor()) as i32,
-                pen.y.round() as i32,
-            ));
+            let (pixel_x, step) = if snap_x {
+                (pen.x.round() as i32, 0)
+            } else {
+                let steps = ((pen.x - pen.x.floor()) * SUBPIXELS).round();
+                (
+                    (pen.x.floor() + (steps / SUBPIXELS).floor()) as i32,
+                    (steps % SUBPIXELS) as u8,
+                )
+            };
+            let pixel = Point::<i32, Physical>::from((pixel_x, pen.y.round() as i32));
             let key = Key {
                 face: run.face.id,
                 glyph,
                 ppem: ppem as u32,
                 stretch: stretch as u32,
-                step: (steps % SUBPIXELS) as u8,
+                step,
                 tint: [0; 4],
             };
             let generation = atlas.generation;
@@ -917,5 +923,93 @@ mod tests {
         let mut hidden = Vec::new();
         drawn(&[glyph], [0.0, 0.0, 0.0, 0.0], &mut Vec::new(), &mut hidden);
         assert!(hidden.is_empty());
+    }
+
+    fn test_face() -> Arc<Face> {
+        const SANS: &str = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../meridian-testing/fonts/InterVariable.ttf"
+        );
+        let font_data = if std::path::Path::new(SANS).is_file() {
+            let bytes = std::fs::read(SANS).expect("the tests' font");
+            meridian_text::FontData::new(meridian_text::Blob::from(bytes), 0)
+        } else {
+            assert!(
+                !std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.toml"))
+                    .is_file(),
+                "missing workspace test font at {SANS}"
+            );
+            let mut typesetter = meridian_text::Typesetter::default();
+            typesetter
+                .set("H", &meridian_text::Font::BODY, None)
+                .runs
+                .into_iter()
+                .next()
+                .expect("a fallback system sans run")
+                .font
+        };
+        Arc::new(Face::of(&font_data, &[]).expect("a face"))
+    }
+
+    #[test]
+    fn full_hinting_snaps_horizontal_pen_to_whole_pixels() {
+        let mut gpu = Gpu::any().expect("a GPU");
+        let face = test_face();
+        let glyph_id = face.font().charmap().map('H').expect("glyph H").to_u32();
+        let run = Run {
+            face: &face,
+            ppem: 16.0,
+            stretch: 1.0,
+            foreground: [1.0; 4],
+        };
+        let bounds = Rectangle::from_size((200, 100).into());
+
+        let full = Glyphs::default();
+        full.prepare(Hinting::Full);
+        let (placed_full, _) = full
+            .place(
+                &mut gpu.renderer,
+                run,
+                [
+                    (glyph_id, Point::from((10.0, 30.0))),
+                    (glyph_id, Point::from((10.25, 30.0))),
+                    (glyph_id, Point::from((10.75, 30.0))),
+                ],
+                bounds,
+            )
+            .expect("placed under full hinting");
+        assert_eq!(placed_full.len(), 3);
+        let entries_full = full.0.borrow();
+        assert_eq!(
+            entries_full.entries.len(),
+            1,
+            "full hinting must collapse fractional x offsets to step 0"
+        );
+        assert!(
+            entries_full.entries.keys().all(|key| key.step == 0),
+            "full hinting must use step 0 only"
+        );
+        assert_eq!(placed_full[0].place.loc.x, placed_full[1].place.loc.x);
+        assert_eq!(placed_full[2].place.loc.x, placed_full[0].place.loc.x + 1);
+
+        let slight = Glyphs::default();
+        slight.prepare(Hinting::Slight);
+        slight
+            .place(
+                &mut gpu.renderer,
+                run,
+                [
+                    (glyph_id, Point::from((10.0, 30.0))),
+                    (glyph_id, Point::from((10.25, 30.0))),
+                    (glyph_id, Point::from((10.75, 30.0))),
+                ],
+                bounds,
+            )
+            .expect("placed under slight hinting");
+        assert_eq!(
+            slight.0.borrow().entries.len(),
+            3,
+            "slight hinting must preserve distinct subpixel steps"
+        );
     }
 }
