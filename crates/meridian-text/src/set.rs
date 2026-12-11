@@ -12,6 +12,9 @@ pub struct Run {
     pub coords: Vec<i16>,
     /// In logical pixels.
     pub size: f32,
+    /// Line bounds in logical pixels from the top of the text.
+    pub top: f32,
+    pub bottom: f32,
     pub glyphs: Vec<Glyph>,
 }
 
@@ -104,6 +107,8 @@ impl Set {
                 };
                 let run = glyphs.run();
                 let font_metrics = run.font_metrics();
+                let line_top = top + metrics.block_min_coord;
+                let line_bottom = top + metrics.block_max_coord;
                 let mut x = glyphs.offset();
                 for cluster in run.visual_clusters() {
                     let right = x + cluster.advance();
@@ -111,8 +116,8 @@ impl Set {
                         text: kept.of(cluster.text_range(), at),
                         left: x,
                         right,
-                        top: top + metrics.block_min_coord,
-                        bottom: top + metrics.block_max_coord,
+                        top: line_top,
+                        bottom: line_bottom,
                         underline: top + glyphs.baseline() - font_metrics.underline_offset,
                         underline_size: font_metrics.underline_size,
                     });
@@ -126,6 +131,8 @@ impl Set {
                         .map(|coord| coord.to_bits())
                         .collect(),
                     size: run.font_size(),
+                    top: line_top,
+                    bottom: line_bottom,
                     glyphs: glyphs
                         .positioned_glyphs()
                         .map(|glyph| Glyph {
