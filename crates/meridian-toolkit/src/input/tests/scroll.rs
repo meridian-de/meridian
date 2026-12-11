@@ -261,6 +261,97 @@ fn the_wheel_with_shift_held_scrolls_what_scrolls_across() {
 }
 
 #[test]
+fn vertical_wheel_over_nested_horizontal_scroll_moves_enclosing_vertical_scroll() {
+    let rail = scroll(Axis::Across, empty().min_size(400.0, 120.0)).min_size(0.0, 120.0);
+    let mut surface = Surface::new(
+        scroll(
+            Axis::Down,
+            crate::column![rail, empty().min_size(100.0, 400.0)],
+        )
+        .into(),
+    );
+    surface.take(&Input::Moved {
+        by: Finger::Pointer,
+        x: 50.0,
+        y: 40.0,
+    });
+    let event = |dx, dy, notches, shift| Input::Scroll {
+        dx,
+        dy,
+        notches,
+        keys: Modifiers {
+            shift,
+            ..Modifiers::default()
+        },
+        source: ScrollSource::Wheel,
+    };
+    let read_offset = |node: &Node<Told>| match &node.shown {
+        Shown::Scroll(scrolled) => scrolled.offset,
+        _ => unreachable!("a scroll view"),
+    };
+    let offsets = |surface: &Surface| {
+        let page = &surface.root;
+        (
+            read_offset(page),
+            read_offset(&page.children[0].children[0]),
+        )
+    };
+
+    surface.take(&event(0.0, 1.0, true, false));
+    let (down, across) = offsets(&surface);
+    assert!(
+        down > 0.0 && across == 0.0,
+        "vertical notch: {down} {across}"
+    );
+
+    surface.take(&event(2.0, 20.0, false, false));
+    let (down_more, across) = offsets(&surface);
+    assert!(
+        down_more > down && across == 0.0,
+        "mostly vertical swipe: {down_more} {across}"
+    );
+
+    surface.take(&event(0.0, 1.0, true, true));
+    let (down_held, across) = offsets(&surface);
+    assert!(
+        (down_held - down_more).abs() < f32::EPSILON && across > 0.0,
+        "shift wheel: {down_held} {across}"
+    );
+
+    surface.take(&event(20.0, 2.0, false, false));
+    let (down_final, across_more) = offsets(&surface);
+    assert!(
+        (down_final - down_more).abs() < f32::EPSILON && across_more > across,
+        "mostly horizontal swipe: {down_final} {across_more}"
+    );
+
+    let mut standalone = Surface::new(scroll(Axis::Across, empty().min_size(400.0, 80.0)).into());
+    standalone.take(&Input::Moved {
+        by: Finger::Pointer,
+        x: 50.0,
+        y: 40.0,
+    });
+    standalone.take(&event(0.0, 1.0, true, false));
+    assert!(read_offset(&standalone.root) > 0.0);
+
+    let mut overlaid = Surface::new(
+        crate::overlay![
+            scroll(Axis::Down, empty().min_size(100.0, 400.0)),
+            scroll(Axis::Across, empty().min_size(400.0, 80.0)).input_region(),
+        ]
+        .into(),
+    );
+    overlaid.take(&Input::Moved {
+        by: Finger::Pointer,
+        x: 50.0,
+        y: 40.0,
+    });
+    overlaid.take(&event(0.0, 1.0, true, false));
+    assert!(read_offset(&overlaid.root.children[0]).abs() < f32::EPSILON);
+    assert!(read_offset(&overlaid.root.children[1]) > 0.0);
+}
+
+#[test]
 fn the_wheel_with_ctrl_held_zooms_a_view_taking_it_in_place_of_scrolling() {
     let mut surface = Surface::new(
         scroll(Axis::Down, empty().min_size(100.0, 400.0))

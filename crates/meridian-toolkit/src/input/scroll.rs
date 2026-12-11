@@ -7,7 +7,7 @@ use meridian_motion::Spring;
 
 use super::{
     DECELERATION, Frame, Held, Press, RECENT, TURNING, along,
-    hit::{find, id_of, node_of, scrollable, scrollable_across, scrolled, scroller},
+    hit::{find, id_of, node_of, scrollable_on, scrolled, scroller},
     latest_span,
 };
 use crate::{
@@ -53,10 +53,10 @@ pub(super) fn wheel<M>(
     now: Instant,
     pace: f64,
 ) -> Option<(NodeId, f32)> {
-    let id = if across {
-        scrollable_across(root, at)?
+    let id = if across || dx.abs() > dy.abs() {
+        scrollable_on(root, at, Axis::Across)?
     } else {
-        scrollable(root, at)?
+        scrollable_on(root, at, Axis::Down).or_else(|| scrollable_on(root, at, Axis::Across))?
     };
     let shown = shown_of(root, id);
     let scrolled = scrolled(root, id)?;
