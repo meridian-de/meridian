@@ -9,7 +9,7 @@ use super::{
     band::{band, band_moved, banded},
     hit::{
         self, dragger, find, handle_under, handled, link_under, pinch_taker, pressable, scrolled,
-        zoomed,
+        takes_text_pointer, zoomed,
     },
     latest_span,
     scroll::{fling, rest, scroll_with, scrolls, speed},
@@ -141,6 +141,8 @@ pub(super) fn moved<M: Clone>(
                 ..
             }
         )
+        && !find(root, press.target, Frame::SURFACE)
+            .is_some_and(|(node, _)| takes_text_pointer(node))
         && let Some(outer) = dragger(
             root,
             press.target,

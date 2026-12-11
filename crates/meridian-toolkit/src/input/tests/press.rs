@@ -638,3 +638,201 @@ fn a_view_reading_fingers_takes_them_ahead_of_what_is_in_it() {
         [touch(Phase::Canceled, 10.0, 20.0)]
     );
 }
+
+#[test]
+fn entry_inside_window_handle_keeps_pointer_clicks_drags_and_secondary_from_window() {
+    use super::super::{WindowAsk, secondary};
+    use crate::view::{WindowControl, entry};
+
+    let bar = crate::row![
+        entry("hello world").min_size(80.0, 40.0),
+        entry("menu field")
+            .min_size(60.0, 40.0)
+            .on_secondary_press(Told::Menu),
+        empty().min_size(60.0, 40.0),
+    ]
+    .min_size(200.0, 40.0)
+    .window_handle()
+    .into();
+    let mut surface = Surface::new(bar);
+
+    // Double-click on entry must not maximize the window.
+    for _ in 0..2 {
+        surface.take(&down_pointer(20.0, 20.0));
+        surface.take(&Input::Up {
+            by: Finger::Pointer,
+        });
+    }
+    assert_eq!(
+        surface.fingers.asks,
+        [],
+        "double-click on entry must not trigger WindowControl::Maximize"
+    );
+
+    // Dragging past NEAR across entry must not start a window move.
+    surface.take(&down_pointer(15.0, 20.0));
+    surface.take(&Input::Moved {
+        by: Finger::Pointer,
+        x: 65.0,
+        y: 20.0,
+    });
+    surface.take(&Input::Up {
+        by: Finger::Pointer,
+    });
+    assert_eq!(
+        surface.fingers.asks,
+        [],
+        "pointer drag on entry must not trigger WindowAsk::Move"
+    );
+
+    // Secondary click on plain entry must not open the window menu.
+    surface
+        .fingers
+        .secondary_on_window(&surface.root, (20.0, 20.0));
+    assert_eq!(
+        surface.fingers.asks,
+        [],
+        "secondary click on entry must not trigger WindowAsk::Menu"
+    );
+
+    // Explicit secondary handler on an entry still fires without opening the window menu.
+    assert!(matches!(
+        secondary(&surface.root, 100.0, 20.0),
+        Some(super::super::Secondary::Tell(Told::Menu(100.0, 20.0)))
+    ));
+    surface
+        .fingers
+        .secondary_on_window(&surface.root, (100.0, 20.0));
+    assert_eq!(surface.fingers.asks, []);
+
+    // Adjacent empty toolbar space still maximizes, moves, and opens the window menu.
+    for _ in 0..2 {
+        surface.take(&down_pointer(170.0, 20.0));
+        surface.take(&Input::Up {
+            by: Finger::Pointer,
+        });
+    }
+    assert_eq!(
+        std::mem::take(&mut surface.fingers.asks),
+        [WindowAsk::Control(WindowControl::Maximize)]
+    );
+
+    surface.take(&down_pointer(170.0, 20.0));
+    surface.take(&Input::Moved {
+        by: Finger::Pointer,
+        x: 195.0,
+        y: 20.0,
+    });
+    surface.take(&Input::Up {
+        by: Finger::Pointer,
+    });
+    assert_eq!(std::mem::take(&mut surface.fingers.asks), [WindowAsk::Move]);
+
+    surface
+        .fingers
+        .secondary_on_window(&surface.root, (170.0, 20.0));
+    assert_eq!(
+        std::mem::take(&mut surface.fingers.asks),
+        [WindowAsk::Menu(170.0, 20.0)]
+    );
+}
+
+#[test]
+fn selectable_label_inside_window_handle_keeps_pointer_and_links_working() {
+    use super::super::WindowAsk;
+    use crate::{
+        tree::Shown,
+        view::{WindowControl, label},
+    };
+
+    let address = 5..24;
+    let bar = crate::row![
+        label("Read https://example.org")
+            .selectable()
+            .links(vec![address], |link| Told::Pressed(10 + link as u8))
+            .min_size(140.0, 40.0),
+        empty().min_size(60.0, 40.0),
+    ]
+    .min_size(200.0, 40.0)
+    .window_handle()
+    .into();
+    let mut surface = Surface::new(bar);
+    let (word, link) = {
+        let node = &surface.root.children[0];
+        let Shown::Label(text) = &node.shown else {
+            unreachable!("selectable label");
+        };
+        let (ox, oy) = text
+            .origin(node.place.width, node.place.height, node.layout.align[0])
+            .expect("label origin");
+        let spots = &text.shown().expect("laid out text").spots;
+        let mid = |spot: &meridian_text::Spot| {
+            (
+                node.place.x + ox + spot.left.midpoint(spot.right),
+                node.place.y + oy + spot.top.midpoint(spot.bottom),
+            )
+        };
+        (mid(&spots[1]), mid(&spots[10]))
+    };
+
+    // Clicking the link still activates it without emitting WindowAsk.
+    surface.take(&down_pointer(link.0, link.1));
+    assert_eq!(
+        surface.take(&Input::Up {
+            by: Finger::Pointer
+        }),
+        [Told::Pressed(10)]
+    );
+    assert_eq!(surface.fingers.asks, []);
+
+    // Double-click on non-link selectable text must not maximize the window.
+    for _ in 0..2 {
+        surface.take(&down_pointer(word.0, word.1));
+        surface.take(&Input::Up {
+            by: Finger::Pointer,
+        });
+    }
+    assert_eq!(
+        surface.fingers.asks,
+        [],
+        "double-click on selectable label must not trigger WindowControl::Maximize"
+    );
+
+    // Dragging across selectable text must not start a window move.
+    surface.take(&down_pointer(word.0, word.1));
+    surface.take(&Input::Moved {
+        by: Finger::Pointer,
+        x: word.0 + 40.0,
+        y: word.1,
+    });
+    surface.take(&Input::Up {
+        by: Finger::Pointer,
+    });
+    assert_eq!(
+        surface.fingers.asks,
+        [],
+        "pointer drag on selectable label must not trigger WindowAsk::Move"
+    );
+
+    // Secondary click on selectable text must not open the window menu.
+    surface
+        .fingers
+        .secondary_on_window(&surface.root, (word.0, word.1));
+    assert_eq!(
+        surface.fingers.asks,
+        [],
+        "secondary click on selectable label must not trigger WindowAsk::Menu"
+    );
+
+    // Empty window-handle area next to the selectable label still maximizes.
+    for _ in 0..2 {
+        surface.take(&down_pointer(180.0, 20.0));
+        surface.take(&Input::Up {
+            by: Finger::Pointer,
+        });
+    }
+    assert_eq!(
+        surface.fingers.asks,
+        [WindowAsk::Control(WindowControl::Maximize)]
+    );
+}
