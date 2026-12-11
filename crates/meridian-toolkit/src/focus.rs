@@ -245,13 +245,19 @@ impl Focus {
             }
             (Keysym::Up | Keysym::Down, true) if !held.control && !held.alt => {
                 let before = self.node;
-                self.arrow(root, keysym == Keysym::Up, false);
-                self.select_taken(root, before);
+                if self.arrow(root, keysym == Keysym::Up, false) {
+                    self.select_taken(root, before);
+                } else {
+                    self.fire_shortcut(root, keystroke, told);
+                }
             }
             (Keysym::Home | Keysym::End, true) if !held.control && !held.alt => {
                 let before = self.node;
-                self.arrow(root, keysym == Keysym::Home, true);
-                self.select_taken(root, before);
+                if self.arrow(root, keysym == Keysym::Home, true) {
+                    self.select_taken(root, before);
+                } else {
+                    self.fire_shortcut(root, keystroke, told);
+                }
             }
             (Keysym::Right, true) if alone && action.opens && action.opens_submenu => {
                 if let Some(id) = self.node {
@@ -467,7 +473,7 @@ impl Focus {
         self.spaced = None;
     }
 
-    fn arrow<M>(&mut self, root: &Node<M>, back: bool, to_end: bool) {
+    fn arrow<M>(&mut self, root: &Node<M>, back: bool, to_end: bool) -> bool {
         let active = scope(root);
         let mut path = Vec::new();
         if let Some(id) = self.node {
@@ -479,7 +485,7 @@ impl Focus {
             None => first_with_arrows(active),
         };
         let Some(scope) = scope else {
-            return;
+            return false;
         };
         let mut order = Vec::new();
         focusable(scope, &mut order);
@@ -502,12 +508,14 @@ impl Focus {
             (Some(0), true) if wraps => order.last(),
             (Some(at), true) => order.get(at.saturating_sub(1)),
         };
-        if let Some(&next) = next {
-            self.node = Some(next);
-            self.visible = true;
-            self.revealing = true;
-            self.spaced = None;
-        }
+        let Some(&next) = next else {
+            return false;
+        };
+        self.node = Some(next);
+        self.visible = true;
+        self.revealing = true;
+        self.spaced = None;
+        true
     }
 
     fn stepped<M>(&self, root: &Node<M>, keystroke: &Keystroke) -> Option<M> {
@@ -867,10 +875,16 @@ fn step_to(
 }
 
 fn first_with_arrows<M>(node: &Node<M>) -> Option<&Node<M>> {
+    if node.handlers.insensitive() || node.leaving.is_some() {
+        return None;
+    }
     if node.handlers.arrows() {
         return Some(node);
     }
-    node.children.iter().find_map(first_with_arrows)
+    node.children
+        .iter()
+        .filter(|child| node.shown.shows(child))
+        .find_map(first_with_arrows)
 }
 
 fn modal<M>(node: &Node<M>) -> Option<&Node<M>> {
@@ -2684,6 +2698,97 @@ mod tests {
         assert_eq!(
             super::step_to(Some(2), Keysym::Page_Up, 2, 10, usize::MAX),
             Some(0)
+        );
+    }
+
+    #[test]
+    fn unhandled_navigation_keys_fall_through_to_shortcuts_outside_arrow_containers() {
+        let with_shortcuts = |view: View<Told>| {
+            view.shortcut("Home", Told::Pressed(10))
+                .shortcut("End", Told::Pressed(11))
+                .shortcut("Up", Told::Pressed(12))
+                .shortcut("Down", Told::Pressed(13))
+        };
+
+        // No arrowable container: shortcuts fire whether focus is absent or on a plain button.
+        let mut root = drawn(with_shortcuts(buttons()), 10.0, 30.0);
+        let mut focus = Focus::default();
+        focus.keyboard(true);
+        assert_eq!(
+            tap(&mut focus, &mut root, Keysym::Home, false),
+            [Told::Pressed(10)]
+        );
+        assert_eq!(
+            tap(&mut focus, &mut root, Keysym::End, false),
+            [Told::Pressed(11)]
+        );
+        assert_eq!(
+            tap(&mut focus, &mut root, Keysym::Up, false),
+            [Told::Pressed(12)]
+        );
+        assert_eq!(
+            tap(&mut focus, &mut root, Keysym::Down, false),
+            [Told::Pressed(13)]
+        );
+        tap(&mut focus, &mut root, Keysym::Tab, false);
+        assert_eq!(
+            tap(&mut focus, &mut root, Keysym::Home, false),
+            [Told::Pressed(10)]
+        );
+        assert_eq!(
+            tap(&mut focus, &mut root, Keysym::End, false),
+            [Told::Pressed(11)]
+        );
+
+        // Focus outside an arrowable list still triggers shortcuts; focus inside keeps arrow nav.
+        let mixed: View<Told> = crate::column![
+            empty().min_size(10.0, 10.0).on_press(Told::Pressed(99)),
+            buttons().arrow_navigation(),
+        ]
+        .into();
+        let mut root = drawn(with_shortcuts(mixed), 10.0, 50.0);
+        let mut focus = Focus::default();
+        focus.keyboard(true);
+        tap(&mut focus, &mut root, Keysym::Tab, false);
+        assert_eq!(
+            tap(&mut focus, &mut root, Keysym::Home, false),
+            [Told::Pressed(10)]
+        );
+        assert_eq!(
+            tap(&mut focus, &mut root, Keysym::Down, false),
+            [Told::Pressed(13)]
+        );
+
+        // Tab into the arrowable list: arrow/Home/End stay owned by the list.
+        tap(&mut focus, &mut root, Keysym::Tab, false);
+        assert_eq!(tap(&mut focus, &mut root, Keysym::Home, false), []);
+        assert_eq!(tap(&mut focus, &mut root, Keysym::End, false), []);
+        assert_eq!(
+            tap(&mut focus, &mut root, Keysym::Return, false),
+            [Told::Pressed(1)]
+        );
+        assert_eq!(tap(&mut focus, &mut root, Keysym::Up, false), []);
+        assert_eq!(
+            tap(&mut focus, &mut root, Keysym::Return, false),
+            [Told::Pressed(0)]
+        );
+
+        // Hidden stack page with arrow navigation must not capture shortcuts on the visible page.
+        let stacked: View<Told> = crate::stack(
+            0,
+            [empty().min_size(10.0, 10.0), buttons().arrow_navigation()],
+        )
+        .into();
+        let mut root = drawn(with_shortcuts(stacked), 10.0, 40.0);
+        let mut focus = Focus::default();
+        focus.keyboard(true);
+        assert_eq!(
+            tap(&mut focus, &mut root, Keysym::Home, false),
+            [Told::Pressed(10)]
+        );
+        assert_eq!(
+            tap(&mut focus, &mut root, Keysym::End, false),
+            [Told::Pressed(11)]
         );
     }
 }
