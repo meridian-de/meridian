@@ -1197,6 +1197,7 @@ pub fn color_chooser<M: Clone + 'static>(
     ]
     .min_size(0.0, 34.0)
     .radius(crate::button::REGULAR_RADIUS)
+    .clip()
     .background(Paint::Foreground(0.1))
     .focus_within()
     .expand_width()
