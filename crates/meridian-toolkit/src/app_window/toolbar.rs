@@ -1,6 +1,5 @@
 use std::rc::Rc;
 
-use meridian_style::Color;
 use meridian_text::Font;
 
 use crate::{
@@ -11,7 +10,7 @@ use crate::{
     navigation,
     preferences::WindowButton,
     view::{Align, Boxed, Insets, Kind, Side, Sink, View, Widget, empty, label},
-    window_buttons::window_buttons_sink,
+    window_buttons::{Backdrop, window_buttons_sink},
 };
 
 use super::{
@@ -124,7 +123,7 @@ fn first_label<M>(view: &View<M>) -> Option<String> {
 
 impl<M: Clone + 'static> Chrome<'_, M> {
     #[track_caller]
-    fn circles(&self, buttons: &[WindowButton], backdrop: Option<Color>) -> Option<View<M>> {
+    fn circles(&self, buttons: &[WindowButton], backdrop: Backdrop) -> Option<View<M>> {
         self.window
             .shown_of(buttons)
             .next()
@@ -133,12 +132,12 @@ impl<M: Clone + 'static> Chrome<'_, M> {
     }
 
     #[track_caller]
-    fn start(&self, backdrop: Option<Color>) -> Option<View<M>> {
+    fn start(&self, backdrop: Backdrop) -> Option<View<M>> {
         self.circles(&self.window.layout.start, backdrop)
     }
 
     #[track_caller]
-    fn end(&self, backdrop: Option<Color>) -> Option<View<M>> {
+    fn end(&self, backdrop: Backdrop) -> Option<View<M>> {
         (!self.end_on_info)
             .then(|| self.circles(&self.window.layout.end, backdrop))
             .flatten()
@@ -148,7 +147,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
     pub(super) fn info_top(&self, floating: bool, away: &Sink<M>) -> Option<View<M>> {
         if let Some(end) = self
             .end_on_info
-            .then(|| self.circles(&self.window.layout.end, None))
+            .then(|| self.circles(&self.window.layout.end, Backdrop::Flat(None)))
             .flatten()
         {
             return Some(
@@ -255,7 +254,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
 
     #[track_caller]
     pub(super) fn panel_top(&self) -> Option<View<M>> {
-        let start = self.start(None);
+        let start = self.start(Backdrop::Flat(None));
         let leading = self.leading.take();
         let title = self.panel_title.take();
         let actions = self.actions.take();
@@ -300,13 +299,13 @@ impl<M: Clone + 'static> Chrome<'_, M> {
     #[track_caller]
     pub(super) fn narrow_list_top(&self) -> View<M> {
         let inset = self.window.inset();
-        let start = self.start(None);
+        let start = self.start(Backdrop::Flat(None));
         let left = if start.is_some() {
             inset + PANEL_SIDES
         } else {
             inset
         };
-        let end = self.end(None);
+        let end = self.end(Backdrop::Flat(None));
         let right = if end.is_some() {
             inset + PANEL_SIDES
         } else {
@@ -522,9 +521,14 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             && subtitle.as_deref().is_some_and(|s| !s.is_empty());
         let bar_clearance = self.window.toolbar_height_for(&toolbar_key, has_subtitle);
         let docked_start = !start;
-        let start = start.then(|| self.start(page.background)).flatten();
+        let backdrop = if page.under_toolbar {
+            Backdrop::Floating
+        } else {
+            Backdrop::Flat(page.background)
+        };
+        let start = start.then(|| self.start(backdrop)).flatten();
         let left = Self::edge_margin(start.is_some(), docked_start, inset);
-        let end = self.end(page.background);
+        let end = self.end(backdrop);
         let right = Self::edge_margin(end.is_some(), self.end_on_info, inset);
         let leading = Self::leading_buttons(back, std::mem::take(&mut page.leading));
         let [actions, window_menu] = self.trailing(

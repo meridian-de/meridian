@@ -964,9 +964,15 @@ fn body_pages_hides_offscreen_lower_pages_from_focus_and_access() {
     );
 }
 
-fn close_button_ink(page: Page<()>, style: &meridian_style::Style, info: bool) -> [f32; 4] {
+fn draw_window_buttons_root(
+    page: Page<()>,
+    style: &meridian_style::Style,
+    state: crate::surface::WindowState,
+    info: bool,
+) -> crate::tree::Node<()> {
     let mut win = AppWindow::on_run(None, About::default(), &noop_run());
     win.update(AppWindowMessage::Sized(900.0, 600.0));
+    win.update(AppWindowMessage::State(state));
     let body = if info {
         Body::page(page).info(empty().expand())
     } else {
@@ -980,17 +986,87 @@ fn close_button_ink(page: Page<()>, style: &meridian_style::Style, info: bool) -
         Rc::new(|| {}),
         1.0,
     );
-    let root = crate::draw::drawn_in_style(surface.into_root(), style, 900.0, 600.0);
+    crate::draw::drawn_in_style(surface.into_root(), style, 900.0, 600.0)
+}
+
+fn button_rect(node: &crate::tree::Node<()>) -> &meridian_canvas::Rectangle {
+    match node.sent.background.as_ref().map(|(_, data)| data) {
+        Some(meridian_canvas::NodeData::Rectangle(rect)) => rect,
+        other => panic!("expected button rectangle, got {other:?}"),
+    }
+}
+
+fn button_icon_color(node: &crate::tree::Node<()>) -> [f32; 4] {
+    let icon_node = node.children.first().expect("button icon child");
+    match icon_node.sent.content.first().map(|(_, data)| data) {
+        Some(meridian_canvas::NodeData::Icon(icon)) => icon.palette[0],
+        other => panic!("expected button icon node, got {other:?}"),
+    }
+}
+
+fn close_button_ink(page: Page<()>, style: &meridian_style::Style, info: bool) -> [f32; 4] {
+    let root = draw_window_buttons_root(page, style, crate::surface::WindowState::default(), info);
     let (close, _, _) =
         find_key(&root, Key::of("window-close-symbolic")).expect("close button node");
-    match close.sent.background.as_ref().map(|(_, data)| data) {
-        Some(meridian_canvas::NodeData::Rectangle(rect)) => rect.color,
-        other => panic!("expected close button rectangle, got {other:?}"),
-    }
+    button_rect(close).color
 }
 
 fn opaque(color: [f32; 4]) -> [f32; 4] {
     [color[0], color[1], color[2], 1.0]
+}
+
+fn color_close(a: [f32; 4], b: [f32; 4]) -> bool {
+    a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-4)
+}
+
+fn mark_button_touched(node: &mut crate::tree::Node<()>, key: Key, hovered: bool, pressed: bool) {
+    if node.key == Some(key) {
+        node.touched.hovered = hovered;
+        node.touched.pressed = pressed;
+        node.sent.subtree_clean = false;
+    }
+    for child in &mut node.children {
+        mark_button_touched(child, key, hovered, pressed);
+    }
+    if node.children.iter().any(|c| !c.sent.subtree_clean) {
+        node.sent.subtree_clean = false;
+    }
+}
+
+fn assert_floating_circle(
+    node: &crate::tree::Node<()>,
+    style: &meridian_style::Style,
+    expected_ink: [f32; 4],
+    label: &str,
+) {
+    use meridian_style::window_buttons::CIRCLE;
+
+    assert!((node.place.width - CIRCLE).abs() < 1e-3);
+    assert!((node.place.height - CIRCLE).abs() < 1e-3);
+    let rect = button_rect(node);
+    assert!(rect.radii.iter().all(|&r| (r - CIRCLE / 2.0).abs() < 1e-4));
+    assert!(
+        color_close(rect.color, style.floating.background),
+        "{label}: expected opaque floating fill {:?}, got {:?}",
+        style.floating.background,
+        rect.color
+    );
+    assert!((rect.color[3] - 1.0).abs() < 1e-4);
+    let border = rect.border.expect("floating button rim");
+    assert!((border.width - 1.0).abs() < 1e-4);
+    assert!(color_close(border.color, style.floating.rim));
+    match node.sent.shadow.as_ref().map(|(_, data)| data) {
+        Some(meridian_canvas::NodeData::Shadow(shadow)) => {
+            assert!((shadow.blur - style.shadows.bar.blur).abs() < 1e-4);
+            assert!((shadow.offset.y - style.shadows.bar.y).abs() < 1e-4);
+        }
+        other => panic!("{label}: expected floating shadow, got {other:?}"),
+    }
+    assert!(
+        color_close(button_icon_color(node), expected_ink),
+        "{label}: expected floating rest ink {expected_ink:?}, got {:?}",
+        button_icon_color(node)
+    );
 }
 
 #[test]
@@ -1007,37 +1083,24 @@ fn window_buttons_keep_contrast_over_custom_page_background() {
 
     let black = [0.0, 0.0, 0.0, 1.0];
     let white = [1.0, 1.0, 1.0, 1.0];
-    let on_black = close_button_ink(
-        Page::new(empty().expand())
-            .under_toolbar()
-            .background(black),
-        &light,
-        false,
-    );
+    let on_black = close_button_ink(Page::new(empty().expand()).background(black), &light, false);
     assert!(
         meridian_style::contrast_ratio(opaque(on_black), black) >= 4.5,
         "light-theme window buttons over dark Page::background must switch to light ink, got {on_black:?}"
     );
-
-    let on_white = close_button_ink(
-        Page::new(empty().expand())
-            .under_toolbar()
-            .background(white),
-        &dark,
-        false,
+    assert!(
+        on_black[3] < 0.99,
+        "non-under_toolbar window buttons must keep translucent fill, got {on_black:?}"
     );
+
+    let on_white = close_button_ink(Page::new(empty().expand()).background(white), &dark, false);
     assert!(
         meridian_style::contrast_ratio(opaque(on_white), white) >= 4.5,
         "dark-theme window buttons over light Page::background must switch to dark ink, got {on_white:?}"
     );
 
-    let on_docked_info = close_button_ink(
-        Page::new(empty().expand())
-            .under_toolbar()
-            .background(black),
-        &light,
-        true,
-    );
+    let on_docked_info =
+        close_button_ink(Page::new(empty().expand()).background(black), &light, true);
     assert!(
         meridian_style::contrast_ratio(opaque(on_docked_info), light.sidebar.background) >= 4.5,
         "docked info window buttons must keep contrast against the sidebar, got {on_docked_info:?}"
@@ -1050,9 +1113,7 @@ fn window_buttons_keep_contrast_over_custom_page_background() {
     );
 
     let on_translucent = close_button_ink(
-        Page::new(empty().expand())
-            .under_toolbar()
-            .background([0.0, 0.0, 0.0, 0.85]),
+        Page::new(empty().expand()).background([0.0, 0.0, 0.0, 0.85]),
         &light,
         false,
     );
@@ -1062,9 +1123,7 @@ fn window_buttons_keep_contrast_over_custom_page_background() {
     );
 
     let on_transparent = close_button_ink(
-        Page::new(empty().expand())
-            .under_toolbar()
-            .background([0.0, 0.0, 0.0, 0.0]),
+        Page::new(empty().expand()).background([0.0, 0.0, 0.0, 0.0]),
         &light,
         false,
     );
@@ -1073,6 +1132,160 @@ fn window_buttons_keep_contrast_over_custom_page_background() {
         default_light.map(f32::to_bits),
         "fully transparent Page::background must leave session ink unchanged"
     );
+}
+
+#[test]
+fn window_buttons_over_under_toolbar_use_floating_circles() {
+    use meridian_style::window_buttons::{AT_REST, CIRCLE, SPACING, UNFOCUSED};
+    use meridian_style::{Choices, Scheme, Style};
+
+    let _loop = meridian_loop::Loop::new().expect("loop");
+    let active = crate::surface::WindowState::default().active(true);
+    let unfocused = crate::surface::WindowState::default().active(false);
+    let keys = [
+        "window-minimize-symbolic",
+        "window-maximize-symbolic",
+        "window-close-symbolic",
+    ];
+
+    for scheme in [Scheme::Light, Scheme::Dark] {
+        let style = Style::new(Choices {
+            scheme,
+            app: true,
+            shadows: true,
+            ..Default::default()
+        });
+        let plain = draw_window_buttons_root(Page::new(empty().expand()), &style, active, false);
+        let under = draw_window_buttons_root(
+            Page::new(empty().expand())
+                .under_toolbar()
+                .background([0.0, 0.0, 0.0, 1.0]),
+            &style,
+            active,
+            false,
+        );
+        let expected_rest = meridian_style::alpha(style.floating.foreground, AT_REST);
+        let mut xs = Vec::new();
+        for name in keys {
+            let (_, plain_x, plain_y) = find_key(&plain, Key::of(name)).expect("plain button");
+            let (node, x, y) = find_key(&under, Key::of(name)).expect("under_toolbar button");
+            assert!((x - plain_x).abs() < 1e-3 && (y - plain_y).abs() < 1e-3);
+            assert_floating_circle(node, &style, expected_rest, &format!("{scheme:?} {name}"));
+            xs.push(x);
+        }
+        assert!(((xs[1] - xs[0]) - (CIRCLE + SPACING)).abs() < 1e-3);
+        assert!(((xs[2] - xs[1]) - (CIRCLE + SPACING)).abs() < 1e-3);
+
+        let unfocused_root = draw_window_buttons_root(
+            Page::new(empty().expand()).under_toolbar(),
+            &style,
+            unfocused,
+            false,
+        );
+        let (close_dim, _, _) =
+            find_key(&unfocused_root, Key::of("window-close-symbolic")).expect("unfocused close");
+        assert_floating_circle(
+            close_dim,
+            &style,
+            meridian_style::alpha(style.floating.foreground, UNFOCUSED),
+            "unfocused close",
+        );
+
+        let no_shadow = Style::new(Choices {
+            scheme,
+            app: true,
+            shadows: false,
+            ..Default::default()
+        });
+        let no_shadow_root = draw_window_buttons_root(
+            Page::new(empty().expand()).under_toolbar(),
+            &no_shadow,
+            active,
+            false,
+        );
+        let (close_plain_shadow, _, _) =
+            find_key(&no_shadow_root, Key::of("window-close-symbolic")).expect("no-shadow close");
+        assert!(close_plain_shadow.sent.shadow.is_none());
+        assert!(color_close(
+            button_rect(close_plain_shadow).color,
+            no_shadow.floating.background
+        ));
+
+        let docked = draw_window_buttons_root(
+            Page::new(empty().expand()).under_toolbar(),
+            &style,
+            active,
+            true,
+        );
+        let (docked_close, _, _) =
+            find_key(&docked, Key::of("window-close-symbolic")).expect("docked close");
+        assert!(docked_close.sent.shadow.is_none());
+        assert!(button_rect(docked_close).color[3] < 0.99);
+    }
+}
+
+#[test]
+fn window_buttons_over_under_toolbar_preserve_hover_and_close_destructive() {
+    use meridian_style::{Choices, Scheme, Style};
+
+    let _loop = meridian_loop::Loop::new().expect("loop");
+    let active = crate::surface::WindowState::default().active(true);
+
+    for scheme in [Scheme::Light, Scheme::Dark] {
+        let style = Style::new(Choices {
+            scheme,
+            app: true,
+            shadows: true,
+            ..Default::default()
+        });
+        let mut root = draw_window_buttons_root(
+            Page::new(empty().expand()).under_toolbar(),
+            &style,
+            active,
+            false,
+        );
+        let mut typesetter = meridian_text::Typesetter::default();
+        let mut ids = crate::draw::Ids::default();
+
+        mark_button_touched(&mut root, Key::of("window-minimize-symbolic"), true, false);
+        crate::draw::unseen(&mut root, &mut typesetter, &mut ids);
+        let (min_hovered, _, _) =
+            find_key(&root, Key::of("window-minimize-symbolic")).expect("hovered minimize");
+        assert!(color_close(
+            button_icon_color(min_hovered),
+            style.floating.foreground
+        ));
+        assert!(color_close(
+            button_rect(min_hovered).color,
+            style.floating.background
+        ));
+
+        mark_button_touched(&mut root, Key::of("window-close-symbolic"), true, false);
+        crate::draw::unseen(&mut root, &mut typesetter, &mut ids);
+        let (close_hovered, _, _) =
+            find_key(&root, Key::of("window-close-symbolic")).expect("hovered close");
+        assert!(color_close(
+            button_rect(close_hovered).color,
+            style.destructive.background
+        ));
+        assert!(color_close(
+            button_icon_color(close_hovered),
+            style.destructive.foreground
+        ));
+
+        mark_button_touched(&mut root, Key::of("window-close-symbolic"), false, true);
+        crate::draw::unseen(&mut root, &mut typesetter, &mut ids);
+        let (close_pressed, _, _) =
+            find_key(&root, Key::of("window-close-symbolic")).expect("pressed close");
+        assert!(color_close(
+            button_rect(close_pressed).color,
+            style.destructive.background
+        ));
+        assert!(color_close(
+            button_icon_color(close_pressed),
+            style.destructive.foreground
+        ));
+    }
 }
 
 #[derive(Clone)]

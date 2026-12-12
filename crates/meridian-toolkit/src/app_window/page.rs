@@ -94,6 +94,8 @@ impl<M> Page<M> {
     /// Lets a non-scrolled page's content run behind the floating toolbar
     /// pills from `y = 0` (for full-bleed canvases or custom scroll views
     /// that manage their own top fade via [`crate::Scroll::scroll_insets`]).
+    /// Window control buttons on this page receive an opaque floating circle
+    /// backing so they stay legible over variable-luminance content.
     pub fn under_toolbar(mut self) -> Self {
         self.under_toolbar = true;
         self
