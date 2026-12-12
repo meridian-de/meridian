@@ -527,6 +527,7 @@ fn view_matches<M>(view: &mut View<M>, needle: &str, style: &Style) -> bool {
         | Kind::Picture(_)
         | Kind::Spinner
         | Kind::Path(_)
+        | Kind::Levels(_)
         | Kind::Empty
         | Kind::Kept(_) => false,
     }

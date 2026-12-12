@@ -40,6 +40,7 @@ impl<M> Node<M> {
             Shown::Form(_) => 16,
             Shown::Wrap { .. } => 17,
             Shown::LazyList(_) => 18,
+            Shown::Levels(_) => 19,
         }
     }
 
@@ -599,6 +600,7 @@ fn sort<M>(kind: &Kind<M>) -> u8 {
         Kind::Form(..) => 16,
         Kind::Wrap(_) => 17,
         Kind::LazyList(_) => 18,
+        Kind::Levels(_) => 19,
     }
 }
 
@@ -962,6 +964,7 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
         Kind::Picture(path) => (Shown::Picture(path), Vec::new()),
         Kind::Spinner => (Shown::Spinner, Vec::new()),
         Kind::Path(path) => (Shown::Path(*path), Vec::new()),
+        Kind::Levels(spec) => (Shown::Levels(spec), Vec::new()),
         Kind::Marquee(content, widest) => (Shown::Marquee(widest), vec![*content]),
         Kind::Scroll(scroll) => split_scroll(*scroll),
         Kind::LazyGrid(grid) => (split_lazy_grid(*grid), Vec::new()),

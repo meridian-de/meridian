@@ -82,6 +82,7 @@ pub(crate) enum Shown<M> {
     Picture(Pictured),
     Spinner,
     Path(Path),
+    Levels(Box<crate::levels::LevelsSpec>),
     Marquee(f32),
     Entry(Box<Field>),
     Empty,
@@ -201,6 +202,7 @@ impl<M> Shown<M> {
             | (Self::Entry(_), Self::Entry(_))
             | (Self::Spinner, Self::Spinner)
             | (Self::Path(_), Self::Path(_))
+            | (Self::Levels(_), Self::Levels(_))
             | (Self::Empty, Self::Empty) => true,
             (Self::Picture(a), Self::Picture(b)) => a.intrinsic_size() == b.intrinsic_size(),
             (Self::Form(fitted), Self::Form(other)) => fitted.same_part(*other),
@@ -220,6 +222,7 @@ impl<M> Shown<M> {
             (Self::Icon(a), Self::Icon(b)) => a == b,
             (Self::Picture(a), Self::Picture(b)) => a == b,
             (Self::Path(a), Self::Path(b)) => a == b,
+            (Self::Levels(a), Self::Levels(b)) => a == b,
             (
                 Self::Stack {
                     shown: a,

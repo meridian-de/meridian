@@ -583,8 +583,12 @@ impl<M> Node<M> {
         };
         let _window = WindowGuard::set(next_window);
         match &mut self.shown {
-            Shown::Empty | Shown::Icon(_) | Shown::Picture(_) | Shown::Spinner | Shown::Path(_) => {
-            }
+            Shown::Empty
+            | Shown::Icon(_)
+            | Shown::Picture(_)
+            | Shown::Spinner
+            | Shown::Path(_)
+            | Shown::Levels(_) => {}
             Shown::Scroll(scrolled) => {
                 lay_out_scrolled(scrolled, &mut self.children, whole, typesetter);
             }

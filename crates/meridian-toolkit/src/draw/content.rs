@@ -124,6 +124,7 @@ impl Drawing<'_> {
             Shown::Picture(pictured) => self.picture(pictured, &node.look, place),
             Shown::Label(text) => self.text(text, typing, place, node.layout.align[0], label_dim),
             Shown::Path(path) => vec![self.path(path, place)],
+            Shown::Levels(spec) => crate::levels::levels_nodes(spec, place, self.foreground),
             Shown::Icon(icon) if icon.names.is_empty() => Vec::new(),
             Shown::Icon(icon) => vec![NodeData::Icon(Icon {
                 rect: Rect {
