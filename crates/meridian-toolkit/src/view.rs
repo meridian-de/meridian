@@ -7,7 +7,9 @@ mod events;
 mod map;
 mod widget;
 
-pub(crate) use build::{NARROW, WIDE, form, form_row, owned_stack, owned_tabs_stack};
+pub(crate) use build::{
+    NARROW, WIDE, form, form_row, owned_stack, owned_tabs_stack, view as view_of,
+};
 pub use build::{
     carousel, centered_row, column, columns, desktop_icon, empty, entry, first_fitting,
     fitted_image, fitted_picture, fitted_picture_bytes, frame_sink, frame_sink_contain,
@@ -933,6 +935,7 @@ pub(crate) enum Kind<M> {
     Picture(Pictured),
     Spinner,
     Path(Box<Path>),
+    Levels(Box<crate::levels::LevelsSpec>),
     Marquee(Box<View<M>>, f32),
     Entry(Box<Entry>),
     Empty,
@@ -1245,6 +1248,7 @@ impl<M: 'static> View<M> {
                     Trace::Line(width, line) => Trace::Line(width, line.in_style(&style)),
                 };
             }
+            Kind::Levels(spec) => spec.in_style(&style),
             Kind::Picture(_) | Kind::Spinner | Kind::Empty => {}
             Kind::Boxed(_)
             | Kind::Overlay(_)

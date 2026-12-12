@@ -17,7 +17,7 @@ use crate::{
 };
 
 #[track_caller]
-fn view<M>(kind: Kind<M>) -> View<M> {
+pub(crate) fn view<M>(kind: Kind<M>) -> View<M> {
     View {
         key: None,
         site: Location::caller(),

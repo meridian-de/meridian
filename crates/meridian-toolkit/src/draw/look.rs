@@ -284,7 +284,8 @@ pub(super) fn steady<M>(node: &Node<M>) -> bool {
         | Shown::Scroll(_)
         | Shown::LazyGrid(_)
         | Shown::LazyList(_)
-        | Shown::Picture(_) => false,
+        | Shown::Picture(_)
+        | Shown::Levels(_) => false,
         _ => true,
     }
 }

@@ -332,6 +332,7 @@ fn role_of<M>(node: &Node<M>) -> Option<accesskit::Role> {
             Some(accesskit::Role::Image)
         }
         Shown::Spinner => Some(accesskit::Role::ProgressIndicator),
+        Shown::Levels(_) if name_of(node).is_some() => Some(accesskit::Role::Meter),
         _ => None,
     }
 }
@@ -687,6 +688,9 @@ pub(crate) fn bind_handles<M>(node: &Node<M>, on_access: &Rc<dyn Fn()>, on_widge
         if let Some(ime) = handlers.direct.as_deref().and_then(|d| d.ime.as_ref()) {
             ime.handle.bind(Rc::clone(on_widget));
         }
+    }
+    if let Shown::Levels(spec) = &node.shown {
+        spec.handle.bind(Rc::clone(on_widget));
     }
     for child in &node.children {
         bind_handles(child, on_access, on_widget);

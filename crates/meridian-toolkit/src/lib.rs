@@ -153,6 +153,7 @@ mod image;
 mod input;
 mod launch;
 mod layout;
+mod levels;
 mod lock;
 mod menu;
 pub mod meridian;
@@ -179,30 +180,31 @@ pub mod prelude {
         DragPhase, DragPreview, DropAction, DropData, DropEvent, DropPhase, Dropdown, EmptyState,
         Entry, EntryRow, ExpanderRow, ExtraWindow, Fellow, Fill, Finger, Font, FormDialog,
         FrameFit, FramePusher, FrameSink, Grid, Haptic, Icon, Image, ImeEvent, Insets, IntoView,
-        Key, Keystroke, Keysym, Label, LazyGrid, LazyList, Length, LevelBar, Lightbox, ListRow,
-        MenuItem, Modifiers, Overlay, Page, Paint, Phase, PillAction, Pinch, Pixels, Placed,
-        PointerButton, PointerEvent, Program, ProgressRow, RemoteSender, Reorder, ReorderDrop,
-        ReorderEvent, ReorderItem, ReorderTarget, Role, Row, Scroll, ScrollBounds, ScrollDelta,
-        ScrollSource, SearchComboRow, SearchEntry, Secret, Section, Sections, Segment, Selection,
-        Sender, SettingsDialog, ShortcutSection, Side, Sorted, SpinButton, SpinRow, Spring, Stack,
-        Steps, Subscription, SwitchRow, TabBar, TabItem, Table, TableColumn, Task, TextArea,
-        TextPurpose, TextSpan, Timer, Tint, Toast, Toggle, ToolbarItem, Touch, Trace, Transform,
-        TreeRow, View, Weight, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook,
-        WidgetMotion, WindowGeometry, WindowState, WrapBox, about, action_pill, alert, avatar,
-        badge, balance_slider, banner, battery, busy_dialog, button, capsule, card_list, carousel,
-        centered_row, check, col, color_chooser, columns, combo_row, count_badge, desktop_icon,
-        dialog, drag_handle, dropdown, empty, empty_state, entry, entry_row, expander_row,
-        first_fitting, fitted, fitted_image, fitted_picture, fitted_picture_bytes, form_dialog,
-        frame_sink, frame_sink_contain, frame_sink_exact, frame_sink_with, grid, headed_menu, icon,
-        icon_button, image, image_part, index_bar, keycaps, label, lazy_grid, lazy_list, level,
-        level_bar, level_slider, lightbox, list_row, list_section, log_view, marquee, memo, menu,
-        menu_at, menu_card, navigation, overlay, password_entry, path, path_bar, path_bar_with,
-        path_bar_with_menu, picture, picture_bytes, pill, pixel_path, popover_card, progress,
-        progress_row, radio, responsive, revealer, row, row_height, scrim, scroll, search_bar,
-        search_combo_row, search_entry, section, sections, settings_dialog, sidebar, sidebar_item,
-        sidebar_title, slider, spin_button, spin_row, spinner, stack, submenu, suffix, swatch,
-        switch, switch_row, symbol, tab_bar, tab_bar_items, table, text_area, themed_icon,
-        thumbnail, toast, toggle_group, view_switcher, views, volume_slider, with_style, wrap_box,
+        Key, Keystroke, Keysym, Label, LazyGrid, LazyList, Length, LevelBar, Levels, LevelsHandle,
+        Lightbox, ListRow, MenuItem, Modifiers, Overlay, Page, Paint, Phase, PillAction, Pinch,
+        Pixels, Placed, PointerButton, PointerEvent, Program, ProgressRow, RemoteSender, Reorder,
+        ReorderDrop, ReorderEvent, ReorderItem, ReorderTarget, Role, Row, Scroll, ScrollBounds,
+        ScrollDelta, ScrollSource, SearchComboRow, SearchEntry, Secret, Section, Sections, Segment,
+        Selection, Sender, SettingsDialog, ShortcutSection, Side, Sorted, SpinButton, SpinRow,
+        Spring, Stack, Steps, Subscription, SwitchRow, TabBar, TabItem, Table, TableColumn, Task,
+        TextArea, TextPurpose, TextSpan, Timer, Tint, Toast, Toggle, ToolbarItem, Touch, Trace,
+        Transform, TreeRow, View, Weight, Widget, WidgetAccess, WidgetInput, WidgetLayout,
+        WidgetLook, WidgetMotion, WindowGeometry, WindowState, WrapBox, about, action_pill, alert,
+        avatar, badge, balance_slider, banner, battery, busy_dialog, button, capsule, card_list,
+        carousel, centered_row, check, col, color_chooser, columns, combo_row, count_badge,
+        desktop_icon, dialog, drag_handle, dropdown, empty, empty_state, entry, entry_row,
+        expander_row, first_fitting, fitted, fitted_image, fitted_picture, fitted_picture_bytes,
+        form_dialog, frame_sink, frame_sink_contain, frame_sink_exact, frame_sink_with, grid,
+        headed_menu, icon, icon_button, image, image_part, index_bar, keycaps, label, lazy_grid,
+        lazy_list, level, level_bar, level_slider, levels, lightbox, list_row, list_section,
+        log_view, marquee, memo, menu, menu_at, menu_card, navigation, overlay, password_entry,
+        path, path_bar, path_bar_with, path_bar_with_menu, picture, picture_bytes, pill,
+        pixel_path, popover_card, progress, progress_row, radio, responsive, revealer, row,
+        row_height, scrim, scroll, search_bar, search_combo_row, search_entry, section, sections,
+        settings_dialog, sidebar, sidebar_item, sidebar_title, slider, spin_button, spin_row,
+        spinner, stack, submenu, suffix, swatch, switch, switch_row, symbol, tab_bar,
+        tab_bar_items, table, text_area, themed_icon, thumbnail, toast, toggle_group,
+        view_switcher, views, volume_slider, with_style, wrap_box,
     };
 }
 mod program;
@@ -275,6 +277,7 @@ pub use image::{
     Image, OwnedDmabuf, OwnedDmabufPlane, Pixels, PngError, YuvMatrix,
 };
 pub use launch::LaunchError;
+pub use levels::{Levels, LevelsHandle, MAX_LEVEL_BARS, levels};
 pub use menu::{
     MenuItem, PADDING as MENU_PADDING, fitted, headed_menu, menu, menu_at, menu_card, submenu,
 };

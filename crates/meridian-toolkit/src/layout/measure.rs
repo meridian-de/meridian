@@ -134,7 +134,7 @@ impl<M> Node<M> {
         match &mut self.shown {
             // A picture takes the room it is given and covers it unless
             // aspect_fit bounds it to its intrinsic aspect ratio.
-            Shown::Empty | Shown::Path(_) => (0.0, 0.0),
+            Shown::Empty | Shown::Path(_) | Shown::Levels(_) => (0.0, 0.0),
             Shown::Picture(pictured) => measure_picture(
                 pictured.intrinsic_size(),
                 self.layout.aspect_fit,
