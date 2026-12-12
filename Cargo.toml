@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 rust-version = "1.92"
 license = "GPL-3.0-or-later"
@@ -50,55 +50,55 @@ libc = "0.2"
 libpam-sys = "0.2"
 md-5 = "0.11"
 meridian = { path = "crates/meridian" }
-meridian-accent = { path = "crates/meridian-accent", version = "0.1.1" }
+meridian-accent = { path = "crates/meridian-accent", version = "0.1.2" }
 meridian-themes = { path = "crates/meridian-themes" }
 meridian-applets = { path = "crates/meridian-applets" }
 meridian-apps = { path = "crates/meridian-apps" }
-meridian-canvas = { path = "crates/meridian-canvas", version = "0.1.1" }
-meridian-config = { path = "crates/meridian-config", version = "0.1.1" }
-meridian-config-derive = { path = "crates/meridian-config-derive", version = "0.1.1" }
+meridian-canvas = { path = "crates/meridian-canvas", version = "0.1.2" }
+meridian-config = { path = "crates/meridian-config", version = "0.1.2" }
+meridian-config-derive = { path = "crates/meridian-config-derive", version = "0.1.2" }
 meridian-control = { path = "crates/meridian-control" }
-meridian-device = { path = "crates/meridian-device", version = "0.1.1" }
-meridian-desktop = { path = "crates/meridian-desktop", version = "0.1.1" }
-meridian-dirs = { path = "crates/meridian-dirs", version = "0.1.1" }
+meridian-device = { path = "crates/meridian-device", version = "0.1.2" }
+meridian-desktop = { path = "crates/meridian-desktop", version = "0.1.2" }
+meridian-dirs = { path = "crates/meridian-dirs", version = "0.1.2" }
 meridian-displays = { path = "crates/meridian-displays" }
 meridian-dm = { path = "crates/meridian-dm" }
 meridian-eis = { path = "crates/meridian-eis" }
 meridian-emoji = { path = "crates/meridian-emoji" }
 meridian-dmem = { path = "crates/meridian-dmem" }
 meridian-face = { path = "crates/meridian-face" }
-meridian-files = { path = "crates/meridian-files", version = "0.1.1" }
+meridian-files = { path = "crates/meridian-files", version = "0.1.2" }
 meridian-glsl = { path = "crates/meridian-glsl" }
-meridian-i18n = { path = "crates/meridian-i18n", version = "0.1.1" }
-meridian-icons = { path = "crates/meridian-icons", version = "0.1.1" }
+meridian-i18n = { path = "crates/meridian-i18n", version = "0.1.2" }
+meridian-icons = { path = "crates/meridian-icons", version = "0.1.2" }
 meridian-keyring = { path = "crates/meridian-keyring" }
 meridian-kms = { path = "crates/meridian-kms" }
 meridian-locale = { path = "crates/meridian-locale" }
 meridian-log = { path = "crates/meridian-log" }
-meridian-loop = { path = "crates/meridian-loop", version = "0.1.1" }
+meridian-loop = { path = "crates/meridian-loop", version = "0.1.2" }
 meridian-malloc = { path = "crates/meridian-malloc" }
 meridian-media = { path = "crates/meridian-media" }
 meridian-modem = { path = "crates/meridian-modem" }
-meridian-motion = { path = "crates/meridian-motion", version = "0.1.1" }
-meridian-network = { path = "crates/meridian-network", version = "0.1.1" }
+meridian-motion = { path = "crates/meridian-motion", version = "0.1.2" }
+meridian-network = { path = "crates/meridian-network", version = "0.1.2" }
 meridian-paired = { path = "crates/meridian-paired" }
-meridian-picture = { path = "crates/meridian-picture", version = "0.1.1" }
+meridian-picture = { path = "crates/meridian-picture", version = "0.1.2" }
 meridian-pages = { path = "crates/meridian-pages" }
-meridian-pipewire = { path = "crates/meridian-pipewire", version = "0.1.1" }
-meridian-protocols = { path = "crates/meridian-protocols", version = "0.1.1" }
+meridian-pipewire = { path = "crates/meridian-pipewire", version = "0.1.2" }
+meridian-protocols = { path = "crates/meridian-protocols", version = "0.1.2" }
 meridian-realtime = { path = "crates/meridian-realtime" }
-meridian-renderer = { path = "crates/meridian-renderer", version = "0.1.1" }
+meridian-renderer = { path = "crates/meridian-renderer", version = "0.1.2" }
 meridian-services = { path = "crates/meridian-services" }
-meridian-style = { path = "crates/meridian-style", version = "0.1.1" }
+meridian-style = { path = "crates/meridian-style", version = "0.1.2" }
 meridian-tailscale = { path = "crates/meridian-tailscale" }
 meridian-testing = { path = "crates/meridian-testing" }
-meridian-text = { path = "crates/meridian-text", version = "0.1.1" }
-meridian-time = { path = "crates/meridian-time", version = "0.1.1" }
-meridian-toolkit = { path = "crates/meridian-toolkit", version = "0.1.1" }
+meridian-text = { path = "crates/meridian-text", version = "0.1.2" }
+meridian-time = { path = "crates/meridian-time", version = "0.1.2" }
+meridian-toolkit = { path = "crates/meridian-toolkit", version = "0.1.2" }
 meridian-typing = { path = "crates/meridian-typing" }
-meridian-video = { path = "crates/meridian-video", version = "0.1.1" }
+meridian-video = { path = "crates/meridian-video", version = "0.1.2" }
 meridian-words = { path = "crates/meridian-words" }
-meridian-vulkan = { path = "crates/meridian-vulkan", version = "0.1.1" }
+meridian-vulkan = { path = "crates/meridian-vulkan", version = "0.1.2" }
 meridian-watchdog = { path = "crates/meridian-watchdog" }
 moxcms = "0.8"
 openh264 = { version = "0.9", default-features = false, features = ["libloading"] }

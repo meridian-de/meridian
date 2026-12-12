@@ -8,7 +8,7 @@
 %global __provides_exclude_from ^%{_libdir}/security/.*\\.so$
 
 Name:           meridian
-Version:        0.1.1
+Version:        0.1.2
 Release:        1%{?dist}
 Summary:        Wayland desktop environment and compositor
 
@@ -672,6 +672,17 @@ test -s %{buildroot}%{_datadir}/spiral/item-menu/meridian-wallpaper.desktop
 %{_datadir}/spiral/item-menu/meridian-wallpaper.desktop
 
 %changelog
+* Sat Dec 12 2026 sachesi <xsachesi@pm.me> - 0.1.2-1
+- Add sidebar_hidden_by_default and sidebar_open controls on toolkit Body
+- Add zero-fd dmabuf slot registration and presentation on toolkit FramePusher
+- Render synthetic bold and oblique fonts across text layout, canvas, and Vulkan
+- Propagate session monospace and interface font defaults, cluster-based styled spans, and integer pen snapping under full hinting
+- Watch leaf icon theme folders on disk and invalidate cached renderer icon textures on reload
+- Gate compositor text loupe popups on active text fields without an open menu grab
+- Stack wide form controls on narrow layouts, wrap shortcut groups and empty-state titles, and align search bars and pinned headers
+- Route Ctrl+Q quit with keeps_running, pick filtered combo rows on Return, fall through unhandled navigation keys, and keep text and lightbox pointer input scoped
+- Speed up toolkit frame traversal, picture path lookup, and sandboxed image downscaling
+
 * Fri Dec 11 2026 sachesi <xsachesi@pm.me> - 0.1.1-1
 - Route vertical wheel events past nested horizontal scroll views
 - Add App::update_changed forwarding in Windowed
