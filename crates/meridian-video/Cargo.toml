@@ -17,7 +17,7 @@ default = ["video"]
 video = ["dep:ash", "dep:meridian-vulkan", "dep:openh264", "dep:rustix", "dep:wayland-client"]
 audio = ["dep:lewton", "dep:meridian-pipewire", "dep:opus", "dep:pipewire"]
 symphonia = ["dep:symphonia"]
-streaming = ["dep:meridian-network", "dep:ureq"]
+streaming = ["dep:meridian-network", "dep:ureq", "dep:url"]
 
 [dependencies]
 ash = { workspace = true, optional = true }
@@ -35,6 +35,7 @@ symphonia = { workspace = true, optional = true }
 thiserror.workspace = true
 tracing.workspace = true
 ureq = { workspace = true, optional = true }
+url = { workspace = true, optional = true }
 wayland-client = { workspace = true, optional = true }
 
 [dev-dependencies]

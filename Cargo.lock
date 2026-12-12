@@ -3911,6 +3911,7 @@ dependencies = [
  "thiserror",
  "tracing",
  "ureq",
+ "url",
  "wayland-client",
 ]
 

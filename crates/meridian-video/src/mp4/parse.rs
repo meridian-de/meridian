@@ -1256,14 +1256,56 @@ fn parse_trun(
 pub(crate) fn finalize_tracks(
     tracks: Vec<ParsedTrack>,
 ) -> Result<(VideoTrack, Vec<AudioTrack>), Mp4Error> {
-    let mut video_raw = None;
-    let mut audio_raw = Vec::new();
+    let (video, audio) = split_tracks(tracks);
+    let video = video.ok_or(Mp4Error::NoVideoTrack)?;
+    // Use a single shared presentation origin across video and audio so any
+    // start-time offset between the tracks is preserved for A/V sync.
+    let origin_nanos = std::iter::once(min_pts_nanos(&video.samples, video.timescale))
+        .chain(
+            audio
+                .iter()
+                .map(|raw| min_pts_nanos(&raw.samples, raw.timescale)),
+        )
+        .flatten()
+        .min()
+        .unwrap_or(0);
+    Ok((
+        build_video_track(video, origin_nanos),
+        audio
+            .into_iter()
+            .map(|raw| build_audio_track(raw, origin_nanos))
+            .collect(),
+    ))
+}
+
+/// Tracks with the times their samples state, for media segments placed
+/// on a timeline by their container.
+pub(crate) fn fragment_tracks(tracks: Vec<ParsedTrack>) -> (Option<VideoTrack>, Vec<AudioTrack>) {
+    let (video, audio) = split_tracks(tracks);
+    (
+        video.map(|raw| build_video_track(raw, 0)),
+        audio
+            .into_iter()
+            .map(|raw| build_audio_track(raw, 0))
+            .collect(),
+    )
+}
+
+/// The first video track and every audio track.
+fn split_tracks(tracks: Vec<ParsedTrack>) -> (Option<RawVideo>, Vec<RawAudio>) {
+    let mut video = None;
+    let mut audio = Vec::new();
     for track in tracks {
         match track.kind {
-            TrackKind::Video(desc) if video_raw.is_none() => {
-                video_raw = Some((desc, track.timescale, track.orientation, track.stbl_samples));
+            TrackKind::Video(desc) if video.is_none() => {
+                video = Some(RawVideo {
+                    desc,
+                    timescale: track.timescale,
+                    orientation: track.orientation,
+                    samples: track.stbl_samples,
+                });
             }
-            TrackKind::Audio(desc) => audio_raw.push(RawAudio {
+            TrackKind::Audio(desc) => audio.push(RawAudio {
                 desc,
                 timescale: track.timescale,
                 samples: track.stbl_samples,
@@ -1273,24 +1315,14 @@ pub(crate) fn finalize_tracks(
             _ => {}
         }
     }
-    let (v_desc, v_scale, v_orient, v_samples) = video_raw.ok_or(Mp4Error::NoVideoTrack)?;
-    // Use a single shared presentation origin across video and audio so any
-    // start-time offset between the tracks is preserved for A/V sync.
-    let origin_nanos = std::iter::once(min_pts_nanos(&v_samples, v_scale))
-        .chain(
-            audio_raw
-                .iter()
-                .map(|raw| min_pts_nanos(&raw.samples, raw.timescale)),
-        )
-        .flatten()
-        .min()
-        .unwrap_or(0);
-    let video = build_video_track(v_desc, v_scale, v_orient, &v_samples, origin_nanos);
-    let audio = audio_raw
-        .into_iter()
-        .map(|raw| build_audio_track(raw, origin_nanos))
-        .collect();
-    Ok((video, audio))
+    (video, audio)
+}
+
+struct RawVideo {
+    desc: VideoDescriptor,
+    timescale: u32,
+    orientation: Orientation,
+    samples: Vec<RawSample>,
 }
 
 struct RawAudio {
@@ -1307,14 +1339,10 @@ fn min_pts_nanos(raw: &[RawSample], timescale: u32) -> Option<i128> {
         .min()
 }
 
-fn build_video_track(
-    desc: VideoDescriptor,
-    timescale: u32,
-    orientation: Orientation,
-    raw: &[RawSample],
-    origin_nanos: i128,
-) -> VideoTrack {
+fn build_video_track(raw: RawVideo, origin_nanos: i128) -> VideoTrack {
+    let timescale = raw.timescale;
     let samples: Vec<VideoSample> = raw
+        .samples
         .iter()
         .map(|s| VideoSample {
             offset: s.offset,
@@ -1330,11 +1358,12 @@ fn build_video_track(
         .map(|s| s.pts.saturating_add(s.duration))
         .max()
         .unwrap_or(Duration::ZERO);
+    let desc = raw.desc;
     VideoTrack {
         codec: desc.codec,
         width: desc.width,
         height: desc.height,
-        orientation,
+        orientation: raw.orientation,
         nal_length_size: desc.nal_length_size,
         parameter_sets: desc.parameter_sets,
         parameter_sets_annex_b: desc.parameter_sets_annex_b,
