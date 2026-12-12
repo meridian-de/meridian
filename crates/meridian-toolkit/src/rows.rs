@@ -2065,12 +2065,21 @@ pub fn revealer<M>(revealed: bool, content: impl IntoView<M>) -> View<M> {
 /// [`Spring::SWIFT`] while `revealed` is true and folding shut when false.
 #[track_caller]
 pub fn search_bar<M>(revealed: bool, entry: impl IntoView<M>) -> View<M> {
+    use crate::preferences::{NARROW_PAGE, NARROW_PAGE_SIDES, PAGE_MOST, PAGE_SIDES};
+    let content_most = PAGE_MOST - 2.0 * PAGE_SIDES;
     revealer(
         revealed,
         crate::overlay![entry.into()]
-            .clamp(crate::preferences::PAGE_MOST, crate::preferences::PAGE_MOST)
+            .clamp(content_most, content_most)
             .align(Align::Fill, Align::Center)
-            .margin(Insets::xy(ROW_SIDES, 6.0)),
+            .margin(Insets::xy(PAGE_SIDES, 6.0))
+            .below_width(
+                NARROW_PAGE,
+                empty()
+                    .clamp(content_most, content_most)
+                    .align(Align::Fill, Align::Center)
+                    .margin(Insets::xy(NARROW_PAGE_SIDES, 6.0)),
+            ),
     )
 }
 
@@ -2637,6 +2646,49 @@ mod tests {
             "child top margin should be preserved inside search_bar, got y={}",
             inner.place.y
         );
+    }
+
+    #[test]
+    fn search_bar_matches_sections_content_width_and_responsive_margins() {
+        use crate::{
+            Widget,
+            preferences::{NARROW_PAGE_SIDES, PAGE_MOST, PAGE_SIDES},
+        };
+
+        fn absolute_x<M>(node: &Node<M>, target: Key, acc: f32) -> Option<(f32, f32)> {
+            let x = acc + node.place.x;
+            if node.key == Some(target) {
+                return Some((x, node.place.width));
+            }
+            node.children
+                .iter()
+                .find_map(|child| absolute_x(child, target, x))
+        }
+
+        let content_most = PAGE_MOST - 2.0 * PAGE_SIDES;
+        for (window_w, expected_x, expected_w) in [
+            (800.0, (800.0 - content_most) / 2.0, content_most),
+            (650.0, PAGE_SIDES, 650.0 - 2.0 * PAGE_SIDES),
+            (360.0, NARROW_PAGE_SIDES, 360.0 - 2.0 * NARROW_PAGE_SIDES),
+        ] {
+            let bar = super::search_bar(true, super::search_entry("", "Find", |_| ()).key("entry"));
+            let mut root = Node::new(bar);
+            let mut typesetter = meridian_text::Typesetter::default();
+            root.allocate_root(
+                crate::tree::Place {
+                    x: 0.0,
+                    y: 0.0,
+                    width: window_w,
+                    height: 120.0,
+                },
+                &mut typesetter,
+            );
+            let (x, w) = absolute_x(&root, Key::of("entry"), 0.0).expect("entry");
+            assert!(
+                (x - expected_x).abs() < 0.5 && (w - expected_w).abs() < 0.5,
+                "at width={window_w}: expected x={expected_x} w={expected_w}, got x={x} w={w}"
+            );
+        }
     }
 
     #[test]
