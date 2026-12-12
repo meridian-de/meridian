@@ -852,3 +852,451 @@ fn resizing_group_renders_in_scrolled_tile_overhang_past_surface_bounds() {
     let (tile_w, pixels) = read_tile_pixels(&mut gpu, &drawn, Point::from((0, -10)));
     assert!(green_pixels(&pixels, tile_w, (80, 450, 96, 466)) > 0);
 }
+
+fn held_bytes(renderer: &meridian_vulkan::Renderer, what: &str) -> u64 {
+    renderer
+        .gpu_memory()
+        .0
+        .iter()
+        .filter(|entry| entry.what == what)
+        .map(|entry| entry.bytes)
+        .sum()
+}
+
+fn drain_gpu(renderer: &mut meridian_vulkan::Renderer) {
+    renderer.flush().expect("flush");
+    while renderer.running() {
+        renderer.cleanup();
+        std::thread::yield_now();
+    }
+}
+
+fn apply_edits(model: &mut Model, edits: &[meridian_canvas::Edit], now: Instant) {
+    let mut bytes = Vec::new();
+    for edit in edits {
+        edit.write(&mut bytes);
+    }
+    let (_, refused) = model.apply(&bytes, now, model::Pace::default());
+    assert!(refused.is_none(), "edits refused: {refused:?}");
+}
+
+fn empty_model(width: u32, height: u32, now: Instant) -> Model {
+    let mut model = Model::default();
+    apply_edits(
+        &mut model,
+        &[
+            meridian_canvas::Edit::Size { width, height },
+            meridian_canvas::Edit::Node {
+                id: node_id(1),
+                node: NodeData::Group(Group::default()),
+            },
+            meridian_canvas::Edit::Root(Some(node_id(1))),
+        ],
+        now,
+    );
+    model
+}
+
+fn solid_node(id: u32, rect: Rect, color: [f32; 4]) -> meridian_canvas::Edit {
+    meridian_canvas::Edit::Node {
+        id: node_id(id),
+        node: NodeData::Rectangle(Filled {
+            rect,
+            radii: [0.0; 4],
+            color,
+            bottom: None,
+            border: None,
+        }),
+    }
+}
+
+fn page_group_edits(base: u32, rect: Rect, opacity: f32) -> Vec<meridian_canvas::Edit> {
+    vec![
+        meridian_canvas::Edit::Node {
+            id: node_id(base),
+            node: NodeData::Group(Group {
+                opacity,
+                clip: Some(meridian_canvas::Clip {
+                    rect,
+                    radii: [12.0; 4],
+                    fade: At { x: 0.0, y: 0.0 },
+                }),
+                ..Group::default()
+            }),
+        },
+        solid_node(base + 1, rect, [0.3, 0.5, 0.8, 1.0]),
+        meridian_canvas::Edit::Children {
+            group: node_id(base),
+            children: vec![node_id(base + 1)],
+        },
+    ]
+}
+
+fn nested_cards_model(count: u32, now: Instant) -> Model {
+    let mut model = empty_model(800, 600, now);
+    let mut edits = vec![
+        meridian_canvas::Edit::Node {
+            id: node_id(2),
+            node: NodeData::Group(Group::default()),
+        },
+        meridian_canvas::Edit::Children {
+            group: node_id(1),
+            children: vec![node_id(2)],
+        },
+    ];
+    let mut cards = Vec::new();
+    for card_idx in 0..count {
+        let base = 100 + card_idx * 2;
+        let rect = Rect {
+            x: 0.0,
+            y: card_idx as f32 * 520.0,
+            width: 800.0,
+            height: 500.0,
+        };
+        edits.extend(page_group_edits(base, rect, 1.0));
+        cards.push(node_id(base));
+    }
+    edits.push(meridian_canvas::Edit::Children {
+        group: node_id(2),
+        children: cards,
+    });
+    apply_edits(&mut model, &edits, now);
+    model
+}
+
+#[test]
+fn destroyed_group_nodes_release_cached_layers_immediately() {
+    let mut gpu = Gpu::any().expect("a GPU");
+    let drawing = (Glyphs::default(), Icons::default(), RefCell::default());
+    let resources = Resources::default();
+    let now = Instant::now();
+    let page_rect = Rect {
+        x: 0.0,
+        y: 0.0,
+        width: 900.0,
+        height: 700.0,
+    };
+    let mut model = empty_model(900, 700, now);
+    let mut first_page_bytes = 0;
+    for page in 0..5_u32 {
+        let base = 10 + page * 10;
+        let mut edits = page_group_edits(base, page_rect, 1.0);
+        edits.push(meridian_canvas::Edit::Children {
+            group: node_id(1),
+            children: vec![node_id(base)],
+        });
+        if page > 0 {
+            let prev = 10 + (page - 1) * 10;
+            edits.push(meridian_canvas::Edit::Destroy(node_id(prev)));
+            edits.push(meridian_canvas::Edit::Destroy(node_id(prev + 1)));
+        }
+        apply_edits(&mut model, &edits, now);
+        let _ = elements(
+            &mut model,
+            &resources,
+            &mut gpu.renderer,
+            at_one(),
+            painting_at(now, &drawing),
+        );
+        drain_gpu(&mut gpu.renderer);
+        let bytes = held_bytes(&gpu.renderer, "group tile");
+        if page == 0 {
+            first_page_bytes = bytes;
+            assert!(first_page_bytes > 0);
+        } else {
+            assert_eq!(bytes, first_page_bytes);
+        }
+    }
+    apply_edits(
+        &mut model,
+        &[
+            meridian_canvas::Edit::Children {
+                group: node_id(1),
+                children: Vec::new(),
+            },
+            meridian_canvas::Edit::Destroy(node_id(50)),
+            meridian_canvas::Edit::Destroy(node_id(51)),
+        ],
+        now,
+    );
+    drain_gpu(&mut gpu.renderer);
+    assert_eq!(held_bytes(&gpu.renderer, "group tile"), 0);
+}
+
+#[test]
+fn settled_direct_group_releases_transition_picture_immediately() {
+    let mut gpu = Gpu::any().expect("a GPU");
+    let drawing = (Glyphs::default(), Icons::default(), RefCell::default());
+    let resources = Resources::default();
+    let now = Instant::now();
+    let rect = Rect {
+        x: 0.0,
+        y: 0.0,
+        width: 800.0,
+        height: 600.0,
+    };
+    let mut model = empty_model(800, 600, now);
+    apply_edits(
+        &mut model,
+        &[
+            meridian_canvas::Edit::Node {
+                id: node_id(2),
+                node: NodeData::Group(Group {
+                    opacity: 0.5,
+                    ..Group::default()
+                }),
+            },
+            solid_node(3, rect, [0.2, 0.4, 0.8, 1.0]),
+            solid_node(4, rect, [0.8, 0.2, 0.3, 0.5]),
+            meridian_canvas::Edit::Children {
+                group: node_id(2),
+                children: vec![node_id(3), node_id(4)],
+            },
+            meridian_canvas::Edit::Children {
+                group: node_id(1),
+                children: vec![node_id(2)],
+            },
+        ],
+        now,
+    );
+    let _ = elements(
+        &mut model,
+        &resources,
+        &mut gpu.renderer,
+        at_one(),
+        painting_at(now, &drawing),
+    );
+    assert!(held_bytes(&gpu.renderer, "group picture") > 0);
+    apply_edits(
+        &mut model,
+        &[meridian_canvas::Edit::Node {
+            id: node_id(2),
+            node: NodeData::Group(Group {
+                opacity: 1.0,
+                ..Group::default()
+            }),
+        }],
+        now,
+    );
+    let _ = elements(
+        &mut model,
+        &resources,
+        &mut gpu.renderer,
+        at_one(),
+        painting_at(now, &drawing),
+    );
+    drain_gpu(&mut gpu.renderer);
+    assert_eq!(held_bytes(&gpu.renderer, "group picture"), 0);
+}
+
+#[test]
+fn cached_elements_hit_does_not_pin_inactive_layers_forever() {
+    use std::time::Duration;
+
+    let mut gpu = Gpu::any().expect("a GPU");
+    let drawing = (Glyphs::default(), Icons::default(), RefCell::default());
+    let resources = Resources::default();
+    let start = Instant::now();
+    let rect = Rect {
+        x: 0.0,
+        y: 0.0,
+        width: 200.0,
+        height: 200.0,
+    };
+    let mut model = empty_model(400, 400, start);
+    let mut edits = page_group_edits(10, rect, 1.0);
+    edits.extend(page_group_edits(20, rect, 1.0));
+    edits.push(meridian_canvas::Edit::Children {
+        group: node_id(1),
+        children: vec![node_id(10), node_id(20)],
+    });
+    apply_edits(&mut model, &edits, start);
+    let _ = elements(
+        &mut model,
+        &resources,
+        &mut gpu.renderer,
+        at_one(),
+        painting_at(start, &drawing),
+    );
+    let both = held_bytes(&gpu.renderer, "group tile");
+    assert!(both > 0);
+
+    apply_edits(
+        &mut model,
+        &[meridian_canvas::Edit::Node {
+            id: node_id(20),
+            node: NodeData::Group(Group {
+                opacity: 0.0,
+                ..Group::default()
+            }),
+        }],
+        start + Duration::from_millis(100),
+    );
+    for step in 1..=2 {
+        let t = start + Duration::from_millis(100 * step);
+        let _ = elements(
+            &mut model,
+            &resources,
+            &mut gpu.renderer,
+            at_one(),
+            painting_at(t, &drawing),
+        );
+    }
+    assert!(model.pictures.elements.is_some());
+    for sec in (2..=14).step_by(2) {
+        let t = start + Duration::from_secs(sec);
+        let _ = elements(
+            &mut model,
+            &resources,
+            &mut gpu.renderer,
+            at_one(),
+            painting_at(t, &drawing),
+        );
+    }
+    drain_gpu(&mut gpu.renderer);
+    let after = held_bytes(&gpu.renderer, "group tile");
+    assert!(
+        after < both,
+        "inactive layer stayed pinned ({after} vs {both})"
+    );
+}
+
+#[test]
+fn scrolling_past_many_nested_clipped_groups_bounds_inactive_tile_vram() {
+    let mut gpu = Gpu::any().expect("a GPU");
+    let drawing = (Glyphs::default(), Icons::default(), RefCell::default());
+    let resources = Resources::default();
+    let now = Instant::now();
+    let mut model = nested_cards_model(24, now);
+    let mut peak = 0_u64;
+    for step in 0..24_u32 {
+        apply_edits(
+            &mut model,
+            &[meridian_canvas::Edit::Node {
+                id: node_id(2),
+                node: NodeData::Group(Group {
+                    translation: At {
+                        x: 0.0,
+                        y: -(step as f32 * 520.0),
+                    },
+                    ..Group::default()
+                }),
+            }],
+            now,
+        );
+        let _ = elements(
+            &mut model,
+            &resources,
+            &mut gpu.renderer,
+            at_one(),
+            painting_at(now, &drawing),
+        );
+        drain_gpu(&mut gpu.renderer);
+        peak = peak.max(held_bytes(&gpu.renderer, "group tile"));
+    }
+    assert!(
+        peak <= 16 << 20,
+        "nested clipped cards peaked at {peak} bytes"
+    );
+}
+
+#[test]
+fn off_viewport_tiles_evict_relative_to_clip_and_keep_near_margin() {
+    let mut gpu = Gpu::any().expect("a GPU");
+    let look = Look {
+        clip: Some((
+            Rectangle::new((0.0, 0.0).into(), (400.0, 300.0).into()),
+            Radii::all(12.0),
+        )),
+        blur: (0.0, 0.0),
+        brightness: 1.0,
+        saturation: 1.0,
+        fade: [0.0; 4],
+        shadows: Vec::new(),
+        opacity: 1.0,
+    };
+    let bounds = Rectangle::from_size(Size::from((2400, 600)));
+    let id = crate::scene::Id::new();
+    let mut layer = Layer::default();
+    for step in 0..8_i32 {
+        let origin_x = -step * 512;
+        let inner = vec![crate::scene::Element::new(
+            id,
+            Rectangle::new((origin_x, 0).into(), (5000, 300).into()),
+            crate::scene::Draw::Solid([0.1, 0.7, 0.3, 1.0]),
+        )];
+        let _ = layer
+            .tiled(
+                &mut gpu.renderer,
+                &inner,
+                &look,
+                (Point::from((origin_x, 0)), bounds),
+                None,
+            )
+            .expect("tiled");
+    }
+    drain_gpu(&mut gpu.renderer);
+    let tile_count: usize = gpu
+        .renderer
+        .gpu_memory()
+        .0
+        .iter()
+        .filter(|entry| entry.what == "group tile")
+        .map(|entry| entry.textures)
+        .sum();
+    assert!(
+        tile_count <= 3,
+        "expected <= 3 tiles around narrow clip, kept {tile_count}"
+    );
+}
+
+#[test]
+fn faded_canvas_picture_is_released_after_transient_ttl() {
+    use std::time::Duration;
+
+    let mut gpu = Gpu::any().expect("a GPU");
+    let drawing = (Glyphs::default(), Icons::default(), RefCell::default());
+    let resources = Resources::default();
+    let start = Instant::now();
+    let rect = Rect {
+        x: 0.0,
+        y: 0.0,
+        width: 400.0,
+        height: 300.0,
+    };
+    let mut model = empty_model(400, 300, start);
+    apply_edits(
+        &mut model,
+        &[
+            solid_node(2, rect, [0.4, 0.4, 0.9, 1.0]),
+            meridian_canvas::Edit::Children {
+                group: node_id(1),
+                children: vec![node_id(2)],
+            },
+        ],
+        start,
+    );
+    let faded_spot = Spot {
+        alpha: 0.5,
+        ..at_one()
+    };
+    let _ = elements(
+        &mut model,
+        &resources,
+        &mut gpu.renderer,
+        faded_spot,
+        painting_at(start, &drawing),
+    );
+    assert!(held_bytes(&gpu.renderer, "faded canvas") > 0);
+    let later = start + Duration::from_secs(3);
+    let _ = elements(
+        &mut model,
+        &resources,
+        &mut gpu.renderer,
+        at_one(),
+        painting_at(later, &drawing),
+    );
+    model.let_go_of_pictures(later);
+    drain_gpu(&mut gpu.renderer);
+    assert_eq!(held_bytes(&gpu.renderer, "faded canvas"), 0);
+}
