@@ -49,6 +49,9 @@ const MAX_PTR_DIGEST_CACHE: usize = 256;
 
 pub(crate) type BytesKey = (u64, usize);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct PathId(u64);
+
 use meridian_canvas::ImageId;
 use rustix::fs::MemfdFlags;
 use wayland_client::{
@@ -74,19 +77,22 @@ pub(crate) struct Pictures {
     pub(crate) dmabuf: Option<ZwpLinuxDmabufV1>,
     pub(crate) handle: QueueHandle<Heard>,
     shared: Weak<Shared>,
-    kept: HashMap<PathBuf, Kept>,
-    picture_queue: VecDeque<(PathBuf, Option<u32>, bool)>,
+    next_path_id: u64,
+    path_to_id: HashMap<PathBuf, PathId>,
+    id_to_path: HashMap<PathId, (PathBuf, usize)>,
+    kept: HashMap<PathId, Kept>,
+    picture_queue: VecDeque<(PathId, Option<u32>, bool)>,
     picture_in_flight: usize,
-    picture_lru: VecDeque<PathBuf>,
+    picture_lru: VecDeque<PathId>,
     picture_lru_memory: usize,
     largest: Option<u32>,
     pub(crate) picturing: HashMap<ImageId, Picturing>,
     next: u32,
     files: Option<Files>,
-    thumbnails: HashMap<(PathBuf, u32), KeptThumb>,
-    thumb_queue: VecDeque<(PathBuf, u32)>,
+    thumbnails: HashMap<(PathId, u32), KeptThumb>,
+    thumb_queue: VecDeque<(PathId, u32)>,
     thumb_in_flight: usize,
-    thumb_lru: VecDeque<(PathBuf, u32)>,
+    thumb_lru: VecDeque<(PathId, u32)>,
     bytes_kept: HashMap<BytesKey, KeptBytes>,
     /// Fast pointer-to-digest cache avoiding repeated hashing of the same `Arc<[u8]>`.
     bytes_ptr_ids: HashMap<usize, (std::sync::Weak<[u8]>, BytesKey)>,
@@ -184,6 +190,9 @@ impl Pictures {
             dmabuf,
             handle,
             shared,
+            next_path_id: 0,
+            path_to_id: HashMap::new(),
+            id_to_path: HashMap::new(),
             kept: HashMap::new(),
             picture_queue: VecDeque::new(),
             picture_in_flight: 0,
@@ -206,12 +215,43 @@ impl Pictures {
         }
     }
 
-    fn claim_from_lru(&mut self, path: &Path) {
-        let Some(kept) = self.kept.get(path) else {
+    fn intern_retain(&mut self, path: &Path) -> PathId {
+        if let Some(&id) = self.path_to_id.get(path) {
+            if let Some((_, refs)) = self.id_to_path.get_mut(&id) {
+                *refs += 1;
+            }
+            return id;
+        }
+        let id = PathId(self.next_path_id);
+        self.next_path_id += 1;
+        let owned = path.to_path_buf();
+        self.path_to_id.insert(owned.clone(), id);
+        self.id_to_path.insert(id, (owned, 1));
+        id
+    }
+
+    fn intern_release(&mut self, id: PathId) {
+        let remove = if let Some((_, refs)) = self.id_to_path.get_mut(&id) {
+            *refs = refs.saturating_sub(1);
+            *refs == 0
+        } else {
+            false
+        };
+        if remove && let Some((path, _)) = self.id_to_path.remove(&id) {
+            self.path_to_id.remove(&path);
+        }
+    }
+
+    fn path_of(&self, id: PathId) -> Option<&Path> {
+        self.id_to_path.get(&id).map(|(path, _)| path.as_path())
+    }
+
+    fn claim_from_lru(&mut self, id: PathId) {
+        let Some(kept) = self.kept.get(&id) else {
             return;
         };
         let prev_len = self.picture_lru.len();
-        self.picture_lru.retain(|cached| cached != path);
+        self.picture_lru.retain(|&cached| cached != id);
         if self.picture_lru.len() < prev_len
             && let Picture::Read { memory, .. } = kept.picture
         {
@@ -219,36 +259,37 @@ impl Pictures {
         }
     }
 
-    fn shown(&mut self, before: &HashMap<PathBuf, u64>, now: &HashMap<PathBuf, u64>) {
-        for (path, generation) in now {
-            let became_shown = if let Some(kept) = self.kept.get_mut(path) {
+    fn shown(&mut self, before: &HashMap<PathId, u64>, now: &HashMap<PathId, u64>) {
+        for (&id, &generation) in now {
+            let became_shown = if let Some(kept) = self.kept.get_mut(&id) {
                 let was_unshown = kept.shown == 0;
-                if !before.contains_key(path) {
+                let was_present = before.contains_key(&id);
+                if !was_present {
                     kept.shown += 1;
                 }
-                if before.get(path) != Some(generation) && kept.generation == *generation {
+                if before.get(&id) != Some(&generation) && kept.generation == generation {
                     kept.drawn += 1;
                 }
-                !before.contains_key(path) && was_unshown
+                !was_present && was_unshown
             } else {
                 false
             };
             if became_shown {
-                self.claim_from_lru(path);
+                self.claim_from_lru(id);
             }
         }
-        for (path, generation) in before {
-            if now.get(path) != Some(generation) {
-                self.undrawn(path, *generation);
+        for (&id, &generation) in before {
+            if now.get(&id) != Some(&generation) {
+                self.undrawn(id, generation);
             }
-            if !now.contains_key(path) {
-                self.let_go(path);
+            if !now.contains_key(&id) {
+                self.let_go(id);
             }
         }
     }
 
-    fn undrawn(&mut self, path: &Path, generation: u64) {
-        let Some(kept) = self.kept.get_mut(path) else {
+    fn undrawn(&mut self, id: PathId, generation: u64) {
+        let Some(kept) = self.kept.get_mut(&id) else {
             return;
         };
         if kept.generation == generation {
@@ -269,8 +310,8 @@ impl Pictures {
         }
     }
 
-    fn let_go(&mut self, path: &Path) {
-        let Some(kept) = self.kept.get_mut(path) else {
+    fn let_go(&mut self, id: PathId) {
+        let Some(kept) = self.kept.get_mut(&id) else {
             return;
         };
         kept.shown = kept.shown.saturating_sub(1);
@@ -278,7 +319,7 @@ impl Pictures {
             return;
         }
         let cancelled_again = kept.again.take().is_some();
-        self.picture_queue.retain(|(queued, ..)| queued != path);
+        self.picture_queue.retain(|&(queued, ..)| queued != id);
         match kept.picture {
             Picture::Read { memory, .. } => {
                 if cancelled_again {
@@ -286,18 +327,18 @@ impl Pictures {
                     self.pump_pictures();
                 }
                 let prev_len = self.picture_lru.len();
-                self.picture_lru.retain(|cached| cached != path);
+                self.picture_lru.retain(|&cached| cached != id);
                 if self.picture_lru.len() == prev_len {
                     self.picture_lru_memory = self.picture_lru_memory.saturating_add(memory);
                 }
-                self.picture_lru.push_back(path.to_path_buf());
+                self.picture_lru.push_back(id);
                 self.evict_pictures();
             }
             Picture::Queued | Picture::Unreadable => {
-                self.remove_picture(path);
+                self.remove_picture(id);
             }
             Picture::Reading(_) => {
-                self.remove_picture(path);
+                self.remove_picture(id);
                 self.picture_in_flight = self
                     .picture_in_flight
                     .saturating_sub(1 + usize::from(cancelled_again));
@@ -306,11 +347,13 @@ impl Pictures {
         }
     }
 
-    fn remove_picture(&mut self, path: &Path) {
-        let Some(kept) = self.kept.remove(path) else {
+    fn remove_picture(&mut self, id: PathId) {
+        let Some(kept) = self.kept.remove(&id) else {
             return;
         };
-        if let Some(files) = &mut self.files {
+        if let Some(files) = &mut self.files
+            && let Some((path, _)) = self.id_to_path.get(&id)
+        {
             files.watch.forget(path);
         }
         if let Picture::Read { object, .. } = kept.picture {
@@ -319,6 +362,7 @@ impl Pictures {
         for (_, object, _) in kept.earlier {
             object.destroy();
         }
+        self.intern_release(id);
     }
 
     fn evict_pictures(&mut self) {
@@ -334,25 +378,24 @@ impl Pictures {
                 && let Picture::Read { memory, .. } = kept.picture
             {
                 self.picture_lru_memory = self.picture_lru_memory.saturating_sub(memory);
-                self.remove_picture(&oldest);
+                self.remove_picture(oldest);
             }
         }
     }
 
-    fn enqueue_picture(&mut self, path: &Path, side: Option<u32>, again: bool) {
+    fn enqueue_picture(&mut self, id: PathId, side: Option<u32>, again: bool) {
         self.picture_queue
-            .retain(|(queued, _, queued_again)| !(queued == path && *queued_again == again));
-        self.picture_queue
-            .push_back((path.to_path_buf(), side, again));
+            .retain(|&(queued, _, queued_again)| !(queued == id && queued_again == again));
+        self.picture_queue.push_back((id, side, again));
         self.pump_pictures();
     }
 
     fn pump_pictures(&mut self) {
         while self.picture_in_flight < MAX_IN_FLIGHT_PICTURES {
-            let Some((path, side, again)) = self.picture_queue.pop_front() else {
+            let Some((id, side, again)) = self.picture_queue.pop_front() else {
                 break;
             };
-            let should_start = self.kept.get(&path).is_some_and(|kept| {
+            let should_start = self.kept.get(&id).is_some_and(|kept| {
                 if again {
                     matches!(kept.picture, Picture::Read { .. })
                 } else {
@@ -362,9 +405,12 @@ impl Pictures {
             if !should_start {
                 continue;
             }
+            let Some(path) = self.path_of(id).map(Path::to_path_buf) else {
+                continue;
+            };
             self.picture_in_flight += 1;
-            let task = self.read(&path, again, side);
-            if let Some(kept) = self.kept.get_mut(&path) {
+            let task = self.read(id, path, again, side);
+            if let Some(kept) = self.kept.get_mut(&id) {
                 if again {
                     if kept.again.replace(task).is_some() {
                         self.picture_in_flight = self.picture_in_flight.saturating_sub(1);
@@ -376,28 +422,34 @@ impl Pictures {
         }
     }
 
-    fn shown_thumbnails(
-        &mut self,
-        before: &HashSet<(PathBuf, u32)>,
-        now: &HashSet<(PathBuf, u32)>,
-    ) {
-        for key in now {
-            if !before.contains(key)
-                && let Some(kept) = self.thumbnails.get_mut(key)
+    fn shown_thumbnails(&mut self, before: &HashSet<(PathId, u32)>, now: &HashSet<(PathId, u32)>) {
+        for &key in now {
+            if !before.contains(&key)
+                && let Some(kept) = self.thumbnails.get_mut(&key)
             {
                 kept.shown += 1;
-                self.thumb_lru.retain(|cached| cached != key);
+                self.thumb_lru.retain(|&cached| cached != key);
             }
         }
-        for key in before {
-            if !now.contains(key) {
+        for &key in before {
+            if !now.contains(&key) {
                 self.let_go_thumbnail(key);
             }
         }
     }
 
-    fn let_go_thumbnail(&mut self, key: &(PathBuf, u32)) {
-        let Some(kept) = self.thumbnails.get_mut(key) else {
+    fn remove_thumbnail(&mut self, key: (PathId, u32)) {
+        let Some(kept) = self.thumbnails.remove(&key) else {
+            return;
+        };
+        if let ThumbState::Read { object, .. } = kept.state {
+            object.destroy();
+        }
+        self.intern_release(key.0);
+    }
+
+    fn let_go_thumbnail(&mut self, key: (PathId, u32)) {
+        let Some(kept) = self.thumbnails.get_mut(&key) else {
             return;
         };
         kept.shown = kept.shown.saturating_sub(1);
@@ -406,21 +458,21 @@ impl Pictures {
         }
         match kept.state {
             ThumbState::Queued => {
-                self.thumbnails.remove(key);
-                self.thumb_queue.retain(|queued| queued != key);
+                self.remove_thumbnail(key);
+                self.thumb_queue.retain(|&queued| queued != key);
             }
             ThumbState::Reading(_) => {
-                self.thumbnails.remove(key);
+                self.remove_thumbnail(key);
                 self.thumb_in_flight = self.thumb_in_flight.saturating_sub(1);
                 self.pump_thumbnails();
             }
             ThumbState::Read { .. } => {
-                self.thumb_lru.retain(|cached| cached != key);
-                self.thumb_lru.push_back(key.clone());
+                self.thumb_lru.retain(|&cached| cached != key);
+                self.thumb_lru.push_back(key);
                 self.evict_thumbnails();
             }
             ThumbState::Unreadable => {
-                self.thumbnails.remove(key);
+                self.remove_thumbnail(key);
             }
         }
     }
@@ -434,10 +486,8 @@ impl Pictures {
                 .thumbnails
                 .get(&oldest)
                 .is_some_and(|kept| kept.shown == 0)
-                && let Some(kept) = self.thumbnails.remove(&oldest)
-                && let ThumbState::Read { object, .. } = kept.state
             {
-                object.destroy();
+                self.remove_thumbnail(oldest);
             }
         }
     }
@@ -453,15 +503,18 @@ impl Pictures {
             if !matches!(kept.state, ThumbState::Queued) {
                 continue;
             }
+            let Some(path) = self.path_of(key.0).map(Path::to_path_buf) else {
+                continue;
+            };
             self.thumb_in_flight += 1;
-            let task = self.read_thumbnail(key.0.clone(), key.1);
+            let task = self.read_thumbnail(key.0, path, key.1);
             if let Some(kept) = self.thumbnails.get_mut(&key) {
                 kept.state = ThumbState::Reading(task);
             }
         }
     }
 
-    fn read_thumbnail(&self, path: PathBuf, max_side: u32) -> meridian_loop::Task {
+    fn read_thumbnail(&self, id: PathId, path: PathBuf, max_side: u32) -> meridian_loop::Task {
         let shared = self.shared.clone();
         meridian_loop::Task::start(async move {
             let decoded = decode(&path, Some(max_side), Some(max_side)).await;
@@ -471,7 +524,7 @@ impl Pictures {
             {
                 let mut pictures = shared.pictures.borrow_mut();
                 pictures.thumb_in_flight = pictures.thumb_in_flight.saturating_sub(1);
-                let key = (path.clone(), max_side);
+                let key = (id, max_side);
                 if pictures.thumbnails.contains_key(&key) {
                     let state = match decoded {
                         Ok(pixels) => match pictures.hand_over(&path, &pixels) {
@@ -509,27 +562,38 @@ impl Pictures {
         })
     }
 
-    fn request_thumbnail(&mut self, path: &Path, max_side: u32) -> Option<(ImageId, (u32, u32))> {
+    fn request_thumbnail_key(
+        &mut self,
+        path: &Path,
+        max_side: u32,
+    ) -> Option<((PathId, u32), Option<DecodedPicture>)> {
         let side = max_side.max(1);
-        let key = (path.to_path_buf(), side);
-        if !self.thumbnails.contains_key(&key) {
+        let key = if let Some(&id) = self.path_to_id.get(path)
+            && self.thumbnails.contains_key(&(id, side))
+        {
+            (id, side)
+        } else {
             if self.shm.is_none() && matches!(self.canvases, Canvases::Compositor(_)) {
                 return None;
             }
+            let id = self.intern_retain(path);
+            let key = (id, side);
             self.thumbnails.insert(
-                key.clone(),
+                key,
                 KeptThumb {
                     shown: 0,
                     state: ThumbState::Queued,
                 },
             );
-            self.thumb_queue.push_back(key.clone());
+            self.thumb_queue.push_back(key);
             self.pump_thumbnails();
-        }
-        match self.thumbnails.get(&key)?.state {
+            key
+        };
+        let decoded = match self.thumbnails.get(&key)?.state {
             ThumbState::Read { id, size, .. } => Some((id, size)),
             ThumbState::Queued | ThumbState::Reading(_) | ThumbState::Unreadable => None,
-        }
+        };
+        Some((key, decoded))
     }
 
     fn bytes_key(&mut self, bytes: &Arc<[u8]>) -> BytesKey {
@@ -819,15 +883,18 @@ impl Pictures {
     }
 
     fn changed(&mut self, path: &Path) {
-        let Some(kept) = self.kept.get(path) else {
+        let Some(&id) = self.path_to_id.get(path) else {
+            return;
+        };
+        let Some(kept) = self.kept.get(&id) else {
             return;
         };
         if kept.shown == 0 {
             let cancelled = usize::from(matches!(kept.picture, Picture::Reading(_)))
                 + usize::from(kept.again.is_some());
-            self.claim_from_lru(path);
-            self.picture_queue.retain(|(queued, ..)| queued != path);
-            self.remove_picture(path);
+            self.claim_from_lru(id);
+            self.picture_queue.retain(|&(queued, ..)| queued != id);
+            self.remove_picture(id);
             if cancelled > 0 {
                 self.picture_in_flight = self.picture_in_flight.saturating_sub(cancelled);
                 self.pump_pictures();
@@ -836,7 +903,7 @@ impl Pictures {
         }
         let read = matches!(kept.picture, Picture::Read { .. });
         let side = kept.side;
-        if let Some(kept) = self.kept.get_mut(path) {
+        if let Some(kept) = self.kept.get_mut(&id) {
             if !read {
                 let was_reading = matches!(kept.picture, Picture::Reading(_));
                 kept.picture = Picture::Queued;
@@ -847,18 +914,26 @@ impl Pictures {
                 self.picture_in_flight = self.picture_in_flight.saturating_sub(1);
             }
         }
-        self.enqueue_picture(path, side, read);
+        self.enqueue_picture(id, side, read);
     }
 
-    fn read(&self, path: &Path, again: bool, side: Option<u32>) -> meridian_loop::Task {
+    fn read(
+        &self,
+        id: PathId,
+        path: PathBuf,
+        again: bool,
+        side: Option<u32>,
+    ) -> meridian_loop::Task {
         let (shared, largest) = (self.shared.clone(), self.largest);
-        let path = path.to_owned();
         meridian_loop::Task::start(async move {
             let decoded = decode(&path, largest, side).await;
             let Some(shared) = shared.upgrade() else {
                 return;
             };
-            let (read, waiting) = shared.pictures.borrow_mut().decoded(&path, decoded, again);
+            let (read, waiting) = shared
+                .pictures
+                .borrow_mut()
+                .decoded(id, &path, decoded, again);
             shared.heard.borrow_mut().changed = true;
             let display = Display(shared);
             display.flush();
@@ -871,12 +946,13 @@ impl Pictures {
 
     fn decoded(
         &mut self,
+        id: PathId,
         path: &Path,
         decoded: Result<Pixels, meridian_picture::LoadError>,
         again: bool,
     ) -> (bool, Vec<Ready>) {
         self.picture_in_flight = self.picture_in_flight.saturating_sub(1);
-        if !self.kept.contains_key(path) {
+        if !self.kept.contains_key(&id) {
             self.pump_pictures();
             return (false, Vec::new());
         }
@@ -894,20 +970,20 @@ impl Pictures {
                 Picture::Unreadable
             }
         };
-        let (read, waiting) = self.apply_decoded(path, picture, drawing, again);
+        let (read, waiting) = self.apply_decoded(id, picture, drawing, again);
         self.pump_pictures();
         (read, waiting)
     }
 
     fn apply_decoded(
         &mut self,
-        path: &Path,
+        id: PathId,
         picture: Picture,
         drawing: bool,
         again: bool,
     ) -> (bool, Vec<Ready>) {
         let read = matches!(picture, Picture::Read { .. });
-        let Some(kept) = self.kept.get_mut(path) else {
+        let Some(kept) = self.kept.get_mut(&id) else {
             if let Picture::Read { object, .. } = picture {
                 object.destroy();
             }
@@ -936,35 +1012,86 @@ impl Pictures {
         (true, Vec::new())
     }
 
-    fn kept(&mut self, path: &Path, side: Option<u32>) -> &mut Kept {
-        if !self.kept.contains_key(path) {
-            let unreadable = self.shm.is_none() && matches!(self.canvases, Canvases::Compositor(_));
-            let picture = if unreadable {
-                tracing::warn!("cannot hand {} over without wl_shm", path.display());
-                Picture::Unreadable
-            } else {
-                Picture::Queued
-            };
-            self.kept.insert(
-                path.to_owned(),
-                Kept {
-                    shown: 0,
-                    picture,
-                    waiting: Vec::new(),
-                    generation: 0,
-                    drawn: 0,
-                    earlier: Vec::new(),
-                    again: None,
-                    drawing: false,
-                    side,
-                },
-            );
-            if !unreadable {
-                self.follow(path);
-                self.enqueue_picture(path, side, false);
-            }
+    fn ensure_kept(&mut self, path: &Path, side: Option<u32>) -> PathId {
+        if let Some(&id) = self.path_to_id.get(path)
+            && self.kept.contains_key(&id)
+        {
+            return id;
         }
-        self.kept.get_mut(path).expect("kept")
+        let unreadable = self.shm.is_none() && matches!(self.canvases, Canvases::Compositor(_));
+        let picture = if unreadable {
+            tracing::warn!("cannot hand {} over without wl_shm", path.display());
+            Picture::Unreadable
+        } else {
+            Picture::Queued
+        };
+        let id = self.intern_retain(path);
+        self.kept.insert(
+            id,
+            Kept {
+                shown: 0,
+                picture,
+                waiting: Vec::new(),
+                generation: 0,
+                drawn: 0,
+                earlier: Vec::new(),
+                again: None,
+                drawing: false,
+                side,
+            },
+        );
+        if !unreadable {
+            self.follow(path);
+            self.enqueue_picture(id, side, false);
+        }
+        id
+    }
+
+    fn read_ahead(
+        &mut self,
+        path: &Path,
+        ready: impl FnOnce(bool) + 'static,
+    ) -> (PathId, Option<(bool, impl FnOnce(bool) + 'static)>) {
+        let id = self.ensure_kept(path, None);
+        self.claim_from_lru(id);
+        let kept = self.kept.get_mut(&id).expect("kept");
+        kept.shown += 1;
+        let immediate = match kept.picture {
+            Picture::Queued | Picture::Reading(_) => {
+                kept.waiting.push(Box::new(ready));
+                None
+            }
+            Picture::Read { .. } => Some((true, ready)),
+            Picture::Unreadable => Some((false, ready)),
+        };
+        (id, immediate)
+    }
+
+    fn request_picture(
+        &mut self,
+        path: &Path,
+        room: (f32, f32),
+        covering: bool,
+    ) -> (PathId, u64, Option<DecodedPicture>) {
+        let id = self.ensure_kept(path, drawn_side(None, room, covering));
+        let kept = self.kept.get_mut(&id).expect("kept");
+        let generation = kept.generation;
+        let (image_id, size) = match kept.picture {
+            Picture::Read { id, size, .. } => (id, size),
+            Picture::Queued | Picture::Reading(_) | Picture::Unreadable => {
+                return (id, generation, None);
+            }
+        };
+        let asked = kept.side.unwrap_or(size.0.max(size.1));
+        if kept.drawing
+            && kept.again.is_none()
+            && let Some(wanted) =
+                drawn_side(Some(size), room, covering).filter(|&wanted| wanted > asked)
+        {
+            kept.side = Some(wanted);
+            self.enqueue_picture(id, Some(wanted), true);
+        }
+        (id, generation, Some((image_id, size)))
     }
 
     fn follow(&mut self, path: &Path) {
@@ -1102,25 +1229,12 @@ impl draw::Pictures for Pictures {
         room: (f32, f32),
         covering: bool,
     ) -> Option<(ImageId, (u32, u32))> {
-        let kept = self.kept(path, drawn_side(None, room, covering));
-        let (id, size) = match kept.picture {
-            Picture::Read { id, size, .. } => (id, size),
-            Picture::Queued | Picture::Reading(_) | Picture::Unreadable => return None,
-        };
-        let asked = kept.side.unwrap_or(size.0.max(size.1));
-        if kept.drawing
-            && kept.again.is_none()
-            && let Some(wanted) =
-                drawn_side(Some(size), room, covering).filter(|&wanted| wanted > asked)
-        {
-            kept.side = Some(wanted);
-            self.enqueue_picture(path, Some(wanted), true);
-        }
-        Some((id, size))
+        self.request_picture(path, room, covering).2
     }
 
     fn thumbnail(&mut self, path: &Path, max_side: u32) -> Option<(ImageId, (u32, u32))> {
-        self.request_thumbnail(path, max_side)
+        self.request_thumbnail_key(path, max_side)
+            .and_then(|(_, decoded)| decoded)
     }
 
     fn picture_bytes(
@@ -1162,7 +1276,7 @@ fn drawn_side(size: Option<(u32, u32)>, room: (f32, f32), covering: bool) -> Opt
 /// A picture read ahead of a surface showing it, kept read for as long as
 /// this is held.
 pub struct KeptPicture {
-    path: PathBuf,
+    id: PathId,
     shared: Weak<Shared>,
 }
 
@@ -1172,26 +1286,13 @@ impl Display {
     /// was read before. It stays read while what this returns is held, so
     /// a view showing it shows it from its first frame.
     pub fn read_picture(&self, path: &Path, ready: impl FnOnce(bool) + 'static) -> KeptPicture {
-        let read = {
-            let mut pictures = self.0.pictures.borrow_mut();
-            pictures.claim_from_lru(path);
-            let kept = pictures.kept(path, None);
-            kept.shown += 1;
-            match kept.picture {
-                Picture::Queued | Picture::Reading(_) => {
-                    kept.waiting.push(Box::new(ready));
-                    None
-                }
-                Picture::Read { .. } => Some((true, ready)),
-                Picture::Unreadable => Some((false, ready)),
-            }
-        };
+        let (id, read) = self.0.pictures.borrow_mut().read_ahead(path, ready);
         self.flush();
         if let Some((read, ready)) = read {
             ready(read);
         }
         KeptPicture {
-            path: path.to_owned(),
+            id,
             shared: Rc::downgrade(&self.0),
         }
     }
@@ -1210,7 +1311,9 @@ impl Display {
     /// How many pixels across and down the picture in the file at `path`
     /// is, once it is read, while a surface shows it or it is kept read.
     pub fn picture_size(&self, path: &Path) -> Option<(u32, u32)> {
-        match self.0.pictures.borrow().kept.get(path)?.picture {
+        let pictures = self.0.pictures.borrow();
+        let &id = pictures.path_to_id.get(path)?;
+        match pictures.kept.get(&id)?.picture {
             Picture::Read { size, .. } => Some(size),
             Picture::Queued | Picture::Reading(_) | Picture::Unreadable => None,
         }
@@ -1220,7 +1323,7 @@ impl Display {
 impl Drop for KeptPicture {
     fn drop(&mut self) {
         if let Some(shared) = self.shared.upgrade() {
-            shared.pictures.borrow_mut().let_go(&self.path);
+            shared.pictures.borrow_mut().let_go(self.id);
         }
     }
 }
@@ -1285,17 +1388,21 @@ fn in_shared_memory_order(mut picture: meridian_picture::Picture) -> Pixels {
 
 #[derive(Default)]
 pub(crate) struct Shown {
-    paths: HashMap<PathBuf, u64>,
-    thumbnails: HashSet<(PathBuf, u32)>,
+    paths: HashMap<PathId, u64>,
+    thumbnails: HashSet<(PathId, u32)>,
     bytes: HashSet<BytesKey>,
+    asked_paths: HashMap<PathId, u64>,
+    asked_thumbnails: HashSet<(PathId, u32)>,
+    asked_bytes: HashSet<BytesKey>,
     shared: Weak<Shared>,
 }
 
 pub(crate) struct Asking<'a> {
-    pub(crate) pictures: &'a mut Pictures,
-    pub(crate) asked: HashMap<PathBuf, u64>,
-    pub(crate) asked_thumbnails: HashSet<(PathBuf, u32)>,
-    pub(crate) asked_bytes: HashSet<BytesKey>,
+    pictures: &'a mut Pictures,
+    shown: &'a mut Shown,
+    paths_changed: bool,
+    thumbnails_changed: bool,
+    bytes_changed: bool,
 }
 
 impl draw::Pictures for Asking<'_> {
@@ -1305,22 +1412,21 @@ impl draw::Pictures for Asking<'_> {
         room: (f32, f32),
         covering: bool,
     ) -> Option<(ImageId, (u32, u32))> {
-        let picture = self.pictures.picture(path, room, covering);
-        if !self.asked.contains_key(path) {
-            let generation = self
-                .pictures
-                .kept
-                .get(path)
-                .map_or(0, |kept| kept.generation);
-            self.asked.insert(path.to_owned(), generation);
+        let (id, generation, picture) = self.pictures.request_picture(path, room, covering);
+        if let std::collections::hash_map::Entry::Vacant(entry) = self.shown.asked_paths.entry(id) {
+            entry.insert(generation);
+            if self.shown.paths.get(&id) != Some(&generation) {
+                self.paths_changed = true;
+            }
         }
         picture
     }
 
     fn thumbnail(&mut self, path: &Path, max_side: u32) -> Option<(ImageId, (u32, u32))> {
-        let side = max_side.max(1);
-        let picture = self.pictures.request_thumbnail(path, side);
-        self.asked_thumbnails.insert((path.to_owned(), side));
+        let (key, picture) = self.pictures.request_thumbnail_key(path, max_side)?;
+        if self.shown.asked_thumbnails.insert(key) && !self.shown.thumbnails.contains(&key) {
+            self.thumbnails_changed = true;
+        }
         picture
     }
 
@@ -1331,42 +1437,66 @@ impl draw::Pictures for Asking<'_> {
         covering: bool,
     ) -> Option<(ImageId, (u32, u32))> {
         let (key, picture) = self.pictures.request_bytes(bytes, room, covering);
-        self.asked_bytes.insert(key);
+        if self.shown.asked_bytes.insert(key) && !self.shown.bytes.contains(&key) {
+            self.bytes_changed = true;
+        }
         picture
     }
 }
 
-impl Shown {
-    pub(crate) fn drawn(&mut self, display: &Display, asking: Asking<'_>) {
-        if self.paths.is_empty()
-            && asking.asked.is_empty()
-            && self.thumbnails.is_empty()
-            && asking.asked_thumbnails.is_empty()
-            && self.bytes.is_empty()
-            && asking.asked_bytes.is_empty()
-        {
-            return;
+impl Asking<'_> {
+    pub(crate) fn finish(mut self, display: &Display) {
+        let non_empty = self.commit();
+        if non_empty && self.shown.shared.strong_count() == 0 {
+            self.shown.shared = Rc::downgrade(&display.0);
         }
-        asking.pictures.shown(&self.paths, &asking.asked);
-        asking
-            .pictures
-            .shown_thumbnails(&self.thumbnails, &asking.asked_thumbnails);
-        asking
-            .pictures
-            .shown_bytes(&self.bytes, &asking.asked_bytes);
-        self.paths = asking.asked;
-        self.thumbnails = asking.asked_thumbnails;
-        self.bytes = asking.asked_bytes;
-        self.shared = Rc::downgrade(&display.0);
+    }
+
+    fn commit(&mut self) -> bool {
+        if self.paths_changed || self.shown.asked_paths.len() != self.shown.paths.len() {
+            self.pictures
+                .shown(&self.shown.paths, &self.shown.asked_paths);
+            std::mem::swap(&mut self.shown.paths, &mut self.shown.asked_paths);
+        }
+        if self.thumbnails_changed
+            || self.shown.asked_thumbnails.len() != self.shown.thumbnails.len()
+        {
+            self.pictures
+                .shown_thumbnails(&self.shown.thumbnails, &self.shown.asked_thumbnails);
+            std::mem::swap(&mut self.shown.thumbnails, &mut self.shown.asked_thumbnails);
+        }
+        if self.bytes_changed || self.shown.asked_bytes.len() != self.shown.bytes.len() {
+            self.pictures
+                .shown_bytes(&self.shown.bytes, &self.shown.asked_bytes);
+            std::mem::swap(&mut self.shown.bytes, &mut self.shown.asked_bytes);
+        }
+        !self.shown.paths.is_empty()
+            || !self.shown.thumbnails.is_empty()
+            || !self.shown.bytes.is_empty()
+    }
+}
+
+impl Shown {
+    pub(crate) fn begin<'a>(&'a mut self, pictures: &'a mut Pictures) -> Asking<'a> {
+        self.asked_paths.clear();
+        self.asked_thumbnails.clear();
+        self.asked_bytes.clear();
+        Asking {
+            pictures,
+            shown: self,
+            paths_changed: false,
+            thumbnails_changed: false,
+            bytes_changed: false,
+        }
     }
 }
 
 impl Shown {
     pub(crate) fn read(&self, display: &Display) -> bool {
         let pictures = display.shared().pictures.borrow();
-        let full = self.paths.keys().all(|path| {
+        let full = self.paths.keys().all(|id| {
             !matches!(
-                pictures.kept.get(path).map(|kept| &kept.picture),
+                pictures.kept.get(id).map(|kept| &kept.picture),
                 Some(Picture::Queued | Picture::Reading(_))
             )
         });
@@ -1388,6 +1518,9 @@ impl Shown {
 
 impl Drop for Shown {
     fn drop(&mut self) {
+        if self.paths.is_empty() && self.thumbnails.is_empty() && self.bytes.is_empty() {
+            return;
+        }
         if let Some(shared) = self.shared.upgrade() {
             let mut pictures = shared.pictures.borrow_mut();
             pictures.shown(&self.paths, &HashMap::new());
@@ -1641,6 +1774,227 @@ mod tests {
             pictures.bytes_lru_memory, 0,
             "reclaiming the entry from LRU must subtract its full current memory"
         );
+    }
+
+    fn insert_read_picture(
+        pictures: &mut Pictures,
+        connection: &Connection,
+        path: &Path,
+        size: (u32, u32),
+        memory: usize,
+        drawing: bool,
+    ) -> PathId {
+        use wayland_client::Proxy;
+
+        let id = pictures.intern_retain(path);
+        let image_id = pictures.next_handle().expect("image handle");
+        let object = Handed::Compositor(MeridianCanvasImageV1::inert(
+            connection.backend().downgrade(),
+        ));
+        pictures.kept.insert(
+            id,
+            Kept {
+                shown: 0,
+                picture: Picture::Read {
+                    id: image_id,
+                    size,
+                    memory,
+                    object,
+                },
+                waiting: Vec::new(),
+                generation: 0,
+                drawn: 0,
+                earlier: Vec::new(),
+                again: None,
+                drawing,
+                side: Some(size.0.max(size.1)),
+            },
+        );
+        id
+    }
+
+    #[test]
+    fn shown_steady_frames_preserve_counts_and_apply_generation_bumps() {
+        use crate::draw::Pictures as _;
+
+        let (_event_loop, connection, mut pictures) = test_pictures();
+        let path_a = Path::new("/tmp/steady_a.png");
+        let path_b = Path::new("/tmp/steady_b.png");
+        let id_a = insert_read_picture(&mut pictures, &connection, path_a, (64, 64), 4096, false);
+        let id_b = insert_read_picture(&mut pictures, &connection, path_b, (64, 64), 4096, false);
+
+        let mut shown = Shown::default();
+        {
+            let mut asking = shown.begin(&mut pictures);
+            assert!(asking.picture(path_a, (64.0, 64.0), false).is_some());
+            assert!(asking.picture(path_b, (64.0, 64.0), false).is_some());
+            assert!(asking.paths_changed);
+            asking.commit();
+        }
+        assert_eq!(pictures.kept[&id_a].shown, 1);
+        assert_eq!(pictures.kept[&id_a].drawn, 1);
+        assert_eq!(pictures.kept[&id_b].shown, 1);
+        assert_eq!(pictures.kept[&id_b].drawn, 1);
+
+        // Steady frames with the same paths skip diffing and reuse scratch map capacity.
+        let mut steady_capacity = 0;
+        for frame in 0..5 {
+            let mut asking = shown.begin(&mut pictures);
+            assert!(asking.picture(path_a, (64.0, 64.0), false).is_some());
+            assert!(asking.picture(path_b, (64.0, 64.0), false).is_some());
+            assert!(!asking.paths_changed);
+            asking.commit();
+            if frame == 0 {
+                steady_capacity = shown.asked_paths.capacity();
+                assert!(steady_capacity >= 2);
+            } else {
+                assert_eq!(shown.asked_paths.capacity(), steady_capacity);
+            }
+        }
+        assert_eq!(pictures.kept[&id_a].shown, 1);
+        assert_eq!(pictures.kept[&id_a].drawn, 1);
+
+        // Reloading path_a advances its generation and parks the previous object in `earlier`.
+        let replacement = {
+            use wayland_client::Proxy;
+            let image_id = pictures.next_handle().expect("replacement handle");
+            let object = Handed::Compositor(MeridianCanvasImageV1::inert(
+                connection.backend().downgrade(),
+            ));
+            Picture::Read {
+                id: image_id,
+                size: (128, 128),
+                memory: 16384,
+                object,
+            }
+        };
+        pictures.apply_decoded(id_a, replacement, false, true);
+        assert_eq!(pictures.kept[&id_a].generation, 1);
+        assert_eq!(pictures.kept[&id_a].earlier.len(), 1);
+        assert_eq!(pictures.kept[&id_a].drawn, 0);
+
+        // Drawing the next frame detects the generation change and retires the earlier object.
+        {
+            let mut asking = shown.begin(&mut pictures);
+            assert!(asking.picture(path_a, (64.0, 64.0), false).is_some());
+            assert!(asking.picture(path_b, (64.0, 64.0), false).is_some());
+            assert!(asking.paths_changed);
+            asking.commit();
+        }
+        assert_eq!(pictures.kept[&id_a].shown, 1);
+        assert_eq!(pictures.kept[&id_a].drawn, 1);
+        assert!(pictures.kept[&id_a].earlier.is_empty());
+    }
+
+    #[test]
+    fn shown_retention_eviction_and_uninterning_stay_in_sync() {
+        use crate::draw::Pictures as _;
+
+        let (_event_loop, connection, mut pictures) = test_pictures();
+        let path_a = Path::new("/tmp/evict_a.png");
+        let path_b = Path::new("/tmp/evict_b.png");
+        let half_cap = MAX_CACHED_PICTURES_MEMORY / 2 + 1024;
+        let id_a = insert_read_picture(
+            &mut pictures,
+            &connection,
+            path_a,
+            (64, 64),
+            half_cap,
+            false,
+        );
+        let id_b = insert_read_picture(
+            &mut pictures,
+            &connection,
+            path_b,
+            (64, 64),
+            half_cap,
+            false,
+        );
+
+        let mut shown = Shown::default();
+        {
+            let mut asking = shown.begin(&mut pictures);
+            assert!(asking.picture(path_a, (64.0, 64.0), false).is_some());
+            asking.commit();
+        }
+        assert_eq!(pictures.kept[&id_a].shown, 1);
+        assert!(pictures.picture_lru.is_empty());
+
+        {
+            let mut asking = shown.begin(&mut pictures);
+            assert!(asking.picture(path_b, (64.0, 64.0), false).is_some());
+            asking.commit();
+        }
+        assert_eq!(pictures.kept[&id_a].shown, 0);
+        assert_eq!(pictures.kept[&id_b].shown, 1);
+        assert_eq!(pictures.picture_lru_memory, half_cap);
+
+        {
+            let mut asking = shown.begin(&mut pictures);
+            asking.commit();
+        }
+        assert!(!pictures.kept.contains_key(&id_a));
+        assert!(!pictures.path_to_id.contains_key(path_a));
+        assert!(!pictures.id_to_path.contains_key(&id_a));
+        assert!(pictures.kept.contains_key(&id_b));
+        assert_eq!(pictures.picture_lru_memory, half_cap);
+
+        {
+            let mut asking = shown.begin(&mut pictures);
+            assert!(asking.picture(path_b, (64.0, 64.0), false).is_some());
+            asking.commit();
+        }
+        assert_eq!(pictures.kept[&id_b].shown, 1);
+        assert_eq!(pictures.picture_lru_memory, 0);
+        assert!(pictures.picture_lru.is_empty());
+    }
+
+    #[test]
+    fn shown_multi_size_picture_and_thumbnails_share_one_path_id() {
+        use crate::draw::Pictures as _;
+
+        let (_event_loop, connection, mut pictures) = test_pictures();
+        let path = Path::new("/tmp/multi_size.svg");
+        let id = insert_read_picture(&mut pictures, &connection, path, (32, 32), 2048, true);
+
+        let mut shown = Shown::default();
+        // Same path drawn at two sizes triggers a larger re-decode while tracking one PathId.
+        // Two thumbnail sizes share that same PathId without duplicating path storage.
+        {
+            let mut asking = shown.begin(&mut pictures);
+            assert!(asking.picture(path, (32.0, 32.0), false).is_some());
+            assert!(asking.picture(path, (128.0, 128.0), false).is_some());
+            let _ = asking.thumbnail(path, 64);
+            let _ = asking.thumbnail(path, 128);
+            asking.commit();
+        }
+        assert_eq!(shown.paths.len(), 1);
+        assert_eq!(shown.thumbnails.len(), 2);
+        assert_eq!(pictures.kept[&id].side, Some(128));
+        assert!(pictures.kept[&id].again.is_some());
+        assert_eq!(pictures.path_to_id.len(), 1);
+        assert_eq!(pictures.id_to_path[&id].1, 3);
+
+        // Steady frame with the same two thumbnails skips thumbnail diffing.
+        {
+            let mut asking = shown.begin(&mut pictures);
+            assert!(asking.picture(path, (32.0, 32.0), false).is_some());
+            let _ = asking.thumbnail(path, 64);
+            let _ = asking.thumbnail(path, 128);
+            assert!(!asking.paths_changed);
+            assert!(!asking.thumbnails_changed);
+            asking.commit();
+        }
+
+        // Drop one thumbnail size; the PathId stays interned for the remaining thumbnail and picture.
+        {
+            let mut asking = shown.begin(&mut pictures);
+            assert!(asking.picture(path, (32.0, 32.0), false).is_some());
+            let _ = asking.thumbnail(path, 64);
+            asking.commit();
+        }
+        assert_eq!(shown.thumbnails.len(), 1);
+        assert_eq!(pictures.id_to_path[&id].1, 2);
     }
 }
 
