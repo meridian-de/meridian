@@ -89,7 +89,8 @@ others as they are.
 - Super+Page Up and Super+Page Down, Super+Alt+Left and Right, or
   Ctrl+Alt+Left and Right go to the previous and next workspace. Add Shift to
   take the focused window along.
-- Super+Home and Super+End go to the first and the last; with Shift, they
+- Super+1 through Super+9 and Super+0 go directly to workspaces 1 through 10,
+  and Super+Home and Super+End go to the first and the last; with Shift, they
   move the window there.
 - Three fingers swiped sideways on a touchpad drag the whole row of
   workspaces, following the fingers and settling on the nearest one. In the
