@@ -264,10 +264,19 @@ pub(super) enum Then {
 
 #[derive(Clone)]
 pub(super) enum Message {
-    Open(Option<String>),
-    Opened(String, Vec<(Output, Frozen)>),
+    Open {
+        connector: Option<String>,
+        video: bool,
+    },
+    Opened {
+        connector: String,
+        video: bool,
+        frozen: Vec<(Output, Frozen)>,
+    },
     OpenFailed,
-    Shoot { window: bool },
+    Shoot {
+        window: bool,
+    },
     RecordScreen,
     Pictured(Option<Image>, Then),
     Copied(u64, Result<Pixels, CopyError>),
@@ -350,7 +359,7 @@ impl Shots {
         self.copy(picture, (whole, whole), Vec::new(), scale, then);
     }
 
-    fn open(&mut self, connector: Option<String>) {
+    fn open(&mut self, connector: Option<String>, video: bool) {
         if self.tool.is_some() || self.opening {
             return;
         }
@@ -362,7 +371,7 @@ impl Shots {
                 None => crate::session::pointer_output().await,
             };
             match connector {
-                Ok(connector) => freeze(&connection, connector, &sender),
+                Ok(connector) => freeze(&connection, connector, video, &sender),
                 Err(error) => {
                     tracing::warn!("no screenshot: {error}");
                     sender.send(Message::OpenFailed);
@@ -371,7 +380,7 @@ impl Shots {
         });
     }
 
-    fn opened(&mut self, connector: &str, frozen: Vec<(Output, Frozen)>) {
+    fn opened(&mut self, connector: &str, video: bool, frozen: Vec<(Output, Frozen)>) {
         self.opening = false;
         let Some(screenshots) = self.screenshots.upgrade() else {
             return;
@@ -380,7 +389,7 @@ impl Shots {
             tracing::warn!("no screenshot: {}", ShotError::Unpictured);
             return;
         }
-        self.tool = Some(Tool::new(&screenshots, connector, frozen));
+        self.tool = Some(Tool::new(&screenshots, connector, video, frozen));
     }
 
     fn shoot(&self, window: bool) {
@@ -583,8 +592,12 @@ impl Component for Shots {
 
     fn update(&mut self, message: Message) {
         match message {
-            Message::Open(connector) => self.open(connector),
-            Message::Opened(connector, frozen) => self.opened(&connector, frozen),
+            Message::Open { connector, video } => self.open(connector, video),
+            Message::Opened {
+                connector,
+                video,
+                frozen,
+            } => self.opened(&connector, video, frozen),
             Message::OpenFailed => self.opening = false,
             Message::Shoot { window } => self.shoot(window),
             Message::RecordScreen => self.record_screen(),
@@ -625,7 +638,7 @@ impl Component for Shots {
 
 type Pictures = Vec<(Output, [Option<Option<Image>>; 2])>;
 
-fn freeze(connection: &Connection, connector: String, sender: &Sender<Message>) {
+fn freeze(connection: &Connection, connector: String, video: bool, sender: &Sender<Message>) {
     let outputs = connection.outputs();
     if outputs.is_empty() {
         sender.send(Message::OpenFailed);
@@ -665,7 +678,11 @@ fn freeze(connection: &Connection, connector: String, sender: &Sender<Message>) 
                         }
                     })
                     .collect();
-                sender.send(Message::Opened((*connector).clone(), frozen));
+                sender.send(Message::Opened {
+                    connector: (*connector).clone(),
+                    video,
+                    frozen,
+                });
             });
         }
     }
@@ -680,7 +697,12 @@ fn narrow(value: f64) -> f32 {
 }
 
 impl Tool {
-    fn new(screenshots: &Screenshots, connector: &str, frozen: Vec<(Output, Frozen)>) -> Self {
+    fn new(
+        screenshots: &Screenshots,
+        connector: &str,
+        video: bool,
+        frozen: Vec<(Output, Frozen)>,
+    ) -> Self {
         let mut displays: Vec<Display> = frozen
             .into_iter()
             .map(|(output, frozen)| {
@@ -704,7 +726,7 @@ impl Tool {
             main,
             displays,
             mode: screenshots.mode(),
-            video: screenshots.video(),
+            video,
             pointer: Screenshots::shows_pointer(),
             system_sound: config::get::<groups::Screenshots>().recording_system_sound,
             microphone: config::get::<groups::Screenshots>().recording_microphone,
@@ -746,7 +768,7 @@ impl Tool {
                 self.hover(index, (f64::from(x), f64::from(y)));
             }
             Message::Key(keystroke) => return self.key(&keystroke),
-            Message::Video(video) => self.switch_video(video, screenshots),
+            Message::Video(video) => self.switch_video(video),
             Message::Mode(mode) => self.switch_to(mode, screenshots),
             Message::ShowPointer => {
                 self.pointer = !self.pointer;
@@ -1199,7 +1221,7 @@ impl Tool {
         screenshots.keep_selections(&selections);
     }
 
-    fn switch_video(&mut self, video: bool, screenshots: Option<&Rc<Screenshots>>) {
+    fn switch_video(&mut self, video: bool) {
         if self.video == video {
             return;
         }
@@ -1210,9 +1232,6 @@ impl Tool {
         self.take_when_pictured = None;
         self.clear_marks();
         self.brush = None;
-        if let Some(screenshots) = screenshots {
-            screenshots.keep_video(video);
-        }
     }
 
     fn switch_to(&mut self, mode: Mode, screenshots: Option<&Rc<Screenshots>>) {

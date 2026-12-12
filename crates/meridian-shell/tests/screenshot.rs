@@ -47,12 +47,21 @@ impl Shots {
     }
 
     fn start_with(builder: SessionBuilder) -> Self {
+        Self::start_with_state(builder, None)
+    }
+
+    fn start_with_state(builder: SessionBuilder, screenshot_state: Option<&str>) -> Self {
         // A bar along the whole top edge, which where these tests look is
         // measured from.
         let session = builder
             .config::<groups::Panel>(|panel| panel.style = groups::EdgeStyle::Scheme)
             .dark()
             .start();
+        if let Some(json) = screenshot_state {
+            let state_path = session.directory().join("state/meridian/screenshot.json");
+            fs::create_dir_all(state_path.parent().expect("state dir")).expect("state dir");
+            fs::write(&state_path, json).expect("seed screenshot state");
+        }
         fs::write(
             session.directory().join("config/user-dirs.dirs"),
             format!(
@@ -978,15 +987,11 @@ fn the_record_applet_opens_the_tool_to_record_and_stops_the_recording() {
         let [red, green, blue] = shots.screenshot().pixel(x, y);
         red < 20 && blue < 20 && (100..200).contains(&green)
     });
-    let left = shots
-        .session
-        .directory()
-        .join("state/meridian/screenshot.json");
-    let left = fs::read_to_string(left).expect("how the tool was left");
-    assert!(left.contains("\"video\":true"), "{left}");
-    compositor.tap("Escape");
     compositor.settle();
-    compositor.chord(&["Control_L", "Shift_L", "Print"]);
+    // Dragging and pressing Return inside the applet-opened tool starts recording
+    // without persisting Video mode into screenshot.json.
+    compositor.drag((x - 40, y - 30), (x + 40, y + 30));
+    compositor.tap("Return");
     shots.recorder_arguments();
     let dot = || {
         let image = shots.screenshot();
@@ -1006,6 +1011,13 @@ fn the_record_applet_opens_the_tool_to_record_and_stops_the_recording() {
     compositor.click(dot().expect("the applet") + 2, 16);
     shots.recorded();
     wait_until("the applet no longer recording", || dot().is_none());
+    let left = shots
+        .session
+        .directory()
+        .join("state/meridian/screenshot.json");
+    if let Ok(saved_state) = fs::read_to_string(left) {
+        assert!(!saved_state.contains("\"video\":true"), "{saved_state}");
+    }
 }
 
 #[test]
@@ -1055,4 +1067,74 @@ fn a_window_is_recorded_by_its_identifier_with_what_is_heard() {
     assert_eq!(arguments[2..], ["--quality", "standard", "--system-sound"]);
     compositor.chord(&["Control_L", "Shift_L", "Print"]);
     shots.recorded();
+}
+
+#[test]
+fn print_always_opens_in_screenshot_mode_even_after_recording() {
+    let shots = Shots::start();
+    let compositor = shots.session.compositor();
+    let (x, y) = shots.middle();
+
+    // Switch to Video mode + Window area, close, then reopen via Print:
+    // Print must start in Photo mode while still remembering Window area mode.
+    shots.open();
+    shots.choose_video();
+    shots.choose(1);
+    compositor.tap("Escape");
+    compositor.settle();
+
+    let state_path = shots
+        .session
+        .directory()
+        .join("state/meridian/screenshot.json");
+    let state = fs::read_to_string(&state_path).expect("screenshot state file");
+    assert!(
+        !state.contains("\"video\":true"),
+        "video mode must not be persisted: {state}"
+    );
+    assert!(
+        state.contains("\"mode\":\"window\""),
+        "area mode must still be persisted: {state}"
+    );
+
+    shots.open();
+    compositor.click(x, y);
+    compositor.settle();
+    compositor.tap("Return");
+    let saved = shots.saved();
+    assert!(
+        saved.exists(),
+        "Print must capture a PNG screenshot, not video"
+    );
+    assert!(
+        !shots
+            .session
+            .directory()
+            .join("recorder-arguments")
+            .exists(),
+        "Print must not start meridian-recorder after a prior Video session"
+    );
+    drop(shots);
+
+    // A legacy screenshot.json carrying "video":true must still restore mode
+    // and open Print in Photo mode.
+    let legacy = Shots::start_with_state(
+        Session::builder(),
+        Some(r#"{"video":true,"mode":"window","selections":{}}"#),
+    );
+    let legacy_compositor = legacy.session.compositor();
+    let (lx, ly) = legacy.middle();
+    legacy.open();
+    legacy_compositor.click(lx, ly);
+    legacy_compositor.settle();
+    legacy_compositor.tap("Return");
+    assert!(legacy.saved().exists());
+    assert!(
+        !legacy
+            .session
+            .directory()
+            .join("recorder-arguments")
+            .exists(),
+        "legacy video:true state must not open Print in Video mode"
+    );
 }

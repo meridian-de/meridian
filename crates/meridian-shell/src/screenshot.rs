@@ -77,8 +77,6 @@ type Selections = HashMap<String, (i32, i32, i32, i32)>;
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct LastLeft {
     #[serde(default)]
-    video: bool,
-    #[serde(default)]
     mode: Option<String>,
     #[serde(default)]
     selections: HashMap<String, [i32; 4]>,
@@ -172,7 +170,13 @@ impl Screenshots {
         screenshots.sender.replace(Some(shots.sender()));
         screenshots.shots.replace(Some(shots));
         for (name, message) in [
-            (ACTION, Message::Open(None)),
+            (
+                ACTION,
+                Message::Open {
+                    connector: None,
+                    video: false,
+                },
+            ),
             (SCREEN_ACTION, Message::Shoot { window: false }),
             (WINDOW_ACTION, Message::Shoot { window: true }),
             (RECORD_ACTION, Message::RecordScreen),
@@ -263,14 +267,6 @@ impl Screenshots {
         state::write(LAST_LEFT, &snapshot);
     }
 
-    fn video(&self) -> bool {
-        self.last_left.borrow().video
-    }
-
-    fn keep_video(&self, video: bool) {
-        self.persist_left(|left| left.video = video);
-    }
-
     fn shows_pointer() -> bool {
         config::get::<groups::Screenshots>().pointer
     }
@@ -318,7 +314,10 @@ impl Screenshots {
     /// Opens the tool over every display, its bar on the one with
     /// `connector` or on the one the pointer is on.
     pub fn open(&self, connector: Option<String>) {
-        self.tell(Message::Open(connector));
+        self.tell(Message::Open {
+            connector,
+            video: false,
+        });
     }
 
     fn folder() -> PathBuf {
