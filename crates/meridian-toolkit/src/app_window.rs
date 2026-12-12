@@ -175,6 +175,9 @@ pub struct AppWindow {
     height: Option<f32>,
     sidebar_hidden: bool,
     sidebar_out: bool,
+    sidebar_toggled: bool,
+    sidebar_hidden_default: Cell<bool>,
+    sidebar_controlled: Cell<Option<bool>>,
     info_hidden: bool,
     info_out: bool,
     info_toggled: bool,
@@ -205,6 +208,8 @@ struct Rooms {
     info: f32,
     left: f32,
     right: f32,
+    sidebar_shown: bool,
+    sidebar_out: bool,
     info_docked: bool,
     info_shown: bool,
     info_out: bool,
@@ -347,6 +352,7 @@ impl<M: 'static> Dispatch<M> {
 struct WindowBindings<M> {
     shortcuts: Vec<(String, M)>,
     default_shortcuts: bool,
+    sidebar_toggle: Sink<M>,
     info_toggle: Sink<M>,
     keys: Option<Keys<M>>,
 }
@@ -402,6 +408,9 @@ impl AppWindow {
             height: None,
             sidebar_hidden: false,
             sidebar_out: false,
+            sidebar_toggled: false,
+            sidebar_hidden_default: Cell::new(false),
+            sidebar_controlled: Cell::new(None),
             info_hidden: false,
             info_out: false,
             info_toggled: false,
@@ -501,17 +510,18 @@ impl AppWindow {
         } else {
             self.info_out
         };
+        let sidebar_open = match self.sidebar_controlled.get() {
+            Some(open) => open,
+            None if narrow => self.sidebar_out,
+            None => !self.docked_sidebar_hidden(),
+        };
         crate::app::WindowFacts {
             narrow,
             scale: self.scale,
             size: self.width.zip(self.height),
             state: self.state,
             output: self.output.clone(),
-            sidebar_open: if narrow {
-                self.sidebar_out
-            } else {
-                !self.sidebar_hidden
-            },
+            sidebar_open,
             sidebar_floating: narrow,
             info_open,
             info_floating: !info_docked,
@@ -588,6 +598,8 @@ impl AppWindow {
             info,
             sidebar_width,
             info_width,
+            sidebar_hidden_default,
+            sidebar_open,
             info_hidden_default,
             info_open,
             close: asked_first,
@@ -609,18 +621,39 @@ impl AppWindow {
         );
         collect_page_overlays(&mut page, &mut panel, &mut over);
         let close = asked_first.map_or(close, Sink::Tell);
-        let (controlled_info, info_toggle, info_away) = resolve_info_controls(info_open, &told);
+        let (controlled_sidebar, sidebar_toggle, sidebar_away) = resolve_panel_controls(
+            sidebar_open,
+            &told,
+            AppWindowMessage::Sidebar,
+            AppWindowMessage::SidebarAway,
+        );
+        let (controlled_info, info_toggle, info_away) = resolve_panel_controls(
+            info_open,
+            &told,
+            AppWindowMessage::Info,
+            AppWindowMessage::InfoAway,
+        );
         self.has_sidebar
             .set(matches!(panel, Some(Panel::Sidebar(_))));
         self.has_list.set(matches!(panel, Some(Panel::List { .. })));
         self.has_info.set(info.is_some());
         self.sidebar_bounds.set(sidebar_width);
         self.info_bounds.set(info_width);
-        let rooms = self.rooms(width, info_hidden_default, controlled_info);
+        self.sidebar_hidden_default.set(sidebar_hidden_default);
+        self.sidebar_controlled.set(controlled_sidebar);
+        let rooms = self.rooms(
+            width,
+            sidebar_hidden_default,
+            controlled_sidebar,
+            info_hidden_default,
+            controlled_info,
+        );
         let chrome = Chrome {
             window: self,
             told: told.clone(),
             close: close.clone(),
+            sidebar_toggle: sidebar_toggle.clone(),
+            sidebar_away,
             info_toggle: info_toggle.clone(),
             menu: RefCell::new(menu),
             menu_footer: RefCell::new(menu_footer),
@@ -639,6 +672,7 @@ impl AppWindow {
         let bindings = WindowBindings {
             shortcuts,
             default_shortcuts,
+            sidebar_toggle,
             info_toggle,
             keys,
         };
@@ -653,12 +687,8 @@ impl AppWindow {
     ) -> (Option<bool>, Option<bool>) {
         let narrow = self.narrow();
         let leading = match panel {
-            Some(Panel::Sidebar(_)) => Some(if narrow {
-                self.sidebar_out
-            } else {
-                !self.sidebar_hidden
-            }),
-            Some(Panel::List { .. }) if !narrow => Some(!self.sidebar_hidden),
+            Some(Panel::Sidebar(_)) => Some(rooms.sidebar_shown),
+            Some(Panel::List { .. }) if !narrow => Some(rooms.sidebar_shown),
             _ => None,
         };
         (leading, self.has_info.get().then_some(rooms.info_shown))
@@ -674,7 +704,7 @@ impl AppWindow {
         info_away: Sink<M>,
     ) -> View<M> {
         let narrow = self.narrow();
-        let sidebar_out = narrow && self.sidebar_out;
+        let sidebar_out = rooms.sidebar_out;
         let main = match panel {
             None => {
                 let page = page.unwrap_or_else(|| Page::new(empty()));
@@ -764,8 +794,7 @@ impl AppWindow {
             root
         };
         let root = if self.has_sidebar.get() || (self.has_list.get() && !narrow) {
-            told.sink(AppWindowMessage::Sidebar)
-                .attach_shortcut(root, SIDEBAR_KEY)
+            bindings.sidebar_toggle.attach_shortcut(root, SIDEBAR_KEY)
         } else {
             root
         };
@@ -781,21 +810,19 @@ impl AppWindow {
     }
 }
 
-fn resolve_info_controls<M: Clone + 'static>(
-    info_open: Option<(bool, M)>,
+fn resolve_panel_controls<M: Clone + 'static>(
+    controlled: Option<(bool, M)>,
     told: &Dispatch<M>,
+    toggle: AppWindowMessage,
+    away: AppWindowMessage,
 ) -> (Option<bool>, Sink<M>, Sink<M>) {
-    match info_open {
+    match controlled {
         Some((open, on_toggle)) => (
             Some(open),
             Sink::Tell(on_toggle.clone()),
             Sink::Tell(on_toggle),
         ),
-        None => (
-            None,
-            told.sink(AppWindowMessage::Info),
-            told.sink(AppWindowMessage::InfoAway),
-        ),
+        None => (None, told.sink(toggle), told.sink(away)),
     }
 }
 

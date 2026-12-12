@@ -37,8 +37,17 @@ impl AppWindow {
         (width * SIDEBAR_SHARE).clamp(info_min, info_max).round()
     }
 
+    pub(super) fn docked_sidebar_hidden(&self) -> bool {
+        match self.sidebar_controlled.get() {
+            Some(open) => !open,
+            None => {
+                (!self.sidebar_toggled && self.sidebar_hidden_default.get()) || self.sidebar_hidden
+            }
+        }
+    }
+
     fn left_room_for(&self, width: f32) -> f32 {
-        if self.narrow() || self.sidebar_hidden {
+        if self.narrow() || self.docked_sidebar_hidden() {
             return 0.0;
         }
         let inset = self.inset();
@@ -164,11 +173,17 @@ impl AppWindow {
     }
 
     fn toggle_sidebar(&mut self) -> bool {
+        let was_hidden_default = !self.sidebar_toggled && self.sidebar_hidden_default.get();
+        self.sidebar_toggled = true;
         if self.narrow() {
             self.sidebar_out = !self.sidebar_out;
             self.info_out = false;
         } else {
-            self.sidebar_hidden = !self.sidebar_hidden;
+            self.sidebar_hidden = if was_hidden_default {
+                false
+            } else {
+                !self.sidebar_hidden
+            };
             self.sidebar_out = false;
         }
         true
@@ -244,12 +259,27 @@ impl AppWindow {
     pub(super) fn rooms(
         &self,
         width: f32,
+        sidebar_hidden_default: bool,
+        controlled_sidebar: Option<bool>,
         info_hidden_default: bool,
         controlled_info: Option<bool>,
     ) -> Rooms {
         let inset = self.inset();
+        let narrow = self.narrow();
         let sidebar = self.sidebar_width_for(width);
         let list = self.list_width_for(width);
+        let (sidebar_shown, sidebar_out) = if let Some(open) = controlled_sidebar {
+            (open, narrow && open)
+        } else {
+            let hidden = if !self.sidebar_toggled && sidebar_hidden_default {
+                true
+            } else {
+                self.sidebar_hidden
+            };
+            let out = narrow && self.sidebar_out;
+            let shown = if narrow { out } else { !hidden };
+            (shown, out)
+        };
         let left = self.left_room_for(width);
         let info = self.info_width_for(width);
         let info_docked = info_docks(width, left, info, inset);
@@ -277,6 +307,8 @@ impl AppWindow {
             info,
             left,
             right,
+            sidebar_shown,
+            sidebar_out,
             info_docked,
             info_shown,
             info_out,
