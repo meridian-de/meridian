@@ -971,6 +971,9 @@ fn draw_window_buttons_root(
     info: bool,
 ) -> crate::tree::Node<()> {
     let mut win = AppWindow::on_run(None, About::default(), &noop_run());
+    win.update(AppWindowMessage::Layout(ButtonLayout::parse(
+        "appmenu:minimize,maximize,close",
+    )));
     win.update(AppWindowMessage::Sized(900.0, 600.0));
     win.update(AppWindowMessage::State(state));
     let body = if info {
