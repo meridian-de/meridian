@@ -17,11 +17,13 @@ default = ["video"]
 video = ["dep:ash", "dep:meridian-vulkan", "dep:openh264", "dep:rustix", "dep:wayland-client"]
 audio = ["dep:lewton", "dep:meridian-pipewire", "dep:opus", "dep:pipewire"]
 symphonia = ["dep:symphonia"]
+streaming = ["dep:meridian-network", "dep:ureq"]
 
 [dependencies]
 ash = { workspace = true, optional = true }
 lewton = { workspace = true, optional = true }
 libc.workspace = true
+meridian-network = { workspace = true, features = ["http"], optional = true }
 meridian-pipewire = { workspace = true, optional = true }
 meridian-vulkan = { workspace = true, optional = true }
 openh264 = { workspace = true, optional = true }
@@ -32,6 +34,7 @@ rustix = { workspace = true, features = ["event", "fs"], optional = true }
 symphonia = { workspace = true, optional = true }
 thiserror.workspace = true
 tracing.workspace = true
+ureq = { workspace = true, optional = true }
 wayland-client = { workspace = true, optional = true }
 
 [dev-dependencies]
