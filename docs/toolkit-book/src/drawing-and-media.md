@@ -43,11 +43,68 @@ Give the `frame_sink*` view an explicit `.min_size(...)` or `.expand()` so it do
 
 For zero-copy GPU producers, `FramePusher::push_dmabuf` and `push_dmabuf_slot` present `OwnedDmabuf` buffers with optional acquire sync files. When `own-drawing` is active, `Display::shared_vulkan` exposes `meridian_toolkit::vulkan::SharedVulkan` (alongside `vulkan::{Device, Format, vk}`), and `unsafe fn FrameSink::import_shared_texture` imports an existing `vk::Image` and `vk::ImageView` created on that same Vulkan device.
 
+## GPU level meters with `levels`
+
+For audio level meters and spectrum bars that animate at display refresh rate, create a `LevelsHandle` once (`LevelsHandle::new(bar_count)`) and embed `levels(&handle)` in your view tree. Calling `handle.set(&heights)` clamps each bar to `0.0..=1.0`, steps peak markers, and wakes the surface's draw pass directly without rebuilding `App::body`. Updates coalesce into a single canvas scene edit per frame callback on both the compositor canvas protocol and client-side Vulkan (`own-drawing`):
+
+```rust,no_run
+use meridian_toolkit::{LevelsHandle, View, levels, paint, prelude::*};
+
+fn meter_view(handle: &LevelsHandle) -> View<()> {
+    levels(handle)
+        .spacing(3.0)
+        .radius(2.0)
+        .color(paint::ACCENT)
+        .peak_markers(true)
+        .min_size(180.0, 36.0)
+        .into()
+}
+```
+
+Use `.track_color(...)` or `.no_track()` to style the silent bar background, `.peak_color(...)` for peak-hold caps, and `.min_bar_height(...)` to keep silent bars visible as a baseline.
+
 ## Optional audio, camera, and video features
 
-Three optional Cargo features layer media pipelines onto `FrameSink` and `Subscription`:
+Five optional Cargo features layer media pipelines onto `FrameSink` and `Subscription`:
 
-- `audio` enables `meridian_toolkit::audio` (PipeWire capture/call sessions and Opus codecs): `audio::list_devices`, `audio::start_call`, `audio::start_capture`, `OpusEncoder`, and `OpusDecoder`.
-- `video` enables `audio` plus `meridian_toolkit::camera` and `meridian_toolkit::video`.
-- `camera` provides `camera::list`, `camera::list_on_fd`, `camera::open`, `camera::push_frame`, `camera::encode_frame`, and `camera::pixels_to_argb8888` / `camera::pixels_to_argb8888_with_color` (switching between the Camera portal in sandboxes and direct PipeWire access outside).
-- `video` provides `video::VideoPlayer` (`VideoPlayer::open_async`, `play`, `pause`, `stop`, `seek`, `updates() -> Subscription<VideoState>`, `surface()`, `controls(...)`) plus `video::extract_poster` and `video::extract_poster_png`.
+| Feature | Implies | Purpose |
+| --- | --- | --- |
+| `audio` | - | PipeWire call/capture sessions (`audio::list_devices`, `start_call`, `start_capture`) and Opus codecs |
+| `video` | `audio` | `camera::*` portal/PipeWire capture, `video::VideoPlayer`, poster extraction, subtitle overlays, MPRIS2, sleep inhibition, and live codecs |
+| `streaming` | `video` | HTTP(S) range MP4/MKV and unencrypted HLS (`.m3u8`) playback, remote subtitle fetching, mirror failover, and quality switching (stays strictly `MIT OR Apache-2.0`) |
+| `symphonia` | - | Opt-in software audio decoding for MP3, FLAC, ALAC, Vorbis, PCM, and additional container codecs (`MPL-2.0` dependency) |
+
+## Video playback, streaming, subtitles, and desktop integration
+
+`video::VideoPlayer` decodes local MP4, MKV, and `WebM` files (`VideoPlayer::open_async`) and, with the `streaming` feature enabled, remote HTTP(S) range streams and unencrypted HLS playlists (`VideoPlayer::open_url`). Pass `StreamOptions` to set `Referer`, `User-Agent`, or custom HTTP headers, list fallback mirror URLs, seek to a saved resume position (`start_at`), or supply explicit quality streams (`QualityOption`):
+
+```rust,no_run
+# #[cfg(feature = "streaming")]
+# async fn open(sink: meridian_toolkit::FrameSink) -> Result<meridian_toolkit::video::VideoPlayer, meridian_toolkit::video::VideoError> {
+use std::time::Duration;
+use meridian_toolkit::video::{QualityOption, StreamOptions, VideoPlayer};
+
+let options = StreamOptions::new()
+    .user_agent("MyPlayer/1.0")
+    .referer("https://media.example/watch")
+    .mirrors(["https://mirror.example/video.mp4"])
+    .start_at(Duration::from_secs(42))
+    .qualities(
+        [
+            QualityOption::new("720p", "https://cdn.example/720p.mp4").resolution(1280, 720),
+            QualityOption::new("1080p", "https://cdn.example/1080p.mp4").resolution(1920, 1080),
+        ],
+        0,
+    );
+VideoPlayer::open_url("https://cdn.example/720p.mp4", options, sink).await
+# }
+```
+
+Both local and streamed playback share the same controls and API:
+
+- `video_player(&player, map)` combines `player.surface()`, timed subtitle cues (`player.subtitle_overlay()`), responsive floating controls (`player.controls(map)`), and non-conflicting shortcuts (`Space` play/pause, `m` mute, `Left`/`Right` seek by 5 s, `Up`/`Down` volume by 5%).
+- Volume (`set_volume(0.0..=1.0)`) is independent of mute (`set_muted`). Playback speed (`set_rate`) clamps to `PLAYBACK_RATES` (`0.5x` through `2.0x`).
+- Audio track, subtitle track, and quality popovers appear in the controls bar only when selectable options exist. Add in-memory `WebVTT` or `SubRip` subtitles with `add_subtitles`, or fetch remote subtitle URLs under `streaming` with `add_subtitle_url`.
+- Switching quality (`select_quality`) works for both adaptive HLS variants and app-supplied `QualityOption` URLs, preserving playback position, play/pause state, volume, rate, and loaded subtitle tracks.
+- Sleep and idle inhibition runs automatically while playback is active via `org.freedesktop.portal.Inhibit`, falling back to `org.freedesktop.ScreenSaver`, and releases on pause, stop, end of stream, or drop.
+- Opt into session media controls (`org.mpris.MediaPlayer2` and `org.mpris.MediaPlayer2.Player`) with `player.enable_mpris(MprisIdentity::new("Player", "org.example.Player"))` and update track details with `player.set_metadata(VideoMetadata::new().title(...).artist(...))`. Both MPRIS and sleep inhibition degrade quietly when no session bus is reachable.

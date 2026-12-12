@@ -76,7 +76,9 @@ Building and running an app requires:
 | --- | --- | --- |
 | `own-drawing` | Yes | Client-side Vulkan canvas renderer for sandboxed apps and other Wayland compositors (`vulkan::*`) |
 | `audio` | No | PipeWire `Communication`-role call audio, acoustic echo cancellation, device enumeration, and Opus codecs (`audio::*`) |
-| `video` | No | Implies `audio`; adds `VideoPlayer`, poster extraction, camera portal/PipeWire capture, and realtime video codecs (`video::*`, `camera::*`) |
+| `video` | No | Implies `audio`; adds `VideoPlayer` (with subtitles, MPRIS2, and sleep inhibition), poster extraction, camera portal/PipeWire capture, and realtime video codecs (`video::*`, `camera::*`) |
+| `streaming` | No | Implies `video`; adds HTTP(S) range MP4/MKV and unencrypted HLS playback, remote subtitle fetching, mirror failover, and quality switching without pulling `MPL-2.0` codecs |
+| `symphonia` | No | Opt-in software audio decoding for MP3, FLAC, ALAC, Vorbis, and PCM (`MPL-2.0` dependency) |
 | `testing` | No | Exposes `testing::{AppDriver, Driver}` for headless unit tests with no compositor or GPU |
 | `verify-layout` | No | Enables extra debug layout assertions during development |
 

@@ -86,7 +86,8 @@
 //! - [`accelerator`]: keyboard shortcut parsing, canonicalization, and display labels.
 //! - `audio` (feature `audio`): PipeWire audio calls, capture, and Opus codecs.
 //! - `camera` (feature `video`): PipeWire camera portal discovery and capture.
-//! - `video` (feature `video`): media playback (`video::VideoPlayer`), poster extraction, and live codecs.
+//! - `video` (feature `video`, extended by `streaming`): media playback (`video::VideoPlayer`), HTTP(S)/HLS streaming, subtitles, MPRIS2, sleep inhibition, poster extraction, and live codecs.
+//! - [`levels`] (`Levels`, `LevelsHandle`): GPU-rendered audio level bars updated in place per frame callback without rebuilding `App::body`.
 //!
 //! Low-level surfaces, protocols, and testing:
 //! - [`surface`]: [`surface::Component`], [`surface::window`], [`surface::layer`], [`surface::lock_surface`], [`surface::WindowOptions`], [`surface::LayerOptions`], [`surface::Glass`], and [`surface::WidgetMaterial`].
@@ -101,7 +102,9 @@
 //! | --- | --- | --- |
 //! | `own-drawing` | Yes | In-process Vulkan rendering fallback on any Wayland compositor; exposes the `vulkan` module |
 //! | `audio` | No | PipeWire audio capture/playback and Opus codecs (`audio` module) |
-//! | `video` | No | Video player, poster frames, live codecs, and camera capture (`video` and `camera` modules) |
+//! | `video` | No | Video player, subtitles, MPRIS2, sleep inhibition, poster frames, live codecs, and camera capture (`video` and `camera` modules) |
+//! | `streaming` | No | Implies `video`; adds HTTP(S) range MP4/MKV and HLS streaming, remote subtitles, and quality switching (`MIT OR Apache-2.0`) |
+//! | `symphonia` | No | Opt-in extra software audio codecs (MP3, FLAC, ALAC, Vorbis, PCM) via `MPL-2.0` `symphonia` |
 //! | `testing` | No | Exposes the headless `testing` module (`Driver`, `AppDriver`) for integration tests |
 //! | `verify-layout` | No | Enables extra layout geometry verification helpers |
 //!
