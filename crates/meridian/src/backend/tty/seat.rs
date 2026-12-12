@@ -165,7 +165,7 @@ impl State {
         self.device_removed(device);
     }
 
-    fn read_input_now(&mut self) {
+    pub(crate) fn read_input_now(&mut self) {
         let Some(tty) = self.tty() else {
             return;
         };
