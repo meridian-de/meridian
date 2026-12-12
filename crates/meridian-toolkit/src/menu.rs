@@ -387,10 +387,10 @@ fn build_owned_page<M: Clone + 'static>(
 ) {
     let slot = pages.len();
     pages.push(empty());
-    let built_rows = build_rows(first, sections, |item, indented, swatched, sub| {
+    let built_rows = build_rows(first, sections, |item, indented, swatched, slot, sub| {
         let child_id = pages.len();
         let title = item.label.clone();
-        let row = submenu_trigger_row(item, indented, swatched, child_id);
+        let row = submenu_trigger_row(item, indented, swatched, slot, child_id);
         let back = LeadingRow::Title(title_row_switch(title, id));
         build_owned_page(pages, child_id, Some(id), Some(back), None, sub);
         row
@@ -417,6 +417,7 @@ fn submenu_trigger_row<M: Clone + 'static>(
     item: MenuItem<M>,
     indented: bool,
     swatched: bool,
+    slot: (usize, usize),
     target_page: usize,
 ) -> View<M> {
     let check = indented.then(|| {
@@ -426,7 +427,7 @@ fn submenu_trigger_row<M: Clone + 'static>(
     });
     let dot = swatched.then(|| swatch_view(item.swatch));
     let leading = item.leading.map(|v| v.align(Align::Center, Align::Center));
-    let key = item.label.clone();
+    let key = ("item", slot, item.label.clone());
     let name = item.label.clone();
     let text = label(item.label);
     let text = if item.destructive {
@@ -562,7 +563,13 @@ fn rows<M: Clone + 'static>(
 fn build_rows<M: Clone + 'static>(
     first: Option<LeadingRow<M>>,
     sections: Vec<Vec<MenuItem<M>>>,
-    mut on_submenu: impl FnMut(MenuItem<M>, bool, bool, Vec<Vec<MenuItem<M>>>) -> View<M>,
+    mut on_submenu: impl FnMut(
+        MenuItem<M>,
+        bool,
+        bool,
+        (usize, usize),
+        Vec<Vec<MenuItem<M>>>,
+    ) -> View<M>,
 ) -> Vec<View<M>> {
     let sections: Vec<_> = sections
         .into_iter()
@@ -591,9 +598,10 @@ fn build_rows<M: Clone + 'static>(
         if at > 0 || has_leading {
             rows.push(section_line(at));
         }
-        for mut item in items {
+        for (item_at, mut item) in items.into_iter().enumerate() {
+            let slot = (at, item_at);
             if item.heading {
-                rows.push(heading_row(item.label, item.widest));
+                rows.push(heading_row(item.label, item.widest, slot));
                 continue;
             }
             if item.strip.as_ref().is_some_and(Vec::is_empty) {
@@ -601,7 +609,7 @@ fn build_rows<M: Clone + 'static>(
             }
             if let Some(strip) = item.strip {
                 let focus_first = first_focusable.is_none() && !strip_autofocused;
-                let (row, focused) = strip_row(strip, focus_first);
+                let (row, focused) = strip_row(strip, focus_first, slot);
                 strip_autofocused |= focused;
                 rows.push(row);
                 continue;
@@ -610,8 +618,8 @@ fn build_rows<M: Clone + 'static>(
                 first_focusable = Some(rows.len());
             }
             let row = match item.submenu.take() {
-                Some(sub) => on_submenu(item, indented, swatched, sub),
-                None => item_row(item, indented, swatched),
+                Some(sub) => on_submenu(item, indented, swatched, slot, sub),
+                None => item_row(item, indented, swatched, slot),
             };
             rows.push(row);
         }
@@ -625,8 +633,8 @@ fn build_rows<M: Clone + 'static>(
 }
 
 #[track_caller]
-fn heading_row<M>(text: String, widest: Option<f32>) -> View<M> {
-    let key = ("heading", text.clone());
+fn heading_row<M>(text: String, widest: Option<f32>, slot: (usize, usize)) -> View<M> {
+    let key = ("heading", slot, text.clone());
     let title = label(text).font(Font::SMALL).opacity(crate::style::DIM);
     let title = match widest {
         Some(widest) => title.ellipsize().max_text_width(widest),
@@ -752,6 +760,7 @@ fn submenu_popup_row<M: Clone + 'static>(
     item: MenuItem<M>,
     indented: bool,
     swatched: bool,
+    slot: (usize, usize),
     sections: Vec<Vec<MenuItem<M>>>,
 ) -> View<M> {
     let check = indented.then(|| {
@@ -761,7 +770,7 @@ fn submenu_popup_row<M: Clone + 'static>(
     });
     let dot = swatched.then(|| swatch_view(item.swatch));
     let leading = item.leading.map(|v| v.align(Align::Center, Align::Center));
-    let key = item.label.clone();
+    let key = ("item", slot, item.label.clone());
     let name = item.label.clone();
     let text = label(item.label);
     let text = if item.destructive {
@@ -804,7 +813,12 @@ fn submenu_popup_row<M: Clone + 'static>(
 }
 
 #[track_caller]
-fn item_row<M: Clone + 'static>(item: MenuItem<M>, indented: bool, swatched: bool) -> View<M> {
+fn item_row<M: Clone + 'static>(
+    item: MenuItem<M>,
+    indented: bool,
+    swatched: bool,
+    slot: (usize, usize),
+) -> View<M> {
     let check = indented.then(|| {
         icon("object-select-symbolic", CHECK)
             .opacity(if item.check == Some(true) { 1.0 } else { 0.0 })
@@ -812,7 +826,7 @@ fn item_row<M: Clone + 'static>(item: MenuItem<M>, indented: bool, swatched: boo
     });
     let dot = swatched.then(|| swatch_view(item.swatch));
     let leading = item.leading.map(|v| v.align(Align::Center, Align::Center));
-    let key = item.label.clone();
+    let key = ("item", slot, item.label.clone());
     let name = item.label.clone();
     let text = label(item.label);
     let text = if item.destructive {
@@ -940,6 +954,7 @@ fn item_control<M: 'static>(content: View<M>) -> View<M> {
 fn strip_row<M: Clone + 'static>(
     items: Vec<MenuItem<M>>,
     autofocus_first: bool,
+    slot: (usize, usize),
 ) -> (View<M>, bool) {
     let height = item_height();
     let mut focused = false;
@@ -981,6 +996,7 @@ fn strip_row<M: Clone + 'static>(
         crate::row(buttons)
             .spacing(2.0)
             .align(Align::Center, Align::Center)
+            .key(("strip", slot))
             .into(),
         focused,
     )
@@ -1556,5 +1572,38 @@ mod tests {
             [Some("More"), Some("Deep")],
             "inline submenu title_row_switch must expose accessible_name"
         );
+    }
+
+    #[test]
+    fn menu_gives_duplicate_label_items_distinct_sibling_keys() {
+        use std::collections::HashSet;
+
+        fn menu_column<M>(node: &crate::tree::Node<M>) -> Option<&crate::tree::Node<M>> {
+            if node
+                .handlers
+                .get()
+                .and_then(|h| h.access.as_deref())
+                .and_then(|a| a.role)
+                == Some(crate::access::Role::Menu)
+            {
+                return Some(node);
+            }
+            node.children.iter().find_map(menu_column)
+        }
+
+        let root = crate::tree::Node::new(menu([
+            vec![MenuItem::new("Delete", 1), MenuItem::new("Delete", 2)],
+            vec![MenuItem::new("Delete", 3)],
+        ]));
+        let column = menu_column(&root).expect("menu column");
+        let mut seen = HashSet::new();
+        for child in &column.children {
+            if let Some(key) = child.key {
+                assert!(
+                    seen.insert(key),
+                    "duplicate sibling key {key:?} among menu rows"
+                );
+            }
+        }
     }
 }
