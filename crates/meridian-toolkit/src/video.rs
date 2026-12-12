@@ -723,6 +723,8 @@ impl VideoPlayer {
     }
 }
 
+const SEEK_BAR_MIN_WIDTH: f32 = 120.0;
+
 #[track_caller]
 fn controls_view<M: Clone + 'static>(
     state: &VideoState,
@@ -759,6 +761,7 @@ fn controls_view<M: Clone + 'static>(
         }
     })
     .accessible_name(tr!("seek"))
+    .min_width(SEEK_BAR_MIN_WIDTH)
     .expand_width();
 
     let elapsed = label(format_time(state.position))
@@ -1223,5 +1226,67 @@ mod tests {
                 [Msg::Close]
             );
         }
+    }
+
+    #[test]
+    fn video_controls_seek_bar_has_usable_min_width_without_360px_overflow() {
+        use meridian_style::{Choices, Style};
+
+        use crate::{Widget, WidgetLayout, access::Role};
+
+        fn find_slider<M>(node: &crate::tree::Node<M>, left: f32) -> Option<(f32, f32)> {
+            let x = left + node.place.x;
+            if node
+                .handlers
+                .get()
+                .and_then(|h| h.access.as_deref())
+                .and_then(|a| a.role)
+                == Some(Role::Slider)
+            {
+                return Some((x, node.place.width));
+            }
+            node.children.iter().find_map(|child| find_slider(child, x))
+        }
+
+        let style = Style::new(Choices::default());
+        let state = VideoState {
+            playing: false,
+            ended: false,
+            muted: false,
+            has_audio: true,
+            position: Duration::from_secs(65),
+            duration: Duration::from_secs(5025),
+            coded_size: (640, 360),
+            transform: Transform::Normal,
+            error: None,
+        };
+
+        let natural_root = crate::draw::drawn(
+            controls_view(&state, |ev| ev)
+                .align(Align::Center, Align::End)
+                .styled_in(&style),
+            800.0,
+            400.0,
+        );
+        let (_, seek_w) = find_slider(&natural_root, 0.0).expect("seek slider");
+        assert!(
+            seek_w >= 100.0,
+            "seek_bar must keep a usable minimum width in natural-width containers, got {seek_w}"
+        );
+
+        let narrow_root = crate::draw::drawn(
+            controls_view(&state, |ev| ev)
+                .align(Align::Fill, Align::End)
+                .key("controls")
+                .styled_in(&style),
+            360.0,
+            400.0,
+        );
+        let (mute_x, _, mute_w, _) = bounds_of(&narrow_root, "mute");
+        assert!(
+            mute_x + mute_w <= 360.5,
+            "video controls must not overflow 360 px width: mute right edge = {}",
+            mute_x + mute_w
+        );
     }
 }
