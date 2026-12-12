@@ -50,6 +50,7 @@ enum ParentWindow {
 thread_local! {
     static SURFACE_WIDTH: Shared<f32> = const { Shared::new(f32::INFINITY) };
     static INHERITED_WINDOW: Shared<ParentWindow> = const { Shared::new(ParentWindow::Direct) };
+    static LAYOUT_CHILDREN_CHANGED: Shared<bool> = const { Shared::new(false) };
 }
 
 struct WindowGuard(ParentWindow);
@@ -158,6 +159,9 @@ impl<M> Node<M> {
         self.place.height = height;
         if self.place != was {
             self.sent.subtree_clean = false;
+        }
+        if self.sent.index.is_some() && LAYOUT_CHILDREN_CHANGED.with(|flag| flag.replace(false)) {
+            self.sent.invalidate_index();
         }
     }
 
@@ -541,7 +545,9 @@ impl<M> Node<M> {
         };
         let columns = lazy.columns_in(Some(width));
         lazy.laid_columns = columns;
-        lay_out_cells(lazy, &mut self.children, &mut self.dropped, self.window);
+        if lay_out_cells(lazy, &mut self.children, &mut self.dropped, self.window) {
+            LAYOUT_CHILDREN_CHANGED.with(|flag| flag.set(true));
+        }
         let cell_w = lazy.cell_width(width, columns);
         let cell_h = lazy.cell[1];
         let [across, down] = lazy.spacing;
@@ -589,14 +595,16 @@ impl<M> Node<M> {
             }
             Shown::LazyGrid(_) => self.allocate_lazy_grid(width, typesetter),
             Shown::LazyList(lazy) => {
-                lay_out_rows(
+                if lay_out_rows(
                     lazy,
                     &mut self.children,
                     &mut self.dropped,
                     self.window,
                     width,
                     typesetter,
-                );
+                ) {
+                    LAYOUT_CHILDREN_CHANGED.with(|flag| flag.set(true));
+                }
             }
             Shown::Label(text) => text.fit(width, typesetter),
             Shown::Entry(field) => field.fit_scroll(width, height, self.touched.typing, typesetter),

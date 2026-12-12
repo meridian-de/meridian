@@ -7,9 +7,86 @@ use meridian_canvas::NodeId;
 use super::{Frame, Held, Hit, LONG_PRESS, along, band::edge_depth};
 use crate::{
     surface::Bounds,
-    tree::{Node, Place, Scrolled, Shown},
+    tree::{Node, NodeIndex, Place, Scrolled, Shown},
     view::{Axis, Cursor, Finger},
 };
+
+const MAX_INDEXED_DEPTH: usize = 64;
+
+enum PathLookup {
+    Unindexed,
+    Absent,
+    Steps(usize),
+}
+
+enum IndexedMatch<T> {
+    Stale,
+    Found(Option<T>),
+}
+
+fn lookup_path<M>(node: &Node<M>, id: NodeId, buf: &mut [usize; MAX_INDEXED_DEPTH]) -> PathLookup {
+    let Some(index) = node.sent.index.as_deref().filter(|index| index.valid) else {
+        return PathLookup::Unindexed;
+    };
+    let Some(steps) = index.path(id) else {
+        return PathLookup::Absent;
+    };
+    if steps.len() > MAX_INDEXED_DEPTH {
+        return PathLookup::Unindexed;
+    }
+    buf[..steps.len()].copy_from_slice(steps);
+    PathLookup::Steps(steps.len())
+}
+
+fn verify_path<M>(root: &Node<M>, steps: &[usize], id: NodeId) -> bool {
+    let mut node = root;
+    for &idx in steps {
+        let Some(child) = node.children.get(idx) else {
+            return false;
+        };
+        node = child;
+    }
+    id_of(node) == Some(id)
+}
+
+fn follow_path<'a, M>(
+    root: &'a Node<M>,
+    steps: &[usize],
+    id: NodeId,
+    parent: Frame,
+) -> Option<(&'a Node<M>, Frame)> {
+    let mut node = root;
+    let mut frame = parent.of(node);
+    for &idx in steps {
+        let child = node.children.get(idx)?;
+        frame = frame.within_child(node, idx).of(child);
+        node = child;
+    }
+    (id_of(node) == Some(id)).then_some((node, frame))
+}
+
+fn follow_path_mut<'a, M>(
+    root: &'a mut Node<M>,
+    steps: &[usize],
+    parent: Frame,
+) -> (&'a mut Node<M>, Frame) {
+    let mut node = root;
+    let mut frame = parent.of(node);
+    for &idx in steps {
+        frame = frame.within_child(node, idx);
+        node = &mut node.children[idx];
+        frame = frame.of(node);
+    }
+    (node, frame)
+}
+
+fn follow_node_mut<'a, M>(root: &'a mut Node<M>, steps: &[usize]) -> &'a mut Node<M> {
+    let mut node = root;
+    for &idx in steps {
+        node = &mut node.children[idx];
+    }
+    node
+}
 
 pub(crate) fn drawn_at<M>(node: &Node<M>) -> Place {
     let (x, y) = node
@@ -78,6 +155,16 @@ pub(crate) fn id_of<M>(node: &Node<M>) -> Option<NodeId> {
 }
 
 pub(crate) fn find<M>(node: &Node<M>, id: NodeId, parent: Frame) -> Option<(&Node<M>, Frame)> {
+    if let Some(index) = node.sent.index.as_deref().filter(|index| index.valid) {
+        let steps = index.path(id)?;
+        if let Some(found) = follow_path(node, steps, id, parent) {
+            return Some(found);
+        }
+    }
+    find_dfs(node, id, parent)
+}
+
+fn find_dfs<M>(node: &Node<M>, id: NodeId, parent: Frame) -> Option<(&Node<M>, Frame)> {
     let frame = parent.of(node);
     if id_of(node) == Some(id) {
         return Some((node, frame));
@@ -85,7 +172,7 @@ pub(crate) fn find<M>(node: &Node<M>, id: NodeId, parent: Frame) -> Option<(&Nod
     node.children
         .iter()
         .enumerate()
-        .find_map(|(idx, child)| find(child, id, frame.within_child(node, idx)))
+        .find_map(|(idx, child)| find_dfs(child, id, frame.within_child(node, idx)))
 }
 
 pub(crate) fn find_mut<M>(
@@ -93,6 +180,18 @@ pub(crate) fn find_mut<M>(
     id: NodeId,
     parent: Frame,
 ) -> Option<(&mut Node<M>, Frame)> {
+    let mut buf = [0_usize; MAX_INDEXED_DEPTH];
+    match lookup_path(node, id, &mut buf) {
+        PathLookup::Absent => return None,
+        PathLookup::Steps(len) if verify_path(node, &buf[..len], id) => {
+            return Some(follow_path_mut(node, &buf[..len], parent));
+        }
+        PathLookup::Unindexed | PathLookup::Steps(_) => {}
+    }
+    find_mut_dfs(node, id, parent)
+}
+
+fn find_mut_dfs<M>(node: &mut Node<M>, id: NodeId, parent: Frame) -> Option<(&mut Node<M>, Frame)> {
     let frame = parent.of(node);
     if id_of(node) == Some(id) {
         return Some((node, frame));
@@ -108,7 +207,7 @@ pub(crate) fn find_mut<M>(
             } else {
                 scrolled
             };
-            find_mut(child, id, child_frame)
+            find_mut_dfs(child, id, child_frame)
         })
 }
 
@@ -120,60 +219,169 @@ pub(super) fn scrolled<M>(node: &mut Node<M>, id: NodeId) -> Option<&mut Scrolle
 }
 
 pub(super) fn node_of<M>(node: &mut Node<M>, id: NodeId) -> Option<&mut Node<M>> {
+    let mut buf = [0_usize; MAX_INDEXED_DEPTH];
+    match lookup_path(node, id, &mut buf) {
+        PathLookup::Absent => return None,
+        PathLookup::Steps(len) if verify_path(node, &buf[..len], id) => {
+            return Some(follow_node_mut(node, &buf[..len]));
+        }
+        PathLookup::Unindexed | PathLookup::Steps(_) => {}
+    }
+    node_of_dfs(node, id)
+}
+
+fn node_of_dfs<M>(node: &mut Node<M>, id: NodeId) -> Option<&mut Node<M>> {
     if id_of(node) == Some(id) {
         return Some(node);
     }
     node.children
         .iter_mut()
-        .find_map(|child| node_of(child, id))
+        .find_map(|child| node_of_dfs(child, id))
+}
+
+pub(crate) fn holding_indexed<'a, M>(
+    root: &'a Node<M>,
+    id: NodeId,
+    path: &mut Vec<&'a Node<M>>,
+) -> Option<bool> {
+    let index = root.sent.index.as_deref().filter(|index| index.valid)?;
+    let Some(steps) = index.path(id) else {
+        return Some(false);
+    };
+    let start = path.len();
+    let mut node = root;
+    let mut all_shown = true;
+    path.push(node);
+    for &idx in steps {
+        let Some(child) = node.children.get(idx) else {
+            path.truncate(start);
+            return None;
+        };
+        if !node.shown.shows(child) {
+            all_shown = false;
+        }
+        path.push(child);
+        node = child;
+    }
+    if id_of(node) != Some(id) {
+        path.truncate(start);
+        return None;
+    }
+    if !all_shown {
+        path.truncate(start);
+    }
+    Some(all_shown)
 }
 
 pub(super) fn scroller<M>(node: &Node<M>, id: NodeId) -> Option<(NodeId, Axis)> {
-    fn walk<M>(node: &Node<M>, id: NodeId) -> (bool, Option<(NodeId, Axis)>) {
-        let mut holds = id_of(node) == Some(id);
-        for child in &node.children {
-            let (child_holds, found) = walk(child, id);
-            if found.is_some() {
-                return (true, found);
-            }
-            if child_holds {
-                holds = true;
-                break;
-            }
+    if let Some(index) = node.sent.index.as_deref().filter(|index| index.valid) {
+        let steps = index.path(id)?;
+        if let IndexedMatch::Found(found) = scroller_on_path(node, steps, id) {
+            return found;
         }
-        if !holds {
-            return (false, None);
-        }
-        let own = match &node.shown {
-            Shown::Scroll(scrolled) => id_of(node).map(|own| (own, scrolled.axis)),
-            _ => None,
-        };
-        (true, own)
     }
-    walk(node, id).1
+    scroller_dfs(node, id).1
+}
+
+fn scroller_on_path<M>(
+    root: &Node<M>,
+    steps: &[usize],
+    id: NodeId,
+) -> IndexedMatch<(NodeId, Axis)> {
+    let mut node = root;
+    let mut found = match &node.shown {
+        Shown::Scroll(scrolled) => id_of(node).map(|own| (own, scrolled.axis)),
+        _ => None,
+    };
+    for &idx in steps {
+        let Some(child) = node.children.get(idx) else {
+            return IndexedMatch::Stale;
+        };
+        node = child;
+        if let Shown::Scroll(scrolled) = &node.shown
+            && let Some(own) = id_of(node)
+        {
+            found = Some((own, scrolled.axis));
+        }
+    }
+    if id_of(node) == Some(id) {
+        IndexedMatch::Found(found)
+    } else {
+        IndexedMatch::Stale
+    }
+}
+
+fn scroller_dfs<M>(node: &Node<M>, id: NodeId) -> (bool, Option<(NodeId, Axis)>) {
+    let mut holds = id_of(node) == Some(id);
+    for child in &node.children {
+        let (child_holds, found) = scroller_dfs(child, id);
+        if found.is_some() {
+            return (true, found);
+        }
+        if child_holds {
+            holds = true;
+            break;
+        }
+    }
+    if !holds {
+        return (false, None);
+    }
+    let own = match &node.shown {
+        Shown::Scroll(scrolled) => id_of(node).map(|own| (own, scrolled.axis)),
+        _ => None,
+    };
+    (true, own)
 }
 
 pub(super) fn holder<M>(node: &Node<M>, id: NodeId) -> Option<NodeId> {
-    fn walk<M>(node: &Node<M>, id: NodeId) -> (bool, Option<NodeId>) {
-        let mut holds = id_of(node) == Some(id);
-        for child in &node.children {
-            let (child_holds, found) = walk(child, id);
-            if found.is_some() {
-                return (true, found);
-            }
-            if child_holds {
-                holds = true;
-                break;
-            }
+    if let Some(index) = node.sent.index.as_deref().filter(|index| index.valid) {
+        let steps = index.path(id)?;
+        if let IndexedMatch::Found(found) = holder_on_path(node, steps, id) {
+            return found;
         }
-        if !holds {
-            return (false, None);
-        }
-        let own =
-            id_of(node).filter(|_| node.handlers.get().is_some_and(|h| h.long_press.is_some()));
-        (true, own)
     }
-    walk(node, id).1
+    holder_dfs(node, id).1
+}
+
+fn holder_on_path<M>(root: &Node<M>, steps: &[usize], id: NodeId) -> IndexedMatch<NodeId> {
+    let mut node = root;
+    let mut found =
+        id_of(node).filter(|_| node.handlers.get().is_some_and(|h| h.long_press.is_some()));
+    for &idx in steps {
+        let Some(child) = node.children.get(idx) else {
+            return IndexedMatch::Stale;
+        };
+        node = child;
+        if node.handlers.get().is_some_and(|h| h.long_press.is_some())
+            && let Some(own) = id_of(node)
+        {
+            found = Some(own);
+        }
+    }
+    if id_of(node) == Some(id) {
+        IndexedMatch::Found(found)
+    } else {
+        IndexedMatch::Stale
+    }
+}
+
+fn holder_dfs<M>(node: &Node<M>, id: NodeId) -> (bool, Option<NodeId>) {
+    let mut holds = id_of(node) == Some(id);
+    for child in &node.children {
+        let (child_holds, found) = holder_dfs(child, id);
+        if found.is_some() {
+            return (true, found);
+        }
+        if child_holds {
+            holds = true;
+            break;
+        }
+    }
+    if !holds {
+        return (false, None);
+    }
+    let own = id_of(node).filter(|_| node.handlers.get().is_some_and(|h| h.long_press.is_some()));
+    (true, own)
 }
 
 pub(super) fn drag_matches<M>(
@@ -753,12 +961,58 @@ pub(super) fn bar_at<M>(root: &Node<M>, at: (f32, f32), thumb: bool) -> Option<N
     if !root.holds.scroll {
         return None;
     }
+    if let Some(index) = root.sent.index.as_deref().filter(|index| index.valid)
+        && any_scroll_bar_under(root, index, at, thumb) == Some(false)
+    {
+        return None;
+    }
     let Hit::Found(id) = search(root, Frame::SURFACE, at, thumb, false) else {
         return None;
     };
     find(root, id, Frame::SURFACE)
         .is_some_and(|(node, _)| matches!(node.shown, Shown::Scroll(_)))
         .then_some(id)
+}
+
+fn any_scroll_bar_under<M>(
+    root: &Node<M>,
+    index: &NodeIndex,
+    at: (f32, f32),
+    thumb: bool,
+) -> Option<bool> {
+    for (scroll_id, steps) in index.scrolls() {
+        let mut node = root;
+        let mut frame = Frame::SURFACE.of(node);
+        let mut reachable = true;
+        for &idx in steps {
+            if !frame.may_hold(node, at) || node.handlers.insensitive() || node.handlers.inert() {
+                reachable = false;
+            }
+            let child = node.children.get(idx)?;
+            if !node.shown.shows(child) {
+                reachable = false;
+            }
+            frame = frame.within_child(node, idx).of(child);
+            node = child;
+        }
+        let Shown::Scroll(scrolled) = &node.shown else {
+            return None;
+        };
+        if id_of(node) != Some(scroll_id) {
+            return None;
+        }
+        if reachable
+            && frame.may_hold(node, at)
+            && !node.handlers.insensitive()
+            && !node.handlers.inert()
+            && frame.covers(node, at)
+            && let Some(local) = frame.local(at)
+            && scrolled.on_bar((node.place.width, node.place.height), local, thumb)
+        {
+            return Some(true);
+        }
+    }
+    Some(false)
 }
 
 pub(super) fn scrollable<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
@@ -876,7 +1130,7 @@ fn hit<M>(
 mod tests {
     use super::*;
     use crate::{
-        WidgetInput, WidgetLayout,
+        Widget, WidgetInput, WidgetLayout,
         draw::drawn,
         view::{View, empty, label},
     };
@@ -903,5 +1157,101 @@ mod tests {
         assert!(root.children[1].holds.solid);
         solid(&root, Frame::SURFACE, &mut found);
         assert_eq!(found, vec![(30, 20, 50, 40)]);
+    }
+
+    #[test]
+    fn node_index_accelerates_lookups_and_handles_mutations_scrollbars_and_hidden_stacks() {
+        use meridian_style::{Choices, Style};
+
+        use crate::view::{scroll, stack};
+
+        let make_view = |page: usize, reversed: bool| -> View<()> {
+            let items: Vec<View<()>> = if reversed {
+                vec![
+                    empty().min_size(180.0, 120.0).key("b").on_long_press(()),
+                    empty().min_size(180.0, 120.0).key("a"),
+                ]
+            } else {
+                vec![
+                    empty().min_size(180.0, 120.0).key("a"),
+                    empty().min_size(180.0, 120.0).key("b").on_long_press(()),
+                ]
+            };
+            let scroller_view = scroll(Axis::Down, crate::column![..items])
+                .min_size(200.0, 100.0)
+                .key(0_usize);
+            stack(
+                page,
+                crate::views![scroller_view, label("Hidden").key(1_usize)],
+            )
+            .into()
+        };
+
+        let mut root = drawn(make_view(0, false), 200.0, 100.0);
+        assert!(root.sent.index.as_ref().is_some_and(|idx| idx.valid));
+
+        let scroll_node = &root.children[0];
+        let scroll_id = id_of(scroll_node).expect("scroll id");
+        let item_a_id = id_of(&scroll_node.children[0].children[0]).expect("item a id");
+        let item_b_id = id_of(&scroll_node.children[0].children[1]).expect("item b id");
+
+        assert_eq!(
+            find(&root, item_b_id, Frame::SURFACE).map(|(n, _)| id_of(n)),
+            Some(Some(item_b_id))
+        );
+        assert_eq!(
+            find_mut(&mut root, item_b_id, Frame::SURFACE).map(|(n, _)| id_of(n)),
+            Some(Some(item_b_id))
+        );
+        assert_eq!(scroller(&root, item_b_id), Some((scroll_id, Axis::Down)));
+        assert_eq!(holder(&root, item_b_id), Some(item_b_id));
+
+        // Scrollbar short-circuit: point away from bar returns None, point on bar finds scroll_id.
+        assert_eq!(bar_at(&root, (40.0, 40.0), false), None);
+        assert_eq!(bar_at(&root, (196.0, 20.0), false), Some(scroll_id));
+
+        // Focus path lookup respects shown stack branch.
+        {
+            let mut path = Vec::new();
+            assert_eq!(holding_indexed(&root, item_a_id, &mut path), Some(true));
+            assert_eq!(path.last().and_then(|n| id_of(n)), Some(item_a_id));
+        }
+
+        // Switching stack page hides item_a without losing index consistency.
+        root.update(
+            make_view(1, false).styled_in(&Style::new(Choices::default())),
+            &mut Vec::new(),
+        );
+        let mut path = Vec::new();
+        assert_eq!(holding_indexed(&root, item_a_id, &mut path), Some(false));
+        assert!(path.is_empty());
+        drop(path);
+
+        // Reordering children invalidates index and keeps lookups exact before next draw.
+        root.update(
+            make_view(0, true).styled_in(&Style::new(Choices::default())),
+            &mut Vec::new(),
+        );
+        assert!(!root.sent.index.as_ref().is_some_and(|idx| idx.valid));
+        assert_eq!(
+            find(&root, item_b_id, Frame::SURFACE).map(|(n, _)| id_of(n)),
+            Some(Some(item_b_id))
+        );
+        assert_eq!(
+            find_mut(&mut root, item_a_id, Frame::SURFACE).map(|(n, _)| id_of(n)),
+            Some(Some(item_a_id))
+        );
+
+        // Self-verification fallback catches unnotified child swaps safely.
+        root.rebuild_index();
+        root.children[0].children[0].children.swap(0, 1);
+        assert_eq!(
+            find(&root, item_b_id, Frame::SURFACE).map(|(n, _)| id_of(n)),
+            Some(Some(item_b_id))
+        );
+        assert_eq!(
+            find_mut(&mut root, item_a_id, Frame::SURFACE).map(|(n, _)| id_of(n)),
+            Some(Some(item_a_id))
+        );
     }
 }

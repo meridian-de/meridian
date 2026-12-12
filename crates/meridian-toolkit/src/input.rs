@@ -24,8 +24,8 @@ pub(crate) use self::{
     fingers::Taken,
     gestures::picked_within,
     hit::{
-        Secondary, deepest, drawn_as, drawn_at, find, find_mut, id_of, middle, other_menu,
-        pressed_within, secondary, solid, submenu_anchor, unlaid,
+        Secondary, deepest, drawn_as, drawn_at, find, find_mut, holding_indexed, id_of, middle,
+        other_menu, pressed_within, secondary, solid, submenu_anchor, unlaid,
     },
 };
 use crate::{
