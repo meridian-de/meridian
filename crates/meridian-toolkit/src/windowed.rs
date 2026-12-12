@@ -1251,4 +1251,66 @@ mod tests {
         assert_eq!(builds.get(), initial + 1);
         assert!(driver.shows("Count 2"));
     }
+
+    #[test]
+    fn keeps_running_ctrl_q_quits_instead_of_on_close_and_keeps_shortcut_entry() {
+        #[derive(Clone)]
+        enum Msg {
+            CloseWindow,
+        }
+
+        struct TrayApp {
+            closes: usize,
+        }
+
+        impl App for TrayApp {
+            type Message = Msg;
+
+            fn update(&mut self, message: Msg) {
+                match message {
+                    Msg::CloseWindow => self.closes += 1,
+                }
+            }
+
+            fn body(&self, _: &Context) -> Body<Msg> {
+                Body::page(Page::new(label("Running"))).on_close(Msg::CloseWindow)
+            }
+        }
+
+        let mut driver = Driver::new(|sender| {
+            Windowed::new(
+                &sender,
+                None,
+                Made {
+                    options: WindowOptions::default(),
+                    about: About::default(),
+                    shortcuts: Vec::new(),
+                    keeps_running: true,
+                },
+                |_| TrayApp { closes: 0 },
+            )
+        });
+
+        driver.shortcut("<Control>w");
+        assert_eq!(driver.with(|w| w.app.closes), 1);
+        assert!(!driver.quit_requested());
+
+        driver.shortcut("<Control>question");
+        assert!(
+            driver.shows("Quit"),
+            "built-in Quit must stay in shortcuts dialog when keeps_running is set"
+        );
+        driver.shortcut("Escape");
+
+        driver.shortcut("<Control>q");
+        assert!(
+            driver.quit_requested(),
+            "Ctrl+Q must invoke quit instead of Body::on_close when keeps_running is set"
+        );
+        assert_eq!(
+            driver.with(|w| w.app.closes),
+            1,
+            "Ctrl+Q must not route through Body::on_close when keeps_running is set"
+        );
+    }
 }

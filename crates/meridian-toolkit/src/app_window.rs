@@ -749,6 +749,8 @@ impl AppWindow {
             };
             let root = if self.app_overrides_shortcut("<Control>q") {
                 root
+            } else if let Some(quit) = &self.quit {
+                Sink::Run(Rc::clone(quit)).attach_shortcut(root, "<Control>q")
             } else {
                 close.clone().attach_shortcut(root, "<Control>q")
             };
