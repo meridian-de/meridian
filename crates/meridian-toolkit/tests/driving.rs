@@ -1069,3 +1069,50 @@ fn non_exhaustive_window_and_output_structs_support_default_and_builders() {
         (10.0, 300.0, false)
     );
 }
+
+#[test]
+fn driver_shortcut_escape_closes_window_menu_popover_cleanly() {
+    #[derive(Default)]
+    struct MenuApp {
+        picked: usize,
+    }
+
+    impl App for MenuApp {
+        type Message = ();
+
+        fn update(&mut self, (): ()) {
+            self.picked += 1;
+        }
+
+        fn body(&self, _: &Context) -> Body<()> {
+            Body::page(
+                Page::new(label("Main"))
+                    .title("Main")
+                    .menu([meridian_toolkit::MenuItem::new("Action", ())]),
+            )
+        }
+    }
+
+    let mut app = AppDriver::new(|_| MenuApp::default());
+
+    app.press("Window Menu");
+    assert!(app.shows("Action"), "window menu popover should open");
+    app.shortcut("Escape");
+    assert!(
+        !app.shows("Action"),
+        "Escape should close owned window menu popover without dirty-tree mismatch"
+    );
+
+    app.shortcut("F10");
+    assert!(app.shows("Action"), "F10 should open window menu popover");
+    app.shortcut("Escape");
+    assert!(
+        !app.shows("Action"),
+        "Escape should close F10-opened window menu popover cleanly"
+    );
+
+    app.press("Window Menu");
+    app.press("Action");
+    assert!(!app.shows("Action"));
+    assert_eq!(app.with(|a| a.picked), 1);
+}

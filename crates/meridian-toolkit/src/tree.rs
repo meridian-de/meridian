@@ -1514,7 +1514,7 @@ impl<M> Node<M> {
         }
     }
 
-    pub(crate) fn close_popover(&mut self, told: &mut Vec<M>) -> bool
+    fn close_popover(&mut self, told: &mut Vec<M>) -> bool
     where
         M: Clone,
     {

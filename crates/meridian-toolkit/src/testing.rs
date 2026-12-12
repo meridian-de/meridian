@@ -964,9 +964,7 @@ impl<C: Component + 'static> Driver<C> {
             Some(Asked::Told(messages)) => told.extend(messages),
             Some(Asked::Ran) => self.described = false,
             Some(Asked::PickedRan(anchor)) => {
-                if let Some(node) = crate::app::anchor_of(&mut laid.root, anchor) {
-                    node.close_popover(&mut told);
-                }
+                laid.root.close_popover_at(anchor, &mut told);
                 self.described = false;
             }
             Some(Asked::Open(id, pressed)) => {
@@ -989,9 +987,7 @@ impl<C: Component + 'static> Driver<C> {
             }
             Some(Asked::Picked(message, anchor)) => {
                 told.push(message);
-                if let Some(node) = crate::app::anchor_of(&mut laid.root, anchor) {
-                    node.close_popover(&mut told);
-                }
+                laid.root.close_popover_at(anchor, &mut told);
                 self.described = false;
             }
             Some(Asked::Focus(id)) => {
@@ -1307,28 +1303,34 @@ fn popover_shortcut<M: Clone>(
     told: &mut Vec<M>,
 ) -> Option<(Option<Clip>, bool)> {
     let anchor_id = topmost_popover_id(&laid.root)?;
-    let anchor = crate::app::anchor_of(&mut laid.root, anchor_id)?;
-    let focus = popover_focus_mut(&mut laid.popover_focus, anchor_id);
     let telling = told.len();
-    let clip = {
-        let popover = anchor.popover.as_mut()?;
-        focus.key(&mut popover.root, keystroke, typesetter, told)
-    };
-    let picked = std::mem::take(&mut focus.pressed.picked);
-    let escaped = keystroke.pressed && keystroke.keysym == Keysym::Escape && told.len() == telling;
-    let mut closed = false;
-    if picked || escaped {
+    let (clip, owned, dismissed) = {
+        let anchor = crate::app::anchor_of(&mut laid.root, anchor_id)?;
+        let focus = popover_focus_mut(&mut laid.popover_focus, anchor_id);
+        let clip = {
+            let popover = anchor.popover.as_mut()?;
+            focus.key(&mut popover.root, keystroke, typesetter, told)
+        };
         let owned = anchor
             .popover
             .as_ref()
             .is_some_and(|popover| popover.options.owned);
-        if owned {
-            anchor.close_popover(told);
-        } else if let Some(dismissed) = anchor
+        let dismissed = anchor
             .popover
             .as_ref()
-            .and_then(|popover| popover.options.dismissed.clone())
-        {
+            .and_then(|popover| popover.options.dismissed.clone());
+        (clip, owned, dismissed)
+    };
+    let picked = laid
+        .popover_focus
+        .as_mut()
+        .is_some_and(|(_, focus)| std::mem::take(&mut focus.pressed.picked));
+    let escaped = keystroke.pressed && keystroke.keysym == Keysym::Escape && told.len() == telling;
+    let mut closed = false;
+    if picked || escaped {
+        if owned {
+            laid.root.close_popover_at(anchor_id, told);
+        } else if let Some(dismissed) = dismissed {
             told.push(dismissed);
         }
         laid.popover_focus = None;
