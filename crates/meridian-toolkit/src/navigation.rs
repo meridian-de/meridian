@@ -28,6 +28,7 @@ pub(crate) const CORNER_ROOM: f32 = crate::app_window::INSET;
 /// how wide its description runs at most.
 pub(crate) const EMPTY_STATE_ICON: f32 = 64.0;
 pub(crate) const EMPTY_STATE_SPACING: f32 = 12.0;
+pub(crate) const EMPTY_STATE_SIDES: f32 = 24.0;
 pub(crate) const EMPTY_STATE_WIDTH: f32 = 360.0;
 pub(crate) const CAPSULE_ROOM: f32 = 3.0;
 pub(crate) const CAPSULE: f32 = crate::button::SMALL + 2.0 * CAPSULE_ROOM;
@@ -131,6 +132,7 @@ pub struct EmptyState<M> {
 pub fn empty_state<M>(icon_name: impl Into<String>, title: impl Into<String>) -> EmptyState<M> {
     EmptyState {
         column: crate::column(Vec::<View<M>>::new())
+            .padding(Insets::x(EMPTY_STATE_SIDES))
             .align(Align::Center, Align::Center)
             .expand()
             .into(),
@@ -170,7 +172,9 @@ impl<M> From<EmptyState<M>> for View<M> {
                 .align(Align::Center, Align::Start),
             label(title)
                 .font(Font::TITLE)
+                .wrap()
                 .centered()
+                .max_text_width(EMPTY_STATE_WIDTH)
                 .align(Align::Center, Align::Start),
             ..(!description.is_empty()).then(|| label(description)
                 .wrap()
@@ -2026,6 +2030,39 @@ mod tests {
         assert!(
             !told.contains(&1),
             "off-screen lower navigation page must not be Tab-focusable: {told:?}"
+        );
+    }
+
+    #[test]
+    fn empty_state_pads_horizontally_and_wraps_long_title_at_360px() {
+        fn find_label<M>(
+            node: &crate::tree::Node<M>,
+            left: f32,
+            target: &str,
+        ) -> Option<(f32, f32, f32)> {
+            let x = left + node.place.x;
+            if let crate::tree::Shown::Label(text) = &node.shown
+                && text.label.text == target
+            {
+                return Some((x, x + node.place.width, node.place.height));
+            }
+            node.children
+                .iter()
+                .find_map(|child| find_label(child, x, target))
+        }
+
+        let title = "No Matching Items Found in This Workspace Directory";
+        let view = super::empty_state::<()>("folder-symbolic", title)
+            .description("Try a shorter search term or switch to another folder.");
+        let root = crate::draw::drawn(view, 360.0, 400.0);
+        let (left, right, height) = find_label(&root, 0.0, title).expect("empty state title");
+        assert!(
+            left >= 16.0 - 0.5 && right <= 344.0 + 0.5,
+            "EmptyState title must keep >= 16 px horizontal padding inside 360 px: left={left} right={right}"
+        );
+        assert!(
+            height > 32.0,
+            "long EmptyState title must wrap to multiple lines at 360 px: height={height}"
         );
     }
 }
