@@ -44,6 +44,12 @@ pub(super) const MAX_BLUR_DEVIATION: f64 = MAX_DEVIATION * (1_u32 << MAX_HALVING
 /// Deviations past which a blur leaves less than a byte of alpha.
 const REACH: f64 = 4.0;
 const TILE: i32 = 512;
+// Half-tile overdraw margin avoids thrashing on short scroll reversals while
+// evicting off-viewport tiles promptly during sustained scrolling.
+const TILE_MARGIN: i32 = TILE / 2;
+// Caps inactive group layers kept per canvas so scrolling past nested clipped
+// cards or hidden views bounds VRAM instead of growing until the idle TTL.
+pub(super) const MAX_INACTIVE_LAYER_BYTES: u64 = 8 << 20;
 
 /// What a group does to its picture, in output pixels.
 #[derive(Debug, Clone, PartialEq)]
@@ -151,41 +157,150 @@ impl Cast {
     }
 }
 
+#[derive(Debug)]
+struct RunLayer {
+    run: usize,
+    layer: Layer,
+    used: Instant,
+    frame: u64,
+}
+
 /// The pictures of a canvas' groups, by node and run, and when each was
 /// last drawn through. A group with glass in it is pictured in runs, what
 /// is under each pane apart from what is over it.
 #[derive(Debug, Default)]
-pub struct Layers(HashMap<(NodeId, usize), (Layer, Instant)>);
+pub struct Layers {
+    by_node: HashMap<NodeId, Vec<RunLayer>>,
+    frame: u64,
+}
 
 impl Layers {
+    pub(super) fn begin_frame(&mut self) {
+        self.frame = self.frame.wrapping_add(1);
+    }
+
+    pub(super) fn get(&self, id: NodeId, run: usize) -> Option<&Layer> {
+        self.by_node
+            .get(&id)?
+            .iter()
+            .find(|entry| entry.run == run)
+            .map(|entry| &entry.layer)
+    }
+
     /// The picture of run `run` of the group `id`, drawn through `now`.
     pub fn of(&mut self, id: NodeId, run: usize, now: Instant) -> &mut Layer {
-        let (layer, used) = self
-            .0
-            .entry((id, run))
-            .or_insert_with(|| (Layer::default(), now));
-        *used = now;
-        layer
+        let frame = self.frame;
+        let runs = self.by_node.entry(id).or_default();
+        let pos = if let Some(pos) = runs.iter().position(|entry| entry.run == run) {
+            pos
+        } else {
+            runs.push(RunLayer {
+                run,
+                layer: Layer::default(),
+                used: now,
+                frame,
+            });
+            runs.len() - 1
+        };
+        let entry = &mut runs[pos];
+        entry.used = now;
+        entry.frame = frame;
+        &mut entry.layer
+    }
+
+    pub(super) fn remove_node(&mut self, id: NodeId) {
+        self.by_node.remove(&id);
     }
 
     /// When the first picture not drawn through since is let go of, kept
     /// `kept_for` after it last was.
     pub fn until(&self, kept_for: Duration) -> Option<Instant> {
-        self.0.values().map(|&(_, used)| used + kept_for).min()
+        self.by_node
+            .values()
+            .flatten()
+            .map(|entry| entry.used + kept_for)
+            .min()
     }
 
     /// Lets go of the pictures not drawn through for `kept_for`, of
     /// groups that may draw through them again soon, as a card opened
     /// again does.
     pub fn let_go(&mut self, now: Instant, kept_for: Duration) {
-        self.0
-            .retain(|_, &mut (_, used)| now.saturating_duration_since(used) < kept_for);
+        self.by_node.retain(|_, runs| {
+            runs.retain(|entry| now.saturating_duration_since(entry.used) < kept_for);
+            !runs.is_empty()
+        });
     }
 
-    pub(super) fn touch(&mut self, now: Instant) {
-        for (_, used) in self.0.values_mut() {
-            *used = now;
+    pub(super) fn evict_inactive(&mut self, now: Instant, kept_for: Duration, max_bytes: u64) {
+        self.let_go(now, kept_for);
+        let frame = self.frame;
+        let mut inactive: Vec<(Instant, NodeId, usize, u64)> = self
+            .by_node
+            .iter()
+            .flat_map(|(&id, runs)| {
+                runs.iter()
+                    .filter(move |entry| entry.frame != frame)
+                    .map(move |entry| (entry.used, id, entry.run, entry.layer.bytes()))
+            })
+            .collect();
+        let mut inactive_bytes = inactive
+            .iter()
+            .map(|&(_, _, _, bytes)| bytes)
+            .fold(0u64, u64::saturating_add);
+        if inactive_bytes <= max_bytes {
+            return;
         }
+        inactive.sort_by_key(|&(used, id, run, _)| (used, id.0, run));
+        for (_, id, run, bytes) in inactive {
+            if inactive_bytes <= max_bytes {
+                break;
+            }
+            self.remove_run(id, run);
+            inactive_bytes = inactive_bytes.saturating_sub(bytes);
+        }
+    }
+
+    fn remove_run(&mut self, id: NodeId, run: usize) {
+        let Some(runs) = self.by_node.get_mut(&id) else {
+            return;
+        };
+        runs.retain(|entry| entry.run != run);
+        if runs.is_empty() {
+            self.by_node.remove(&id);
+        }
+    }
+
+    pub(super) fn active_keys(&self) -> Vec<(NodeId, usize)> {
+        let frame = self.frame;
+        self.by_node
+            .iter()
+            .flat_map(|(&id, runs)| {
+                runs.iter()
+                    .filter(move |entry| entry.frame == frame)
+                    .map(move |entry| (id, entry.run))
+            })
+            .collect()
+    }
+
+    pub(super) fn touch_active(
+        &mut self,
+        active: &[(NodeId, usize)],
+        now: Instant,
+        kept_for: Duration,
+        max_inactive_bytes: u64,
+    ) {
+        self.begin_frame();
+        let frame = self.frame;
+        for &(id, run) in active {
+            if let Some(runs) = self.by_node.get_mut(&id)
+                && let Some(entry) = runs.iter_mut().find(|entry| entry.run == run)
+            {
+                entry.used = now;
+                entry.frame = frame;
+            }
+        }
+        self.evict_inactive(now, kept_for, max_inactive_bytes);
     }
 }
 
@@ -326,6 +441,31 @@ struct Blur {
     done: Texture,
 }
 
+impl Blur {
+    fn bytes(&self) -> u64 {
+        self.halves
+            .iter()
+            .map(Texture::bytes)
+            .fold(0u64, u64::saturating_add)
+            .saturating_add(self.across.bytes())
+            .saturating_add(self.done.bytes())
+    }
+}
+
+impl Passes {
+    fn bytes(&self) -> u64 {
+        let cut = self.cut.as_ref().map_or(0, Texture::bytes);
+        let blur = self.blur.as_ref().map_or(0, Blur::bytes);
+        let shadows = self
+            .shadows
+            .iter()
+            .flatten()
+            .map(Blur::bytes)
+            .fold(0u64, u64::saturating_add);
+        cut.saturating_add(blur).saturating_add(shadows)
+    }
+}
+
 fn clamped_deviation(deviation: f64) -> f64 {
     if deviation.is_nan() || deviation <= 0.0 {
         0.0
@@ -457,6 +597,21 @@ fn sampled(texture: &Texture, history: &Rc<History>, shift: (f64, f64)) -> Sampl
 }
 
 impl Layer {
+    pub(super) fn bytes(&self) -> u64 {
+        let drawn = self.drawn.as_ref().map_or(0, |d| d.texture.bytes());
+        let passes = self.passes.as_ref().map_or(0, Passes::bytes);
+        let flat = self.flat.as_ref().map_or(0, |f| f.texture.bytes());
+        let tiles = self
+            .tiles
+            .values()
+            .map(|tile| tile.drawn.texture.bytes())
+            .fold(0u64, u64::saturating_add);
+        drawn
+            .saturating_add(passes)
+            .saturating_add(flat)
+            .saturating_add(tiles)
+    }
+
     /// The group's elements, topmost first, from what is in it, topmost
     /// first: drawn into its picture, and what its look makes of it, over
     /// only what of the output may show within `bounds`; in one picture
@@ -562,17 +717,24 @@ impl Layer {
         };
         let cut = whole_pixels(shape);
         let grid = Grid { origin, cut };
-        let near = grown(bounds, TILE);
         let same = from.is_some() && self.kept.is_some_and(|(kept, _)| Some(kept) == from);
         if !same {
             self.kept = from.map(|from| (from, look.fade));
             self.empty.clear();
         }
         let Some(seen) = cut.intersection(bounds) else {
-            self.tiles
-                .retain(|&at, _| grid.tile(at).is_some_and(|rect| rect.overlaps(near)));
+            let near = grown(bounds, TILE_MARGIN);
+            self.tiles.retain(|&at, tile| {
+                grid.tile(at).is_some_and(|rect| {
+                    rect.overlaps(cut) && rect.overlaps(near) && tile.drawn.size() == rect.size
+                })
+            });
+            if self.tiles.is_empty() {
+                self.empty.clear();
+            }
             return Ok(Vec::new());
         };
+        let near = grown(seen, TILE_MARGIN);
         let (first, last) = grid.over(seen);
         let showing = |(across, down): (i32, i32)| {
             (first.0..=last.0).contains(&across) && (first.1..=last.1).contains(&down)
@@ -580,8 +742,11 @@ impl Layer {
         // Drawn from something else, those out of sight hold what is no
         // longer so.
         let fresh = from.is_some() && !same;
-        self.tiles.retain(|&at, _| {
-            (!fresh || showing(at)) && grid.tile(at).is_some_and(|rect| rect.overlaps(near))
+        self.tiles.retain(|&at, tile| {
+            (!fresh || showing(at))
+                && grid
+                    .tile(at)
+                    .is_some_and(|rect| rect.overlaps(near) && tile.drawn.size() == rect.size)
         });
         let mut elements = Vec::new();
         for down in first.1..=last.1 {

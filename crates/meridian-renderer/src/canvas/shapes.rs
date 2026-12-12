@@ -206,6 +206,12 @@ impl Shapes {
         let drawn = std::mem::take(&mut self.drawn);
         self.kept.retain(|at, _| drawn.contains(at));
     }
+
+    pub(super) fn remove_node(&mut self, node: NodeId) {
+        if !self.kept.is_empty() {
+            self.kept.retain(|&(id, _), _| id != node);
+        }
+    }
 }
 
 #[cfg(test)]

@@ -1,6 +1,8 @@
 //! Whole-canvas compositing passes: stretching, fading, and clipping a built
 //! canvas to a rounded window shape.
 
+use std::time::Instant;
+
 use meridian_canvas::NodeId;
 use meridian_vulkan::Renderer;
 
@@ -137,6 +139,7 @@ pub(super) fn faded(
     drawn: Vec<OutputElement>,
     alpha: f32,
     bounds: Rectangle<i32, Physical>,
+    now: Instant,
 ) -> Vec<OutputElement> {
     let floor = canvas.floor;
     let runs = runs(drawn, |element| {
@@ -151,6 +154,7 @@ pub(super) fn faded(
         fade: [0.0; 4],
         opacity: alpha,
     };
+    canvas.pictures.faded_used = Some(now);
     canvas
         .pictures
         .faded

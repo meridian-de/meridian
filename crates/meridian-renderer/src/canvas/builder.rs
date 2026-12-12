@@ -40,6 +40,7 @@ pub(super) fn built(
     (bounds, surface): (Rectangle<i32, Physical>, Rectangle<i32, Physical>),
 ) -> Vec<OutputElement> {
     let mut layers = std::mem::take(&mut canvas.pictures.layers);
+    layers.begin_frame();
     let mut shapes = std::mem::take(&mut canvas.pictures.shapes);
     let mut building = Building {
         canvas,
@@ -67,7 +68,11 @@ pub(super) fn built(
     building.rasterize();
     let glass = std::mem::take(&mut building.glass);
     let spinning = building.spinning;
-    layers.let_go(painting.now, PICTURES_KEPT_FOR);
+    layers.evict_inactive(
+        painting.now,
+        PICTURES_KEPT_FOR,
+        layer::MAX_INACTIVE_LAYER_BYTES,
+    );
     canvas.pictures.layers = layers;
     shapes.keep_drawn();
     canvas.pictures.shapes = shapes;
@@ -481,7 +486,7 @@ impl Building<'_, '_> {
             .map(|_| self.source(node.changed(), placed));
         // Only a group without glass, pictured in one run, keeps its tiles.
         let kept = source.zip(tiles).and_then(|(source, (origin, cut))| {
-            let layer = self.layers.of(id, 0, self.painting.now);
+            let layer = self.layers.get(id, 0)?;
             Some((
                 layer.kept_from(&source)?,
                 layer.missing(origin, cut, bounds),
@@ -611,6 +616,7 @@ impl Building<'_, '_> {
                 self.glass.len() > panes_before,
             );
         if direct {
+            self.layers.remove_node(id);
             if group.opacity < 1.0 {
                 for element in &mut drawn[first..] {
                     element.alpha *= group.opacity;

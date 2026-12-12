@@ -191,16 +191,27 @@ pub fn elements(
         )
     });
     if let Some(key) = key
-        && let Some((cached_elements, cached_glass)) = canvas
+        && let Some((cached_elements, cached_glass, active_layers)) = canvas
             .pictures
             .elements
             .as_ref()
             .filter(|cached| cached.key == key)
-            .map(|cached| (cached.elements.clone(), cached.glass.clone()))
+            .map(|cached| {
+                (
+                    cached.elements.clone(),
+                    cached.glass.clone(),
+                    cached.active_layers.clone(),
+                )
+            })
     {
         canvas.glass = cached_glass;
         refresh_marks(canvas, spot);
-        canvas.pictures.layers.touch(painting.now);
+        canvas.pictures.layers.touch_active(
+            &active_layers,
+            painting.now,
+            model::PICTURES_KEPT_FOR,
+            layer::MAX_INACTIVE_LAYER_BYTES,
+        );
         return cached_elements;
     }
     let promote = key.is_some() && canvas.pictures.last_elements_key == key;
@@ -227,6 +238,7 @@ pub fn elements(
                 key,
                 elements: drawn.clone(),
                 glass: canvas.glass.clone(),
+                active_layers: canvas.pictures.layers.active_keys(),
             });
         }
     }
@@ -255,9 +267,11 @@ fn render_elements(
     };
     if let Some(shape) = painting.shape {
         drawn = cut_to(canvas, renderer, drawn, (shape, spot), bounds);
+    } else {
+        canvas.pictures.shaped.clear();
     }
     if spot.alpha < 1.0 && !stretching {
-        drawn = faded(canvas, renderer, drawn, spot.alpha, bounds);
+        drawn = faded(canvas, renderer, drawn, spot.alpha, bounds, painting.now);
     }
     drawn.reverse();
     for element in &mut drawn {

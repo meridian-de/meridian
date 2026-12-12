@@ -31,6 +31,10 @@ use crate::{
 /// it up from cache without redrawing the whole group.
 pub const PICTURES_KEPT_FOR: Duration = Duration::from_secs(10);
 
+// Full-window fade/stretch pictures and off-display snapshot sights stay warm
+// across short spring overshoots without holding large buffers for 10 seconds.
+pub(super) const TRANSIENT_KEPT_FOR: Duration = Duration::from_secs(2);
+
 /// How a canvas' animations play.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Pace {
@@ -373,6 +377,7 @@ pub(super) struct CachedElements {
     pub key: ElementsKey,
     pub elements: Vec<OutputElement>,
     pub glass: Vec<GlassPane>,
+    pub active_layers: Vec<(NodeId, usize)>,
 }
 
 /// The pictures and coverage kept from drawing a canvas for one sight.
@@ -406,20 +411,29 @@ pub struct Pictures {
 }
 
 impl Pictures {
-    fn until(&self) -> Option<Instant> {
-        [self.drawn, self.faded_used, self.stretched_used]
+    fn remove_node(&mut self, node: NodeId) {
+        self.layers.remove_node(node);
+        self.shapes.remove_node(node);
+    }
+
+    fn until(&self, drawn_kept_for: Duration) -> Option<Instant> {
+        let transient = [self.faded_used, self.stretched_used]
             .into_iter()
             .flatten()
-            .map(|used| used + PICTURES_KEPT_FOR)
+            .map(|used| used + TRANSIENT_KEPT_FOR);
+        self.drawn
+            .map(|used| used + drawn_kept_for)
+            .into_iter()
+            .chain(transient)
             .chain(self.layers.until(PICTURES_KEPT_FOR))
             .min()
     }
 
-    fn let_go(&mut self, now: Instant) {
-        let gone = |used: Option<Instant>| {
-            used.is_some_and(|used| now.saturating_duration_since(used) >= PICTURES_KEPT_FOR)
+    fn let_go(&mut self, now: Instant, drawn_kept_for: Duration) {
+        let gone = |used: Option<Instant>, ttl: Duration| {
+            used.is_some_and(|used| now.saturating_duration_since(used) >= ttl)
         };
-        if gone(self.drawn) {
+        if gone(self.drawn, drawn_kept_for) {
             self.layers = Layers::default();
             self.shapes = Shapes::default();
             self.shaped = Vec::new();
@@ -427,11 +441,11 @@ impl Pictures {
             self.last_elements_key = None;
             self.drawn = None;
         }
-        if self.drawn.is_none() || gone(self.faded_used) {
+        if self.drawn.is_none() || gone(self.faded_used, TRANSIENT_KEPT_FOR) {
             self.faded = Vec::new();
             self.faded_used = None;
         }
-        if self.drawn.is_none() || gone(self.stretched_used) {
+        if self.drawn.is_none() || gone(self.stretched_used, TRANSIENT_KEPT_FOR) {
             self.stretched = Vec::new();
             self.stretched_used = None;
         }
@@ -599,6 +613,10 @@ impl Model {
                     self.motions.retain(|(of, _), _| *of != node);
                 }
                 self.spinners.remove(&node);
+                self.pictures.remove_node(node);
+                for (_, pictures) in &mut self.apart {
+                    pictures.remove_node(node);
+                }
                 false
             }
         }
@@ -647,20 +665,33 @@ impl Model {
     /// When the first of its pictures not drawn through lately is let go
     /// of.
     pub fn pictures_until(&self) -> Option<Instant> {
-        std::iter::once(&self.pictures)
-            .chain(self.apart.iter().map(|(_, pictures)| pictures))
-            .filter_map(Pictures::until)
+        let primary_ttl = sight_ttl(self.sight);
+        std::iter::once((primary_ttl, &self.pictures))
+            .chain(
+                self.apart
+                    .iter()
+                    .map(|(sight, pictures)| (sight_ttl(Some(*sight)), pictures)),
+            )
+            .filter_map(|(ttl, pictures)| pictures.until(ttl))
             .min()
     }
 
     /// Lets go of the pictures not drawn through for a while: all of those
     /// for what it was not drawn for in that while.
     pub fn let_go_of_pictures(&mut self, now: Instant) {
-        self.pictures.let_go(now);
-        for (_, pictures) in &mut self.apart {
-            pictures.let_go(now);
+        self.pictures.let_go(now, sight_ttl(self.sight));
+        for (sight, pictures) in &mut self.apart {
+            pictures.let_go(now, sight_ttl(Some(*sight)));
         }
         self.apart.retain(|(_, pictures)| pictures.drawn.is_some());
+    }
+}
+
+fn sight_ttl(sight: Option<Sight>) -> Duration {
+    if sight.is_some_and(|sight| !sight.display) {
+        TRANSIENT_KEPT_FOR
+    } else {
+        PICTURES_KEPT_FOR
     }
 }
 
