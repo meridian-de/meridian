@@ -98,7 +98,8 @@ pub(crate) fn scrim_sink<M>(dismissed: Option<Sink<M>>) -> View<M> {
 fn sheet<M>(radius: f32, width: f32, content: View<M>) -> View<M> {
     let along_bottom = empty()
         .clip()
-        .dialog()
+        .background(paint::WINDOW)
+        .foreground(paint::ON_WINDOW)
         .align(Align::Fill, Align::End)
         .margin(Insets::all(BOTTOM_INSET))
         .styled_layout(|layout, look, style| {
@@ -107,6 +108,9 @@ fn sheet<M>(radius: f32, width: f32, content: View<M>) -> View<M> {
             look.corner_scale = Some(crate::view::CornerScaling::Concentric {
                 simple: style.simple_corners,
             });
+            if style.shadows_enabled {
+                look.box_shadow = Some(controls::cast(style.shadows.dialog));
+            }
         })
         .slide_fade_transition(Spring::SWIFT, 0.0, 24.0);
     View::from(
@@ -873,7 +877,6 @@ fn alert_answer_button<M: Clone>(
     };
     let button = if along_bottom {
         button
-            .on_glass()
             .min_size(0.0, BOTTOM_ANSWER)
             .radius(meridian_style::control_radius(BOTTOM_ANSWER))
     } else {
@@ -1836,5 +1839,100 @@ mod tests {
             click_surface(&mut fingers, &mut root, (20.0, duration_pt.1)),
             [Event::CloseScrim]
         );
+    }
+
+    struct SheetSurface {
+        place: crate::tree::Place,
+        has_glass: bool,
+        fill: Option<[f32; 4]>,
+        shadow: Option<(f32, f32, [f32; 4])>,
+    }
+
+    fn render_sheet_surface(style: &Style, surface_width: f32) -> SheetSurface {
+        let view: View<()> = super::dialog("Preferences", (), crate::view::empty())
+            .width(400.0)
+            .no_scrim()
+            .into();
+        let mut node = crate::tree::Node::new(view.styled_in(style));
+        let mut typesetter = meridian_text::Typesetter::default();
+        let place = crate::tree::Place {
+            x: 0.0,
+            y: 0.0,
+            width: surface_width,
+            height: 600.0,
+        };
+        node.allocate_root(place, &mut typesetter);
+        let mut edits = Vec::new();
+        crate::draw::drawn_with(
+            &mut node,
+            &mut typesetter,
+            &mut crate::draw::Ids::default(),
+            &mut edits,
+        );
+        let has_glass = edits.iter().any(|edit| {
+            matches!(
+                edit,
+                Edit::Node {
+                    node: NodeData::Glass(_),
+                    ..
+                }
+            )
+        });
+        let fill = edits.iter().find_map(|edit| match edit {
+            Edit::Node {
+                node: NodeData::Rectangle(rect),
+                ..
+            } => Some(rect.color),
+            _ => None,
+        });
+        let shadow = edits.iter().find_map(|edit| match edit {
+            Edit::Node {
+                node: NodeData::Shadow(shadow),
+                ..
+            } => Some((shadow.offset.y, shadow.blur, shadow.color)),
+            _ => None,
+        });
+        SheetSurface {
+            place: node.place,
+            has_glass,
+            fill,
+            shadow,
+        }
+    }
+
+    #[test]
+    fn narrow_dialog_sheet_uses_opaque_window_surface_and_shadow() {
+        for scheme in [Scheme::Light, Scheme::Dark] {
+            for glass in [false, true] {
+                for app in [false, true] {
+                    let style = Style::new(Choices {
+                        scheme,
+                        glass,
+                        app,
+                        shadows: true,
+                        ..Choices::default()
+                    });
+                    let wide = render_sheet_surface(&style, 700.0);
+                    let narrow = render_sheet_surface(&style, 360.0);
+
+                    assert!(wide.place.width <= 400.0 + 1e-3 && wide.place.x > 100.0);
+                    let inset = crate::app_window::window_inset(style.corner_scale);
+                    assert!((narrow.place.x - inset).abs() < 0.01);
+                    assert!((narrow.place.width - (360.0 - 2.0 * inset)).abs() < 0.01);
+                    assert!(!wide.has_glass && !narrow.has_glass);
+                    assert_eq!(wide.fill, Some(style.dialog.background));
+                    assert_eq!(narrow.fill, wide.fill);
+                    assert_eq!(narrow.shadow, wide.shadow);
+                    assert_eq!(
+                        narrow.shadow,
+                        Some((
+                            style.shadows.dialog.y,
+                            style.shadows.dialog.blur,
+                            style.shadows.dialog.color,
+                        ))
+                    );
+                }
+            }
+        }
     }
 }
