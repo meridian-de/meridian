@@ -50,7 +50,8 @@ default order, for the display shown, after asking. Applets' own settings stay.
 | Applet | What it shows | Settings |
 | --- | --- | --- |
 | Search | The magnifier that opens Search | |
-| Workspaces | A dot for each workspace | |
+| Workspace Dots | A dot for each workspace (default) | |
+| Workspaces | The shown workspace's apps, with dots for the others | |
 | Focused Window | The focused window's icon and name | Icon on or off; the title, the app's name or nothing |
 | Clock | The time; opens the calendar | City, for another time zone |
 | Privacy Indicators | What records, films or shares the screen | |
@@ -109,7 +110,7 @@ otherwise).
 ### Applets for the dock
 
 Out of the box the dock holds Show Apps, Apps, a separator, Minimized Windows,
-another separator, Folders, Drives and Trash.
+another separator, Now Playing, another separator, Folders, Drives and Trash.
 
 The Dock page lists its applets in three parts, Start, Center and End, as the
 panel's lanes are, with the same menu to move one to another part. A dock
