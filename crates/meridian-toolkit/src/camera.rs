@@ -670,7 +670,7 @@ mod tests {
             release: None,
         };
         let encoded_yuy2 = encode_frame(&mut encoder, &yuy2_frame).expect("encode yuy2");
-        assert_ne!(encoded_yuy2.data, []);
+        assert_ne!(encoded_yuy2.data, [] as [u8; 0]);
 
         // Linear NV12 DMABUF frame (memfd-backed)
         let mut nv12 = vec![120u8; 64 * 48];
@@ -697,7 +697,7 @@ mod tests {
         };
         let encoded_dmabuf =
             encode_frame(&mut encoder, &dmabuf_frame).expect("encode linear dmabuf");
-        assert_ne!(encoded_dmabuf.data, []);
+        assert_ne!(encoded_dmabuf.data, [] as [u8; 0]);
 
         // Dimension mismatch returns InvalidDimensions.
         let wrong_size = CameraFrame {
@@ -760,7 +760,7 @@ mod tests {
         );
         assert_ne!(
             encode_frame(&mut encoder, &i420_frame).expect("i420").data,
-            []
+            [] as [u8; 0]
         );
         let rgba_frame = pixel_frame(
             CameraPixelFormat::Rgba,
@@ -770,7 +770,7 @@ mod tests {
         );
         assert_ne!(
             encode_frame(&mut encoder, &rgba_frame).expect("rgba").data,
-            []
+            [] as [u8; 0]
         );
         let bgra_frame = pixel_frame(
             CameraPixelFormat::Bgra,
@@ -780,7 +780,7 @@ mod tests {
         );
         assert_ne!(
             encode_frame(&mut encoder, &bgra_frame).expect("bgra").data,
-            []
+            [] as [u8; 0]
         );
 
         // Short YUY2 input returns ShortInput.
