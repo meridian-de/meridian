@@ -1084,6 +1084,12 @@ impl State {
         if config.settings != SettingsSource::Fixed {
             self.follow_settings(config.settings.clone())?;
         }
+        if matches!(config.backend, BackendKind::Tty) {
+            // Drain initial devices queued by udev_assign_seat after settings
+            // load so libinput configures them once and seat capabilities are
+            // ready before clients connect.
+            self.read_input_now();
+        }
         // After the settings, which tell whether automatic brightness and the
         // rotation lock are on, so sensors are not claimed only to be released.
         if (config.accelerometer || system_bus.is_some())
