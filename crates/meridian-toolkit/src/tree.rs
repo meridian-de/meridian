@@ -492,6 +492,7 @@ pub(crate) struct Sent {
     pub(crate) arrival: Option<Key>,
     pub(crate) transition: Option<(Key, Option<std::time::Instant>)>,
     pub(crate) fold_transition: Option<(Spring, std::time::Instant)>,
+    pub(crate) starting_fold: Option<Spring>,
     pub(crate) sunk: bool,
     pub(crate) held: bool,
     pub(crate) insensitive: bool,
@@ -540,6 +541,7 @@ pub(crate) struct Holds {
     pub(crate) height_for_width: bool,
     pub(crate) live_aspect: bool,
     pub(crate) solid: bool,
+    pub(crate) folds: bool,
     pub(crate) expands: [bool; 2],
 }
 
@@ -566,6 +568,7 @@ impl Holds {
             height_for_width: self.height_for_width || other.height_for_width,
             live_aspect: self.live_aspect || other.live_aspect,
             solid: self.solid || other.solid,
+            folds: self.folds || other.folds,
             expands: [
                 self.expands[0] || other.expands[0],
                 self.expands[1] || other.expands[1],
@@ -952,6 +955,7 @@ impl<M> Node<M> {
             && covers(self.holds.direct_pointer, afresh.direct_pointer)
             && covers(self.holds.height_for_width, afresh.height_for_width)
             && covers(self.holds.solid, afresh.solid)
+            && covers(self.holds.folds, afresh.folds)
             && covers(self.holds.expands[0], afresh.expands[0])
             && covers(self.holds.expands[1], afresh.expands[1])
             && self.children.iter().all(Self::sums_cover)

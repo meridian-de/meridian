@@ -213,6 +213,9 @@ impl<M> Node<M> {
             live_aspect: self.layout.aspect_fit.is_some()
                 && matches!(self.shown, Shown::Picture(Pictured::Live { .. })),
             solid: self.handlers.solid(),
+            folds: self.look.folds
+                || self.shapes.as_ref().is_some_and(|s| s.other.1.folds)
+                || !self.departing.is_empty(),
             expands: [false; 2],
         }
     }

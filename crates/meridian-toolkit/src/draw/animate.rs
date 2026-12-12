@@ -450,16 +450,40 @@ impl Drawing<'_> {
 }
 
 pub(super) fn starting_fold_spring<M>(node: &Node<M>, drawn: bool) -> Option<Spring> {
-    if !drawn {
+    drawn.then_some(node.sent.starting_fold).flatten()
+}
+
+pub(super) fn mark_starting_folds<M>(node: &mut Node<M>) -> Option<Spring> {
+    if (!node.holds.folds && node.departing.is_empty()) || node.sent.subtree_clean {
+        node.sent.starting_fold = None;
         return None;
     }
-    if matches!(node.shown, Shown::Scroll(_)) {
-        return node
-            .children
-            .get(1)
-            .and_then(|pinned| descendant_starting_fold(pinned, false));
+    let own = direct_starting_fold(node);
+    let mut from_children = None;
+    let mut pinned_fold = None;
+    let is_scroll = matches!(node.shown, Shown::Scroll(_));
+    let Node {
+        shown, children, ..
+    } = node;
+    for (idx, child) in children.iter_mut().enumerate() {
+        let shown_child = shown.shows(child);
+        let child_fold = mark_starting_folds(child);
+        if is_scroll && idx == 1 {
+            pinned_fold = child_fold;
+        }
+        if !shown_child
+            || matches!(&child.shown, Shown::Scroll(scrolled) if scrolled.grows.is_none())
+        {
+            continue;
+        }
+        if from_children.is_none() {
+            from_children = child_fold;
+        }
     }
-    if !matches!(
+    let reachable = own.or(from_children);
+    node.sent.starting_fold = if is_scroll {
+        pinned_fold
+    } else if matches!(
         node.shown,
         Shown::Boxed { .. }
             | Shown::Overlay
@@ -467,30 +491,11 @@ pub(super) fn starting_fold_spring<M>(node: &Node<M>, drawn: bool) -> Option<Spr
             | Shown::Stack { .. }
             | Shown::Grid { .. }
     ) {
-        return None;
-    }
-    descendant_starting_fold(node, true)
-}
-
-fn descendant_starting_fold<M>(node: &Node<M>, root: bool) -> Option<Spring> {
-    if !root && node.sent.subtree_clean {
-        return None;
-    }
-    if let Some(spring) = direct_starting_fold(node) {
-        return Some(spring);
-    }
-    for child in &node.children {
-        if !node.shown.shows(child) {
-            continue;
-        }
-        if matches!(&child.shown, Shown::Scroll(scrolled) if scrolled.grows.is_none()) {
-            continue;
-        }
-        if let Some(spring) = descendant_starting_fold(child, false) {
-            return Some(spring);
-        }
-    }
-    None
+        reachable
+    } else {
+        None
+    };
+    reachable
 }
 
 fn direct_starting_fold<M>(node: &Node<M>) -> Option<Spring> {
