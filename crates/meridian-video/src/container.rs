@@ -8,14 +8,44 @@ use std::{
 };
 
 use crate::{
-    decode::VideoCodec,
     mkv::{EBML_MAGIC, MkvError, MkvIndex},
     mp4::{AudioTrack, Mp4Error, Mp4Index, Orientation, VideoSample, length_prefixed_to_annex_b},
-    nal::ParameterSets,
+    nal::{Codec, ParameterSets},
 };
 
 /// Maximum single video or audio sample read into memory (64 MiB).
 const MAX_SAMPLE_BYTES: usize = 64 << 20;
+
+/// Video codecs supported by playback containers and realtime call streams.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum VideoCodec {
+    H264,
+    H265,
+    Vp8,
+    Vp9,
+    Av1,
+}
+
+impl VideoCodec {
+    /// Returns the NAL-based [`Codec`] for H.264 and H.265, or `None` for VP8/VP9/AV1.
+    #[must_use]
+    pub const fn as_nal_codec(self) -> Option<Codec> {
+        match self {
+            Self::H264 => Some(Codec::H264),
+            Self::H265 => Some(Codec::H265),
+            Self::Vp8 | Self::Vp9 | Self::Av1 => None,
+        }
+    }
+}
+
+impl From<Codec> for VideoCodec {
+    fn from(codec: Codec) -> Self {
+        match codec {
+            Codec::H264 => Self::H264,
+            Codec::H265 => Self::H265,
+        }
+    }
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum MediaError {

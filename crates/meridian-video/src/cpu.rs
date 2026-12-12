@@ -359,7 +359,7 @@ pub fn convert(bgrx: &[u8], size: (u32, u32), place: &Place, coded: (u32, u32), 
 mod tests {
     use super::*;
     use crate::{
-        decode::VideoCodec,
+        container::VideoCodec,
         live::{LiveEncoderConfig, LiveVideoEncoder, supported_live_encoders},
     };
 

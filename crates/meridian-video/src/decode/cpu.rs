@@ -18,6 +18,7 @@ use rustix::{
 
 use crate::{
     avcodec::{AvcodecH264, SendStatus},
+    container::VideoCodec,
     cpu::Openh264Decoder,
     dav1d::{Dav1d, Dav1dError},
     de265::De265,
@@ -26,7 +27,7 @@ use crate::{
     vpx::{VpxCodec, VpxDecoder},
 };
 
-use super::{DecodeBuffers, DecodeError, Decoder, Fed, ShmBuffer, VideoCodec};
+use super::{DecodeBuffers, DecodeError, Decoder, Fed, ShmBuffer};
 
 const BUFFERS: usize = 4;
 /// Maximum video side allocated for CPU shm buffers (16K), bounding per-slot

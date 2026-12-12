@@ -13,22 +13,24 @@ include = ["shaders/*.spv", "shaders/*.comp", "src/**", "LICENSE-MIT", "LICENSE-
 autotests = false
 
 [features]
+default = ["video"]
+video = ["dep:ash", "dep:meridian-vulkan", "dep:openh264", "dep:rustix", "dep:wayland-client"]
 audio = ["dep:lewton", "dep:meridian-pipewire", "dep:opus", "dep:pipewire"]
 
 [dependencies]
-ash.workspace = true
+ash = { workspace = true, optional = true }
 lewton = { workspace = true, optional = true }
 libc.workspace = true
 meridian-pipewire = { workspace = true, optional = true }
-meridian-vulkan.workspace = true
-openh264.workspace = true
+meridian-vulkan = { workspace = true, optional = true }
+openh264 = { workspace = true, optional = true }
 opus = { workspace = true, optional = true }
 pipewire = { workspace = true, features = ["v1_2_0"], optional = true }
 libloading = "0.8"
-rustix = { workspace = true, features = ["event", "fs"] }
+rustix = { workspace = true, features = ["event", "fs"], optional = true }
 thiserror.workspace = true
 tracing.workspace = true
-wayland-client.workspace = true
+wayland-client = { workspace = true, optional = true }
 
 [dev-dependencies]
 meridian-glsl.workspace = true
@@ -43,10 +45,12 @@ workspace = true
 [[test]]
 name = "video"
 path = "tests/main.rs"
+required-features = ["video"]
 
 [[test]]
 name = "compiled"
 path = "tests/compiled.rs"
+required-features = ["video"]
 
 [package.metadata.docs.rs]
 default-features = true

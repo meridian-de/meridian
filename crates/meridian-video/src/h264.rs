@@ -1378,7 +1378,7 @@ fn compute_poc_type1(header: &SliceHeader, sps: &Sps, frame_num_offset: i32) -> 
 mod tests {
     use super::*;
     use crate::{
-        decode::VideoCodec,
+        container::VideoCodec,
         live::{LiveEncoderConfig, LiveVideoEncoder, supported_live_encoders},
         nal,
     };

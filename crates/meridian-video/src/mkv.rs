@@ -7,7 +7,7 @@ use std::{
 };
 
 use crate::{
-    decode::VideoCodec,
+    container::VideoCodec,
     mp4::{
         AudioCodec, AudioSample, AudioTrack, Mp4Error, Orientation, VideoSample, parse_avcc,
         parse_hvcc,
