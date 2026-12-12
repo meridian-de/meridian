@@ -17,6 +17,8 @@ default = ["own-drawing"]
 own-drawing = ["dep:meridian-renderer", "dep:meridian-vulkan"]
 audio = ["dep:meridian-pipewire", "dep:opus"]
 video = ["audio", "dep:meridian-video"]
+streaming = ["video", "meridian-video/streaming"]
+symphonia = ["meridian-video/symphonia"]
 testing = []
 verify-layout = []
 
