@@ -65,7 +65,7 @@ use crate::render::{
     },
 };
 
-const VERSION: u32 = 11;
+const VERSION: u32 = 12;
 
 pub fn create_global(display: &DisplayHandle) {
     display.create_global::<State, MeridianCanvasManagerV1, _>(VERSION, ManagerGlobal);
@@ -488,17 +488,31 @@ struct ManagerGlobal;
 impl Binds<MeridianCanvasManagerV1> for ManagerGlobal {
     fn bind(
         &self,
-        _state: &mut State,
+        state: &mut State,
         _display: &DisplayHandle,
         _client: &Client,
         resource: New<MeridianCanvasManagerV1>,
         data_init: &mut DataInit<'_, State>,
     ) {
-        data_init.init(resource, Manager(Arc::new(Shared::new())));
+        let manager = data_init.init(resource, Manager(Arc::new(Shared::new())));
+        if manager.version() >= meridian_canvas_manager_v1::EVT_INPUT_MODE_SINCE {
+            manager.input_mode(u32::from(state.touch_input));
+            state.canvas_managers.retain(Resource::is_alive);
+            state.canvas_managers.push(manager);
+        }
     }
 
     fn can_view(&self, client: &Client) -> bool {
         unsandboxed(client)
+    }
+}
+
+impl State {
+    pub(crate) fn tell_input_mode(&mut self, touch: bool) {
+        self.canvas_managers.retain(Resource::is_alive);
+        for manager in &self.canvas_managers {
+            manager.input_mode(u32::from(touch));
+        }
     }
 }
 
@@ -600,6 +614,10 @@ impl Requests<MeridianCanvasManagerV1> for Manager {
             }
             _ => {}
         }
+    }
+
+    fn destroyed(&self, state: &mut State, _client: ClientId, resource: &MeridianCanvasManagerV1) {
+        state.canvas_managers.retain(|manager| manager != resource);
     }
 }
 

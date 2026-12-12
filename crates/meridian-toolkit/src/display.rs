@@ -79,7 +79,7 @@ use crate::{
     protocol::{
         haptics::meridian_haptics_v1::MeridianHapticsV1,
         meridian_canvas_font_v1::{self, MeridianCanvasFontV1},
-        meridian_canvas_manager_v1::MeridianCanvasManagerV1,
+        meridian_canvas_manager_v1::{self, MeridianCanvasManagerV1},
         meridian_canvas_timeline_v1::MeridianCanvasTimelineV1,
         meridian_canvas_v1::MeridianCanvasV1,
     },
@@ -266,6 +266,8 @@ pub(crate) struct Heard {
     pub(crate) motor_changed: bool,
     pub(crate) clipboard_files_lost: bool,
     pub(crate) touchscreens: HashSet<ObjectId>,
+    pub(crate) pointers: HashSet<ObjectId>,
+    pub(crate) compositor_touch: Option<bool>,
     pub(crate) outputs: Outputs,
     pub(crate) pressed: Option<(WlSeat, u32)>,
     pub(crate) grab_serial: Option<(WlSeat, u32)>,
@@ -336,7 +338,7 @@ impl Display {
         let wm_base = globals
             .bind(&handle, 3..=7, ())
             .map_err(|_| Error::Missing("xdg_wm_base (v3..=7)"))?;
-        let manager: Option<MeridianCanvasManagerV1> = globals.bind(&handle, 1..=11, ()).ok();
+        let manager: Option<MeridianCanvasManagerV1> = globals.bind(&handle, 1..=12, ()).ok();
         let shm: Option<WlShm> = globals.bind(&handle, 1..=1, ()).ok();
         let dmabuf: Option<ZwpLinuxDmabufV1> = globals.bind(&handle, 3..=5, ()).ok();
         #[cfg_attr(
@@ -448,6 +450,14 @@ impl Display {
 
     pub(crate) fn shared(&self) -> &Shared {
         &self.0
+    }
+
+    pub(crate) fn compositor_touch(&self) -> Option<bool> {
+        self.0.heard.borrow().compositor_touch
+    }
+
+    pub(crate) fn initial_touch(&self) -> bool {
+        self.0.heard.borrow().initial_touch()
     }
 
     #[cfg_attr(
@@ -1085,6 +1095,11 @@ fn own_drawing(
 }
 
 impl Heard {
+    pub(crate) fn initial_touch(&self) -> bool {
+        self.compositor_touch
+            .unwrap_or(!self.touchscreens.is_empty() && self.pointers.is_empty())
+    }
+
     fn with_globals(globals: &GlobalList, handle: &QueueHandle<Self>) -> Self {
         let mut heard = Self::default();
         heard.outputs.manager = globals.bind(handle, 3..=3, ()).ok();
@@ -1340,9 +1355,27 @@ impl Dispatch<MeridianCanvasFontV1, PathBuf> for Heard {
     }
 }
 
+impl Dispatch<MeridianCanvasManagerV1, ()> for Heard {
+    fn event(
+        heard: &mut Self,
+        _: &MeridianCanvasManagerV1,
+        event: meridian_canvas_manager_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let meridian_canvas_manager_v1::Event::InputMode { touch } = event {
+            let mode = touch != 0;
+            if heard.compositor_touch != Some(mode) {
+                heard.compositor_touch = Some(mode);
+                heard.changed = true;
+            }
+        }
+    }
+}
+
 wayland_client::delegate_noop!(Heard: ignore WlCompositor);
 wayland_client::delegate_noop!(Heard: ignore ZwlrLayerShellV1);
-wayland_client::delegate_noop!(Heard: ignore MeridianCanvasManagerV1);
 wayland_client::delegate_noop!(Heard: ignore MeridianCanvasTimelineV1);
 wayland_client::delegate_noop!(Heard: ignore ZwpTextInputManagerV3);
 wayland_client::delegate_noop!(Heard: ignore WpCursorShapeManagerV1);

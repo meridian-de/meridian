@@ -8179,3 +8179,71 @@ fn tagged_windows_keep_separate_remembered_sizes_from_untagged_windows() {
     })
     .expect("thread loop");
 }
+
+struct DensityProbe {
+    seen: Rc<std::cell::RefCell<Vec<bool>>>,
+}
+
+impl Component for DensityProbe {
+    type Message = ();
+
+    fn update(&mut self, (): ()) {}
+
+    fn view(&self, _: &Context) -> Vec<Surface<()>> {
+        self.seen
+            .borrow_mut()
+            .push(meridian_toolkit::touch_density());
+        vec![window(
+            "density-probe",
+            WindowOptions::new().title("density-probe").size(240, 180),
+            empty().min_size(240.0, 180.0).background(BLUE),
+        )]
+    }
+}
+
+#[test]
+fn initial_touch_density_matches_compositor_input_mode() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    compositor.fake(Fake::Touchscreen(true));
+    crate::looping::on_loop(|| {
+        let display = Display::from_socket(compositor.connect()).expect("session display");
+        let seen = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let _app = Running::new(&display, |_| DensityProbe {
+            seen: Rc::clone(&seen),
+        });
+        run_until("initial frame described", || !seen.borrow().is_empty());
+        assert_eq!(
+            seen.borrow().first().copied(),
+            Some(true),
+            "first frame in a touch session must open at touch density"
+        );
+        let before_tap = seen.borrow().len();
+
+        let id = compositor
+            .windows()
+            .into_iter()
+            .find(|w| w.title == "density-probe")
+            .expect("probe window")
+            .id;
+        let win = compositor.window(id);
+        compositor.tap_touch(win.x + 80, win.y + 80);
+        compositor.settle();
+        assert_eq!(
+            seen.borrow().len(),
+            before_tap,
+            "first tap in touch session must not trigger a density rebuild"
+        );
+
+        compositor.move_pointer(win.x + 20, win.y + 20);
+        run_until("pointer input switches to pointer density", || {
+            seen.borrow().last().copied() == Some(false)
+        });
+
+        compositor.tap_touch(win.x + 80, win.y + 80);
+        run_until("touch input switches back to touch density", || {
+            seen.borrow().last().copied() == Some(true)
+        });
+    })
+    .expect("thread loop");
+}

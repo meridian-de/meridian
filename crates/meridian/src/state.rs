@@ -184,6 +184,15 @@ pub struct State {
     pub touches: HashMap<u32, Finger>,
     /// Touchscreens there are, which the seat has touch for.
     pub touchscreens: usize,
+    /// Physical pointer devices attached to the seat.
+    pub pointer_devices: usize,
+    /// Whether the session is currently in touch input mode.
+    pub touch_input: bool,
+    /// Whether an explicit touch or pointer event has chosen the active mode.
+    pub(crate) input_mode_explicit: bool,
+    /// Connected canvas managers (v12+) subscribed to `input_mode` events.
+    pub canvas_managers:
+        Vec<crate::protocols::canvas::meridian_canvas_manager_v1::MeridianCanvasManagerV1>,
     pub(crate) sensors: crate::sensors::Sensors,
     pub(crate) display_pens: HashSet<String>,
     pub(crate) finger_places: HashMap<u32, Point<f64, Logical>>,
@@ -967,6 +976,10 @@ impl State {
             layer_focus: None,
             touches: HashMap::new(),
             touchscreens: 0,
+            pointer_devices: 0,
+            touch_input: false,
+            input_mode_explicit: false,
+            canvas_managers: Vec::new(),
             sensors: crate::sensors::Sensors::default(),
             display_pens: HashSet::new(),
             finger_places: HashMap::new(),

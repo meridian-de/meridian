@@ -22,7 +22,7 @@
     DEALINGS IN THE SOFTWARE.
   </copyright>
 
-  <interface name="meridian_canvas_manager_v1" version="11">
+  <interface name="meridian_canvas_manager_v1" version="12">
     <description summary="surfaces drawn by the compositor from a tree of nodes">
       A canvas gives a surface its content as a tree of nodes the compositor
       keeps and draws: rectangles, shadows, glass, text, icons, images and
@@ -129,6 +129,14 @@
       <arg name="matrix" type="uint"/>
       <arg name="full_range" type="uint"/>
     </request>
+
+    <event name="input_mode" since="12">
+      <description summary="whether the session is currently in touch input mode">
+        Sent once when the manager is bound and whenever the session's active
+        input mode switches between pointer (0) and touch (1).
+      </description>
+      <arg name="touch" type="uint"/>
+    </event>
 
     <enum name="error">
       <entry name="canvas_exists" value="0" summary="the surface already has a canvas"/>

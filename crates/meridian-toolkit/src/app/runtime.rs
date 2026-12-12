@@ -163,11 +163,18 @@ impl<C: Component + 'static> Runtime<C> {
     fn update_and_describe(&self, now: Instant) -> RenderPhase1<C::Message> {
         let state = &mut *self.state.borrow_mut();
         let (messages, wakes, more, used_by_touch) = self.take_input_turn(state, now);
+        let compositor_touch = self.display.compositor_touch();
+        let compositor_changed = if compositor_touch == state.last_compositor_touch {
+            None
+        } else {
+            state.last_compositor_touch = compositor_touch;
+            compositor_touch
+        };
         let active_press = state
             .shown
             .iter()
             .any(|shown| shown.drawn.has_active_presses());
-        let densified = state.follow_density(used_by_touch, active_press);
+        let densified = state.follow_density(used_by_touch.or(compositor_changed), active_press);
         let mut changed = state.component.poll_internal();
         changed |= densified;
         for message in messages {

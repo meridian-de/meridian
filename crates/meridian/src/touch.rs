@@ -68,6 +68,9 @@ impl State {
             self.seat.set_touch(true);
         }
         self.touchscreens += 1;
+        if self.pointer_devices == 0 && !self.input_mode_explicit {
+            self.set_touch_input(true);
+        }
     }
 
     pub(crate) fn remove_touchscreen(&mut self) {
@@ -75,6 +78,10 @@ impl State {
         if self.touchscreens == 0 {
             self.cancel_touches();
             self.seat.set_touch(false);
+            self.set_touch_input(false);
+            if self.pointer_devices == 0 {
+                self.input_mode_explicit = false;
+            }
         }
     }
 
@@ -82,6 +89,8 @@ impl State {
         if self.dark_touch_down(id, at, time) {
             return;
         }
+        self.input_mode_explicit = true;
+        self.set_touch_input(true);
         self.seat_used();
         self.rest_pointer();
         self.backend.log_event(

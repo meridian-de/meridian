@@ -78,6 +78,8 @@ impl State {
     }
 
     pub(crate) fn pointer_device_used(&mut self) {
+        self.input_mode_explicit = true;
+        self.set_touch_input(false);
         if self.shell.cursor.used(Instant::now()) {
             self.queue_frame();
         }
