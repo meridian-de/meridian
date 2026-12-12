@@ -16,9 +16,15 @@
 
 mod controls;
 mod poster;
+#[cfg(feature = "streaming")]
+mod stream;
 mod subtitles;
 mod worker;
 
+#[cfg(feature = "streaming")]
+use std::cell::Cell;
+#[cfg(feature = "streaming")]
+use std::rc::Weak;
 use std::{
     any::Any,
     cell::RefCell,
@@ -38,6 +44,8 @@ use std::{
 
 use meridian_canvas::Transform;
 use meridian_video::container::MediaIndex;
+#[cfg(feature = "streaming")]
+pub use meridian_video::stream::http::{StreamHeaders, StreamSource};
 pub use meridian_video::{
     clock::{PLAYBACK_RATES, clamp_rate},
     container::VideoCodec,
@@ -49,6 +57,8 @@ pub use meridian_video::{
     vpx::available as vpx_available,
 };
 
+#[cfg(feature = "streaming")]
+pub use self::stream::{QualityOption, StreamOptions};
 use self::worker::{Command, MediaStream, SharedState, describe_audio_tracks};
 pub use self::{
     poster::{PosterFrame, extract_poster, extract_poster_png},
@@ -173,10 +183,14 @@ pub struct VideoPlayer(Rc<VideoPlayerInner>);
 
 struct VideoPlayerInner {
     sink: FrameSink,
-    transform: Transform,
+    transform: RefCell<Transform>,
     shared: Arc<SharedState>,
     commands: RefCell<Sender<Command>>,
     worker: RefCell<Option<JoinHandle<()>>>,
+    #[cfg(feature = "streaming")]
+    app_qualities: Option<stream::AppQualities>,
+    #[cfg(feature = "streaming")]
+    swap_gen: Cell<u64>,
 }
 
 impl PartialEq for VideoPlayer {
@@ -203,7 +217,7 @@ impl fmt::Debug for VideoPlayer {
             .unwrap_or_else(PoisonError::into_inner);
         f.debug_struct("VideoPlayer")
             .field("coded_size", &coded_size)
-            .field("transform", &self.0.transform)
+            .field("transform", &*self.0.transform.borrow())
             .finish()
     }
 }
@@ -272,6 +286,68 @@ impl VideoPlayer {
         Self::from_stream(index, file, &media_name, sink, notify, Duration::ZERO)
     }
 
+    /// Opens an HTTP(S) range MP4/MKV stream or unencrypted HLS (`.m3u8`)
+    /// playlist into `sink` without blocking the UI thread.
+    ///
+    /// Supports custom headers, mirror failover, resume seek
+    /// ([`StreamOptions::start_at`]), HLS variants/renditions, and app-supplied
+    /// quality choices ([`StreamOptions::qualities`]).
+    ///
+    /// # Errors
+    /// When the remote stream cannot be reached, parsed, or started.
+    #[cfg(feature = "streaming")]
+    pub async fn open_url(
+        url: impl Into<String>,
+        options: StreamOptions,
+        sink: FrameSink,
+    ) -> Result<Self, VideoError> {
+        let url = url.into();
+        let media_name = options
+            .title
+            .clone()
+            .unwrap_or_else(|| stream::media_name_from_url(&url));
+        let source = stream::build_source(url, options.mirrors.clone(), options.headers.clone());
+        let opened = meridian_loop::off_thread(move || stream::open_remote_source(source))
+            .await
+            .map_err(|_| stream::off_thread_io_error())??;
+        Self::from_opened_stream(opened, media_name, &options, sink)
+    }
+
+    #[cfg(feature = "streaming")]
+    fn from_opened_stream(
+        opened: stream::OpenedStream,
+        media_name: String,
+        options: &StreamOptions,
+        sink: FrameSink,
+    ) -> Result<Self, VideoError> {
+        let app_qualities = (!options.qualities.is_empty()).then(|| stream::AppQualities {
+            options: options.qualities.clone(),
+            headers: options.headers.clone(),
+            media_name: media_name.clone(),
+        });
+        let initial_app_q = (!options.qualities.is_empty())
+            .then(|| options.initial_quality.min(options.qualities.len() - 1));
+        match opened {
+            stream::OpenedStream::Container { index, reader } => open_container_player(
+                index,
+                reader,
+                media_name,
+                options,
+                initial_app_q,
+                app_qualities,
+                sink,
+            ),
+            stream::OpenedStream::Hls { stream } => open_hls_player(
+                *stream,
+                media_name,
+                options,
+                initial_app_q,
+                app_qualities,
+                sink,
+            ),
+        }
+    }
+
     fn from_stream<R: MediaStream>(
         index: MediaIndex,
         stream: R,
@@ -294,32 +370,27 @@ impl VideoPlayer {
             Vec::new(),
             notify,
         ));
-        let media_name = media_name.to_owned();
-        let pusher = sink.pusher();
-        let (commands, rx) = mpsc::channel();
-        let worker_shared = Arc::clone(&shared);
-        let worker = thread::Builder::new()
-            .name("meridian-video".to_owned())
-            .spawn(move || {
-                worker::run(
-                    index,
-                    stream,
-                    pusher,
-                    worker_shared,
-                    rx,
-                    worker::RunOptions {
-                        media_name,
-                        start_at,
-                        auto_play: false,
-                    },
-                );
-            })?;
+        let (commands, worker) = spawn_container_worker(
+            index,
+            stream,
+            sink.pusher(),
+            Arc::clone(&shared),
+            worker::RunOptions {
+                media_name: media_name.to_owned(),
+                start_at,
+                auto_play: false,
+            },
+        )?;
         Ok(Self(Rc::new(VideoPlayerInner {
             sink,
-            transform,
+            transform: RefCell::new(transform),
             shared,
             commands: RefCell::new(commands),
             worker: RefCell::new(Some(worker)),
+            #[cfg(feature = "streaming")]
+            app_qualities: None,
+            #[cfg(feature = "streaming")]
+            swap_gen: Cell::new(0),
         })))
     }
 
@@ -439,6 +510,93 @@ impl VideoPlayer {
         }
     }
 
+    /// Fetches and parses a remote `WebVTT` or `SubRip` subtitle file over
+    /// HTTP(S) without blocking the UI thread and registers it as a track.
+    ///
+    /// # Errors
+    /// When fetching fails or the subtitle file exceeds parser bounds.
+    #[cfg(feature = "streaming")]
+    pub async fn add_subtitle_url(
+        &self,
+        source: StreamSource,
+        label: impl Into<String>,
+        language: Option<String>,
+    ) -> Result<usize, VideoError> {
+        let subtitles = meridian_loop::off_thread(move || stream::fetch_remote_subtitles(&source))
+            .await
+            .map_err(|_| stream::off_thread_io_error())??;
+        let index = self
+            .0
+            .shared
+            .subtitles
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .add_subtitles(subtitles, label.into(), language);
+        self.0.shared.signal();
+        Ok(index)
+    }
+
+    /// Switches playback quality to `index` in [`VideoState::qualities`],
+    /// preserving the current playback position and play/pause state.
+    #[cfg(feature = "streaming")]
+    pub fn select_quality(&self, index: usize) {
+        if let Some(app_q) = &self.0.app_qualities {
+            self.swap_app_quality(app_q, index);
+            return;
+        }
+        self.send_cmd(Command::SelectQuality(index));
+    }
+
+    #[cfg(feature = "streaming")]
+    fn swap_app_quality(&self, app_q: &stream::AppQualities, index: usize) {
+        let Some(opt) = app_q.options.get(index) else {
+            return;
+        };
+        let state = self.state();
+        if state.active_quality == Some(index) {
+            return;
+        }
+        let swap_id = self.0.swap_gen.get().wrapping_add(1);
+        self.0.swap_gen.set(swap_id);
+        self.0.shared.set_buffering(true, state.position);
+        self.0
+            .shared
+            .catalog
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .active_quality = Some(index);
+        self.0.shared.signal();
+
+        let source =
+            stream::build_source(opt.url.clone(), opt.mirrors.clone(), app_q.headers.clone());
+        let media_name = app_q.media_name.clone();
+        let weak: Weak<VideoPlayerInner> = Rc::downgrade(&self.0);
+        meridian_loop::spawn(async move {
+            let opened =
+                meridian_loop::off_thread(move || stream::open_remote_source(source)).await;
+            let Some(inner) = weak.upgrade() else {
+                return;
+            };
+            if inner.swap_gen.get() != swap_id {
+                return;
+            }
+            let opened = match opened {
+                Ok(Ok(opened)) => opened,
+                Ok(Err(error)) => {
+                    inner.shared.set_error(error.to_string());
+                    return;
+                }
+                Err(_) => {
+                    inner
+                        .shared
+                        .set_error(stream::off_thread_io_error().to_string());
+                    return;
+                }
+            };
+            install_swapped_stream(&inner, opened, media_name, state.position, state.playing);
+        });
+    }
+
     /// Applies a [`VideoEvent`] emitted by [`video_player`] or [`Self::controls`].
     pub fn apply(&self, event: VideoEvent) {
         match event {
@@ -450,7 +608,12 @@ impl VideoPlayer {
             VideoEvent::SetRate(rate) => self.set_rate(rate),
             VideoEvent::SelectAudioTrack(index) => self.select_audio_track(index),
             VideoEvent::SelectSubtitleTrack(index) => self.select_subtitle_track(index),
-            VideoEvent::SelectQuality(_) => {}
+            VideoEvent::SelectQuality(index) => {
+                #[cfg(feature = "streaming")]
+                self.select_quality(index);
+                #[cfg(not(feature = "streaming"))]
+                let _ = index;
+            }
         }
     }
 
@@ -502,7 +665,7 @@ impl VideoPlayer {
             position,
             duration: Duration::from_millis(self.0.shared.duration_ms.load(Ordering::Acquire)),
             coded_size,
-            transform: self.0.transform,
+            transform: *self.0.transform.borrow(),
             audio_tracks,
             active_audio_track,
             subtitle_tracks,
@@ -521,7 +684,7 @@ impl VideoPlayer {
 
     /// Display rotation parsed from the container metadata.
     pub fn transform(&self) -> Transform {
-        self.0.transform
+        *self.0.transform.borrow()
     }
 
     /// Video picture surface alone (`FrameFit::Contain` + GPU `tkhd` rotation),
@@ -529,7 +692,7 @@ impl VideoPlayer {
     #[track_caller]
     pub fn surface<M>(&self) -> View<M> {
         frame_sink_contain(&self.0.sink)
-            .image_transform(self.0.transform)
+            .image_transform(self.transform())
             .expand()
     }
 
@@ -557,6 +720,206 @@ impl Drop for VideoPlayerInner {
         // Detach instead of joining on the UI main loop: the worker may be
         // waiting on main-loop dmabuf release callbacks or PipeWire teardown.
         drop(self.worker.borrow_mut().take());
+    }
+}
+
+fn spawn_container_worker<R: MediaStream>(
+    index: MediaIndex,
+    stream: R,
+    pusher: crate::FramePusher,
+    shared: Arc<SharedState>,
+    options: worker::RunOptions,
+) -> Result<(Sender<Command>, JoinHandle<()>), VideoError> {
+    let (commands, rx) = mpsc::channel();
+    let worker = thread::Builder::new()
+        .name("meridian-video".to_owned())
+        .spawn(move || worker::run(index, stream, pusher, shared, rx, options))?;
+    Ok((commands, worker))
+}
+
+#[cfg(feature = "streaming")]
+fn spawn_hls_worker(
+    hls: meridian_video::stream::hls::HlsStream,
+    pusher: crate::FramePusher,
+    shared: Arc<SharedState>,
+    options: stream::HlsRunOptions,
+) -> Result<(Sender<Command>, JoinHandle<()>), VideoError> {
+    let (commands, rx) = mpsc::channel();
+    let worker = thread::Builder::new()
+        .name("meridian-hls".to_owned())
+        .spawn(move || stream::run_hls(hls, pusher, shared, rx, options))?;
+    Ok((commands, worker))
+}
+
+#[cfg(feature = "streaming")]
+fn open_container_player(
+    index: MediaIndex,
+    reader: meridian_video::stream::http::HttpReader,
+    media_name: String,
+    options: &StreamOptions,
+    initial_app_q: Option<usize>,
+    app_qualities: Option<stream::AppQualities>,
+    sink: FrameSink,
+) -> Result<VideoPlayer, VideoError> {
+    if index.video.samples.is_empty() {
+        return Err(VideoError::NoFrames);
+    }
+    let coded_size = (index.video.width, index.video.height);
+    let transform =
+        Transform::from_wire(index.video.orientation.transform_wire()).unwrap_or_default();
+    let qualities = stream::quality_infos_from_options(&options.qualities);
+    let shared = Arc::new(SharedState::new(
+        coded_size,
+        index.duration(),
+        describe_audio_tracks(&index.audio),
+        qualities,
+        None,
+    ));
+    shared
+        .catalog
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .active_quality = initial_app_q;
+    let (commands, worker) = spawn_container_worker(
+        index,
+        reader,
+        sink.pusher(),
+        Arc::clone(&shared),
+        worker::RunOptions {
+            media_name,
+            start_at: options.start_at,
+            auto_play: false,
+        },
+    )?;
+    Ok(VideoPlayer(Rc::new(VideoPlayerInner {
+        sink,
+        transform: RefCell::new(transform),
+        shared,
+        commands: RefCell::new(commands),
+        worker: RefCell::new(Some(worker)),
+        app_qualities,
+        swap_gen: Cell::new(0),
+    })))
+}
+
+#[cfg(feature = "streaming")]
+fn open_hls_player(
+    hls: meridian_video::stream::hls::HlsStream,
+    media_name: String,
+    options: &StreamOptions,
+    initial_app_q: Option<usize>,
+    app_qualities: Option<stream::AppQualities>,
+    sink: FrameSink,
+) -> Result<VideoPlayer, VideoError> {
+    let qualities = if options.qualities.is_empty() {
+        stream::quality_infos_from_variants(hls.variants())
+    } else {
+        stream::quality_infos_from_options(&options.qualities)
+    };
+    let coded_size = hls
+        .variants()
+        .first()
+        .and_then(|v| v.resolution)
+        .unwrap_or((640, 360));
+    let shared = Arc::new(SharedState::new(
+        coded_size,
+        hls.duration(),
+        Vec::new(),
+        qualities,
+        None,
+    ));
+    if let Some(active) = initial_app_q {
+        shared
+            .catalog
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .active_quality = Some(active);
+    }
+    let (commands, worker) = spawn_hls_worker(
+        hls,
+        sink.pusher(),
+        Arc::clone(&shared),
+        stream::HlsRunOptions {
+            media_name,
+            start_at: options.start_at,
+            auto_play: false,
+        },
+    )?;
+    Ok(VideoPlayer(Rc::new(VideoPlayerInner {
+        sink,
+        transform: RefCell::new(Transform::Normal),
+        shared,
+        commands: RefCell::new(commands),
+        worker: RefCell::new(Some(worker)),
+        app_qualities,
+        swap_gen: Cell::new(0),
+    })))
+}
+
+#[cfg(feature = "streaming")]
+fn install_swapped_stream(
+    inner: &VideoPlayerInner,
+    opened: stream::OpenedStream,
+    media_name: String,
+    start_at: Duration,
+    auto_play: bool,
+) {
+    let _ = inner.commands.borrow().send(Command::Stop);
+    drop(inner.worker.borrow_mut().take());
+    inner.shared.clear_error();
+    let started = match opened {
+        stream::OpenedStream::Container { index, reader } => {
+            *inner.transform.borrow_mut() =
+                Transform::from_wire(index.video.orientation.transform_wire()).unwrap_or_default();
+            *inner
+                .shared
+                .coded_size
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = (index.video.width, index.video.height);
+            let dur_ms = u64::try_from(index.duration().as_millis()).unwrap_or(u64::MAX);
+            inner.shared.duration_ms.store(dur_ms, Ordering::Release);
+            inner
+                .shared
+                .catalog
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .audio_tracks = describe_audio_tracks(&index.audio);
+            spawn_container_worker(
+                index,
+                reader,
+                inner.sink.pusher(),
+                Arc::clone(&inner.shared),
+                worker::RunOptions {
+                    media_name,
+                    start_at,
+                    auto_play,
+                },
+            )
+        }
+        stream::OpenedStream::Hls { stream: hls } => {
+            *inner.transform.borrow_mut() = Transform::Normal;
+            let dur_ms = u64::try_from(hls.duration().as_millis()).unwrap_or(u64::MAX);
+            inner.shared.duration_ms.store(dur_ms, Ordering::Release);
+            spawn_hls_worker(
+                *hls,
+                inner.sink.pusher(),
+                Arc::clone(&inner.shared),
+                stream::HlsRunOptions {
+                    media_name,
+                    start_at,
+                    auto_play,
+                },
+            )
+        }
+    };
+    match started {
+        Ok((commands, worker)) => {
+            *inner.commands.borrow_mut() = commands;
+            *inner.worker.borrow_mut() = Some(worker);
+            inner.shared.set_buffering(false, start_at);
+            inner.shared.signal();
+        }
+        Err(error) => inner.shared.set_error(error.to_string()),
     }
 }
 
