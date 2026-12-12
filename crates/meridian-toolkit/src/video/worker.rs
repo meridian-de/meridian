@@ -78,6 +78,8 @@ pub(super) enum Command {
     SetVolume(f32),
     SetRate(f32),
     SelectAudioTrack(usize),
+    #[cfg(feature = "streaming")]
+    SelectQuality(usize),
     Stop,
 }
 
@@ -711,6 +713,8 @@ impl<R: MediaStream> Worker<R> {
                 self.switch_audio_track(track_idx);
                 true
             }
+            #[cfg(feature = "streaming")]
+            Command::SelectQuality(_) => true,
             Command::Stop => false,
         }
     }
