@@ -3,7 +3,7 @@
 
 #[cfg(feature = "audio")]
 pub mod audio;
-#[cfg(feature = "video")]
+#[cfg(any(feature = "video", feature = "audio"))]
 pub mod avcodec;
 pub mod container;
 #[cfg(feature = "video")]

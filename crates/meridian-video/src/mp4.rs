@@ -1,6 +1,7 @@
 //! Pure-Rust MP4 / ISO BMFF demuxer supporting standard (`moov`/`stbl`) and
 //! fragmented (`mvex`/`moof`/`mdat`) files with H.264/HEVC video, `tkhd`
-//! display orientation, and AAC/Opus audio tracks.
+//! display orientation, and AAC, Opus, MP3, FLAC, ALAC, AC-3, E-AC-3 and PCM
+//! audio tracks.
 
 mod boxes;
 mod parse;
@@ -143,6 +144,39 @@ pub enum AudioCodec {
     Opus,
     /// Vorbis packets configured by the three Xiph header packets (ident, comment, setup).
     Vorbis { headers: [Vec<u8>; 3] },
+    /// MPEG-1/2 Layer III frames.
+    Mp3,
+    /// FLAC frames configured by the 34-byte `STREAMINFO` block body.
+    Flac { stream_info: Vec<u8> },
+    /// ALAC frames configured by the 24- or 48-byte `ALACSpecificConfig`.
+    Alac { config: Vec<u8> },
+    /// AC-3 frames.
+    Ac3,
+    /// E-AC-3 frames.
+    Eac3,
+    /// Linear PCM frames of `bits`-wide samples.
+    Pcm {
+        bits: u8,
+        float: bool,
+        big_endian: bool,
+    },
+}
+
+impl AudioCodec {
+    /// The codec's common name, for messages.
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::Aac { .. } => "AAC",
+            Self::Opus => "Opus",
+            Self::Vorbis { .. } => "Vorbis",
+            Self::Mp3 => "MP3",
+            Self::Flac { .. } => "FLAC",
+            Self::Alac { .. } => "ALAC",
+            Self::Ac3 => "AC-3",
+            Self::Eac3 => "E-AC-3",
+            Self::Pcm { .. } => "PCM",
+        }
+    }
 }
 
 /// One indexed audio sample in an MP4 file.
@@ -325,6 +359,26 @@ pub(crate) fn label(bytes: &[u8]) -> Option<String> {
     let text = String::from_utf8_lossy(bytes);
     let trimmed = text.trim_matches(|c: char| c == '\0' || c.is_whitespace());
     (!trimmed.is_empty() && trimmed != "und").then(|| trimmed.to_owned())
+}
+
+/// The body of the `STREAMINFO` block in a run of FLAC metadata blocks,
+/// optionally led by the `fLaC` stream marker.
+pub(crate) fn flac_stream_info(metadata: &[u8]) -> Option<Vec<u8>> {
+    const STREAM_INFO_BYTES: usize = 34;
+    let mut rest = metadata.strip_prefix(b"fLaC").unwrap_or(metadata);
+    while let [header, l0, l1, l2, body @ ..] = rest {
+        let len = usize::from(*l0) << 16 | usize::from(*l1) << 8 | usize::from(*l2);
+        let block = body.get(..len)?;
+        let block_type = header & 0x7f;
+        if block_type == 0 {
+            return (len == STREAM_INFO_BYTES).then(|| block.to_vec());
+        }
+        if header & 0x80 != 0 {
+            return None;
+        }
+        rest = &body[len..];
+    }
+    None
 }
 
 /// Converts ISO BMFF length-prefixed NAL units (`1..=4` byte lengths) into
@@ -674,6 +728,23 @@ mod tests {
             index.read_audio_packet(&mut Cursor::new(Vec::new()), 3, 0, &mut Vec::new()),
             Err(Mp4Error::Malformed(_))
         ));
+    }
+
+    #[test]
+    fn flac_stream_info_is_found_among_metadata_blocks() {
+        let stream_info = [3u8; 34];
+        let padding_then_info = [&[0x01, 0, 0, 2, 0, 0, 0x80, 0, 0, 34][..], &stream_info].concat();
+        assert_eq!(
+            flac_stream_info(&padding_then_info),
+            Some(stream_info.to_vec())
+        );
+        assert_eq!(
+            flac_stream_info(&[&b"fLaC"[..], &padding_then_info].concat()),
+            Some(stream_info.to_vec())
+        );
+        assert_eq!(flac_stream_info(&[0x81, 0, 0, 0]), None);
+        assert_eq!(flac_stream_info(&[0x80, 0, 0, 2, 0, 0]), None);
+        assert_eq!(flac_stream_info(&[0x80, 0, 0, 34, 0]), None);
     }
 
     fn build_fragmented_moov() -> Vec<u8> {
