@@ -234,45 +234,7 @@ impl Mp4Index {
     /// # Errors
     /// When the stream is malformed, exceeds bounds, or lacks a supported video track.
     pub fn parse<R: Read + Seek>(reader: &mut R) -> Result<Self, Mp4Error> {
-        let limit = boxes::file_len(reader)?;
-        let mut tracks = Vec::new();
-        let mut defaults = std::collections::HashMap::new();
-        let mut pending_moofs: Vec<(u64, Vec<u8>)> = Vec::new();
-        let mut pending_moof_bytes = 0usize;
-        let mut seen_moov = false;
-
-        while let Some(header) = boxes::read_box_header(reader, limit)? {
-            match &header.kind {
-                b"moov" => {
-                    let bytes = boxes::read_box_bytes(reader, header)?;
-                    let (parsed_tracks, parsed_defaults) = parse::parse_moov(&bytes, limit)?;
-                    tracks = parsed_tracks;
-                    defaults = parsed_defaults;
-                    seen_moov = true;
-                    pending_moof_bytes = 0;
-                    for (moof_offset, moof_bytes) in pending_moofs.drain(..) {
-                        parse::parse_moof(&moof_bytes, moof_offset, limit, &mut tracks, &defaults)?;
-                    }
-                }
-                b"moof" => {
-                    let bytes = boxes::read_box_bytes(reader, header)?;
-                    if seen_moov {
-                        parse::parse_moof(&bytes, header.start, limit, &mut tracks, &defaults)?;
-                    } else {
-                        pending_moof_bytes = pending_moof_bytes.saturating_add(bytes.len());
-                        if pending_moof_bytes > MAX_PENDING_MOOF_BYTES {
-                            return Err(Mp4Error::Limit(
-                                "moof fragments before moov exceed 32 MiB limit",
-                            ));
-                        }
-                        pending_moofs.push((header.start, bytes));
-                    }
-                }
-                _ => {}
-            }
-            reader.seek(SeekFrom::Start(header.end))?;
-        }
-        let (video, audio) = parse::finalize_tracks(tracks)?;
+        let (video, audio) = parse::finalize_tracks(parse_tracks(reader)?)?;
         Ok(Self { video, audio })
     }
 
@@ -335,6 +297,125 @@ impl Mp4Index {
         out.clear();
         out.extend_from_slice(&raw);
         Ok(())
+    }
+}
+
+/// The tracks of an MP4 stream, from its `moov` and every `moof` fragment.
+fn parse_tracks<R: Read + Seek>(reader: &mut R) -> Result<Vec<parse::ParsedTrack>, Mp4Error> {
+    let limit = boxes::file_len(reader)?;
+    let mut tracks = Vec::new();
+    let mut defaults = std::collections::HashMap::new();
+    let mut pending_moofs: Vec<(u64, Vec<u8>)> = Vec::new();
+    let mut pending_moof_bytes = 0usize;
+    let mut seen_moov = false;
+
+    while let Some(header) = boxes::read_box_header(reader, limit)? {
+        match &header.kind {
+            b"moov" => {
+                let bytes = boxes::read_box_bytes(reader, header)?;
+                let (parsed_tracks, parsed_defaults) = parse::parse_moov(&bytes, limit)?;
+                tracks = parsed_tracks;
+                defaults = parsed_defaults;
+                seen_moov = true;
+                pending_moof_bytes = 0;
+                for (moof_offset, moof_bytes) in pending_moofs.drain(..) {
+                    parse::parse_moof(&moof_bytes, moof_offset, limit, &mut tracks, &defaults)?;
+                }
+            }
+            b"moof" => {
+                let bytes = boxes::read_box_bytes(reader, header)?;
+                if seen_moov {
+                    parse::parse_moof(&bytes, header.start, limit, &mut tracks, &defaults)?;
+                } else {
+                    pending_moof_bytes = pending_moof_bytes.saturating_add(bytes.len());
+                    if pending_moof_bytes > MAX_PENDING_MOOF_BYTES {
+                        return Err(Mp4Error::Limit(
+                            "moof fragments before moov exceed 32 MiB limit",
+                        ));
+                    }
+                    pending_moofs.push((header.start, bytes));
+                }
+            }
+            _ => {}
+        }
+        reader.seek(SeekFrom::Start(header.end))?;
+    }
+    Ok(tracks)
+}
+
+/// One fragmented MP4 media segment read with the initialization segment
+/// that sets up its tracks, as HLS and similar segmented streams carry them.
+/// Sample times are the ones the fragments state, not moved to start at
+/// zero, and offsets point into the joined bytes.
+#[derive(Debug, Clone)]
+pub struct Fragment {
+    pub video: Option<VideoTrack>,
+    pub audio: Vec<AudioTrack>,
+    bytes: Vec<u8>,
+}
+
+impl Fragment {
+    /// Parses `segment` (`moof` and `mdat` boxes) against `init` (`moov`).
+    ///
+    /// # Errors
+    /// When either is malformed or exceeds a parser bound.
+    pub fn parse(init: &[u8], segment: &[u8]) -> Result<Self, Mp4Error> {
+        let bytes = [init, segment].concat();
+        let tracks = parse_tracks(&mut io::Cursor::new(&bytes))?;
+        let (video, audio) = parse::fragment_tracks(tracks);
+        Ok(Self {
+            video,
+            audio,
+            bytes,
+        })
+    }
+
+    /// Video sample `index` as Annex B, led by the parameter sets when
+    /// `include_parameter_sets` is true.
+    ///
+    /// # Errors
+    /// When there is no video track or no such sample.
+    pub fn video_annex_b(
+        &self,
+        index: usize,
+        include_parameter_sets: bool,
+        out: &mut Vec<u8>,
+    ) -> Result<(), Mp4Error> {
+        let video = self.video.as_ref().ok_or(Mp4Error::NoVideoTrack)?;
+        let sample = video
+            .samples
+            .get(index)
+            .ok_or(Mp4Error::Malformed("video sample index out of range"))?;
+        let raw = self.sample_bytes(sample.offset, sample.size)?;
+        out.clear();
+        if include_parameter_sets {
+            if video.parameter_sets_annex_b.is_empty() {
+                out.extend_from_slice(&video.parameter_sets.annex_b());
+            } else {
+                out.extend_from_slice(&video.parameter_sets_annex_b);
+            }
+        }
+        length_prefixed_to_annex_b(raw, video.nal_length_size, out)
+    }
+
+    /// The bytes of packet `index` of audio track `track`.
+    ///
+    /// # Errors
+    /// When there is no such track or packet.
+    pub fn audio_packet(&self, track: usize, index: usize) -> Result<&[u8], Mp4Error> {
+        let sample = self
+            .audio
+            .get(track)
+            .and_then(|audio| audio.samples.get(index))
+            .ok_or(Mp4Error::Malformed("audio sample index out of range"))?;
+        self.sample_bytes(sample.offset, sample.size)
+    }
+
+    fn sample_bytes(&self, offset: u64, size: u32) -> Result<&[u8], Mp4Error> {
+        usize::try_from(offset)
+            .ok()
+            .and_then(|start| self.bytes.get(start..start.checked_add(size as usize)?))
+            .ok_or(Mp4Error::Malformed("sample outside the segment"))
     }
 }
 
@@ -417,7 +498,7 @@ pub fn length_prefixed_to_annex_b(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::io::Cursor;
 
     use super::*;
@@ -828,7 +909,7 @@ mod tests {
         box_of(*b"moov", &[video_trak, audio_trak].concat())
     }
 
-    fn build_fragmented_mp4(v_sample: &[u8], a_sample: &[u8]) -> Vec<u8> {
+    pub(crate) fn build_fragmented_mp4(v_sample: &[u8], a_sample: &[u8]) -> Vec<u8> {
         let ftyp = box_of(*b"ftyp", b"iso5\0\0\x02\0iso5");
         let moov = build_fragmented_moov();
         let mdat = box_of(*b"mdat", &[v_sample, a_sample].concat());
@@ -888,6 +969,46 @@ mod tests {
             .read_audio_packet(&mut cursor, 0, 0, &mut audio_pkt)
             .expect("reads fragmented audio packet");
         assert_eq!(audio_pkt, a_sample);
+    }
+
+    /// `bytes` split before its first `moof`: the initialization segment and
+    /// the media segment.
+    pub(crate) fn split_at_moof(bytes: &[u8]) -> (&[u8], &[u8]) {
+        let moof = bytes
+            .windows(4)
+            .position(|kind| kind == b"moof")
+            .expect("a moof box")
+            - 4;
+        bytes.split_at(moof)
+    }
+
+    #[test]
+    fn a_media_segment_parses_against_its_init_segment_with_stated_times() {
+        let v_sample = [0, 0, 0, 3, 0x26, 0x01, 0xaf];
+        let a_sample = [0xf8, 0xff, 0xfe];
+        let file = build_fragmented_mp4(&v_sample, &a_sample);
+        let (init, segment) = split_at_moof(&file);
+        let fragment = Fragment::parse(init, segment).expect("parses");
+        let video = fragment.video.as_ref().expect("video track");
+        assert_eq!(video.codec, Codec::H265);
+        assert_eq!(video.samples.len(), 1);
+        let mut annex_b = Vec::new();
+        fragment
+            .video_annex_b(0, false, &mut annex_b)
+            .expect("video sample");
+        assert_eq!(annex_b, [0, 0, 0, 1, 0x26, 0x01, 0xaf]);
+        assert_eq!(fragment.audio_packet(0, 0).expect("audio packet"), a_sample);
+        assert!(matches!(
+            fragment.audio_packet(0, 1),
+            Err(Mp4Error::Malformed(_))
+        ));
+
+        let audio_only = Fragment::parse(&[], &[]).expect("nothing to parse");
+        assert!(audio_only.video.is_none());
+        assert!(matches!(
+            audio_only.video_annex_b(0, false, &mut annex_b),
+            Err(Mp4Error::NoVideoTrack)
+        ));
     }
 
     #[test]

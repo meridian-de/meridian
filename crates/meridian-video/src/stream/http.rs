@@ -75,6 +75,8 @@ pub enum HttpError {
     Range { url: String, asked: u64 },
     #[error("{url} ended at byte {at}, before the {length} bytes it stated")]
     Truncated { url: String, at: u64, length: u64 },
+    #[error("{url} holds more than {largest} bytes")]
+    TooLarge { url: String, largest: u64 },
     #[error("cannot start the fetch thread: {0}")]
     Thread(#[source] Arc<io::Error>),
 }
@@ -203,6 +205,71 @@ impl StreamSource {
             url: url.to_owned(),
             source: Arc::new(source),
         })
+    }
+
+    /// The whole body of `url`, or of the `(offset, length)` byte range of
+    /// it, at most `largest` bytes, retrying transient failures. Returns it
+    /// with the address it came from after redirects.
+    ///
+    /// # Errors
+    /// When every attempt fails, the server refuses, or the body is larger.
+    pub(crate) fn fetch(
+        &self,
+        agent: &Agent,
+        url: &str,
+        range: Option<(u64, u64)>,
+        largest: u64,
+    ) -> Result<(Vec<u8>, String), HttpError> {
+        let range = range.map(|(offset, length)| {
+            format!("bytes={offset}-{}", offset + length.saturating_sub(1))
+        });
+        let mut backoff = FIRST_BACKOFF;
+        let mut attempt = 1;
+        loop {
+            match self.fetch_once(agent, url, range.as_deref(), largest) {
+                Err(error) if error.is_transient() && attempt < MAX_ATTEMPTS => {
+                    tracing::debug!(%error, attempt, "retrying fetch");
+                    thread::sleep(backoff);
+                    backoff = (backoff * 2).min(MAX_BACKOFF);
+                    attempt += 1;
+                }
+                fetched => return fetched,
+            }
+        }
+    }
+
+    fn fetch_once(
+        &self,
+        agent: &Agent,
+        url: &str,
+        range: Option<&str>,
+        largest: u64,
+    ) -> Result<(Vec<u8>, String), HttpError> {
+        let response = self.get(agent, url, range)?;
+        let status = response.status();
+        if !(status == StatusCode::OK || status == StatusCode::PARTIAL_CONTENT) {
+            return Err(HttpError::Status {
+                url: url.to_owned(),
+                status: status.as_u16(),
+            });
+        }
+        let landed = ureq::ResponseExt::get_uri(&response).to_string();
+        let mut body = response.into_body();
+        let bytes =
+            body.with_config()
+                .limit(largest)
+                .read_to_vec()
+                .map_err(|source| match source {
+                    ureq::Error::BodyExceedsLimit(_) => HttpError::TooLarge {
+                        url: url.to_owned(),
+                        largest,
+                    },
+                    source => HttpError::Transport {
+                        url: url.to_owned(),
+                        source: Arc::new(source),
+                    },
+                })?;
+        Ok((bytes, landed))
     }
 }
 
@@ -876,6 +943,27 @@ mod tests {
         assert!(matches!(
             source.validate(),
             Err(HttpError::InvalidHeader(_))
+        ));
+    }
+
+    #[test]
+    fn fetch_reads_a_byte_range_and_refuses_oversized_bodies() {
+        let body = media(4096);
+        let shared_body = Arc::clone(&body);
+        let server = Loopback::serve(move |_| Reply::Bytes {
+            body: Arc::clone(&shared_body),
+            ranges: true,
+        });
+        let source = StreamSource::new(server.url("/media"));
+        let agent = source.agent();
+        let (bytes, landed) = source
+            .fetch(&agent, &source.url, Some((100, 50)), 4096)
+            .expect("fetches");
+        assert_eq!(bytes, expected(&body, 100, 50));
+        assert_eq!(landed, source.url);
+        assert!(matches!(
+            source.fetch(&agent, &source.url, None, 100),
+            Err(HttpError::TooLarge { .. })
         ));
     }
 
