@@ -254,7 +254,7 @@ impl<M> Node<M> {
         }
     }
 
-    fn take_shape(&mut self) {
+    pub(super) fn take_shape(&mut self) {
         let Some(shapes) = &self.shapes else {
             return;
         };

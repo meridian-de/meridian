@@ -119,6 +119,120 @@ fn page_scrolled_offsets_content_below_pinned_header() {
 }
 
 #[test]
+fn page_scrolled_with_below_width_pinned_keeps_content_on_screen() {
+    let _loop = meridian_loop::Loop::new().expect("loop");
+    let win = AppWindow::on_run(None, About::default(), &noop_run());
+    let pinned = empty()
+        .min_size(0.0, 44.0)
+        .margin(Insets::x(24.0))
+        .below_width(600.0, empty().min_size(0.0, 44.0).margin(Insets::x(16.0)))
+        .key("pinned");
+    let body = Body::page(
+        Page::scrolled(empty::<()>().min_size(0.0, 1200.0).key("content"))
+            .title("Library")
+            .pinned(pinned),
+    );
+    let surface = win.managed_window(
+        "main",
+        WindowOptions::default(),
+        body,
+        noop_run(),
+        Rc::new(|| {}),
+        1.0,
+    );
+    let mut root = Node::new(surface.into_root());
+    let mut typesetter = meridian_text::Typesetter::default();
+    root.allocate_root(
+        crate::tree::Place {
+            x: 0.0,
+            y: 0.0,
+            width: 360.0,
+            height: 600.0,
+        },
+        &mut typesetter,
+    );
+
+    let (pinned_node, _, pinned_y) = find_key(&root, Key::of("pinned")).expect("pinned node");
+    let (_, _, content_y) = find_key(&root, Key::of("content")).expect("content node");
+
+    assert!(
+        (pinned_node.layout.margin.left - 16.0).abs() < 0.5,
+        "below_width alternate must activate at 360 px: margin.left={}",
+        pinned_node.layout.margin.left
+    );
+    assert!(
+        (pinned_node.place.height - 44.0).abs() < 0.5,
+        "below_width pinned header must keep natural height 44 px, got {}",
+        pinned_node.place.height
+    );
+    assert!(
+        (pinned_y - TOOLBAR).abs() < 0.5,
+        "pinned starts right below toolbar: {pinned_y}"
+    );
+    assert!(
+        (content_y - (TOOLBAR + 44.0)).abs() < 0.5,
+        "scrolled content must stay on screen right below pinned header: {content_y}"
+    );
+}
+
+#[test]
+fn page_pinned_preserves_caller_horizontal_alignment() {
+    use crate::Align;
+    let _loop = meridian_loop::Loop::new().expect("loop");
+    for (mode, page) in [
+        (
+            "stacked",
+            Page::new(empty::<()>().expand()).title("Stacked").pinned(
+                empty()
+                    .min_size(120.0, 40.0)
+                    .align(Align::Center, Align::Start)
+                    .key("pinned"),
+            ),
+        ),
+        (
+            "scrolled",
+            Page::scrolled(empty::<()>().min_size(0.0, 1200.0))
+                .title("Scrolled")
+                .pinned(
+                    empty()
+                        .min_size(120.0, 40.0)
+                        .align(Align::Center, Align::Start)
+                        .key("pinned"),
+                ),
+        ),
+        (
+            "under_toolbar",
+            Page::new(empty::<()>().expand())
+                .title("Under")
+                .under_toolbar()
+                .pinned(
+                    empty()
+                        .min_size(120.0, 40.0)
+                        .align(Align::Center, Align::Start)
+                        .key("pinned"),
+                ),
+        ),
+    ] {
+        let win = AppWindow::on_run(None, About::default(), &noop_run());
+        let surface = win.managed_window(
+            "main",
+            WindowOptions::default(),
+            Body::page(page),
+            noop_run(),
+            Rc::new(|| {}),
+            1.0,
+        );
+        let root = drawn(surface.into_root(), 800.0, 600.0);
+        let (pinned, pinned_x, _) = find_key(&root, Key::of("pinned")).expect(mode);
+        assert!(
+            (pinned.place.width - 120.0).abs() < 0.5 && (pinned_x - 340.0).abs() < 0.5,
+            "{mode}: centered pinned header must keep 120 px centered at x=340, got x={pinned_x} w={}",
+            pinned.place.width
+        );
+    }
+}
+
+#[test]
 fn toolbar_text_buttons_overflow_before_shrinking_across_widths() {
     let _loop = meridian_loop::Loop::new().expect("loop");
     let layout_at = |width: f32| {
