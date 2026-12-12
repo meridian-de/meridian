@@ -5,6 +5,7 @@
 pub mod audio;
 #[cfg(any(feature = "video", feature = "audio"))]
 pub mod avcodec;
+pub mod clock;
 pub mod container;
 #[cfg(feature = "video")]
 pub mod convert;
