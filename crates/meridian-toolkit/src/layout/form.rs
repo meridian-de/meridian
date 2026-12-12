@@ -14,6 +14,7 @@ use crate::{
 
 pub(crate) const CONTROL_WIDTH: f32 = 280.0;
 pub(crate) const STACKED_GAP: f32 = 6.0;
+const TRAILING_LABEL_MIN: f32 = 120.0;
 
 impl<M> Node<M> {
     pub(super) fn measure_form(
@@ -177,7 +178,7 @@ impl<M> Node<M> {
         }
         let how = if beside { How::Trailing } else { How::Stacked };
         for child in &mut self.children {
-            child.fit(how);
+            child.fit(how, laid, typesetter);
         }
         laid
     }
@@ -209,17 +210,28 @@ impl<M> Node<M> {
         }
     }
 
-    /// Tells the rows in it that their controls that stretch go as `how`
-    /// says. True when that changed anything in it, which is then measured
-    /// and laid out again.
-    fn fit(&mut self, how: How) -> bool {
+    /// Tells the rows in it that their controls go as `how` says, stacking
+    /// non-expanding controls when their natural width leaves less than a
+    /// readable label column beside them. True when that changed anything in
+    /// it, which is then measured and laid out again.
+    fn fit(&mut self, how: How, room: f32, typesetter: &mut Typesetter) -> bool {
+        let room =
+            room - self.layout.margin.along(Axis::Across) - self.layout.padding.along(Axis::Across);
         let mut changed = match &mut self.shown {
             Shown::Form(Fitted::Form { .. }) => return false,
             Shown::Form(Fitted::Row { how: was }) => {
                 let how = if self.children[1].expands(Axis::Across) {
                     how
                 } else {
-                    How::Trailing
+                    let (title_least, title_natural) =
+                        self.children[0].measure(Axis::Across, None, typesetter);
+                    let title = title_least.max(title_natural.min(TRAILING_LABEL_MIN));
+                    let control = wanted(&mut self.children[1], typesetter).1;
+                    if title + ROW_SPACING + control <= room {
+                        How::Trailing
+                    } else {
+                        How::Stacked
+                    }
                 };
                 let changed = *was != how;
                 *was = how;
@@ -229,7 +241,7 @@ impl<M> Node<M> {
         };
         if !matches!(self.shown, Shown::Form(Fitted::Row { .. })) {
             for child in &mut self.children {
-                changed |= child.fit(how);
+                changed |= child.fit(how, room, typesetter);
             }
         }
         if changed {
@@ -501,6 +513,89 @@ mod tests {
         for (narrow, wide) in narrow.iter().zip(&wide) {
             assert_eq!(wide.0 - narrow.0, 350.0, "{narrow:?} {wide:?}");
             assert_eq!(wide.2 - narrow.2, 350.0, "{narrow:?} {wide:?}");
+        }
+    }
+
+    #[test]
+    fn wide_non_expanding_suffix_stacks_in_form_at_narrow_width() {
+        use crate::rows::{Toggle, toggle_group};
+
+        let make = || {
+            sections([
+                section("Theme").rows([list_row("Appearance").in_form().suffix(toggle_group(
+                    [
+                        Toggle::text("System", ()),
+                        Toggle::text("Light", ()),
+                        Toggle::text("Dark", ()),
+                    ],
+                    Some(0),
+                ))]),
+            ])
+        };
+
+        let mut wide = Vec::new();
+        rows(&drawn(make(), 700.0, 400.0), 0.0, &mut wide);
+        let [wide_row] = wide[..] else {
+            panic!("one row: {wide:?}");
+        };
+        assert!(
+            wide_row.1 > wide_row.0,
+            "at 700 px toggle_group stays trailing beside title: {wide_row:?}"
+        );
+
+        let mut narrow = Vec::new();
+        rows(&drawn(make(), 360.0, 400.0), 0.0, &mut narrow);
+        let [narrow_row] = narrow[..] else {
+            panic!("one row: {narrow:?}");
+        };
+        assert_eq!(
+            narrow_row.1, narrow_row.0,
+            "at 360 px wide toggle_group must stack under title: {narrow_row:?}"
+        );
+        assert!(
+            narrow_row.2 <= narrow_row.3 + 0.5,
+            "stacked toggle_group must fit within row width: {narrow_row:?}"
+        );
+    }
+
+    #[test]
+    fn multi_word_title_with_subtitle_and_toggle_group_stacks_at_narrow_width() {
+        let make = || {
+            sections([section("Form Controls").rows([
+                list_row("Playback Quality")
+                    .subtitle("Select preferred video streaming bitrate")
+                    .in_form()
+                    .suffix(empty().min_size(205.0, 32.0)),
+                list_row("DPI")
+                    .in_form()
+                    .suffix(empty().min_size(205.0, 32.0)),
+            ])])
+        };
+
+        let mut wide = Vec::new();
+        rows(&drawn(make(), 700.0, 400.0), 0.0, &mut wide);
+        let [wide_long, wide_short] = wide[..] else {
+            panic!("two rows: {wide:?}");
+        };
+        assert!(
+            wide_long.1 > wide_long.0 && wide_short.1 > wide_short.0,
+            "at 700 px both controls stay trailing beside their titles: {wide:?}"
+        );
+
+        for width in [360.0, 380.0] {
+            let mut narrow = Vec::new();
+            rows(&drawn(make(), width, 400.0), 0.0, &mut narrow);
+            let [narrow_long, narrow_short] = narrow[..] else {
+                panic!("two rows at {width}: {narrow:?}");
+            };
+            assert_eq!(
+                narrow_long.1, narrow_long.0,
+                "at {width} px wide suffix must stack instead of crushing title/subtitle: {narrow_long:?}"
+            );
+            assert!(
+                narrow_short.1 > narrow_short.0,
+                "at {width} px short single-line title keeps suffix trailing: {narrow_short:?}"
+            );
         }
     }
 }
