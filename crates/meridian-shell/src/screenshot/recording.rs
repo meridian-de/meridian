@@ -96,8 +96,10 @@ impl Screenshots {
 
     /// Opens the tool set to record, as a click to record asks.
     pub fn open_to_record(self: &Rc<Self>) {
-        self.keep_video(true);
-        self.open(None);
+        self.tell(super::tool::Message::Open {
+            connector: None,
+            video: true,
+        });
     }
 
     /// Calls `changed` whenever a recording starts or ends, until what this
