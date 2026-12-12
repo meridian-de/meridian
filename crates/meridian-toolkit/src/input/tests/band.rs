@@ -364,8 +364,8 @@ fn a_scroll_view_s_bar_shows_as_it_scrolls_and_under_the_pointer_and_stays_a_whi
 #[test]
 fn the_pointer_drags_a_scroll_view_s_thumb_along_its_track_and_presses_beside_it() {
     let mut surface = Surface::new(list());
-    // 100 rows of 20 in a view 100 tall: a thumb 32 long goes 38 for
-    // 1900, from 15 down.
+    // 100 rows of 20 in a view 100 tall: a thumb 32 long travels the track
+    // inset from both ends at the default corner scale.
     surface.take(&pointer_to(196.0, 80.0));
     surface.tick();
     surface.take(&down_pointer(196.0, 80.0));
@@ -374,11 +374,16 @@ fn the_pointer_drags_a_scroll_view_s_thumb_along_its_track_and_presses_beside_it
     });
     assert_eq!(told, [Told::Pressed(4)], "beside the thumb, the row");
 
-    surface.take(&pointer_to(196.0, 20.0));
+    let inset = crate::tree::BAR_ROOM
+        + crate::tree::BAR_ENDS * meridian_style::Choices::default().corner_scale;
+    let travel = 100.0 - 2.0 * inset - 32.0;
+    let start_y = inset + 5.0;
+    let drag = travel / 2.0;
+    surface.take(&pointer_to(196.0, start_y));
     surface.tick();
-    surface.take(&down_pointer(196.0, 20.0));
+    surface.take(&down_pointer(196.0, start_y));
     assert!(bar(&surface).held);
-    surface.take(&pointer_to(196.0, 39.0));
+    surface.take(&pointer_to(196.0, start_y + drag));
     let (offset, gliding) = offset(&surface);
     assert!((offset - 950.0).abs() < 0.01 && !gliding, "{offset}");
     let told = surface.take(&Input::Up {

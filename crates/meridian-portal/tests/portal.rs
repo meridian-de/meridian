@@ -323,7 +323,7 @@ mod settings {
         assert_eq!(get::<bool>(&appearance["shell-dark"]), Some(false));
         assert_eq!(
             get::<String>(&appearance["corners"]).as_deref(),
-            Some("default")
+            Some("large")
         );
         assert_eq!(get::<bool>(&appearance["simple-corners"]), Some(false));
         assert!(get::<f64>(&namespaces["org.meridian.motion"]["speed"]).is_some());

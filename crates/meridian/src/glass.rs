@@ -271,12 +271,18 @@ mod tests {
         let mut look = Look {
             dark: true,
             accent: 0x1f9e7a,
+            glass_tint: 0.0,
             ..Look::default()
         };
         let plain = CardGlass::for_look(&look);
+        let untinted = CardGlass::for_look(&Look {
+            dark: true,
+            glass_tint: 0.0,
+            ..Look::default()
+        });
         assert_eq!(
             plain.tint.map(f32::to_bits),
-            CardGlass::of(true).tint.map(f32::to_bits)
+            untinted.tint.map(f32::to_bits)
         );
         look.glass_tint = meridian_accent::glass_tint(1.0);
         let tinted = CardGlass::for_look(&look);

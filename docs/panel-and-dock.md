@@ -82,7 +82,7 @@ open beside it, and it fits between the panel and the bottom.
 ### Styles
 
 The dock takes the panel's styles but App Color, set on its own, with its own
-color for Solid. Floating Bar is the dock's default. Full Bar and Solid run
+color for Solid. Floating Islands is the dock's default. Full Bar and Solid run
 along the whole edge; the floating styles and
 Attached can too, with Along the Whole Edge, and otherwise are as long as what
 is on them, in the middle of the edge. Along the whole edge, the floating

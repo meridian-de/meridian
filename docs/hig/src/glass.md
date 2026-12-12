@@ -53,11 +53,11 @@ seen straight through. An edge that meets the edge of the display, a flare
 or a fade runs on into it and bends nothing, and neither does a region an
 app asks to have blurred.
 
-Tint with Accent lays a little of the accent over the glass's tint, slight
-even at full strength. Over dark glass the accent is darkened, and over
-light glass lightened, as far as the glass keeps what is behind it, so text
-reads on tinted glass as it does on plain glass. Rims and text stay
-neutral.
+Tint with Accent (on by default at 50% strength) lays a little of the accent
+over the glass's tint, slight even at full strength. Over dark glass the accent
+is darkened, and over light glass lightened, as far as the glass keeps what is
+behind it, so text reads on tinted glass as it does on plain glass. Rims and
+text stay neutral.
 
 ## What is on
 
@@ -71,11 +71,12 @@ any backdrop.
 
 ## Shadows
 
-Meridian casts only shadows that fall straight down, blurred, in black. In
-an app, overlays and what floats over a page cast them: a dialog the
-dialogs' shadow; a menu, a popover, a tooltip, a toast, a pill or bar over
-a page and a sidebar docked beside it the bars'; and a sidebar floating
-over a narrow window the cards'. The shell's glass casts the rest:
+Meridian casts only shadows that fall straight down, blurred, in black. Surface
+shadows are off by default and can be enabled in Settings. When enabled in an
+app, overlays and what floats over a page cast them: a dialog the dialogs'
+shadow; a menu, a popover, a tooltip, a toast, a pill or bar over a page and a
+sidebar docked beside it the bars'; and a sidebar floating over a narrow window
+the cards'. The shell's glass casts the rest:
 
 {{#include values.txt:shadows}}
 

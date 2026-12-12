@@ -240,23 +240,8 @@ impl Store {
             read_motion(&mut desktop.animations, &config.get());
         }
         if let Some(config) = &self.config {
-            let glass = config.get::<meridian_config::groups::Glass>();
-            desktop.glass = glass.enabled;
-            desktop.glass_optics = Optics {
-                clarity: glass.clarity,
-                refraction: glass.refraction,
-                bend: Bend::outward_if(glass.refraction_outward),
-            };
-            if glass.tint {
-                look.glass_tint = meridian_accent::glass_tint(glass.tint_strength);
-            }
-            let surfaces = config.get::<meridian_config::groups::Surfaces>();
-            if surfaces.tint {
-                look.surface_tint = meridian_accent::surface_tint(surfaces.tint_strength);
-            }
-        }
-        if let Some(config) = &self.config {
             look.border = window_border(&config.get());
+            read_glass_and_surfaces(&mut desktop, config);
         }
         let input = &mut desktop.input;
         self.read_shortcuts(input);
@@ -339,6 +324,27 @@ impl Store {
                 .map(|custom| (custom.command, custom.accelerator)),
         ));
     }
+}
+
+fn read_glass_and_surfaces(desktop: &mut Desktop, config: &meridian_config::Store) {
+    let glass = config.get::<meridian_config::groups::Glass>();
+    desktop.glass = glass.enabled;
+    desktop.glass_optics = Optics {
+        clarity: glass.clarity,
+        refraction: glass.refraction,
+        bend: Bend::outward_if(glass.refraction_outward),
+    };
+    desktop.look.glass_tint = if glass.tint {
+        meridian_accent::glass_tint(glass.tint_strength)
+    } else {
+        0.0
+    };
+    let surfaces = config.get::<meridian_config::groups::Surfaces>();
+    desktop.look.surface_tint = if surfaces.tint {
+        meridian_accent::surface_tint(surfaces.tint_strength)
+    } else {
+        0.0
+    };
 }
 
 fn read_fonts(look: &mut super::Look, fonts: &meridian_config::groups::Fonts) {
@@ -555,9 +561,15 @@ mod tests {
                 desktop.look.glass_tint.to_bits(),
             )
         };
-        assert_eq!(glass(|_| ()), (true, 0.5, 0.0_f32.to_bits()));
         assert_eq!(
-            glass(|glass| glass.tint_strength = 1.0),
+            glass(|_| ()),
+            (true, 0.5, meridian_accent::glass_tint(0.5).to_bits())
+        );
+        assert_eq!(
+            glass(|glass| {
+                glass.tint = false;
+                glass.tint_strength = 1.0;
+            }),
             (true, 0.5, 0.0_f32.to_bits())
         );
         assert_eq!(
@@ -576,7 +588,10 @@ mod tests {
         use meridian_config::groups::{Glass, Surfaces};
         let look = read_configured(|config| {
             config
-                .update(|glass: &mut Glass| glass.enabled = false)
+                .update(|glass: &mut Glass| {
+                    glass.enabled = false;
+                    glass.tint = false;
+                })
                 .expect("the glass settings written");
             config
                 .update(|surfaces: &mut Surfaces| {
@@ -593,7 +608,17 @@ mod tests {
                 0.0_f32.to_bits()
             )
         );
-        assert_eq!(read().look.surface_tint.to_bits(), 0.0_f32.to_bits());
+        assert_eq!(
+            read().look.surface_tint.to_bits(),
+            meridian_accent::surface_tint(0.5).to_bits()
+        );
+        let untinted = read_configured(|config| {
+            config
+                .update(|surfaces: &mut Surfaces| surfaces.tint = false)
+                .expect("the surface settings written");
+        })
+        .look;
+        assert_eq!(untinted.surface_tint.to_bits(), 0.0_f32.to_bits());
     }
 
     #[test]
@@ -608,7 +633,7 @@ mod tests {
             .look;
             (look.corner_scale.to_bits(), look.simple_corners)
         };
-        assert_eq!(corners(|_| ()), (1.0_f32.to_bits(), false));
+        assert_eq!(corners(|_| ()), (1.5_f32.to_bits(), false));
         assert_eq!(
             corners(|appearance| {
                 appearance.corners = Corners::None;

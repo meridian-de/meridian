@@ -77,3 +77,17 @@ For fire-and-forget launches that show a toast if nothing handles the URI, call 
 ```rust,ignore
 {{#include ../../../crates/meridian-toolkit-book/src/bin/guide-services.rs:launch}}
 ```
+
+## Appearance on another compositor
+
+Toolkit apps read light/dark style and accent color through the Settings portal (`org.freedesktop.appearance`). Inside a Meridian session, the portal also exposes `org.meridian.appearance`, `org.meridian.glass`, `org.meridian.motion`, and `org.meridian.surfaces`.
+
+When an app runs under another compositor whose portal does not serve `org.meridian.appearance`, it keeps the portal's color scheme and accent color while using standalone corner defaults: `corners = "default"` (15 px window corners) and `simple-corners = true` (circular arcs). It does not read Meridian's `appearance.toml`, so dual-session machines keep independent corner settings. Users can override standalone corners by creating `$XDG_CONFIG_HOME/meridian/standalone-appearance.toml` (or `~/.config/meridian/standalone-appearance.toml`):
+
+```toml
+# ~/.config/meridian/standalone-appearance.toml
+corners = "large"
+simple-corners = false
+```
+
+The toolkit watches the file for changes and falls back to the standalone defaults with a warning if the file cannot be parsed.

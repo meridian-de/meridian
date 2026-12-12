@@ -669,6 +669,9 @@ fn glass_clear_and_tinted() {
     wait_until("glass bending outward", || {
         glass(&settings).refraction_outward
     });
+    assert!(glass(&settings).tint);
+    settings.click_on(Role::ToggleButton, "Tint with Accent");
+    wait_until("untinted glass", || !glass(&settings).tint);
     settings.click_on(Role::ToggleButton, "Tint with Accent");
     wait_until("tinted glass", || glass(&settings).tint);
     let (x, y) = slider_end(&settings, "Tint Strength");
@@ -682,21 +685,24 @@ fn glass_clear_and_tinted() {
 fn surfaces_tinted_apart_from_glass() {
     let settings = settings();
     let surfaces = || settings.session.config().get::<groups::Surfaces>();
-    settings.click_on(Role::ToggleButton, "Tint Surfaces with Accent");
-    wait_until("tinted surfaces", || surfaces().tint);
+    assert!(surfaces().tint);
     let (x, y) = slider_end(&settings, "Surface Tint Strength");
     settings.click(x, y);
     wait_until("strongly tinted surfaces", || {
         surfaces().tint_strength > 0.9
     });
-    assert!(!glass(&settings).tint);
+    settings.click_on(Role::ToggleButton, "Tint Surfaces with Accent");
+    wait_until("untinted surfaces", || !surfaces().tint);
+    assert!(glass(&settings).tint);
 }
 
 #[test]
 fn surfaces_shadows_can_be_turned_off() {
     let settings = settings();
     let surfaces = || settings.session.config().get::<groups::Surfaces>();
-    assert!(surfaces().shadows);
+    assert!(!surfaces().shadows);
+    settings.click_on(Role::ToggleButton, "Shadows");
+    wait_until("shadows on", || surfaces().shadows);
     settings.click_on(Role::ToggleButton, "Shadows");
     wait_until("shadows off", || !surfaces().shadows);
 }
@@ -821,12 +827,13 @@ fn minimize_effect() {
     settings.click_on(Role::ToggleButton, "Animations");
     wait_until("animations", || motion(&settings).animations);
     let effect = || motion(&settings).minimize_effect;
+    assert_eq!(effect(), groups::MinimizeEffect::MagicLamp);
+    settings.choose("Minimize Effect", &["Home"]);
+    wait_until("scaling", || effect() == groups::MinimizeEffect::Scale);
     settings.choose("Minimize Effect", &["End"]);
     wait_until("the magic lamp", || {
         effect() == groups::MinimizeEffect::MagicLamp
     });
-    settings.choose("Minimize Effect", &["Home"]);
-    wait_until("scaling", || effect() == groups::MinimizeEffect::Scale);
 }
 
 #[test]

@@ -45,9 +45,9 @@ A right-click on the titlebar also opens the window menu.
 - Fullscreen with Super+F, three fingers spread apart on a touchpad or
   a touchscreen, or as the app asks. Three fingers pinched together, or
   Super+F again, put it back.
-- Minimize with the titlebar's button or Super+H. Windows shrink into the
-  dock, or, with the magic lamp effect chosen in Settings > Appearance, pour
-  into it.
+- Minimize with the titlebar's button or Super+H. Windows pour into the dock
+  with the magic lamp effect by default, or shrink into it when Scale is chosen
+  in Settings > Appearance.
 
 Tiled windows keep room between them and around them, 8 pixels each by default,
 set on the Behavior page. A maximized window keeps that room too, with its
@@ -112,8 +112,8 @@ are square.
 Apps that ask for a server-side titlebar get Meridian's own header bar, drawn
 as the toolbar of Meridian's own apps: in the window color of the style, with
 the same small round buttons, dimmer while the window is not in use, and the
-title at its start. Its buttons are minimize, maximize and close at the right
-by default; their set and side are chosen in Settings > Appearance.
+title at its start. Its buttons show only Close at the right by default; their set and side are
+chosen in Settings > Appearance.
 
 ## Window rules
 

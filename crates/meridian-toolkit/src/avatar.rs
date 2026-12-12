@@ -179,7 +179,10 @@ mod tests {
         });
         let filled = filled.expect("its fill");
         assert_eq!((filled.rect.width, filled.rect.height), (108.0, 108.0));
-        assert_eq!(filled.radii, [meridian_style::control_radius(108.0); 4]);
+        let expected_radius = (meridian_style::control_radius(108.0)
+            * meridian_style::Choices::default().corner_scale)
+            .min(108.0 / (2.0 * meridian_style::CONTINUOUS));
+        assert_eq!(filled.radii, [expected_radius; 4]);
         assert_eq!(
             (filled.color, filled.bottom),
             (colors.top, Some(colors.bottom))
@@ -222,9 +225,12 @@ mod tests {
         let bytes: std::sync::Arc<[u8]> = std::sync::Arc::from(&b"fake-png-bytes"[..]);
         let edits = drawn_edits::<()>(avatar("Ada", 64.0).picture_bytes(bytes), 64.0, 64.0);
         let bytes_nodes = self::nodes(&edits);
+        let expected_radius = (meridian_style::control_radius(64.0)
+            * meridian_style::Choices::default().corner_scale)
+            .min(64.0 / (2.0 * meridian_style::CONTINUOUS));
         assert!(bytes_nodes.iter().any(|node| matches!(
             node,
-            NodeData::Image(img) if img.radii == [meridian_style::control_radius(64.0); 4]
+            NodeData::Image(img) if img.radii == [expected_radius; 4]
         )));
         assert!(
             !bytes_nodes

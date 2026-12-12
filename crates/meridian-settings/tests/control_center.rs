@@ -60,8 +60,9 @@ fn the_card_s_switches_are_kept() {
     let settings = with_lamp();
     settings.click_on(Role::ToggleButton, "Tint Tiles That Are On");
     wait_until("tiles not tinted", || !center(&settings).tint_tiles);
+    assert!(center(&settings).top_row_glass);
     settings.click_on(Role::ToggleButton, "Top Row Background");
-    wait_until("the top row backed", || center(&settings).top_row_glass);
+    wait_until("the top row unbacked", || !center(&settings).top_row_glass);
 }
 
 #[test]

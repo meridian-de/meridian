@@ -115,21 +115,24 @@ fn a_scroll_view_s_thumb_fades_in_while_it_shows_glides_with_its_content_and_wid
         .find(|animation| animation.channel == Channel::Opacity)
         .expect("fades in");
     assert_eq!(fade.target[0], 1.0);
-    // 50 rows of 20 in a view 100 tall: a thumb 32 long goes 38 for 900,
-    // 15 in from the ends.
+    // 50 rows of 20 in a view 100 tall: a thumb 32 long goes 26 for 900,
+    // 21 in from the ends at the default 1.5x corner scale.
     let glide = moved
         .iter()
         .find(|animation| animation.channel == Channel::Translation)
         .expect("glides with the content");
     assert_eq!(glide.curve, curve);
-    let start = 15.0 + 38.0 * 500.0 / 900.0;
+    let inset = crate::tree::BAR_ROOM
+        + crate::tree::BAR_ENDS * meridian_style::Choices::default().corner_scale;
+    let travel = 100.0 - 2.0 * inset - 32.0;
+    let start = inset + travel * 500.0 / 900.0;
     assert!((glide.target[1] - start).abs() < 0.01, "{glide:?}");
     assert_eq!(
         glide.target[0],
         200.0 - crate::tree::BAR_ROOM - crate::tree::BAR_WIDE
     );
     let speed = glide.velocity.expect("as fast as the content, scaled")[1];
-    assert!((speed - 1000.0 * 38.0 / 900.0).abs() < 0.01, "{speed}");
+    assert!((speed - 1000.0 * travel / 900.0).abs() < 0.01, "{speed}");
 
     let fill = canvas.root.sent.bar.fill.as_ref().map(|(id, _)| *id);
     let fill = fill.expect("a fill");
@@ -604,5 +607,7 @@ fn unclipped_rounded_children_inside_scroll_keep_square_window_clip() {
         .clip
         .as_ref()
         .expect("explicit clip stays present");
-    assert_eq!(clipped_clip.radii, [18.0; 4]);
+    let expected = (18.0 * meridian_style::Choices::default().corner_scale)
+        .min(60.0 / (2.0 * meridian_style::CONTINUOUS));
+    assert_eq!(clipped_clip.radii, [expected; 4]);
 }

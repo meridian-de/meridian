@@ -1147,13 +1147,13 @@ fn cramped_view_switcher_moves_to_pinned_below_toolbar_and_returns_when_wider() 
     assert!(wide.y < crate::app_window::TOOLBAR);
     assert!(!driver.shows("Overview"));
 
-    driver.resize(360.0, 600.0);
+    driver.resize(300.0, 600.0);
     let narrow = driver
         .with(|app| app.switcher)
         .expect("narrow switcher placed");
     assert!(
         narrow.y >= crate::app_window::TOOLBAR - 1.0,
-        "cramped 3-tab switcher at 360 px must drop below the toolbar: {narrow:?}"
+        "cramped 3-tab switcher at 300 px must drop below the toolbar: {narrow:?}"
     );
     assert!(
         (narrow.width - wide.width).abs() < 1.0,
@@ -1180,7 +1180,7 @@ fn cramped_view_switcher_moves_to_pinned_below_toolbar_and_returns_when_wider() 
     assert!(short_narrow.y < crate::app_window::TOOLBAR);
 
     let mut with_pinned = switcher_driver(&["Settings", "Mascot", "Pages"], true, true);
-    with_pinned.resize(360.0, 600.0);
+    with_pinned.resize(300.0, 600.0);
     let sw = with_pinned.with(|app| app.switcher).expect("switcher");
     let pn = with_pinned.with(|app| app.pinned).expect("existing pinned");
     assert!(

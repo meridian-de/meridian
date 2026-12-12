@@ -3,6 +3,16 @@
 //! are drawn in, in the session's accent. The compositor and every
 //! component take theirs from here.
 //!
+//! By default, [`Choices::default`] matches a Meridian session: light style,
+//! teal accent, `1.5` (`Large`) continuous corners, accent-tinted glass and
+//! surfaces at `0.5` strength, and surface shadows off. Under another
+//! compositor where the Settings portal does not serve
+//! `org.meridian.appearance`, `Session::portal` and
+//! `Session::portal_session` (with the `settings` feature) default to `1.0`
+//! (`Default`) circular corners and read optional
+//! `$XDG_CONFIG_HOME/meridian/standalone-appearance.toml` (falling back to
+//! `~/.config/meridian/standalone-appearance.toml`).
+//!
 //! Colors are sRGB with straight alpha, each channel from 0 to 1, as the
 //! canvas takes them.
 
@@ -177,15 +187,15 @@ impl Default for Choices {
             accent: meridian_accent::NAMED[0].color,
             glass: true,
             app: false,
-            glass_tint: 0.0,
-            surface_tint: 0.0,
+            glass_tint: meridian_accent::glass_tint(0.5),
+            surface_tint: meridian_accent::surface_tint(0.5),
             glass_clarity: 0.5,
             glass_refraction: 0.5,
             glass_refraction_outward: false,
             shell_dark: false,
-            corner_scale: 1.0,
+            corner_scale: 1.5,
             simple_corners: false,
-            shadows: true,
+            shadows: false,
         }
     }
 }
@@ -836,16 +846,23 @@ mod tests {
             .all(|(got, wanted)| got.abs_diff(wanted) <= 2)
     }
 
-    fn dark() -> Style {
-        Style::new(Choices {
-            scheme: Scheme::Dark,
+    fn untinted(scheme: Scheme) -> Choices {
+        Choices {
+            scheme,
+            glass_tint: 0.0,
+            surface_tint: 0.0,
+            shadows: true,
             ..Choices::default()
-        })
+        }
+    }
+
+    fn dark() -> Style {
+        Style::new(untinted(Scheme::Dark))
     }
 
     #[test]
     fn surfaces_are_greys_leaning_towards_the_accent() {
-        let light = Style::new(Choices::default());
+        let light = Style::new(untinted(Scheme::Light));
         for (color, wanted) in [
             (light.dialog.background, 0xf4f8f8),
             (light.sidebar.background, 0xe9f0f0),
@@ -897,10 +914,12 @@ mod tests {
 
     #[test]
     fn glass_is_tinted_with_the_accent_as_far_as_chosen() {
-        let plain = Style::new(Choices::default()).glass(Tier::Card);
+        let plain = Style::new(untinted(Scheme::Light)).glass(Tier::Card);
         assert!(near(plain.fill, rgb(0xf8f9fc, 0.03)));
         assert!(plain.dark_content);
         assert_eq!(plain.depth, Some(shadow(4.0, 16.0, black(0.2))));
+        let default_card = Style::new(Choices::default()).glass(Tier::Card);
+        assert_eq!(default_card.depth, None);
         let tinted = Style::new(Choices {
             scheme: Scheme::Dark,
             accent: 0xff0000,
@@ -948,6 +967,7 @@ mod tests {
     fn plain_surfaces_are_tinted_with_the_accent_as_far_as_chosen() {
         let plain = Style::new(Choices {
             accent: 0xff0000,
+            surface_tint: 0.0,
             ..Choices::default()
         });
         assert_eq!(plain.card.background, WHITE);
@@ -968,6 +988,7 @@ mod tests {
     fn thumb_is_tinted_with_surface_tint_in_light_and_dark_schemes() {
         let light_plain = Style::new(Choices {
             accent: 0xff0000,
+            surface_tint: 0.0,
             ..Choices::default()
         });
         let light_tinted = Style::new(Choices {
@@ -985,6 +1006,7 @@ mod tests {
         let dark_plain = Style::new(Choices {
             scheme: Scheme::Dark,
             accent: 0xff0000,
+            surface_tint: 0.0,
             ..Choices::default()
         });
         let dark_tinted = Style::new(Choices {

@@ -27,21 +27,28 @@ the accent: violet is told as purple and amber as yellow.
 Corner size, on the Appearance page, rounds every corner more or less: windows,
 the sidebars, cards, menus and rows in them, and the panel, the dock and the
 Control Center. Its five steps go from None, square everywhere, through Small,
-Default and Large to Largest, twice as round as the default. Controls, buttons,
+Default and Large (the Meridian session default) to Largest, twice as round as
+Default. Controls, buttons,
 fields, switches, checks, slider knobs, avatars, swatches and floating panels
 scale from square at None through continuous squircles up to full squircle span
 at Large and Largest (reaching circular ends under Simple Corners); semantic
 circles such as radio buttons, window buttons and small indicator dots stay
-circular at every step. **Simple Corners** draws each corner as a plain circular
-arc in place of the curve that eases into its sides.
+circular at every step. **Simple Corners** (off by default in Meridian) draws
+each corner as a plain circular arc in place of the curve that eases into its
+sides.
 
-Both are kept in `appearance.toml`, which apps made with Meridian's toolkit
-read on other desktops too, so their corners can be set there by editing it:
+In a Meridian session, both keys live in `appearance.toml`. On another
+compositor whose Settings portal does not serve `org.meridian.appearance`,
+toolkit apps follow the active portal's light/dark style and accent color,
+default to `default` corners (15 px window corners) with circular arcs
+(`simple-corners = true`), and read an optional
+`standalone-appearance.toml` instead of `appearance.toml` so dual-session
+machines keep separate corner settings:
 
 ```toml
-# ~/.config/meridian/appearance.toml
+# ~/.config/meridian/standalone-appearance.toml
 corners = "small"
-simple-corners = true
+simple-corners = false
 ```
 
 A sandboxed app outside a Meridian session reads the file only when the
@@ -56,9 +63,10 @@ wallpapers are listed in XML files in `meridian/wallpapers` under the system's
 data folders, such as `/usr/share/meridian/wallpapers`; other desktops' lists
 are not read, and their pictures can be added like any other. With "Different in
 Dark Style" on, each style has a picture of its own: the Light / Dark switch in
-the group's header picks which style's choice the grid shows. Picture Position
-decides how a picture that does not fill the display is placed, and Color what
-fills the rest. A file manager's menu of a picture can also set it as the wallpaper.
+the group's header picks which style's choice the grid shows. Picture Position decides how a picture that does not fill the display is
+placed, and Color what fills the rest (solid deep teal `#0d5c63` by default
+when no picture is set). A file manager's menu of a picture can also set it as
+the wallpaper.
 
 Pictures added are copied into `~/.local/share/backgrounds`. The light and
 dark pictures in use are also kept in `~/.cache/meridian/wallpapers`, scaled
@@ -75,14 +83,19 @@ tinted, with a thin rim. Under Shell on the Appearance page:
 - Glass on or off. Off, every surface takes an opaque look that follows
   the style. Glass is also a control for the Control Center.
 - Clarity, from frosted to as clear as keeps text readable.
-- Tint with Accent, off by default, with a strength. The tint stays slight
+- Tint with Accent, on by default at 50% strength. The tint stays slight
   even at full strength, and rims and text stay neutral.
+
+Under Surfaces on the Appearance page, opaque surfaces (windows, sidebars,
+cards and menus) are tinted slightly with the accent by default at 50%
+strength, and soft surface shadows are off by default.
 
 ## Windows
 
 The Windows group sets which buttons titlebars show and on which side. By
-default they are minimize, maximize and close, at the right; the maximize
-button is where snap layouts open.
+default titlebars show only Close at the right (`appmenu:close`); hover snap
+layouts open from the maximize button once maximize is enabled, and drag edge
+tiling and Super+Arrows work out of the box.
 
 ## Themes
 
@@ -110,7 +123,8 @@ symbols. Meridian installs both, so they are there on any distribution.
 ## Animations
 
 The Animations group turns animations on or off, sets how fast they play, from
-half as fast to twice as fast, and how windows minimize: scale or magic lamp.
+half as fast to twice as fast, and how windows minimize: magic lamp by default,
+or scale.
 Animations is also a control for the Control Center.
 
 Meridian's animations run on a few shared springs. Menus and cards are there at

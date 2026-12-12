@@ -7,7 +7,10 @@ use std::{
 use futures_util::{Stream, StreamExt};
 use meridian_config::{
     Group, Store,
-    groups::{Appearance, Corners, Fonts, Glass, Motion, Style, Surfaces, Themes, WallpaperAccent},
+    groups::{
+        Appearance, Corners, Fonts, Glass, Motion, StandaloneAppearance, Style, Surfaces, Themes,
+        WallpaperAccent,
+    },
 };
 
 use zbus::{Connection, Message, zvariant::OwnedValue};
@@ -61,7 +64,14 @@ fn surface_tint(tint: bool, strength: f64) -> f32 {
 /// The session's settings the look is chosen by: its settings files, as
 /// the session's own parts read them, or the Settings
 /// portal, which an app reads them through in a sandbox or under another
-/// desktop.
+/// compositor.
+///
+/// When the portal does not serve `org.meridian.appearance` (on another
+/// compositor), corner shape comes from
+/// `$XDG_CONFIG_HOME/meridian/standalone-appearance.toml` (or
+/// `~/.config/meridian/standalone-appearance.toml`), defaulting to
+/// `corners = "default"` (`corner_scale = 1.0`) and `simple-corners = true`
+/// while color scheme and accent still follow the portal.
 pub struct Session(Source);
 
 #[derive(Default)]
@@ -140,6 +150,9 @@ const FOLLOWED_GROUPS: &[&str] = &[
     Themes::NAME,
     WallpaperAccent::NAME,
 ];
+
+const STANDALONE_FOLLOWED_GROUPS: &[&str] =
+    &[StandaloneAppearance::NAME, Surfaces::NAME, Glass::NAME];
 
 fn config_text(config: &Store) -> (String, f64) {
     let fonts = config.get::<Fonts>();
@@ -370,7 +383,7 @@ impl Session {
             }
             Source::Portal(portal) => {
                 portal.told.borrow_mut().push(Box::new(changed));
-                portal.follow_fallback();
+                portal.follow_local();
             }
         }
     }
@@ -490,21 +503,32 @@ impl Portal {
     fn mark_failed(self: &Rc<Self>) {
         self.failed.set(true);
         self.cached.borrow_mut().clear();
-        self.follow_fallback();
+        self.follow_local();
     }
 
-    fn follow_fallback(self: &Rc<Self>) {
-        if !self.failed.get()
-            || !self.following.borrow().is_empty()
-            || self.told.borrow().is_empty()
-        {
+    fn has_meridian_appearance(&self) -> bool {
+        self.values
+            .borrow()
+            .keys()
+            .any(|(namespace, _)| namespace == MERIDIAN_APPEARANCE)
+    }
+
+    fn follow_local(self: &Rc<Self>) {
+        if !self.following.borrow().is_empty() || self.told.borrow().is_empty() {
             return;
         }
+        let groups = if self.failed.get() {
+            FOLLOWED_GROUPS
+        } else if self.ready.get() && !self.has_meridian_appearance() {
+            STANDALONE_FOLLOWED_GROUPS
+        } else {
+            return;
+        };
         self.cached.borrow_mut().clear();
         let weak = Rc::downgrade(self);
         self.following.borrow_mut().extend(meridian_loop::follow(
             &self.fallback,
-            FOLLOWED_GROUPS,
+            groups,
             move |_| {
                 if let Some(portal) = weak.upgrade() {
                     portal.cached.borrow_mut().clear();
@@ -574,21 +598,24 @@ impl Portal {
     }
 
     fn corners(&self, fallback: &Store) -> (f32, bool) {
-        let told = self
+        if !self.has_meridian_appearance() {
+            let standalone = fallback.get::<StandaloneAppearance>();
+            return (standalone.corners.scale(), standalone.simple_corners);
+        }
+        let defaults = Appearance::default();
+        let corners = self
             .value(MERIDIAN_APPEARANCE, "corners")
-            .and_then(|value| String::try_from(value).ok());
-        let Some(told) = told else {
-            let appearance = fallback.get::<Appearance>();
-            return (appearance.corners.scale(), appearance.simple_corners);
-        };
-        let corners = Corners::ALL
-            .into_iter()
-            .find(|corners| corners.name() == told)
-            .unwrap_or_default();
+            .and_then(|value| String::try_from(value).ok())
+            .and_then(|told| {
+                Corners::ALL
+                    .into_iter()
+                    .find(|corners| corners.name() == told)
+            })
+            .unwrap_or(defaults.corners);
         let simple = self
             .value(MERIDIAN_APPEARANCE, "simple-corners")
             .and_then(|value| bool::try_from(value).ok())
-            .unwrap_or(false);
+            .unwrap_or(defaults.simple_corners);
         (corners.scale(), simple)
     }
 
@@ -609,9 +636,13 @@ impl Portal {
                 surfaces.shadows,
             );
         }
+        let defaults = Surfaces::default();
         (
-            surface_tint(tint.unwrap_or(false), strength.unwrap_or(0.5)),
-            shadows.unwrap_or(true),
+            surface_tint(
+                tint.unwrap_or(defaults.tint),
+                strength.unwrap_or(defaults.tint_strength),
+            ),
+            shadows.unwrap_or(defaults.shadows),
         )
     }
 
@@ -716,6 +747,7 @@ async fn start_portal(weak: Weak<Portal>, followed: Connection, read_on: Connect
     portal.ready.set(true);
     portal.following.borrow_mut().clear();
     portal.cached.borrow_mut().clear();
+    portal.follow_local();
     portal.notify();
     drop(portal);
     follow(weak, changes).await;
@@ -744,7 +776,11 @@ async fn follow(portal: Weak<Portal>, mut changes: impl Stream<Item = Message> +
             continue;
         }
         let looks = LOOK_KEYS.contains(&key.as_str());
+        let meridian_appearance = namespace == MERIDIAN_APPEARANCE;
         portal.values.borrow_mut().insert((namespace, key), value);
+        if meridian_appearance {
+            portal.following.borrow_mut().clear();
+        }
         if looks {
             portal.notify();
         }
@@ -840,8 +876,13 @@ mod tests {
         assert!(chosen.shell_dark);
         assert!(chosen.corner_scale.abs() < f32::EPSILON && chosen.simple_corners);
         assert!(chosen.glass);
-        assert!(chosen.glass_tint.abs() < f32::EPSILON);
-        assert!(chosen.surface_tint.abs() < f32::EPSILON);
+        assert!((chosen.glass_tint - meridian_accent::glass_tint(0.5)).abs() < 1e-6);
+        assert!((chosen.surface_tint - meridian_accent::surface_tint(0.5)).abs() < 1e-6);
+        assert!(!chosen.shadows);
+        assert_eq!(
+            choices(&Appearance::default(), &wallpaper, &glass, &surfaces),
+            crate::Choices::default()
+        );
     }
 
     #[test]
@@ -871,11 +912,15 @@ mod tests {
             tint: true,
             ..Glass::default()
         };
+        let untinted_surfaces = Surfaces {
+            tint: false,
+            ..Surfaces::default()
+        };
         let chosen = choices(
             &Appearance::default(),
             &WallpaperAccent::default(),
             &glass,
-            &Surfaces::default(),
+            &untinted_surfaces,
         );
         assert!(chosen.surface_tint.abs() < f32::EPSILON && chosen.glass_tint > 0.0);
     }
@@ -1201,5 +1246,158 @@ mod tests {
         assert!((chosen.glass_refraction - 0.8).abs() < 1e-6);
         assert!(chosen.glass_refraction_outward);
         assert!((chosen.glass_tint - 0.16).abs() < 1e-6);
+    }
+
+    #[test]
+    fn non_meridian_portal_uses_standalone_defaults_ignoring_appearance_toml() {
+        use std::collections::HashMap;
+
+        use meridian_config::{
+            Store,
+            groups::{Appearance, Corners},
+        };
+        use zbus::zvariant::{OwnedValue, Value};
+
+        use super::{APPEARANCE, Portal};
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = Store::at(dir.path());
+        store
+            .update::<Appearance>(|appearance| {
+                appearance.corners = Corners::Largest;
+                appearance.simple_corners = false;
+            })
+            .expect("write appearance");
+
+        let freedesktop: HashMap<String, OwnedValue> = HashMap::from([
+            (
+                "color-scheme".to_owned(),
+                OwnedValue::try_from(Value::from(1u32)).expect("zvariant"),
+            ),
+            (
+                "accent-color".to_owned(),
+                OwnedValue::try_from(Value::from((0.0_f64, 0.5_f64, 1.0_f64))).expect("zvariant"),
+            ),
+        ]);
+        let portal = Portal::of(HashMap::from([(APPEARANCE.to_owned(), freedesktop)]));
+        let chosen = portal.choices_with(&store);
+
+        assert_eq!((chosen.scheme, chosen.accent), (Scheme::Dark, 0x0080ff));
+        assert!(
+            (chosen.corner_scale - 1.0).abs() < f32::EPSILON,
+            "expected standalone corner_scale 1.0, got {}",
+            chosen.corner_scale
+        );
+        assert!(
+            chosen.simple_corners,
+            "expected standalone simple_corners = true"
+        );
+    }
+
+    #[test]
+    fn non_meridian_portal_honors_valid_standalone_appearance_toml() {
+        use std::{collections::HashMap, fs};
+
+        use meridian_config::Store;
+
+        use super::Portal;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = Store::at(dir.path());
+        let file = store.file("standalone-appearance");
+        fs::create_dir_all(file.parent().expect("config folder")).expect("create config folder");
+        fs::write(&file, "corners = \"large\"\nsimple-corners = false\n")
+            .expect("write standalone-appearance.toml");
+
+        let chosen = Portal::of(HashMap::new()).choices_with(&store);
+        assert!((chosen.corner_scale - 1.5).abs() < f32::EPSILON);
+        assert!(!chosen.simple_corners);
+    }
+
+    #[test]
+    fn non_meridian_portal_falls_back_on_malformed_standalone_appearance_toml() {
+        use std::{collections::HashMap, fs};
+
+        use meridian_config::Store;
+
+        use super::Portal;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = Store::at(dir.path());
+        let file = store.file("standalone-appearance");
+        fs::create_dir_all(file.parent().expect("config folder")).expect("create config folder");
+        fs::write(&file, "corners = [broken\n")
+            .expect("write malformed standalone-appearance.toml");
+
+        let chosen = Portal::of(HashMap::new()).choices_with(&store);
+        assert!((chosen.corner_scale - 1.0).abs() < f32::EPSILON);
+        assert!(chosen.simple_corners);
+    }
+
+    #[test]
+    fn meridian_session_uses_appearance_defaults() {
+        use std::collections::HashMap;
+
+        use meridian_config::Store;
+        use zbus::zvariant::{OwnedValue, Value};
+
+        use super::{MERIDIAN_APPEARANCE, Portal, cached_choices};
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = Store::at(dir.path());
+
+        let direct = cached_choices(&store, false, &std::cell::RefCell::default());
+        assert!((direct.corner_scale - 1.5).abs() < f32::EPSILON);
+        assert!(!direct.simple_corners);
+
+        let meridian: HashMap<String, OwnedValue> = HashMap::from([(
+            "corners".to_owned(),
+            OwnedValue::try_from(Value::from("large")).expect("zvariant"),
+        )]);
+        let chosen = Portal::of(HashMap::from([(MERIDIAN_APPEARANCE.to_owned(), meridian)]))
+            .choices_with(&store);
+        assert!((chosen.corner_scale - 1.5).abs() < f32::EPSILON);
+        assert!(!chosen.simple_corners);
+    }
+
+    #[test]
+    fn non_meridian_portal_watches_and_reloads_standalone_appearance_toml() {
+        use std::fs;
+
+        use meridian_config::Store;
+
+        use super::{Cell, Portal, Rc, RefCell, Session, Source};
+
+        let mut looping = meridian_loop::Loop::new().expect("loop");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = Store::at(dir.path());
+        let portal = Rc::new(Portal {
+            ready: Cell::new(true),
+            failed: Cell::new(false),
+            fallback: store.clone(),
+            following: RefCell::default(),
+            cached: RefCell::default(),
+            values: RefCell::default(),
+            told: RefCell::default(),
+            changes: RefCell::default(),
+        });
+        let session = Session(Source::Portal(Rc::clone(&portal)));
+        let notified = Rc::new(Cell::new(0_usize));
+        let bump = Rc::clone(&notified);
+        session.connect_changed(move || bump.set(bump.get() + 1));
+
+        let initial = session.choices();
+        assert!((initial.corner_scale - 1.0).abs() < f32::EPSILON);
+        assert!(initial.simple_corners);
+
+        let file = store.file("standalone-appearance");
+        fs::create_dir_all(file.parent().expect("config folder")).expect("create config folder");
+        fs::write(&file, "corners = \"small\"\nsimple-corners = false\n")
+            .expect("write standalone-appearance.toml");
+
+        wait_for_notification(&mut looping, &notified, 1);
+        let updated = session.choices();
+        assert!((updated.corner_scale - 0.5).abs() < f32::EPSILON);
+        assert!(!updated.simple_corners);
     }
 }

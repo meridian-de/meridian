@@ -29,8 +29,9 @@ thing. Back and Forward share one pill, Up has its own beside them where
 the page has a parent (going up is not a step through history), the title
 or a path has its own, the page's actions share one, and the window menu
 has its own. The window's own buttons are
-the one part off a pill: three small circles, the same on the toolbar as on
-a panel's top row, where a pill in the panel's own shade would barely show.
+the one part off a pill: small circles (Close alone by default, with minimize
+and maximize optional in Settings), the same on the toolbar as on a panel's
+top row, where a pill in the panel's own shade would barely show.
 A plain button on a pill is a flat round icon, small; a suggested or
 destructive one keeps its fill. The toolbar can hold a view switcher in its
 middle, in the title's place.
