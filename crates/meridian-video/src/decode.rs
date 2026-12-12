@@ -17,40 +17,8 @@ use crate::{
     dav1d::Dav1dError,
     de265::De265Error,
     gpu::{GpuError, Planes},
-    nal::Codec,
     vpx::VpxError,
 };
-
-/// Video codecs supported by playback containers and realtime call streams.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum VideoCodec {
-    H264,
-    H265,
-    Vp8,
-    Vp9,
-    Av1,
-}
-
-impl VideoCodec {
-    /// Returns the NAL-based [`Codec`] for H.264 and H.265, or `None` for VP8/VP9/AV1.
-    #[must_use]
-    pub const fn as_nal_codec(self) -> Option<Codec> {
-        match self {
-            Self::H264 => Some(Codec::H264),
-            Self::H265 => Some(Codec::H265),
-            Self::Vp8 | Self::Vp9 | Self::Av1 => None,
-        }
-    }
-}
-
-impl From<Codec> for VideoCodec {
-    fn from(codec: Codec) -> Self {
-        match codec {
-            Codec::H264 => Self::H264,
-            Codec::H265 => Self::H265,
-        }
-    }
-}
 
 /// A shared-memory XRGB8888 (BGRX in memory) buffer holding a decoded picture.
 pub struct ShmBuffer {

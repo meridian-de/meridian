@@ -422,6 +422,7 @@ impl<'a> Bits<'a> {
         Self { bytes, at: 0 }
     }
 
+    #[cfg(feature = "video")]
     pub(crate) fn position(&self) -> usize {
         self.at
     }
@@ -465,6 +466,7 @@ impl<'a> Bits<'a> {
 
     /// ITU-T H.264 `more_rbsp_data()`: true while bits remain before the final
     /// `rbsp_stop_one_bit` (`1` followed by zero padding).
+    #[cfg(feature = "video")]
     pub(crate) fn more_rbsp_data(&self) -> bool {
         let mut end = self.bytes.len();
         while end > 0 && self.bytes[end - 1] == 0 {

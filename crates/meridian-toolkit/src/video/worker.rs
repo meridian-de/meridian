@@ -965,7 +965,7 @@ mod tests {
         file.write_all(&[0u8; 16]).expect("write sample bytes");
         let index = MediaIndex {
             video: meridian_video::container::MediaVideoTrack {
-                codec: meridian_video::decode::VideoCodec::H264,
+                codec: meridian_video::container::VideoCodec::H264,
                 width: 16,
                 height: 16,
                 orientation: meridian_video::mp4::Orientation::Normal,

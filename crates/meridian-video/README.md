@@ -1,6 +1,6 @@
 # meridian-video
 
-GPU pixel-format conversion and video encode/decode helpers using Vulkan Video, V4L2, and optional software codecs loaded dynamically at runtime. Optional audio playback and decoding live behind the `audio` feature (which adds PipeWire and Opus dependencies).
+GPU pixel-format conversion and video encode/decode helpers using Vulkan Video, V4L2, and optional software codecs loaded dynamically at runtime, behind the default `video` feature. The MP4, Matroska, and NAL parsers build without it. Optional audio playback and decoding live behind the `audio` feature (which adds PipeWire and Opus dependencies).
 
 ## Runtime-loaded shared libraries
 

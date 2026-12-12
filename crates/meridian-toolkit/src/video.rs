@@ -39,7 +39,7 @@ use meridian_video::{
     decode::{DecodeBuffers, Decoder, Fed, cpu::CpuDecoder},
 };
 pub use meridian_video::{
-    decode::VideoCodec,
+    container::VideoCodec,
     live::{
         DecodedFrame, EncodedFrame, LiveCodecError, LiveEncoderConfig, LiveVideoDecoder,
         LiveVideoEncoder, supported_live_encoders,

@@ -3,7 +3,8 @@
 
 use meridian_video::{
     avcodec,
-    decode::{DecodeBuffers, Decoder, VideoCodec, cpu::CpuDecoder},
+    container::VideoCodec,
+    decode::{DecodeBuffers, Decoder, cpu::CpuDecoder},
     gpu::Gpu,
     h264,
     nal::Codec,

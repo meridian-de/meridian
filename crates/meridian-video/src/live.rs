@@ -4,8 +4,9 @@
 use std::{collections::VecDeque, time::Duration};
 
 use crate::{
+    container::VideoCodec,
     cpu::{self, CpuError, Openh264},
-    decode::{DecodeBuffers, DecodeError, Decoder, Fed, VideoCodec, cpu::CpuDecoder, v4l2::V4l2},
+    decode::{DecodeBuffers, DecodeError, Decoder, Fed, cpu::CpuDecoder, v4l2::V4l2},
     vpx::{self, VpxCodec, VpxEncoder, VpxError},
 };
 
