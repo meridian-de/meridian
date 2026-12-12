@@ -678,6 +678,7 @@ impl HlsWorker {
         self.playing = true;
         self.clock.play(Instant::now());
         self.shared.ended.store(false, Ordering::Release);
+        self.shared.stopped.store(false, Ordering::Release);
         self.shared.playing.store(true, Ordering::Release);
         if let Some(output) = &self.audio_output {
             output.set_paused(false);

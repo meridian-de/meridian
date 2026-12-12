@@ -98,6 +98,7 @@ pub(super) struct TrackCatalog {
 
 pub(super) struct SharedState {
     pub playing: AtomicBool,
+    pub stopped: AtomicBool,
     pub ended: AtomicBool,
     pub buffering: AtomicBool,
     pub buffered_ms: AtomicU64,
@@ -130,6 +131,7 @@ impl SharedState {
         let duration_ms = u64::try_from(duration.as_millis()).unwrap_or(u64::MAX);
         Self {
             playing: AtomicBool::new(false),
+            stopped: AtomicBool::new(false),
             ended: AtomicBool::new(false),
             buffering: AtomicBool::new(false),
             buffered_ms: AtomicU64::new(0),
@@ -731,6 +733,7 @@ impl<R: MediaStream> Worker<R> {
         self.playing = true;
         self.clock.play(Instant::now());
         self.shared.ended.store(false, Ordering::Release);
+        self.shared.stopped.store(false, Ordering::Release);
         self.shared.playing.store(true, Ordering::Release);
         if let Some(output) = &self.audio_output {
             output.set_paused(false);
