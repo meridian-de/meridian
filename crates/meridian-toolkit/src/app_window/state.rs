@@ -457,27 +457,48 @@ impl AppWindow {
                 ),
             );
         }
+        let general = tr!("general");
         let mut merged = Vec::new();
         if !shortcuts.is_empty() {
             merged.push(ShortcutSection {
-                title: tr!("general"),
+                title: general.clone(),
                 shortcuts,
             });
         }
         let overridden = self.body_shortcut_sections.borrow();
         let app_sections: &[ShortcutSection] = overridden.as_deref().unwrap_or(&self.shortcuts);
         for section in app_sections {
-            merge_shortcut_section(&mut merged, section);
+            merge_shortcut_section_for(&mut merged, section, &general);
         }
         for section in self.body_shortcuts.borrow().iter() {
-            merge_shortcut_section(&mut merged, section);
+            merge_shortcut_section_for(&mut merged, section, &general);
         }
         merged
     }
 }
 
+fn canonical_section_title<'a>(title: &'a str, general: &'a str) -> &'a str {
+    if title == "General" || title == general {
+        general
+    } else {
+        title
+    }
+}
+
 fn merge_shortcut_section(target: &mut Vec<ShortcutSection>, incoming: &ShortcutSection) {
-    if let Some(existing) = target.iter_mut().find(|s| s.title == incoming.title) {
+    merge_shortcut_section_for(target, incoming, &tr!("general"));
+}
+
+fn merge_shortcut_section_for(
+    target: &mut Vec<ShortcutSection>,
+    incoming: &ShortcutSection,
+    general: &str,
+) {
+    let title = canonical_section_title(&incoming.title, general);
+    if let Some(existing) = target
+        .iter_mut()
+        .find(|section| canonical_section_title(&section.title, general) == title)
+    {
         for (label, accels) in &incoming.shortcuts {
             if let Some((_, existing_accels)) =
                 existing.shortcuts.iter_mut().find(|(l, _)| l == label)
@@ -492,7 +513,10 @@ fn merge_shortcut_section(target: &mut Vec<ShortcutSection>, incoming: &Shortcut
             }
         }
     } else {
-        target.push(incoming.clone());
+        target.push(ShortcutSection {
+            title: title.to_owned(),
+            shortcuts: incoming.shortcuts.clone(),
+        });
     }
 }
 
@@ -591,5 +615,28 @@ mod tests {
             assert!((fallback_margin - TOAST_BOTTOM).abs() < f32::EPSILON);
             assert!((fallback_gap - TOAST_BOTTOM).abs() < 0.5);
         }
+    }
+
+    #[test]
+    fn general_shortcut_section_merges_with_localized_built_in_title() {
+        use crate::shortcuts::ShortcutSection;
+
+        let localized = "Общие";
+        let mut merged = vec![ShortcutSection {
+            title: localized.to_owned(),
+            shortcuts: vec![("Выход".to_owned(), vec!["<Control>q".to_owned()])],
+        }];
+        let incoming = ShortcutSection {
+            title: "General".to_owned(),
+            shortcuts: vec![("Save".to_owned(), vec!["<Control>s".to_owned()])],
+        };
+        super::merge_shortcut_section_for(&mut merged, &incoming, localized);
+        assert_eq!(
+            merged.len(),
+            1,
+            "English 'General' must merge into localized General section: {merged:?}"
+        );
+        assert_eq!(merged[0].title, localized);
+        assert_eq!(merged[0].shortcuts.len(), 2);
     }
 }
