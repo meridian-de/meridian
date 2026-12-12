@@ -114,7 +114,7 @@ enum Storage {
 struct TextureInner {
     storage: Storage,
     y_inverted: bool,
-    _counted: Counted,
+    counted: Counted,
 }
 
 /// An image the GPU draws from or into: its own, or a dmabuf shared with a
@@ -163,6 +163,10 @@ impl Texture {
 
     pub fn is_shared(&self) -> bool {
         !matches!(self.0.storage, Storage::Own(_))
+    }
+
+    pub fn bytes(&self) -> u64 {
+        self.0.counted.bytes()
     }
 
     /// Whether this texture belongs to `device`.
@@ -1047,7 +1051,7 @@ impl Renderer {
             | vk::ImageUsageFlags::TRANSFER_DST;
         let image = Image::new(&self.device, fourcc, size, usage, &self.heap)?;
         Ok(Texture(Arc::new(TextureInner {
-            _counted: self.held.count(what, image.bytes()),
+            counted: self.held.count(what, image.bytes()),
             storage: Storage::Own(image),
             y_inverted: false,
         })))
@@ -1121,7 +1125,7 @@ impl Renderer {
             "shared by clients"
         };
         Ok(Texture(Arc::new(TextureInner {
-            _counted: self.held.count(what, bytes),
+            counted: self.held.count(what, bytes),
             storage: Storage::Shared { image },
             y_inverted,
         })))
@@ -1151,7 +1155,7 @@ impl Renderer {
     ) -> Texture {
         let bytes = u64::from(size.0) * u64::from(size.1) * format.bytes_per_pixel() as u64;
         Texture(Arc::new(TextureInner {
-            _counted: self.held.count("external on shared device", bytes),
+            counted: self.held.count("external on shared device", bytes),
             storage: Storage::External {
                 device: Arc::clone(&self.device),
                 image,
@@ -1210,7 +1214,7 @@ impl Renderer {
         image.released = Some(Arc::clone(&self.released));
         let bytes = u64::from(size.0) * u64::from(size.1) * image.format.bytes_per_pixel() as u64;
         let texture = Texture(Arc::new(TextureInner {
-            _counted: self.held.count("drawn into, shared", bytes),
+            counted: self.held.count("drawn into, shared", bytes),
             storage: Storage::Shared { image },
             y_inverted: false,
         }));
@@ -1250,7 +1254,7 @@ impl Renderer {
         )?;
         Ok(Texture(Arc::new(TextureInner {
             // Its planes count what they hold.
-            _counted: self.held.count("YUV taken in plane by plane", 0),
+            counted: self.held.count("YUV taken in plane by plane", 0),
             storage: Storage::Split {
                 format,
                 luma,
@@ -1323,7 +1327,7 @@ impl Renderer {
             &self.heap,
         )?;
         let texture = Texture(Arc::new(TextureInner {
-            _counted: self.held.count("uploaded", image.bytes()),
+            counted: self.held.count("uploaded", image.bytes()),
             storage: Storage::Own(image),
             y_inverted,
         }));

@@ -53,6 +53,12 @@ pub(crate) struct Counted {
     bytes: u64,
 }
 
+impl Counted {
+    pub(crate) fn bytes(&self) -> u64 {
+        self.bytes
+    }
+}
+
 impl Drop for Counted {
     fn drop(&mut self) {
         let mut held = self.held.0.lock().unwrap_or_else(PoisonError::into_inner);

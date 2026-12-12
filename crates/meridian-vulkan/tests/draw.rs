@@ -1797,3 +1797,51 @@ fn partial_draw_into_fresh_texture_clears_uncovered_pixels() {
     assert_eq!(at(24, 24), [0, 0, 0, 0]);
     assert_eq!(at(48, 48), [0, 0, 0, 0]);
 }
+
+#[test]
+fn heap_caps_emptied_blocks_across_resizes_and_skips_oversized_reuse() {
+    let gpu = gpu();
+    let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");
+
+    // Simulate resizing a large offscreen target across 12 distinct sizes
+    // (> 4 MiB each, non-shared blocks).
+    for step in 0..12_u32 {
+        let width = 1280 + step * 96;
+        let height = 960 + step * 48;
+        let texture = renderer
+            .create_texture(ABGR, (width, height), "resize-step")
+            .expect("large texture");
+        drop(texture);
+    }
+    let (_, spare_after_resize) = renderer.gpu_memory();
+    assert!(
+        spare_after_resize <= 24 << 20,
+        "emptied resize blocks should stay capped at 24 MiB, got {spare_after_resize}"
+    );
+
+    // Freeing a 16 MiB image then allocating a 4.5 MiB image must not bind the
+    // smaller image inside the oversized 16 MiB block.
+    renderer.let_go_of_all_spares();
+    let huge = renderer
+        .create_texture(ABGR, (2048, 2048), "huge-target")
+        .expect("16 MiB texture");
+    drop(huge);
+    let smaller = renderer
+        .create_texture(ABGR, (1200, 1000), "smaller-target")
+        .expect("~4.8 MiB texture");
+    let (held, unused) = renderer.gpu_memory();
+    let held_bytes: u64 = held.iter().map(|entry| entry.bytes).sum();
+    assert!(
+        held_bytes < (8 << 20),
+        "smaller image bytes unexpectedly large: {held_bytes}"
+    );
+    // Dropping all empty blocks must reclaim the 16 MiB block (proving `smaller`
+    // did not pin it with > 10 MiB of trapped unused tail).
+    renderer.let_go_of_all_spares();
+    let (_, trapped_tail) = renderer.gpu_memory();
+    assert!(
+        trapped_tail < (4 << 20),
+        "smaller image pinned oversized block with {trapped_tail} unused bytes (before={unused})"
+    );
+    drop(smaller);
+}
