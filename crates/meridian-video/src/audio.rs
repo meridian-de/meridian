@@ -23,7 +23,7 @@ use std::{
     ptr::NonNull,
     sync::{
         Arc, Mutex, OnceLock, PoisonError,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
         mpsc,
     },
     thread,
@@ -41,6 +41,7 @@ use pipewire::{
 
 use crate::{
     avcodec::{AvcodecAudio, AvcodecError},
+    clock::clamp_rate,
     mp4::{AudioCodec, AudioTrack},
 };
 
@@ -590,6 +591,8 @@ fn alac_atom(config: &[u8]) -> Vec<u8> {
 struct AudioBuffer {
     ring: VecDeque<f32>,
     played_frames: u64,
+    /// How far playback is between the ring's first frame and its second.
+    phase: f64,
     origin_nanos: u64,
 }
 
@@ -600,38 +603,85 @@ struct SharedAudio {
     paused: AtomicBool,
     muted: AtomicBool,
     alive: AtomicBool,
+    /// `f32` bits of the gain in `0.0..=1.0`.
+    volume: AtomicU32,
+    /// `f32` bits of the playback rate in [`crate::clock::PLAYBACK_RATES`].
+    rate: AtomicU32,
 }
 
 impl SharedAudio {
+    fn new(sample_rate: u32, channels: usize, paused: bool) -> Self {
+        Self {
+            buffer: Mutex::new(AudioBuffer {
+                ring: VecDeque::new(),
+                played_frames: 0,
+                phase: 0.0,
+                origin_nanos: 0,
+            }),
+            sample_rate,
+            channels,
+            paused: AtomicBool::new(paused),
+            muted: AtomicBool::new(false),
+            alive: AtomicBool::new(false),
+            volume: AtomicU32::new(1.0f32.to_bits()),
+            rate: AtomicU32::new(1.0f32.to_bits()),
+        }
+    }
+
     fn max_samples(&self) -> usize {
         let max_frames = ((self.sample_rate as usize).saturating_mul(MAX_QUEUED_MILLIS) / 1000)
             .max(PLAYBACK_QUANTUM);
         max_frames.saturating_mul(self.channels)
     }
 
+    fn volume(&self) -> f32 {
+        f32::from_bits(self.volume.load(Ordering::Acquire))
+    }
+
+    fn rate(&self) -> f32 {
+        f32::from_bits(self.rate.load(Ordering::Acquire))
+    }
+
+    /// Fills `out` with whole frames, stepping through the queue `rate`
+    /// frames per frame written and interpolating between neighbors.
     fn pull(&self, out: &mut [f32]) {
         if self.paused.load(Ordering::Acquire) {
             out.fill(0.0);
             return;
         }
-        let muted = self.muted.load(Ordering::Acquire);
+        let gain = if self.muted.load(Ordering::Acquire) {
+            0.0
+        } else {
+            self.volume()
+        };
+        let step = f64::from(self.rate());
         // Never block the PipeWire RT callback on the decode thread's mutex.
         let Ok(mut state) = self.buffer.try_lock() else {
             out.fill(0.0);
             return;
         };
-        let mut pulled = 0usize;
-        for slot in out.iter_mut() {
-            if let Some(sample) = state.ring.pop_front() {
-                *slot = if muted { 0.0 } else { sample };
-                pulled += 1;
-            } else {
-                *slot = 0.0;
+        let channels = self.channels.max(1);
+        for frame in out.chunks_mut(channels) {
+            if state.ring.len() < channels {
+                frame.fill(0.0);
+                continue;
             }
-        }
-        if pulled > 0 {
-            let frames = (pulled / self.channels.max(1)) as u64;
-            state.played_frames = state.played_frames.saturating_add(frames);
+            let weight = state.phase as f32;
+            for (channel, slot) in frame.iter_mut().enumerate() {
+                let current = state.ring[channel];
+                let next = state
+                    .ring
+                    .get(channels + channel)
+                    .copied()
+                    .unwrap_or(current);
+                *slot = (current + (next - current) * weight) * gain;
+            }
+            state.phase += step;
+            while state.phase >= 1.0 && state.ring.len() >= channels {
+                state.ring.drain(..channels);
+                state.phase -= 1.0;
+                state.played_frames = state.played_frames.saturating_add(1);
+            }
         }
     }
 }
@@ -660,18 +710,11 @@ impl AudioOutput {
         start_paused: bool,
     ) -> Result<Self, AudioError> {
         let channels = channels.clamp(1, OUTPUT_MAX_CHANNELS);
-        let shared = Arc::new(SharedAudio {
-            buffer: Mutex::new(AudioBuffer {
-                ring: VecDeque::new(),
-                played_frames: 0,
-                origin_nanos: 0,
-            }),
-            sample_rate: sample_rate.max(8_000),
+        let shared = Arc::new(SharedAudio::new(
+            sample_rate.max(8_000),
             channels,
-            paused: AtomicBool::new(start_paused),
-            muted: AtomicBool::new(false),
-            alive: AtomicBool::new(false),
-        });
+            start_paused,
+        ));
         let (control, receiver) = pipewire::channel::channel();
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
         let thread_shared = Arc::clone(&shared);
@@ -720,7 +763,8 @@ impl AudioOutput {
         state.ring.extend(samples[..aligned].iter().copied());
     }
 
-    /// Duration of decoded audio currently buffered waiting to play.
+    /// Media duration of decoded audio currently buffered waiting to play;
+    /// it plays out in this time divided by the playback rate.
     pub fn queued_duration(&self) -> Duration {
         let samples = self
             .shared
@@ -744,6 +788,7 @@ impl AudioOutput {
             .unwrap_or_else(PoisonError::into_inner);
         state.ring.clear();
         state.played_frames = 0;
+        state.phase = 0.0;
         state.origin_nanos = u64::try_from(position.as_nanos()).unwrap_or(u64::MAX);
     }
 
@@ -756,7 +801,37 @@ impl AudioOutput {
         self.shared.muted.store(muted, Ordering::Release);
     }
 
-    /// Current playback position measured by samples consumed by PipeWire.
+    /// Sets the gain, `0.0` silent to `1.0` full, clamped to that range with
+    /// NaN read as silence; muting stays separate and keeps the volume.
+    pub fn set_volume(&self, volume: f32) {
+        let volume = if volume.is_nan() {
+            0.0
+        } else {
+            volume.clamp(0.0, 1.0)
+        };
+        self.shared
+            .volume
+            .store(volume.to_bits(), Ordering::Release);
+    }
+
+    pub fn volume(&self) -> f32 {
+        self.shared.volume()
+    }
+
+    /// Sets the playback rate, clamped to [`crate::clock::PLAYBACK_RATES`]:
+    /// queued samples are resampled so the media clock in
+    /// [`Self::position`] advances `rate` times as fast as the wall clock.
+    pub fn set_rate(&self, rate: f32) {
+        self.shared
+            .rate
+            .store(clamp_rate(rate).to_bits(), Ordering::Release);
+    }
+
+    pub fn rate(&self) -> f32 {
+        self.shared.rate()
+    }
+
+    /// Current media position measured by samples consumed by PipeWire.
     pub fn position(&self) -> Duration {
         let state = self
             .shared
@@ -765,7 +840,8 @@ impl AudioOutput {
             .unwrap_or_else(PoisonError::into_inner);
         let origin = Duration::from_nanos(state.origin_nanos);
         let played = frames_to_duration(state.played_frames, self.shared.sample_rate);
-        origin.saturating_add(played)
+        let between = Duration::from_secs_f64(state.phase / f64::from(self.shared.sample_rate));
+        origin.saturating_add(played).saturating_add(between)
     }
 }
 
@@ -927,18 +1003,8 @@ mod tests {
 
     #[test]
     fn shared_audio_clock_advances_only_when_playing_and_while_muted() {
-        let shared = SharedAudio {
-            buffer: Mutex::new(AudioBuffer {
-                ring: VecDeque::from(vec![0.5f32; 480 * 2]),
-                played_frames: 0,
-                origin_nanos: 0,
-            }),
-            sample_rate: 48_000,
-            channels: 2,
-            paused: AtomicBool::new(true),
-            muted: AtomicBool::new(false),
-            alive: AtomicBool::new(true),
-        };
+        let shared = SharedAudio::new(48_000, 2, true);
+        shared.buffer.lock().unwrap().ring = VecDeque::from(vec![0.5f32; 480 * 2]);
         let mut buf = vec![1.0f32; 240 * 2];
         shared.pull(&mut buf);
         assert!(buf.iter().all(|&s| s == 0.0));
@@ -954,18 +1020,7 @@ mod tests {
 
     #[test]
     fn max_samples_is_channel_aligned_and_multichannel_pcm_downmixes_to_stereo() {
-        let shared = SharedAudio {
-            buffer: Mutex::new(AudioBuffer {
-                ring: VecDeque::new(),
-                played_frames: 0,
-                origin_nanos: 0,
-            }),
-            sample_rate: 11_025,
-            channels: 2,
-            paused: AtomicBool::new(false),
-            muted: AtomicBool::new(false),
-            alive: AtomicBool::new(true),
-        };
+        let shared = SharedAudio::new(11_025, 2, false);
         assert_eq!(shared.max_samples() % 2, 0);
 
         // One 6-channel frame downmixes to 2 stereo samples.
@@ -975,6 +1030,66 @@ mod tests {
         assert_eq!(out.len(), 2);
         assert!(out[0] > 0.25);
         assert!(out[1] < 0.0);
+    }
+
+    #[test]
+    fn volume_scales_samples_and_mute_silences_without_losing_it() {
+        let shared = SharedAudio::new(48_000, 1, false);
+        shared.buffer.lock().unwrap().ring = VecDeque::from(vec![0.8f32; 8]);
+        shared.volume.store(0.25f32.to_bits(), Ordering::Release);
+        let mut out = [0.0f32; 4];
+        shared.pull(&mut out);
+        assert!(
+            out.iter().all(|&sample| (sample - 0.2).abs() < 1e-6),
+            "{out:?}"
+        );
+
+        shared.muted.store(true, Ordering::Release);
+        shared.pull(&mut out);
+        assert!(out.iter().all(|&sample| sample == 0.0));
+        assert!((shared.volume() - 0.25).abs() < f32::EPSILON);
+        assert_eq!(shared.buffer.lock().unwrap().played_frames, 8);
+    }
+
+    #[test]
+    fn playback_rate_resamples_and_advances_the_clock_by_the_rate() {
+        let ramp = |frames: usize| (0..frames).map(|frame| frame as f32 / 100.0).collect();
+        let shared = SharedAudio::new(1_000, 1, false);
+        shared.buffer.lock().unwrap().ring = ramp(64);
+        shared.rate.store(2.0f32.to_bits(), Ordering::Release);
+        let mut out = [0.0f32; 8];
+        shared.pull(&mut out);
+        let expected: Vec<f32> = (0..8).map(|frame| (frame * 2) as f32 / 100.0).collect();
+        assert!(
+            out.iter().zip(&expected).all(|(a, b)| (a - b).abs() < 1e-6),
+            "{out:?}"
+        );
+        assert_eq!(shared.buffer.lock().unwrap().played_frames, 16);
+
+        let slow = SharedAudio::new(1_000, 1, false);
+        slow.buffer.lock().unwrap().ring = ramp(64);
+        slow.rate.store(0.5f32.to_bits(), Ordering::Release);
+        slow.pull(&mut out);
+        let expected = [0.0, 0.005, 0.01, 0.015, 0.02, 0.025, 0.03, 0.035];
+        assert!(
+            out.iter().zip(&expected).all(|(a, b)| (a - b).abs() < 1e-6),
+            "{out:?}"
+        );
+        let state = slow.buffer.lock().unwrap();
+        assert_eq!((state.played_frames, state.phase), (4, 0.0));
+        drop(state);
+
+        let at_rate = |rate: f32| {
+            let audio = SharedAudio::new(1_000, 2, false);
+            audio.buffer.lock().unwrap().ring = VecDeque::from(vec![0.0f32; 2 * 400]);
+            audio
+                .rate
+                .store(clamp_rate(rate).to_bits(), Ordering::Release);
+            let mut quantum = vec![0.0f32; 2 * 100];
+            audio.pull(&mut quantum);
+            audio.buffer.lock().unwrap().played_frames
+        };
+        assert_eq!([at_rate(1.0), at_rate(1.5), at_rate(9.0)], [100, 150, 200]);
     }
 
     #[test]
