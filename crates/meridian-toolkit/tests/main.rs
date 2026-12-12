@@ -7,6 +7,7 @@ mod driving;
 mod entry;
 mod files;
 mod hig;
+mod levels;
 mod looping;
 mod navigation;
 mod notifications;
@@ -14,4 +15,6 @@ mod program;
 mod secrets;
 mod surface;
 mod table;
+#[cfg(feature = "video")]
+mod video_streaming;
 mod wallpaper;
