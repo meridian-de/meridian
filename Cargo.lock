@@ -3262,7 +3262,7 @@ dependencies = [
  "meridian-log",
  "meridian-loop",
  "meridian-malloc",
- "meridian-media",
+ "meridian-mpris",
  "meridian-protocols",
  "meridian-testing",
  "meridian-toolkit",
@@ -3313,26 +3313,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "meridian-media"
-version = "0.1.2"
-dependencies = [
- "base64ct",
- "futures-util",
- "meridian-desktop",
- "meridian-dirs",
- "meridian-files",
- "meridian-loop",
- "meridian-network",
- "meridian-testing",
- "percent-encoding",
- "rustix 1.1.6",
- "serde",
- "tempfile",
- "tracing",
- "zbus",
-]
-
-[[package]]
 name = "meridian-modem"
 version = "0.1.2"
 dependencies = [
@@ -3350,6 +3330,26 @@ dependencies = [
 [[package]]
 name = "meridian-motion"
 version = "0.1.2"
+
+[[package]]
+name = "meridian-mpris"
+version = "0.1.2"
+dependencies = [
+ "base64ct",
+ "futures-util",
+ "meridian-desktop",
+ "meridian-dirs",
+ "meridian-files",
+ "meridian-loop",
+ "meridian-network",
+ "meridian-testing",
+ "percent-encoding",
+ "rustix 1.1.6",
+ "serde",
+ "tempfile",
+ "tracing",
+ "zbus",
+]
 
 [[package]]
 name = "meridian-network"
@@ -3637,9 +3637,9 @@ dependencies = [
  "meridian-log",
  "meridian-loop",
  "meridian-malloc",
- "meridian-media",
  "meridian-modem",
  "meridian-motion",
+ "meridian-mpris",
  "meridian-network",
  "meridian-pages",
  "meridian-paired",

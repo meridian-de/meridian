@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use meridian_media::{Listed, Players, Playing};
+use meridian_mpris::{Listed, Players, Playing};
 use meridian_toolkit::{
     Align, Axis, Display, Font, Insets, KeptPicture, Paint, Sender, Spring, Timer, View, Widget,
     WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMotion, canvas::Sine, column, empty,

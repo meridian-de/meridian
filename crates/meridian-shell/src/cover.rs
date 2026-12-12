@@ -1,5 +1,5 @@
 //! Covers of what plays, as files the toolkit reads pictures from, taken
-//! as `meridian_media::cover` takes a player's; the color a cover has
+//! as `meridian_mpris::cover` takes a player's; the color a cover has
 //! most of; and whether a cover is only the app's icon.
 
 use std::path::{Path, PathBuf};
@@ -42,7 +42,7 @@ pub async fn color_of_file(path: &Path) -> Option<Color> {
 /// have.
 pub async fn of(url: &str, entry: &str, player: &str) -> Option<PathBuf> {
     let covers = meridian_dirs::runtime_dir()?.join("meridian-shell/covers");
-    let path = meridian_media::cover::file(url, player, &covers).await?;
+    let path = meridian_mpris::cover::file(url, player, &covers).await?;
     (!is_app_icon(&path, entry).await).then_some(path)
 }
 

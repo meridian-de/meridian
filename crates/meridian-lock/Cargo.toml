@@ -25,7 +25,7 @@ meridian-locale.workspace = true
 meridian-keyring.workspace = true
 meridian-loop.workspace = true
 meridian-malloc.workspace = true
-meridian-media.workspace = true
+meridian-mpris.workspace = true
 meridian-protocols = { workspace = true, features = ["client"] }
 meridian-toolkit.workspace = true
 meridian-watchdog.workspace = true

@@ -86,7 +86,7 @@ pub struct Shell {
     /// How busy the machine is, for every System Monitor.
     pub monitor: Rc<monitor::Monitor>,
     /// What MPRIS players play, for all that shows it.
-    pub media: Rc<meridian_media::Players>,
+    pub media: Rc<meridian_mpris::Players>,
     /// The notification server, its banners, and the notifications the
     /// Control Center lists.
     pub notifications: Rc<notifications::Notifications>,
@@ -191,7 +191,7 @@ fn main() -> ExitCode {
         apps: Apps::new(),
         overlays: Overlays::default(),
         monitor: monitor::Monitor::new(),
-        media: meridian_media::Players::watch(|| ()),
+        media: meridian_mpris::Players::watch(|| ()),
         notifications,
         open_card: control_center::open_card::OpenCard::default(),
         modem: Cell::new(false),

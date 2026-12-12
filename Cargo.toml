@@ -77,8 +77,8 @@ meridian-locale = { path = "crates/meridian-locale" }
 meridian-log = { path = "crates/meridian-log" }
 meridian-loop = { path = "crates/meridian-loop", version = "0.1.2" }
 meridian-malloc = { path = "crates/meridian-malloc" }
-meridian-media = { path = "crates/meridian-media" }
 meridian-modem = { path = "crates/meridian-modem" }
+meridian-mpris = { path = "crates/meridian-mpris" }
 meridian-motion = { path = "crates/meridian-motion", version = "0.1.2" }
 meridian-network = { path = "crates/meridian-network", version = "0.1.2" }
 meridian-paired = { path = "crates/meridian-paired" }

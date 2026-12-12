@@ -5,7 +5,7 @@ use meridian_locale::tr;
 use std::{path::PathBuf, rc::Rc};
 
 use meridian_face::look::{DIM, card};
-use meridian_media::{Players, Playing};
+use meridian_mpris::{Players, Playing};
 use meridian_toolkit::{
     Align, Display, Font, KeptPicture, Sender, View, WidgetAccess, WidgetInput, WidgetLayout,
     WidgetLook, column, icon, label, overlay, picture, row, surface::WidgetMaterial,
@@ -104,7 +104,7 @@ impl Media {
         let covers = runtime.join("meridian-lock/covers");
         let tell = Rc::clone(&self.tell);
         self.cover.finding = Some(meridian_loop::Task::start(async move {
-            if let Some(path) = meridian_media::cover::file(&url, &player, &covers).await {
+            if let Some(path) = meridian_mpris::cover::file(&url, &player, &covers).await {
                 tell(MediaEvent::Found(url, path));
             }
         }));

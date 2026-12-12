@@ -6,7 +6,7 @@ use std::{
 };
 
 use meridian_loop::Loop;
-use meridian_media::Players;
+use meridian_mpris::Players;
 use meridian_testing::{Bus, Reply, Service, value};
 use zbus::zvariant::OwnedObjectPath;
 
