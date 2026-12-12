@@ -189,6 +189,44 @@ fn sender_frame_sink_and_pusher_deliver_frames_without_rebuilding_views() {
     assert!(!pusher.push_pixels(2, 2, 8, vec![0; 16]));
 }
 
+struct TestCamera {
+    sink: FrameSink,
+    builds: std::cell::Cell<usize>,
+}
+
+impl crate::App for TestCamera {
+    type Message = ();
+    fn update(&mut self, (): ()) {}
+    fn body(&self, _: &crate::Context) -> crate::Body<()> {
+        self.builds.set(self.builds.get() + 1);
+        crate::Body::page(crate::Page::new(crate::frame_sink_contain(&self.sink)))
+    }
+}
+
+fn test_nv12(width: u32, height: u32) -> OwnedDmabuf {
+    let y = rustix::fs::memfd_create("y", rustix::fs::MemfdFlags::CLOEXEC).expect("memfd y");
+    let uv = rustix::fs::memfd_create("uv", rustix::fs::MemfdFlags::CLOEXEC).expect("memfd uv");
+    OwnedDmabuf {
+        width,
+        height,
+        fourcc: drm_fourcc::DrmFourcc::Nv12 as u32,
+        modifier: 0,
+        planes: vec![
+            OwnedDmabufPlane {
+                fd: y,
+                offset: 0,
+                stride: width,
+            },
+            OwnedDmabufPlane {
+                fd: uv,
+                offset: 0,
+                stride: width,
+            },
+        ],
+        encoding: ColorEncoding::FULL_BT709,
+    }
+}
+
 #[test]
 fn frame_pusher_dmabuf_coalesces_and_releases_every_frame_without_rebuilds() {
     use std::{
@@ -199,44 +237,7 @@ fn frame_pusher_dmabuf_coalesces_and_releases_every_frame_without_rebuilds() {
         },
     };
 
-    struct Camera {
-        sink: FrameSink,
-        builds: Cell<usize>,
-    }
-    impl crate::App for Camera {
-        type Message = ();
-        fn update(&mut self, (): ()) {}
-        fn body(&self, _: &crate::Context) -> crate::Body<()> {
-            self.builds.set(self.builds.get() + 1);
-            crate::Body::page(crate::Page::new(crate::frame_sink_contain(&self.sink)))
-        }
-    }
-
-    let make_nv12 = |width, height| {
-        let y = rustix::fs::memfd_create("y", rustix::fs::MemfdFlags::CLOEXEC).expect("memfd y");
-        let uv = rustix::fs::memfd_create("uv", rustix::fs::MemfdFlags::CLOEXEC).expect("memfd uv");
-        OwnedDmabuf {
-            width,
-            height,
-            fourcc: drm_fourcc::DrmFourcc::Nv12 as u32,
-            modifier: 0,
-            planes: vec![
-                OwnedDmabufPlane {
-                    fd: y,
-                    offset: 0,
-                    stride: width,
-                },
-                OwnedDmabufPlane {
-                    fd: uv,
-                    offset: 0,
-                    stride: width,
-                },
-            ],
-            encoding: ColorEncoding::FULL_BT709,
-        }
-    };
-
-    let mut driver = crate::testing::AppDriver::new(|sender| Camera {
+    let mut driver = crate::testing::AppDriver::new(|sender| TestCamera {
         sink: sender.frame_sink(),
         builds: Cell::new(0),
     });
@@ -248,11 +249,11 @@ fn frame_pusher_dmabuf_coalesces_and_releases_every_frame_without_rebuilds() {
     let r1 = Arc::clone(&released);
     let r2 = Arc::clone(&released);
     std::thread::spawn(move || {
-        assert!(worker.push_dmabuf(make_nv12(320, 240), None, move || {
+        assert!(worker.push_dmabuf(test_nv12(320, 240), None, move || {
             r1.fetch_add(1, Ordering::SeqCst);
         }));
         assert!(
-            worker.push_dmabuf_slot(0, make_nv12(640, 480), None, move || {
+            worker.push_dmabuf_slot(0, test_nv12(640, 480), None, move || {
                 r2.fetch_add(1, Ordering::SeqCst);
             })
         );
@@ -268,7 +269,7 @@ fn frame_pusher_dmabuf_coalesces_and_releases_every_frame_without_rebuilds() {
 
     drop(driver);
     let r3 = Arc::clone(&released);
-    assert!(!pusher.push_dmabuf(make_nv12(160, 120), None, move || {
+    assert!(!pusher.push_dmabuf(test_nv12(160, 120), None, move || {
         r3.fetch_add(1, Ordering::SeqCst);
     }));
     assert_eq!(
@@ -276,6 +277,96 @@ fn frame_pusher_dmabuf_coalesces_and_releases_every_frame_without_rebuilds() {
         3,
         "disconnected push must still release caller buffer"
     );
+}
+
+#[test]
+fn frame_pusher_register_and_present_dmabuf_slot_avoids_per_frame_fds() {
+    use std::{
+        cell::Cell,
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+    };
+
+    let mut driver = crate::testing::AppDriver::new(|sender| TestCamera {
+        sink: sender.frame_sink(),
+        builds: Cell::new(0),
+    });
+    let initial_builds = driver.with(|app| app.builds.get());
+    let pusher = driver.with(|app| app.sink.pusher());
+    let released = Arc::new(AtomicUsize::new(0));
+
+    // Unregistered slot returns false and still runs the release callback.
+    let r_unreg = Arc::clone(&released);
+    assert!(!pusher.present_dmabuf_slot(7, None, move || {
+        r_unreg.fetch_add(1, Ordering::SeqCst);
+    }));
+    assert_eq!(released.load(Ordering::SeqCst), 1);
+
+    // Invalid geometry is rejected on registration.
+    assert!(!pusher.register_dmabuf_slot(7, test_nv12(0, 240)));
+    assert!(!pusher.present_dmabuf_slot(7, None, || {}));
+
+    // Register two slots once, then present back-to-back from a worker thread
+    // without passing OwnedDmabuf on present.
+    let worker = pusher.clone();
+    let r1 = Arc::clone(&released);
+    let r2 = Arc::clone(&released);
+    std::thread::spawn(move || {
+        assert!(worker.register_dmabuf_slot(0, test_nv12(320, 240)));
+        assert!(worker.register_dmabuf_slot(1, test_nv12(640, 480)));
+        assert!(worker.present_dmabuf_slot(0, None, move || {
+            r1.fetch_add(1, Ordering::SeqCst);
+        }));
+        assert!(worker.present_dmabuf_slot(1, None, move || {
+            r2.fetch_add(1, Ordering::SeqCst);
+        }));
+    })
+    .join()
+    .expect("worker thread");
+
+    driver.run_until("presented registered slot reaches sink", |d| {
+        d.with(|app| app.sink.size()) == Some((640, 480))
+    });
+    assert_eq!(released.load(Ordering::SeqCst), 3);
+    assert_eq!(driver.with(|app| app.builds.get()), initial_builds);
+
+    let r3 = Arc::clone(&released);
+    assert!(pusher.present_dmabuf_slot(0, None, move || {
+        r3.fetch_add(1, Ordering::SeqCst);
+    }));
+    driver.run_until("second slot present reaches sink", |d| {
+        d.with(|app| app.sink.size()) == Some((320, 240))
+    });
+    assert_eq!(released.load(Ordering::SeqCst), 4);
+
+    // Invalidating slots clears registrations; back-to-back re-register + present works.
+    pusher.invalidate_slots();
+    let r_inv = Arc::clone(&released);
+    assert!(!pusher.present_dmabuf_slot(0, None, move || {
+        r_inv.fetch_add(1, Ordering::SeqCst);
+    }));
+    assert_eq!(released.load(Ordering::SeqCst), 5);
+
+    assert!(pusher.register_dmabuf_slot(0, test_nv12(800, 600)));
+    let r4 = Arc::clone(&released);
+    assert!(pusher.present_dmabuf_slot(0, None, move || {
+        r4.fetch_add(1, Ordering::SeqCst);
+    }));
+    driver.run_until("re-registered slot reaches sink", |d| {
+        d.with(|app| app.sink.size()) == Some((800, 600))
+    });
+    assert_eq!(released.load(Ordering::SeqCst), 6);
+
+    // Disconnected sink rejects both registration and presentation while releasing.
+    drop(driver);
+    assert!(!pusher.register_dmabuf_slot(2, test_nv12(160, 120)));
+    let r5 = Arc::clone(&released);
+    assert!(!pusher.present_dmabuf_slot(0, None, move || {
+        r5.fetch_add(1, Ordering::SeqCst);
+    }));
+    assert_eq!(released.load(Ordering::SeqCst), 7);
 }
 
 #[test]
