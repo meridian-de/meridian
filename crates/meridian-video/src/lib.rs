@@ -36,6 +36,7 @@ pub mod planes;
 mod quantization;
 #[cfg(feature = "streaming")]
 pub mod stream;
+pub mod subtitles;
 #[cfg(feature = "video")]
 pub mod video;
 #[cfg(feature = "video")]
