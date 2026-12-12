@@ -193,11 +193,40 @@ impl State {
 }
 
 impl State {
+    pub(crate) fn set_touch_input(&mut self, touch: bool) {
+        if self.touch_input == touch {
+            return;
+        }
+        self.touch_input = touch;
+        self.tell_input_mode(touch);
+    }
+
+    pub(crate) fn add_pointer_device(&mut self) {
+        self.pointer_devices += 1;
+        if !self.input_mode_explicit {
+            self.set_touch_input(false);
+        }
+    }
+
+    pub(crate) fn remove_pointer_device(&mut self) {
+        self.pointer_devices = self.pointer_devices.saturating_sub(1);
+        if self.pointer_devices == 0 {
+            if self.touchscreens > 0 {
+                self.set_touch_input(true);
+            } else {
+                self.input_mode_explicit = false;
+            }
+        }
+    }
+
     pub(crate) fn device_added(&mut self, device: &Device) {
         self.devices.push((
             device.sysname().to_owned(),
             crate::requests::device_info(device),
         ));
+        if device.has_capability(DeviceCapability::Pointer) {
+            self.add_pointer_device();
+        }
         if device.has_capability(DeviceCapability::Touch) {
             self.add_touchscreen();
         }
@@ -208,6 +237,9 @@ impl State {
 
     pub(crate) fn device_removed(&mut self, device: &Device) {
         self.devices.retain(|(id, _)| id != device.sysname());
+        if device.has_capability(DeviceCapability::Pointer) {
+            self.remove_pointer_device();
+        }
         if device.has_capability(DeviceCapability::Touch) {
             self.remove_touchscreen();
         }
@@ -346,5 +378,42 @@ mod tests {
                 .awake(),
             "lid open should wake PC lock during stream"
         );
+    }
+
+    #[test]
+    fn touch_input_follows_device_hotplug_and_explicit_input() {
+        let (_loop, mut state, _output) = headless_state();
+        assert!(!state.touch_input);
+
+        // Touchscreen without a physical pointer initializes touch mode.
+        state.add_touchscreen();
+        assert!(state.touch_input);
+
+        // Adding a pointer during startup enumeration (before explicit touch)
+        // resets to pointer mode regardless of udev order.
+        state.add_pointer_device();
+        assert!(!state.touch_input);
+
+        // Explicit touch switches to touch mode; hotplugging another pointer
+        // keeps touch mode until the pointer is actually used.
+        state.touch_down(0, (10.0, 10.0).into(), InputTime::now());
+        state.touch_up(0, InputTime::now());
+        assert!(state.touch_input);
+
+        state.add_pointer_device();
+        assert!(state.touch_input);
+
+        state.pointer_device_used();
+        assert!(!state.touch_input);
+
+        // Removing all pointer devices while a touchscreen remains returns to touch mode.
+        state.remove_pointer_device();
+        assert!(!state.touch_input);
+        state.remove_pointer_device();
+        assert!(state.touch_input);
+
+        // Removing the last touchscreen leaves touch mode.
+        state.remove_touchscreen();
+        assert!(!state.touch_input);
     }
 }

@@ -1487,3 +1487,89 @@ fn sandboxed_shortcuts_inhibit_closes_portal_request_on_disconnect() {
         portal.request_closed.load(Ordering::Acquire)
     });
 }
+
+#[test]
+fn canvas_manager_input_mode_tracks_touch_and_ignores_v11_clients() {
+    use meridian_protocols::canvas::client::meridian_canvas_manager_v1::{
+        self, MeridianCanvasManagerV1,
+    };
+    use wayland_client::{
+        Connection, Dispatch, QueueHandle,
+        globals::{GlobalListContents, registry_queue_init},
+        protocol::wl_registry::WlRegistry,
+    };
+
+    #[derive(Default)]
+    struct Listener {
+        modes: Vec<bool>,
+    }
+
+    impl Dispatch<WlRegistry, GlobalListContents> for Listener {
+        fn event(
+            _: &mut Self,
+            _: &WlRegistry,
+            _: wayland_client::protocol::wl_registry::Event,
+            _: &GlobalListContents,
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    impl Dispatch<MeridianCanvasManagerV1, ()> for Listener {
+        fn event(
+            state: &mut Self,
+            _: &MeridianCanvasManagerV1,
+            event: meridian_canvas_manager_v1::Event,
+            (): &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+            if let meridian_canvas_manager_v1::Event::InputMode { touch } = event {
+                state.modes.push(touch != 0);
+            }
+        }
+    }
+
+    let session = Session::start();
+    session.request(Request::Fake(Fake::Touchscreen(true)));
+
+    // Bind v12 while touch mode is active: receives input_mode(1) on connect.
+    let conn_v12 = Connection::from_socket(session.connect()).expect("v12 connection");
+    let (globals_v12, mut queue_v12) =
+        registry_queue_init::<Listener>(&conn_v12).expect("v12 registry");
+    let _manager_v12: MeridianCanvasManagerV1 = globals_v12
+        .bind(&queue_v12.handle(), 12..=12, ())
+        .expect("v12 manager");
+    let mut v12 = Listener::default();
+    queue_v12.roundtrip(&mut v12).expect("v12 roundtrip");
+    assert_eq!(v12.modes, vec![true]);
+
+    // Bind v11: older client receives no input_mode events.
+    let conn_v11 = Connection::from_socket(session.connect()).expect("v11 connection");
+    let (globals_v11, mut queue_v11) =
+        registry_queue_init::<Listener>(&conn_v11).expect("v11 registry");
+    let _manager_v11: MeridianCanvasManagerV1 = globals_v11
+        .bind(&queue_v11.handle(), 11..=11, ())
+        .expect("v11 manager");
+    let mut v11 = Listener::default();
+    queue_v11.roundtrip(&mut v11).expect("v11 roundtrip");
+    assert_eq!(v11.modes, [] as [bool; 0]);
+
+    // Pointer motion switches to pointer mode; touch down switches back.
+    session.request(Request::Pointer(PointerAction::MoveTo { x: 40.0, y: 40.0 }));
+    queue_v12.roundtrip(&mut v12).expect("v12 after pointer");
+    assert_eq!(v12.modes, vec![true, false]);
+
+    session.request(Request::Touch(TouchAction::Down {
+        finger: 0,
+        x: 50.0,
+        y: 50.0,
+    }));
+    session.request(Request::Touch(TouchAction::Up { finger: 0 }));
+    queue_v12.roundtrip(&mut v12).expect("v12 after touch");
+    assert_eq!(v12.modes, vec![true, false, true]);
+
+    queue_v11.roundtrip(&mut v11).expect("v11 still silent");
+    assert_eq!(v11.modes, [] as [bool; 0]);
+}

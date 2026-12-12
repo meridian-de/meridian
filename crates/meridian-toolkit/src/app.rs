@@ -644,6 +644,7 @@ struct State<C: Component> {
     typesetter: Typesetter,
     touch: bool,
     pending_touch: Option<bool>,
+    last_compositor_touch: Option<bool>,
 }
 
 impl<C: Component> State<C> {
@@ -1126,8 +1127,9 @@ impl<C: Component + 'static> Running<C> {
                     told: Vec::new(),
                     subscribed: Subscribed::new(),
                     typesetter: Typesetter::default(),
-                    touch: false,
+                    touch: display.initial_touch(),
                     pending_touch: None,
+                    last_compositor_touch: display.compositor_touch(),
                 }),
                 sender,
             }
@@ -1256,6 +1258,7 @@ mod tests {
             typesetter: Typesetter::default(),
             touch: false,
             pending_touch: None,
+            last_compositor_touch: None,
         }
     }
 

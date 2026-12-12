@@ -260,6 +260,7 @@ fn release_text_input(heard: &mut Heard, gone: &ZwpTextInputV3) {
 
 pub(crate) fn release_seat(heard: &mut Heard, seat: &WlSeat) {
     let seat_id = seat.id();
+    heard.pointers.remove(&seat_id);
     let had_touchscreen = !heard.touchscreens.is_empty();
     if heard.touchscreens.remove(&seat_id) && had_touchscreen && heard.touchscreens.is_empty() {
         heard.touchscreen_changed = true;
@@ -337,6 +338,11 @@ impl Dispatch<WlSeat, Mutex<Devices>> for Heard {
         };
         let mut devices = devices.lock().unwrap_or_else(PoisonError::into_inner);
         let pointer = capabilities.contains(Capability::Pointer);
+        if pointer {
+            heard.pointers.insert(seat.id());
+        } else {
+            heard.pointers.remove(&seat.id());
+        }
         if pointer && devices.pointer.is_none() {
             let pointing = Pointing {
                 seat: Some(seat.clone()),
@@ -1711,5 +1717,35 @@ mod tests {
             .clone()
             .expect("seat 2 data device must remain active");
         assert!(dev_two.is_alive());
+    }
+
+    #[test]
+    fn initial_touch_uses_compositor_mode_and_touch_only_seat_fallback() {
+        let mut harness = SeatHarness::new();
+        let seat_one = harness.add_seat(2);
+        assert!(!harness.heard.initial_touch());
+
+        // Non-Meridian / older compositor fallback: Touch without Pointer -> true.
+        harness.dispatch_capabilities(&seat_one, Capability::Touch);
+        assert!(harness.heard.initial_touch());
+
+        // Pointer advertised alongside Touch -> false without compositor override.
+        harness.dispatch_capabilities(&seat_one, Capability::Touch | Capability::Pointer);
+        assert!(!harness.heard.initial_touch());
+
+        // Compositor input_mode takes precedence over wl_seat capabilities.
+        harness.heard.compositor_touch = Some(true);
+        assert!(harness.heard.initial_touch());
+        harness.heard.compositor_touch = Some(false);
+        harness.dispatch_capabilities(&seat_one, Capability::Touch);
+        assert!(!harness.heard.initial_touch());
+
+        // Removing a pointer seat leaves a touch-only seat in touch fallback.
+        harness.heard.compositor_touch = None;
+        let seat_two = harness.add_seat(3);
+        harness.dispatch_capabilities(&seat_two, Capability::Pointer);
+        assert!(!harness.heard.initial_touch());
+        harness.remove_global(3);
+        assert!(harness.heard.initial_touch());
     }
 }
