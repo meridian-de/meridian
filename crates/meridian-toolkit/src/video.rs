@@ -584,7 +584,7 @@ impl VideoPlayer {
             playing: AtomicBool::new(false),
             ended: AtomicBool::new(false),
             muted: AtomicBool::new(false),
-            has_audio: AtomicBool::new(index.audio.is_some()),
+            has_audio: AtomicBool::new(!index.audio.is_empty()),
             position_ms: AtomicU64::new(0),
             scrub: Mutex::new(ScrubState::default()),
             duration_ms: AtomicU64::new(duration_ms),
@@ -1037,7 +1037,7 @@ mod tests {
                 duration: Duration::from_secs(3),
                 samples: Vec::new(),
             },
-            audio: None,
+            audio: Vec::new(),
         };
         let poster = read_poster_slot(&decoder, 0, &index).expect("dmabuf poster");
         assert_eq!((poster.width, poster.height), (4, 2));

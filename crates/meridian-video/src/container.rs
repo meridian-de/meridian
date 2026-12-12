@@ -114,7 +114,8 @@ impl MediaVideoTrack {
 #[derive(Debug, Clone)]
 pub struct MediaIndex {
     pub video: MediaVideoTrack,
-    pub audio: Option<AudioTrack>,
+    /// Every supported audio track; callers pick one by its position.
+    pub audio: Vec<AudioTrack>,
 }
 
 impl MediaIndex {
@@ -217,20 +218,21 @@ impl MediaIndex {
         Ok(())
     }
 
-    /// Reads raw audio packet `index` into `out`.
+    /// Reads raw packet `index` of audio track `track` into `out`.
     ///
     /// # Errors
-    /// When the container has no audio track, reading fails, or the sample exceeds bounds.
+    /// When the container has no such audio track, reading fails, or the sample exceeds bounds.
     pub fn read_audio_packet<R: Read + Seek>(
         &self,
         reader: &mut R,
+        track: usize,
         index: usize,
         out: &mut Vec<u8>,
     ) -> Result<(), MediaError> {
         let audio = self
             .audio
-            .as_ref()
-            .ok_or(MediaError::Invalid("media has no audio track"))?;
+            .get(track)
+            .ok_or(MediaError::Invalid("media has no such audio track"))?;
         let sample = audio
             .samples
             .get(index)

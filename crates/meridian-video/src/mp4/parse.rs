@@ -10,7 +10,7 @@ use crate::nal::{Codec, ParameterSets};
 
 use super::{
     AudioCodec, AudioSample, AudioTrack, Mp4Error, Orientation, VideoSample, VideoTrack,
-    boxes::Cursor,
+    boxes::Cursor, label,
 };
 
 // Matches mkv::MAX_TRACKS; covers multi-angle, multi-audio, and subtitle tracks.
@@ -39,6 +39,15 @@ pub(crate) struct ParsedTrack {
     pub kind: TrackKind,
     pub stbl_samples: Vec<RawSample>,
     pub next_decode_time: u64,
+    pub language: Option<String>,
+    pub title: Option<String>,
+}
+
+struct MediaInfo {
+    timescale: u32,
+    language: Option<String>,
+    kind: TrackKind,
+    samples: Vec<RawSample>,
 }
 
 pub(crate) enum TrackKind {
@@ -133,31 +142,45 @@ fn parse_trak(
     let mut id = 0u32;
     let mut orientation = Orientation::Normal;
     let mut mdia = None;
+    let mut title = None;
     while let Some((kind, child)) = cursor.next_child()? {
         match &kind {
             b"tkhd" => (id, orientation) = parse_tkhd(child)?,
             b"mdia" => mdia = Some(child),
+            b"udta" => title = parse_udta_name(child)?,
             _ => {}
         }
     }
     let Some(mdia) = mdia else {
         return Ok(None);
     };
-    let (timescale, kind, stbl_samples) = parse_mdia(mdia, file_len, total_samples)?;
-    if matches!(kind, TrackKind::Other) {
+    let info = parse_mdia(mdia, file_len, total_samples)?;
+    if matches!(info.kind, TrackKind::Other) {
         return Ok(None);
     }
-    let next_decode_time = stbl_samples.last().map_or(0, |s| {
+    let next_decode_time = info.samples.last().map_or(0, |s| {
         (s.dts.max(0) as u64).saturating_add(u64::from(s.duration))
     });
     Ok(Some(ParsedTrack {
         id,
-        timescale,
+        timescale: info.timescale,
         orientation,
-        kind,
-        stbl_samples,
+        kind: info.kind,
+        stbl_samples: info.samples,
         next_decode_time,
+        language: info.language,
+        title,
     }))
+}
+
+fn parse_udta_name(body: &[u8]) -> Result<Option<String>, Mp4Error> {
+    let mut cursor = Cursor::new(body);
+    while let Some((kind, child)) = cursor.next_child()? {
+        if &kind == b"name" {
+            return Ok(label(child));
+        }
+    }
+    Ok(None)
 }
 
 fn parse_tkhd(body: &[u8]) -> Result<(u32, Orientation), Mp4Error> {
@@ -213,24 +236,30 @@ fn parse_mdia(
     body: &[u8],
     file_len: u64,
     total_samples: &mut usize,
-) -> Result<(u32, TrackKind, Vec<RawSample>), Mp4Error> {
+) -> Result<MediaInfo, Mp4Error> {
     let mut cursor = Cursor::new(body);
     let mut timescale = 0u32;
+    let mut language = None;
+    let mut extended_language = None;
     let mut handler = [0u8; 4];
     let mut minf = None;
     while let Some((kind, child)) = cursor.next_child()? {
         match &kind {
-            b"mdhd" => timescale = parse_mdhd(child)?,
+            b"mdhd" => (timescale, language) = parse_mdhd(child)?,
+            b"elng" => extended_language = parse_elng(child)?,
             b"hdlr" => handler = parse_hdlr(child)?,
             b"minf" => minf = Some(child),
             _ => {}
         }
     }
-    if timescale == 0 {
-        timescale = 1;
-    }
+    let mut media = MediaInfo {
+        timescale: timescale.max(1),
+        language: extended_language.or(language),
+        kind: TrackKind::Other,
+        samples: Vec::new(),
+    };
     let Some(minf) = minf else {
-        return Ok((timescale, TrackKind::Other, Vec::new()));
+        return Ok(media);
     };
     let mut minf_cursor = Cursor::new(minf);
     let mut stbl = None;
@@ -240,20 +269,47 @@ fn parse_mdia(
         }
     }
     let Some(stbl) = stbl else {
-        return Ok((timescale, TrackKind::Other, Vec::new()));
+        return Ok(media);
     };
-    parse_stbl(stbl, handler, timescale, file_len, total_samples)
+    (media.kind, media.samples) = parse_stbl(stbl, handler, file_len, total_samples)?;
+    Ok(media)
 }
 
-fn parse_mdhd(body: &[u8]) -> Result<u32, Mp4Error> {
+fn parse_mdhd(body: &[u8]) -> Result<(u32, Option<String>), Mp4Error> {
     let mut cursor = Cursor::new(body);
     let (version, _) = cursor.full_box()?;
-    if version == 1 {
+    let timescale = if version == 1 {
         cursor.skip(16)?;
+        let timescale = cursor.u32()?;
+        cursor.skip(8)?;
+        timescale
     } else {
         cursor.skip(8)?;
+        let timescale = cursor.u32()?;
+        cursor.skip(4)?;
+        timescale
+    };
+    let language = if cursor.remaining() >= 2 {
+        packed_language(cursor.u16()?)
+    } else {
+        None
+    };
+    Ok((timescale, language))
+}
+
+/// ISO 639-2/T code packed as three 5-bit letters offset from 0x60.
+fn packed_language(packed: u16) -> Option<String> {
+    let letters = [10u16, 5, 0].map(|shift| 0x60 + ((packed >> shift) & 0x1f) as u8);
+    if !letters.iter().all(u8::is_ascii_lowercase) {
+        return None;
     }
-    cursor.u32()
+    label(&letters)
+}
+
+fn parse_elng(body: &[u8]) -> Result<Option<String>, Mp4Error> {
+    let mut cursor = Cursor::new(body);
+    let _ = cursor.full_box()?;
+    Ok(label(cursor.take(cursor.remaining())?))
 }
 
 fn parse_hdlr(body: &[u8]) -> Result<[u8; 4], Mp4Error> {
@@ -279,10 +335,9 @@ struct SampleTable {
 fn parse_stbl(
     body: &[u8],
     handler: [u8; 4],
-    timescale: u32,
     file_len: u64,
     total_samples: &mut usize,
-) -> Result<(u32, TrackKind, Vec<RawSample>), Mp4Error> {
+) -> Result<(TrackKind, Vec<RawSample>), Mp4Error> {
     let mut cursor = Cursor::new(body);
     let mut track_kind = TrackKind::Other;
     let mut table = SampleTable::default();
@@ -300,7 +355,7 @@ fn parse_stbl(
         }
     }
     if matches!(track_kind, TrackKind::Other) {
-        return Ok((timescale, track_kind, Vec::new()));
+        return Ok((track_kind, Vec::new()));
     }
     let next_total = total_samples
         .checked_add(table.sample_count)
@@ -308,7 +363,7 @@ fn parse_stbl(
         .ok_or(Mp4Error::Limit("total track sample count exceeds limit"))?;
     let samples = build_stbl_samples(&table, matches!(track_kind, TrackKind::Audio(_)), file_len)?;
     *total_samples = next_total;
-    Ok((timescale, track_kind, samples))
+    Ok((track_kind, samples))
 }
 
 fn parse_stsd(body: &[u8], handler: [u8; 4]) -> Result<TrackKind, Mp4Error> {
@@ -1125,37 +1180,50 @@ fn parse_trun(
 
 pub(crate) fn finalize_tracks(
     tracks: Vec<ParsedTrack>,
-) -> Result<(VideoTrack, Option<AudioTrack>), Mp4Error> {
+) -> Result<(VideoTrack, Vec<AudioTrack>), Mp4Error> {
     let mut video_raw = None;
-    let mut audio_raw = None;
+    let mut audio_raw = Vec::new();
     for track in tracks {
         match track.kind {
             TrackKind::Video(desc) if video_raw.is_none() => {
                 video_raw = Some((desc, track.timescale, track.orientation, track.stbl_samples));
             }
-            TrackKind::Audio(desc) if audio_raw.is_none() => {
-                audio_raw = Some((desc, track.timescale, track.stbl_samples));
-            }
+            TrackKind::Audio(desc) => audio_raw.push(RawAudio {
+                desc,
+                timescale: track.timescale,
+                samples: track.stbl_samples,
+                language: track.language,
+                title: track.title,
+            }),
             _ => {}
         }
     }
     let (v_desc, v_scale, v_orient, v_samples) = video_raw.ok_or(Mp4Error::NoVideoTrack)?;
     // Use a single shared presentation origin across video and audio so any
-    // start-time offset between the two tracks is preserved for A/V sync.
-    let v_min = min_pts_nanos(&v_samples, v_scale);
-    let a_min = audio_raw
-        .as_ref()
-        .and_then(|(_, scale, samples)| min_pts_nanos(samples, *scale));
-    let origin_nanos = match (v_min, a_min) {
-        (Some(v), Some(a)) => v.min(a),
-        (Some(v), None) => v,
-        (None, Some(a)) => a,
-        (None, None) => 0,
-    };
+    // start-time offset between the tracks is preserved for A/V sync.
+    let origin_nanos = std::iter::once(min_pts_nanos(&v_samples, v_scale))
+        .chain(
+            audio_raw
+                .iter()
+                .map(|raw| min_pts_nanos(&raw.samples, raw.timescale)),
+        )
+        .flatten()
+        .min()
+        .unwrap_or(0);
     let video = build_video_track(v_desc, v_scale, v_orient, &v_samples, origin_nanos);
     let audio = audio_raw
-        .map(|(desc, scale, samples)| build_audio_track(desc, scale, &samples, origin_nanos));
+        .into_iter()
+        .map(|raw| build_audio_track(raw, origin_nanos))
+        .collect();
     Ok((video, audio))
+}
+
+struct RawAudio {
+    desc: AudioDescriptor,
+    timescale: u32,
+    samples: Vec<RawSample>,
+    language: Option<String>,
+    title: Option<String>,
 }
 
 fn min_pts_nanos(raw: &[RawSample], timescale: u32) -> Option<i128> {
@@ -1201,28 +1269,26 @@ fn build_video_track(
     }
 }
 
-fn build_audio_track(
-    desc: AudioDescriptor,
-    timescale: u32,
-    raw: &[RawSample],
-    origin_nanos: i128,
-) -> AudioTrack {
+fn build_audio_track(raw: RawAudio, origin_nanos: i128) -> AudioTrack {
     let samples: Vec<AudioSample> = raw
+        .samples
         .iter()
         .map(|s| AudioSample {
             offset: s.offset,
             size: s.size,
-            pts: shifted_duration(s.pts, timescale, origin_nanos),
-            duration: ticks_to_duration(u64::from(s.duration), timescale),
+            pts: shifted_duration(s.pts, raw.timescale, origin_nanos),
+            duration: ticks_to_duration(u64::from(s.duration), raw.timescale),
         })
         .collect();
     AudioTrack {
-        codec: desc.codec,
-        sample_rate: desc.sample_rate,
-        channels: desc.channels,
-        pre_skip: desc.pre_skip,
-        timescale,
+        codec: raw.desc.codec,
+        sample_rate: raw.desc.sample_rate,
+        channels: raw.desc.channels,
+        pre_skip: raw.desc.pre_skip,
+        timescale: raw.timescale,
         samples,
+        language: raw.language,
+        title: raw.title,
     }
 }
 

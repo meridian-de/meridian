@@ -786,6 +786,8 @@ mod tests {
             pre_skip: 120,
             timescale: 48_000,
             samples: Vec::new(),
+            language: None,
+            title: None,
         };
         let mut decoder = AudioDecoder::open(&track).expect("opus decoder");
         let mut pcm = Vec::new();
@@ -854,6 +856,8 @@ mod tests {
             pre_skip: 0,
             timescale: 48_000,
             samples: Vec::new(),
+            language: None,
+            title: None,
         };
         assert!(matches!(
             AudioDecoder::open(&track),
@@ -872,6 +876,8 @@ mod tests {
             pre_skip: 0,
             timescale: 48_000,
             samples: Vec::new(),
+            language: None,
+            title: None,
         };
         assert!(matches!(
             AudioDecoder::open(&track),
@@ -911,6 +917,8 @@ mod tests {
             pre_skip: 0,
             timescale: 48_000,
             samples: Vec::new(),
+            language: None,
+            title: None,
         };
         let mut decoder = AudioDecoder::open(&track).expect("AAC decoder opens");
         let mut pcm = Vec::new();
