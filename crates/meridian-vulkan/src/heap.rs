@@ -25,6 +25,9 @@ const SMALLEST_BLOCK: u64 = 4 << 20;
 // Keep at most 1/128 of device-local memory in reserved spare blocks so
 // low-VRAM GPUs stay lean.
 const MAX_RESERVE_SHARE: u64 = 128;
+// Keeps headroom above the compositor's 20 MiB warm shared reserve while
+// capping emptied blocks accumulated across resizes and route transitions.
+const MAX_SPARE_HEAP_BYTES: u64 = 24 << 20;
 
 pub(crate) struct Heap {
     device: Arc<Device>,
@@ -99,7 +102,13 @@ impl Heap {
                 .blocks
                 .iter_mut()
                 .filter(|block| block.kind == kind && !block.dedicated && block.shared == shared)
-                .filter_map(|block| Some((block.free.fit(size, align)?, block)))
+                .filter_map(|block| {
+                    let (offset, room) = block.free.fit(size, align)?;
+                    if !shared && room > size.saturating_mul(2) {
+                        return None;
+                    }
+                    Some(((offset, room), block))
+                })
                 .min_by_key(|((_, room), _)| *room)
         });
         if let Some(Some(((offset, _), block))) = found {
@@ -253,22 +262,54 @@ impl Heap {
         expired.sort_by_key(|&(_, emptied)| emptied);
         let mut drop_flags = vec![false; blocks.blocks.len()];
         for (at, _) in expired {
-            let block = &blocks.blocks[at];
-            if let Some((kind, bytes, free)) = &mut reserve
-                && !block.dedicated
-                && block.shared
-                && block.kind == *kind
-            {
-                if free.saturating_sub(block.size) < *bytes {
-                    continue;
-                }
-                *free = free.saturating_sub(block.size);
+            if can_drop_block(&blocks.blocks[at], &mut reserve) {
+                drop_flags[at] = true;
             }
-            drop_flags[at] = true;
         }
+        self.free_flagged_blocks(&mut blocks.blocks, &drop_flags);
+    }
+
+    fn trim_empty(&self, blocks: &mut Blocks) {
+        let mut reserve = blocks
+            .reserve
+            .map(|(kind, bytes)| (kind, bytes, blocks.shared_free_bytes(kind)));
+        let cap = reserve.map_or(MAX_SPARE_HEAP_BYTES, |(_, bytes, _)| {
+            MAX_SPARE_HEAP_BYTES.max(bytes)
+        });
+        let mut empty_bytes: u64 = blocks
+            .blocks
+            .iter()
+            .filter(|block| block.emptied.is_some())
+            .map(|block| block.size)
+            .fold(0, u64::saturating_add);
+        if empty_bytes <= cap {
+            return;
+        }
+        let mut emptied: Vec<(usize, bool, Instant)> = blocks
+            .blocks
+            .iter()
+            .enumerate()
+            .filter_map(|(at, block)| Some((at, block.shared, block.emptied?)))
+            .collect();
+        // Free non-shared oversized blocks before warm shared blocks, oldest first.
+        emptied.sort_by_key(|&(_, shared, when)| (shared, when));
+        let mut drop_flags = vec![false; blocks.blocks.len()];
+        for (at, _, _) in emptied {
+            if empty_bytes <= cap {
+                break;
+            }
+            if can_drop_block(&blocks.blocks[at], &mut reserve) {
+                empty_bytes = empty_bytes.saturating_sub(blocks.blocks[at].size);
+                drop_flags[at] = true;
+            }
+        }
+        self.free_flagged_blocks(&mut blocks.blocks, &drop_flags);
+    }
+
+    fn free_flagged_blocks(&self, blocks: &mut Vec<Block>, drop_flags: &[bool]) {
         let device = &self.device.device;
         let mut index = 0;
-        blocks.blocks.retain(|block| {
+        blocks.retain(|block| {
             let drop_it = drop_flags[index];
             index += 1;
             if drop_it {
@@ -313,8 +354,23 @@ impl Heap {
             unsafe { self.device.device.free_memory(block.memory, None) };
         } else {
             block.emptied = Some(Instant::now());
+            self.trim_empty(&mut blocks);
         }
     }
+}
+
+fn can_drop_block(block: &Block, reserve: &mut Option<(u32, u64, u64)>) -> bool {
+    if let Some((kind, bytes, free)) = reserve
+        && !block.dedicated
+        && block.shared
+        && block.kind == *kind
+    {
+        if free.saturating_sub(block.size) < *bytes {
+            return false;
+        }
+        *free = free.saturating_sub(block.size);
+    }
+    true
 }
 
 impl Drop for Heap {
