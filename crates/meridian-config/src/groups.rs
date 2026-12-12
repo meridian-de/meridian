@@ -152,6 +152,8 @@ impl Default for Dock {
                 "separator",
                 "minimized",
                 "separator#2",
+                "now-playing",
+                "separator#3",
                 "folders",
                 "drives",
                 "trash",
@@ -326,7 +328,7 @@ impl Default for Panel {
             height: 32,
             layouts: Self::laid_out(&[
                 ("start", "search"),
-                ("start", "workspaces"),
+                ("start", "workspace-dots"),
                 ("start", "window"),
                 ("center", "clock"),
                 ("center", "privacy"),

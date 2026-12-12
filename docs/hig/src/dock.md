@@ -1,7 +1,7 @@
 # The dock
 
 The dock holds the apps kept at hand and the running ones, and applets of
-its own: Show Apps, the minimized windows, folders, drives and the Trash.
+its own: Show Apps, the minimized windows, Now Playing, folders, drives and the Trash.
 Everything on it is an applet, added and moved on the Dock page in
 Settings; on the dock itself, apps are dragged to reorder, pin and remove
 them.
