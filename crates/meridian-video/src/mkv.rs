@@ -9,7 +9,7 @@ use std::{
 use crate::{
     container::VideoCodec,
     mp4::{
-        AudioCodec, AudioSample, AudioTrack, Mp4Error, Orientation, VideoSample, parse_avcc,
+        AudioCodec, AudioSample, AudioTrack, Mp4Error, Orientation, VideoSample, label, parse_avcc,
         parse_hvcc,
     },
     nal::ParameterSets,
@@ -32,6 +32,9 @@ const ID_DEFAULT_DURATION: u32 = 0x0023_E383;
 const ID_CODEC_ID: u32 = 0x86;
 const ID_CODEC_PRIVATE: u32 = 0x63A2;
 const ID_CODEC_DELAY: u32 = 0x56AA;
+const ID_LANGUAGE: u32 = 0x0022_B59C;
+const ID_LANGUAGE_BCP47: u32 = 0x0022_B59D;
+const ID_NAME: u32 = 0x536E;
 const ID_CONTENT_ENCODINGS: u32 = 0x6D80;
 const ID_VIDEO: u32 = 0xE0;
 const ID_PIXEL_WIDTH: u32 = 0xB0;
@@ -98,7 +101,8 @@ pub struct MkvVideoTrack {
 #[derive(Debug, Clone)]
 pub struct MkvIndex {
     pub video: MkvVideoTrack,
-    pub audio: Option<AudioTrack>,
+    /// Every supported audio track, ordered by track number.
+    pub audio: Vec<AudioTrack>,
 }
 
 struct RawTrack {
@@ -114,6 +118,9 @@ struct RawTrack {
     orientation: Orientation,
     sample_rate: u32,
     channels: u8,
+    language: Vec<u8>,
+    language_bcp47: Vec<u8>,
+    name: Vec<u8>,
 }
 
 impl Default for RawTrack {
@@ -131,6 +138,10 @@ impl Default for RawTrack {
             orientation: Orientation::Normal,
             sample_rate: 48_000,
             channels: 2,
+            // The Matroska specification's default for an absent Language.
+            language: b"eng".to_vec(),
+            language_bcp47: Vec::new(),
+            name: Vec::new(),
         }
     }
 }
@@ -180,7 +191,7 @@ fn parse_segment<R: Read + Seek>(reader: &mut R, seg_end: u64) -> Result<MkvInde
     let mut timestamp_scale_ns = DEFAULT_TIMESTAMP_SCALE_NS;
     let mut info_duration_ticks: Option<f64> = None;
     let mut video_track: Option<SelectedVideo> = None;
-    let mut audio_track: Option<SelectedAudio> = None;
+    let mut audio_tracks: Vec<SelectedAudio> = Vec::new();
 
     while reader.stream_position()? < seg_end {
         let Some((id, size)) = read_element_header(reader, seg_end)? else {
@@ -207,7 +218,7 @@ fn parse_segment<R: Read + Seek>(reader: &mut R, seg_end: u64) -> Result<MkvInde
                 let bytes =
                     read_bounded_bytes(reader, elem_end - payload_start, MAX_HEADER_ELEMENT_BYTES)?;
                 let tracks = parse_tracks(&bytes)?;
-                select_tracks(tracks, &mut video_track, &mut audio_track)?;
+                select_tracks(tracks, &mut video_track, &mut audio_tracks)?;
             }
             ID_CLUSTER => {
                 parse_cluster(
@@ -215,7 +226,7 @@ fn parse_segment<R: Read + Seek>(reader: &mut R, seg_end: u64) -> Result<MkvInde
                     elem_end,
                     timestamp_scale_ns,
                     video_track.as_mut(),
-                    audio_track.as_mut(),
+                    &mut audio_tracks,
                 )?;
             }
             _ => {
@@ -240,7 +251,10 @@ fn parse_segment<R: Read + Seek>(reader: &mut R, seg_end: u64) -> Result<MkvInde
     );
     Ok(MkvIndex {
         video: video.track,
-        audio: audio_track.map(|selected| selected.track),
+        audio: audio_tracks
+            .into_iter()
+            .map(|selected| selected.track)
+            .collect(),
     })
 }
 
@@ -280,7 +294,7 @@ fn finalize_video_durations(
 fn select_tracks(
     tracks: Vec<RawTrack>,
     video_out: &mut Option<SelectedVideo>,
-    audio_out: &mut Option<SelectedAudio>,
+    audio_out: &mut Vec<SelectedAudio>,
 ) -> Result<(), MkvError> {
     for raw in tracks {
         if raw.number == 0 || raw.has_content_encodings {
@@ -296,16 +310,20 @@ fn select_tracks(
                 });
             }
         } else if raw.track_type == 2
-            && audio_out.is_none()
+            && !audio_out
+                .iter()
+                .any(|selected| selected.number == raw.number)
             && let Some(track) = build_audio_track(&raw)?
         {
-            *audio_out = Some(SelectedAudio {
+            audio_out.push(SelectedAudio {
                 number: raw.number,
                 default_duration,
                 track,
             });
         }
     }
+    // Blocks find their audio track by binary search on the track number.
+    audio_out.sort_by_key(|selected| selected.number);
     Ok(())
 }
 
@@ -376,6 +394,8 @@ fn build_audio_track(raw: &RawTrack) -> Result<Option<AudioTrack>, MkvError> {
         pre_skip,
         timescale: rate,
         samples: Vec::new(),
+        language: label(&raw.language_bcp47).or_else(|| label(&raw.language)),
+        title: label(&raw.name),
     }))
 }
 
@@ -475,6 +495,9 @@ fn parse_track_entry(bytes: &[u8]) -> Result<RawTrack, MkvError> {
                 track.codec_private = payload.to_vec();
             }
             ID_CODEC_DELAY => track.codec_delay_ns = read_uint_be(payload)?,
+            ID_LANGUAGE => track.language = payload.to_vec(),
+            ID_LANGUAGE_BCP47 => track.language_bcp47 = payload.to_vec(),
+            ID_NAME => track.name = payload.to_vec(),
             ID_CONTENT_ENCODINGS => track.has_content_encodings = true,
             ID_VIDEO => parse_video_settings(payload, &mut track)?,
             ID_AUDIO => parse_audio_settings(payload, &mut track)?,
@@ -560,7 +583,7 @@ fn parse_cluster<R: Read + Seek>(
     cluster_end: u64,
     timestamp_scale_ns: u64,
     mut video: Option<&mut SelectedVideo>,
-    mut audio: Option<&mut SelectedAudio>,
+    audio: &mut [SelectedAudio],
 ) -> Result<(), MkvError> {
     let mut cluster_ts: u64 = 0;
     while reader.stream_position()? < cluster_end {
@@ -588,7 +611,6 @@ fn parse_cluster<R: Read + Seek>(
             }
             ID_SIMPLE_BLOCK => {
                 let mut v_opt = video.as_deref_mut();
-                let mut a_opt = audio.as_deref_mut();
                 index_block(
                     reader,
                     payload_start,
@@ -598,7 +620,7 @@ fn parse_cluster<R: Read + Seek>(
                     None,
                     Duration::ZERO,
                     &mut v_opt,
-                    &mut a_opt,
+                    audio,
                 )?;
             }
             ID_BLOCK_GROUP => {
@@ -608,7 +630,7 @@ fn parse_cluster<R: Read + Seek>(
                     cluster_ts,
                     timestamp_scale_ns,
                     video.as_deref_mut(),
-                    audio.as_deref_mut(),
+                    audio,
                 )?;
             }
             _ => {}
@@ -626,7 +648,7 @@ fn parse_block_group<R: Read + Seek>(
     cluster_ts: u64,
     timestamp_scale_ns: u64,
     video: Option<&mut SelectedVideo>,
-    audio: Option<&mut SelectedAudio>,
+    audio: &mut [SelectedAudio],
 ) -> Result<(), MkvError> {
     let mut block_span: Option<(u64, u64)> = None;
     let mut has_reference = false;
@@ -657,7 +679,6 @@ fn parse_block_group<R: Read + Seek>(
     if let Some((start, len)) = block_span {
         let block_duration = ticks_to_duration(duration_ticks, timestamp_scale_ns);
         let mut video = video;
-        let mut audio = audio;
         index_block(
             reader,
             start,
@@ -667,7 +688,7 @@ fn parse_block_group<R: Read + Seek>(
             Some(!has_reference),
             block_duration,
             &mut video,
-            &mut audio,
+            audio,
         )?;
     }
     Ok(())
@@ -686,7 +707,7 @@ fn index_block<R: Read + Seek>(
     explicit_keyframe: Option<bool>,
     duration: Duration,
     video: &mut Option<&mut SelectedVideo>,
-    audio: &mut Option<&mut SelectedAudio>,
+    audio: &mut [SelectedAudio],
 ) -> Result<(), MkvError> {
     if !(4..=MAX_BLOCK_BYTES).contains(&payload_len) {
         return Ok(());
@@ -708,8 +729,14 @@ fn index_block<R: Read + Seek>(
     let lacing = (flags >> 1) & 0x03;
 
     let want_video = video.as_ref().is_some_and(|v| v.number == track_num);
-    let want_audio = !want_video && audio.as_ref().is_some_and(|a| a.number == track_num);
-    if !want_video && !want_audio {
+    let audio_slot = if want_video {
+        None
+    } else {
+        audio
+            .binary_search_by_key(&track_num, |selected| selected.number)
+            .ok()
+    };
+    if !want_video && audio_slot.is_none() {
         return Ok(());
     }
 
@@ -742,7 +769,7 @@ fn index_block<R: Read + Seek>(
                 keyframe: keyframe && i == 0,
             });
         }
-    } else if want_audio && let Some(selected) = audio {
+    } else if let Some(selected) = audio_slot.and_then(|slot| audio.get_mut(slot)) {
         let per_frame_dur = if duration.is_zero() {
             selected.default_duration
         } else {
@@ -1150,7 +1177,7 @@ mod tests {
         assert!(!index.video.samples[1].keyframe);
         assert_eq!(index.video.samples[1].pts, Duration::from_millis(33));
 
-        let audio = index.audio.expect("opus track");
+        let audio = index.audio.into_iter().next().expect("opus track");
         assert_eq!(audio.codec, AudioCodec::Opus);
         assert_eq!(audio.pre_skip, 312);
         assert_eq!(audio.samples.len(), 2);
@@ -1187,6 +1214,10 @@ mod tests {
     }
 
     fn opus_track_entry(track_num: u64, default_dur_ns: u64) -> Vec<u8> {
+        labeled_opus_track_entry(track_num, default_dur_ns, &[])
+    }
+
+    fn labeled_opus_track_entry(track_num: u64, default_dur_ns: u64, labels: &[u8]) -> Vec<u8> {
         let mut a_settings = Vec::new();
         a_settings.extend_from_slice(&elem(ID_SAMPLING_FREQUENCY, &48_000.0f64.to_be_bytes()));
         a_settings.extend_from_slice(&uint_elem(ID_CHANNELS, 2));
@@ -1196,6 +1227,7 @@ mod tests {
         entry.extend_from_slice(&elem(ID_CODEC_ID, b"A_OPUS"));
         entry.extend_from_slice(&uint_elem(ID_DEFAULT_DURATION, default_dur_ns));
         entry.extend_from_slice(&elem(ID_AUDIO, &a_settings));
+        entry.extend_from_slice(labels);
         elem(ID_TRACK_ENTRY, &entry)
     }
 
@@ -1228,7 +1260,7 @@ mod tests {
         assert!(index.video.samples[0].keyframe);
         assert_eq!(index.video.samples[0].duration, Duration::from_millis(33));
 
-        let audio = index.audio.expect("audio");
+        let audio = index.audio.into_iter().next().expect("audio");
         assert_eq!(audio.samples.len(), 3);
         assert_eq!(audio.samples[0].size, 4);
         assert_eq!(audio.samples[1].size, 2);
@@ -1263,7 +1295,7 @@ mod tests {
 
         let mut cursor = Cursor::new(&file_bytes);
         let index = MkvIndex::parse(&mut cursor).expect("parses >512B Xiph lace header");
-        let audio = index.audio.expect("audio");
+        let audio = index.audio.into_iter().next().expect("audio");
         assert_eq!(audio.samples.len(), frame_count);
         assert!(audio.samples.iter().all(|s| s.size == frame_size as u32));
     }
@@ -1320,6 +1352,56 @@ mod tests {
         assert!(index.video.samples[0].keyframe);
         assert_eq!(index.video.samples[0].duration, Duration::from_millis(40));
         assert!(!index.video.samples[1].keyframe);
+    }
+
+    #[test]
+    fn every_audio_track_is_indexed_with_its_language_and_name() {
+        let labeled =
+            |number: u64, labels: &[u8]| labeled_opus_track_entry(number, 20_000_000, labels);
+        let mut tracks = vp8_track_entry(1, None);
+        tracks.extend_from_slice(&labeled(3, &elem(ID_LANGUAGE, b"jpn")));
+        tracks.extend_from_slice(&labeled(
+            2,
+            &[
+                elem(ID_LANGUAGE, b"por"),
+                elem(ID_LANGUAGE_BCP47, b"pt-BR"),
+                elem(ID_NAME, b"Commentary"),
+            ]
+            .concat(),
+        ));
+        tracks.extend_from_slice(&labeled(4, &elem(ID_LANGUAGE, b"und")));
+
+        let mut cluster_body = uint_elem(ID_TIMESTAMP, 0);
+        let mut video = vec![0x81, 0x00, 0x00, 0x80];
+        video.extend_from_slice(b"KEY");
+        cluster_body.extend_from_slice(&elem(ID_SIMPLE_BLOCK, &video));
+        for (track, payload) in [(0x83u8, &b"JPN"[..]), (0x82, b"PT"), (0x82, b"PT2")] {
+            let mut block = vec![track, 0x00, 0x00, 0x80];
+            block.extend_from_slice(payload);
+            cluster_body.extend_from_slice(&elem(ID_SIMPLE_BLOCK, &block));
+        }
+        let file_bytes = build_minimal_mkv(&tracks, &elem(ID_CLUSTER, &cluster_body));
+        let index = MkvIndex::parse(&mut Cursor::new(&file_bytes)).expect("three audio tracks");
+
+        let labels: Vec<_> = index
+            .audio
+            .iter()
+            .map(|track| (track.language.as_deref(), track.title.as_deref()))
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                (Some("pt-BR"), Some("Commentary")),
+                (Some("jpn"), None),
+                (None, None),
+            ]
+        );
+        let sizes: Vec<Vec<u32>> = index
+            .audio
+            .iter()
+            .map(|track| track.samples.iter().map(|sample| sample.size).collect())
+            .collect();
+        assert_eq!(sizes, [vec![2, 3], vec![3], vec![]]);
     }
 
     #[test]

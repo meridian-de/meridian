@@ -300,7 +300,7 @@ fn open_audio(
     file: &mut File,
     media_name: &str,
 ) -> (Option<AudioDecoder>, Option<AudioOutput>, usize) {
-    let Some(track) = index.audio.as_ref() else {
+    let Some(track) = index.audio.first() else {
         return (None, None, 0);
     };
     let mut decoder = match AudioDecoder::open(track) {
@@ -316,7 +316,7 @@ fn open_audio(
     let mut cursor = 0usize;
     if !track.samples.is_empty() {
         let mut pkt = Vec::new();
-        if index.read_audio_packet(file, 0, &mut pkt).is_ok() {
+        if index.read_audio_packet(file, 0, 0, &mut pkt).is_ok() {
             cursor = 1;
             let _ = decoder.decode(&pkt, &mut initial_pcm);
         }
@@ -564,7 +564,7 @@ impl Worker {
         }
         self.video_cursor = key_idx;
         self.eof_flushed = false;
-        if let Some(audio) = &self.index.audio {
+        if let Some(audio) = self.index.audio.first() {
             self.audio_cursor = audio.sample_index_at(clamped);
         }
         if let Some(audio_dec) = &mut self.audio_decoder {
@@ -606,7 +606,7 @@ impl Worker {
         let audio_eof = self
             .index
             .audio
-            .as_ref()
+            .first()
             .is_none_or(|track| self.audio_cursor >= track.samples.len());
         if let Some(output) = &self.audio_output
             && output.is_alive()
@@ -627,7 +627,7 @@ impl Worker {
 
     fn pump_audio(&mut self) {
         let (Some(track), Some(decoder), Some(output)) = (
-            self.index.audio.as_ref(),
+            self.index.audio.first(),
             self.audio_decoder.as_mut(),
             self.audio_output.as_ref(),
         ) else {
@@ -638,7 +638,7 @@ impl Worker {
         {
             if self
                 .index
-                .read_audio_packet(&mut self.file, self.audio_cursor, &mut self.audio_buf)
+                .read_audio_packet(&mut self.file, 0, self.audio_cursor, &mut self.audio_buf)
                 .is_err()
             {
                 break;
@@ -975,7 +975,7 @@ mod tests {
                 duration: Duration::from_secs(1),
                 samples,
             },
-            audio: None,
+            audio: Vec::new(),
         };
         let shared = Arc::new(SharedState {
             playing: AtomicBool::new(true),

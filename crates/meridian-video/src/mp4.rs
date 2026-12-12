@@ -163,6 +163,10 @@ pub struct AudioTrack {
     pub pre_skip: u16,
     pub timescale: u32,
     pub samples: Vec<AudioSample>,
+    /// ISO 639-2 or BCP 47 language tag, when the container names one.
+    pub language: Option<String>,
+    /// The track's title, when the container names one.
+    pub title: Option<String>,
 }
 
 impl AudioTrack {
@@ -176,7 +180,8 @@ impl AudioTrack {
 #[derive(Debug, Clone)]
 pub struct Mp4Index {
     pub video: VideoTrack,
-    pub audio: Option<AudioTrack>,
+    /// Every supported audio track, in file order.
+    pub audio: Vec<AudioTrack>,
 }
 
 impl Mp4Index {
@@ -273,20 +278,21 @@ impl Mp4Index {
         Ok(())
     }
 
-    /// Reads raw audio packet `index` from `reader` into `out`.
+    /// Reads raw packet `index` of audio track `track` from `reader` into `out`.
     ///
     /// # Errors
-    /// When the file has no audio track, reading fails, or the sample exceeds bounds.
+    /// When the file has no such audio track, reading fails, or the sample exceeds bounds.
     pub fn read_audio_packet<R: Read + Seek>(
         &self,
         reader: &mut R,
+        track: usize,
         index: usize,
         out: &mut Vec<u8>,
     ) -> Result<(), Mp4Error> {
         let audio = self
             .audio
-            .as_ref()
-            .ok_or(Mp4Error::Malformed("MP4 has no audio track"))?;
+            .get(track)
+            .ok_or(Mp4Error::Malformed("MP4 has no such audio track"))?;
         let sample = audio
             .samples
             .get(index)
@@ -311,6 +317,14 @@ fn read_sample_bytes<R: Read + Seek>(
     let mut bytes = vec![0u8; len];
     reader.read_exact(&mut bytes)?;
     Ok(bytes)
+}
+
+/// A language or title label from container metadata, without padding and
+/// with the "undetermined" language code read as no label.
+pub(crate) fn label(bytes: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(bytes);
+    let trimmed = text.trim_matches(|c: char| c == '\0' || c.is_whitespace());
+    (!trimmed.is_empty() && trimmed != "und").then(|| trimmed.to_owned())
 }
 
 /// Converts ISO BMFF length-prefixed NAL units (`1..=4` byte lengths) into
@@ -486,6 +500,18 @@ mod tests {
     }
 
     fn build_aac_track(offset: u32, sample_size: u32) -> Vec<u8> {
+        build_labeled_aac_track(offset, sample_size, &AacLabels::default())
+    }
+
+    #[derive(Default)]
+    struct AacLabels<'a> {
+        track_id: u32,
+        packed_language: u16,
+        extended_language: Option<&'a str>,
+        name: Option<&'a str>,
+    }
+
+    fn build_labeled_aac_track(offset: u32, sample_size: u32, labels: &AacLabels<'_>) -> Vec<u8> {
         let asc = [0x11u8, 0x90];
         let dsi = [0x05, asc.len() as u8, asc[0], asc[1]];
         let mut dec_cfg = vec![0x04, (13 + dsi.len()) as u8, 0x40, 0x15];
@@ -528,20 +554,27 @@ mod tests {
         let mut mdhd = vec![0u8; 8];
         mdhd.extend_from_slice(&48_000u32.to_be_bytes());
         mdhd.extend_from_slice(&0u32.to_be_bytes());
-        mdhd.extend_from_slice(&[0u8; 4]);
+        mdhd.extend_from_slice(&labels.packed_language.to_be_bytes());
+        mdhd.extend_from_slice(&[0u8; 2]);
         let mdhd = full_box(*b"mdhd", 0, 0, &mdhd);
+        let elng = labels.extended_language.map_or_else(Vec::new, |tag| {
+            full_box(*b"elng", 0, 0, &[tag.as_bytes(), b"\0"].concat())
+        });
         let mut hdlr = vec![0u8; 4];
         hdlr.extend_from_slice(b"soun");
         hdlr.extend_from_slice(&[0u8; 12]);
         let hdlr = full_box(*b"hdlr", 0, 0, &hdlr);
-        let mdia = box_of(*b"mdia", &[mdhd, hdlr, minf].concat());
+        let mdia = box_of(*b"mdia", &[mdhd, elng, hdlr, minf].concat());
         let tkhd = tkhd_with_matrix(
-            2,
+            labels.track_id.max(2),
             [0x0001_0000, 0, 0, 0, 0x0001_0000, 0, 0, 0, 0x4000_0000],
             0,
             0,
         );
-        box_of(*b"trak", &[tkhd, mdia].concat())
+        let udta = labels.name.map_or_else(Vec::new, |name| {
+            box_of(*b"udta", &box_of(*b"name", name.as_bytes()))
+        });
+        box_of(*b"trak", &[tkhd, mdia, udta].concat())
     }
 
     #[test]
@@ -574,7 +607,9 @@ mod tests {
         assert_eq!(units[1][0], 0x68);
         assert_eq!(units[2], &[0x65, 0xaa, 0xbb]);
 
-        let audio = index.audio.expect("AAC audio track present");
+        let [audio] = index.audio.as_slice() else {
+            panic!("one AAC audio track expected");
+        };
         assert_eq!(audio.sample_rate, 48_000);
         assert_eq!(audio.channels, 2);
         assert_eq!(
@@ -583,6 +618,62 @@ mod tests {
                 config: vec![0x11, 0x90]
             }
         );
+    }
+
+    #[test]
+    fn every_audio_track_is_listed_with_its_language_and_name() {
+        let standard =
+            build_standard_mp4([0x0001_0000, 0, 0, 0, 0x0001_0000, 0, 0, 0, 0x4000_0000]);
+        let moov_at = standard
+            .windows(4)
+            .position(|kind| kind == b"moov")
+            .expect("moov")
+            - 4;
+        let (head, moov) = standard.split_at(moov_at);
+        // "fra" packed as three 5-bit letters offset from 0x60.
+        let french = (6u16 << 10) | (18 << 5) | 1;
+        let extra = [
+            build_labeled_aac_track(
+                0,
+                0,
+                &AacLabels {
+                    track_id: 3,
+                    packed_language: french,
+                    ..AacLabels::default()
+                },
+            ),
+            build_labeled_aac_track(
+                0,
+                0,
+                &AacLabels {
+                    track_id: 4,
+                    packed_language: french,
+                    extended_language: Some("en-US"),
+                    name: Some("Director"),
+                },
+            ),
+        ]
+        .concat();
+        let moov = box_of(*b"moov", &[&moov[8..], &extra].concat());
+        let index = Mp4Index::parse(&mut Cursor::new([head, &moov].concat())).expect("parses");
+
+        let labels: Vec<_> = index
+            .audio
+            .iter()
+            .map(|track| (track.language.as_deref(), track.title.as_deref()))
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                (None, None),
+                (Some("fra"), None),
+                (Some("en-US"), Some("Director")),
+            ]
+        );
+        assert!(matches!(
+            index.read_audio_packet(&mut Cursor::new(Vec::new()), 3, 0, &mut Vec::new()),
+            Err(Mp4Error::Malformed(_))
+        ));
     }
 
     fn build_fragmented_moov() -> Vec<u8> {
@@ -717,13 +808,13 @@ mod tests {
             .expect("reads fragmented video sample");
         assert_eq!(packet, [0, 0, 0, 1, 0x26, 0x01, 0xaf]);
 
-        let audio = index.audio.as_ref().expect("Opus audio track present");
+        let audio = index.audio.first().expect("Opus audio track present");
         assert_eq!(audio.codec, AudioCodec::Opus);
         assert_eq!(audio.pre_skip, 312);
         assert_eq!(audio.samples.len(), 1);
         let mut audio_pkt = Vec::new();
         index
-            .read_audio_packet(&mut cursor, 0, &mut audio_pkt)
+            .read_audio_packet(&mut cursor, 0, 0, &mut audio_pkt)
             .expect("reads fragmented audio packet");
         assert_eq!(audio_pkt, a_sample);
     }
@@ -1049,6 +1140,6 @@ mod tests {
         let moov = box_of(*b"moov", &[video_trak, other_trak].concat());
         let index = Mp4Index::parse(&mut Cursor::new(moov)).expect("non-media track skipped");
         assert_eq!(index.video.samples.len(), 0);
-        assert!(index.audio.is_none());
+        assert!(index.audio.is_empty());
     }
 }
