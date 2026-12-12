@@ -752,7 +752,9 @@ impl Drawn {
     }
 
     pub(super) fn tell_settled<M: Clone>(&mut self, root: &mut Node<M>, told: &mut Vec<M>) {
-        root.tell_settled(told);
+        if root.sent.subtree_settled_now {
+            root.tell_settled(told);
+        }
         for popup in &mut self.popups {
             if let Some(popover) = popover(root, popup.anchor) {
                 popup.drawn.tell_settled(&mut popover.root, told);

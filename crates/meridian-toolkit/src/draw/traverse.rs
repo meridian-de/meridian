@@ -287,12 +287,17 @@ impl Drawing<'_> {
         let group = *group;
         let saved = self.push_inherited(node, touched(node));
         let mut children_clean = true;
-        for child in node.children.iter_mut().filter(|child| child.sent.listed) {
-            self.node(child, None);
-            children_clean &= child.sent.subtree_clean;
+        let mut children_settled = false;
+        for child in &mut node.children {
+            if child.sent.listed {
+                self.node(child, None);
+                children_clean &= child.sent.subtree_clean;
+            }
+            children_settled |= child.sent.subtree_settled_now;
         }
         self.pop_inherited(saved);
         node.sent.subtree_clean = steady(node) && children_clean;
+        node.sent.subtree_settled_now = node.sent.settled_now || children_settled;
         Some(group)
     }
 
@@ -328,6 +333,11 @@ impl Drawing<'_> {
             && node.children.iter().all(|child| {
                 child.leaving.is_none() && (!child.sent.listed || child.sent.subtree_clean)
             });
+        node.sent.subtree_settled_now = node.sent.settled_now
+            || node
+                .children
+                .iter()
+                .any(|child| child.sent.subtree_settled_now);
         drawn
     }
 
