@@ -13,7 +13,7 @@ use std::{
 };
 
 use ash::{khr, vk};
-use meridian_video::{
+use meridian_media::{
     Quality,
     convert::Converter,
     gpu::{Commands, Gpu, Imported, Readable, Timeline},
@@ -195,7 +195,7 @@ fn a_picture_of_ten_bits_a_sample_comes_back_from_the_decoder_as_it_was() {
     };
     assert_eq!(
         decoder.decode(0, &stream).expect("the picture decodes"),
-        meridian_video::video_decode::DecodeStatus::Accepted
+        meridian_media::video_decode::DecodeStatus::Accepted
     );
     let (taken, number) = decoder.take().expect("a decoded picture");
     assert_eq!(number, 0);

@@ -21,7 +21,7 @@ use meridian_config::{
     Device, Group, Store,
     groups::{DeviceSettings, Power, Privacy},
 };
-use meridian_media::Players;
+use meridian_mpris::Players;
 use meridian_toolkit::{Display, surface::Running};
 
 use crate::{

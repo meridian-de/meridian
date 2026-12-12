@@ -13,7 +13,7 @@
 
 use std::{collections::HashMap, io, os::fd::OwnedFd, time::Duration};
 
-use meridian_video::live::{EncodedFrame, LiveCodecError, LiveVideoEncoder};
+use meridian_media::live::{EncodedFrame, LiveCodecError, LiveVideoEncoder};
 use zbus::zvariant::{OwnedFd as ZbusOwnedFd, Value};
 
 pub use meridian_pipewire::{
@@ -639,7 +639,7 @@ mod tests {
 
     #[test]
     fn encodes_camera_pixels_and_linear_dmabuf_frames() {
-        use meridian_video::live::{LiveEncoderConfig, supported_live_encoders};
+        use meridian_media::live::{LiveEncoderConfig, supported_live_encoders};
         use rustix::fs::{MemfdFlags, memfd_create};
         use std::io::Write;
 
@@ -721,7 +721,7 @@ mod tests {
 
     #[test]
     fn encodes_i420_rgb_and_rejects_short_or_tiled_frames() {
-        use meridian_video::live::{LiveEncoderConfig, supported_live_encoders};
+        use meridian_media::live::{LiveEncoderConfig, supported_live_encoders};
         use rustix::fs::{MemfdFlags, memfd_create};
         use std::io::Write;
 

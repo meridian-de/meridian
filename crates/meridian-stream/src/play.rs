@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use meridian_video::{
+use meridian_media::{
     decode::{DecodeError, Decoder, Fed, cpu::CpuDecoder, v4l2::V4l2},
     gpu::Gpu,
     nal,
@@ -133,7 +133,7 @@ pub(crate) fn available_codecs() -> u32 {
     if has_vulkan_h265 || V4l2::supports(nal::Codec::H265) {
         codecs |= wire::CODEC_H265;
     }
-    if V4l2::supports(nal::Codec::H264) || meridian_video::cpu::available() {
+    if V4l2::supports(nal::Codec::H264) || meridian_media::cpu::available() {
         codecs |= wire::CODEC_H264;
     }
     if codecs == 0 {

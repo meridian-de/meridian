@@ -2,7 +2,7 @@
 //! read back from the GPU.
 
 use crate::support;
-use meridian_video::{
+use meridian_media::{
     convert::Converter,
     gpu::{Commands, Gpu, Imported},
     place::{self, Depth, Matrix, Range},

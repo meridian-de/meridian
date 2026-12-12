@@ -4,7 +4,7 @@ use std::{
 };
 
 use meridian_canvas::Transform;
-use meridian_video::{
+use meridian_media::{
     container::MediaIndex,
     decode::{DecodeBuffers, Decoder, Fed, cpu::CpuDecoder},
 };
@@ -126,7 +126,7 @@ fn try_hardware_poster(
         return Ok(None);
     };
     let largest = index.video.largest_packet_bytes();
-    if let Ok(mut v4l2) = meridian_video::decode::v4l2::V4l2::open(nal_codec, size, largest)
+    if let Ok(mut v4l2) = meridian_media::decode::v4l2::V4l2::open(nal_codec, size, largest)
         && let Ok(poster) = decode_first_poster(&mut v4l2, index, file)
     {
         return Ok(Some(poster));
@@ -139,7 +139,7 @@ fn try_hardware_poster(
         nal_codec,
         &first_packet,
         largest,
-        meridian_video::video_decode::Output::Rgb,
+        meridian_media::video_decode::Output::Rgb,
     ) && let Ok(poster) = decode_first_vulkan_poster(&mut vulkan, index, file)
     {
         return Ok(Some(poster));
@@ -148,7 +148,7 @@ fn try_hardware_poster(
 }
 
 fn decode_first_vulkan_poster(
-    decoder: &mut meridian_video::video_decode::VideoDecoder,
+    decoder: &mut meridian_media::video_decode::VideoDecoder,
     index: &MediaIndex,
     file: &mut std::fs::File,
 ) -> Result<PosterFrame, VideoError> {
@@ -158,7 +158,7 @@ fn decode_first_vulkan_poster(
     let invalid = || VideoError::InvalidDimensions { width, height };
     let stride = planes.planes.first().ok_or_else(invalid)?.2 as usize;
     let raw = decoder.read_back_slot(slot).map_err(|err| {
-        VideoError::Decode(ArcError::new(meridian_video::decode::DecodeError::Gpu(err)))
+        VideoError::Decode(ArcError::new(meridian_media::decode::DecodeError::Gpu(err)))
     })?;
     let rgba = pack_vulkan_rgba(&raw, width, height, stride)?;
     Ok(PosterFrame {
@@ -172,7 +172,7 @@ fn decode_first_vulkan_poster(
 }
 
 fn probe_vulkan_slot(
-    decoder: &mut meridian_video::video_decode::VideoDecoder,
+    decoder: &mut meridian_media::video_decode::VideoDecoder,
     index: &MediaIndex,
     file: &mut std::fs::File,
 ) -> Result<usize, VideoError> {
@@ -334,7 +334,7 @@ fn read_poster_slot(
 }
 
 fn read_dmabuf_poster(
-    planes: &meridian_video::gpu::Planes,
+    planes: &meridian_media::gpu::Planes,
     transform: Transform,
     duration: Duration,
 ) -> Result<PosterFrame, VideoError> {
@@ -436,7 +436,7 @@ mod tests {
 
     #[test]
     fn extract_poster_errors_cleanly_on_missing_file() {
-        let err = extract_poster("/nonexistent/meridian-video-test.mp4");
+        let err = extract_poster("/nonexistent/meridian-media-test.mp4");
         assert!(matches!(err, Err(VideoError::Media(_))));
     }
 
@@ -457,7 +457,7 @@ mod tests {
 
     #[test]
     fn read_poster_slot_reads_linear_dmabuf_nv12() {
-        use meridian_video::{
+        use meridian_media::{
             container::{MediaVideoTrack, VideoCodec},
             decode::DecodeError,
             gpu::Planes,
@@ -528,7 +528,7 @@ mod tests {
 
     #[test]
     fn poll_decoder_until_waits_past_single_slice_for_async_readiness() {
-        use meridian_video::decode::DecodeError;
+        use meridian_media::decode::DecodeError;
         use std::{
             io::Write,
             os::{

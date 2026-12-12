@@ -12,7 +12,7 @@ use std::{
 };
 
 use ash::{khr, vk};
-use meridian_video::gpu::{Gpu, Planes};
+use meridian_media::gpu::{Gpu, Planes};
 
 const XRGB8888: u32 = u32::from_le_bytes(*b"XR24");
 

@@ -42,7 +42,7 @@ meridian-paired.workspace = true
 meridian-protocols = { workspace = true, features = ["client"] }
 meridian-realtime.workspace = true
 meridian-watchdog.workspace = true
-meridian-video.workspace = true
+meridian-media.workspace = true
 meridian-vulkan.workspace = true
 opus.workspace = true
 pipewire = { workspace = true, features = ["v1_2_0"] }

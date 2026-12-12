@@ -10,7 +10,7 @@ use std::{
 };
 
 use meridian_loop::Loop;
-use meridian_media::Players;
+use meridian_mpris::Players;
 use meridian_testing::Bus;
 
 /// Before it answers a read of its player's properties, the player says

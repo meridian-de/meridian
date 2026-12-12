@@ -15,7 +15,7 @@ use std::{
 use ash::vk;
 use wayland_client::protocol::{wl_buffer::WlBuffer, wl_output::Transform, wl_shm};
 
-use meridian_video::{
+use meridian_media::{
     Encoded, Quality,
     convert::Converter,
     cpu::{self, CpuError, Openh264},

@@ -64,8 +64,8 @@ use wayland_protocols::{
     },
 };
 
+use meridian_media::decode::DecodeBuffers;
 use meridian_protocols::stream_workspace::client as protocol;
-use meridian_video::decode::DecodeBuffers;
 
 use protocol::{
     meridian_stream_workspace_v1::{self, MeridianStreamWorkspaceV1},

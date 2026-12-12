@@ -378,7 +378,7 @@ fn safe_image_extension(path: &Path) -> &'static str {
 /// folders off the UI main loop and stages a private copy in the runtime
 /// directory so the UI never opens the untrusted path directly.
 fn stage_shared_icon(app: &str, path: &Path, id: u32, time: i64) -> Option<PathBuf> {
-    let bytes = match meridian_media::cover::read_shared_file(app, path) {
+    let bytes = match meridian_mpris::cover::read_shared_file(app, path) {
         Ok(bytes) => bytes,
         Err(error) => {
             tracing::debug!(

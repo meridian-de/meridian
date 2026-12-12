@@ -49,9 +49,9 @@ jobs:
             -p meridian-canvas -p meridian-config -p meridian-config-derive \
             -p meridian-desktop -p meridian-device -p meridian-dirs \
             -p meridian-files -p meridian-i18n -p meridian-icons \
-            -p meridian-loop -p meridian-motion -p meridian-picture \
-            -p meridian-picture-loader -p meridian-pipewire -p meridian-renderer \
-            -p meridian-text -p meridian-time -p meridian-video -p meridian-vulkan
+            -p meridian-loop -p meridian-media -p meridian-motion \
+            -p meridian-picture -p meridian-picture-loader -p meridian-pipewire \
+            -p meridian-renderer -p meridian-text -p meridian-time -p meridian-vulkan
           cargo doc --no-deps --locked --all-features \
             -p meridian-accent -p meridian-network -p meridian-protocols \
             -p meridian-style

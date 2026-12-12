@@ -211,7 +211,7 @@ fn allocate_shm_buffers(
     let mut buffers = Vec::with_capacity(BUFFERS);
     let mut mapped = Vec::with_capacity(BUFFERS);
     for _ in 0..BUFFERS {
-        let fd: OwnedFd = memfd_create("meridian-video-cpu", MemfdFlags::CLOEXEC)
+        let fd: OwnedFd = memfd_create("meridian-media-cpu", MemfdFlags::CLOEXEC)
             .map_err(|error| failed(device, "creating a shared buffer", io::Error::from(error)))?;
         ftruncate(&fd, length as u64)
             .map_err(|error| failed(device, "sizing a shared buffer", io::Error::from(error)))?;

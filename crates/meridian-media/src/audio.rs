@@ -910,7 +910,7 @@ fn setup_pipewire(
     let latency = format!("{PLAYBACK_QUANTUM}/{}", shared.sample_rate);
     let stream = StreamRc::new(
         core,
-        "meridian-video",
+        "meridian-media",
         properties! {
             *keys::MEDIA_TYPE => "Audio",
             *keys::MEDIA_CATEGORY => "Playback",

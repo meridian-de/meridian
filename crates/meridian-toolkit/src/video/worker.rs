@@ -14,7 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use meridian_video::{
+use meridian_media::{
     audio::{AudioDecoder, AudioOutput},
     clock::{PlaybackClock, clamp_rate},
     container::MediaIndex,
@@ -472,7 +472,7 @@ pub(super) fn open_hardware_first(
 }
 
 pub(super) fn open_decoder_for(
-    codec: meridian_video::container::VideoCodec,
+    codec: meridian_media::container::VideoCodec,
     size: (u32, u32),
     largest: usize,
     first_keyframe: &[u8],
@@ -491,7 +491,7 @@ pub(super) fn open_decoder_for(
 }
 
 pub(super) fn open_vulkan_decoder(
-    codec: meridian_video::nal::Codec,
+    codec: meridian_media::nal::Codec,
     first_keyframe: &[u8],
     largest: usize,
     output: Output,
@@ -512,8 +512,8 @@ pub(super) fn open_vulkan_decoder(
             continue;
         };
         let supported = match codec {
-            meridian_video::nal::Codec::H265 => decoding.h265,
-            meridian_video::nal::Codec::H264 => decoding.h264,
+            meridian_media::nal::Codec::H265 => decoding.h265,
+            meridian_media::nal::Codec::H264 => decoding.h264,
         };
         if !supported {
             continue;
@@ -1351,7 +1351,7 @@ mod tests {
     }
 
     fn make_test_worker(
-        samples: Vec<meridian_video::mp4::VideoSample>,
+        samples: Vec<meridian_media::mp4::VideoSample>,
         decoder: Box<dyn Decoder>,
     ) -> TestHarness {
         use std::io::Write;
@@ -1362,13 +1362,13 @@ mod tests {
         let mut file = tempfile::tempfile().expect("temp video file");
         file.write_all(&[0u8; 16]).expect("write sample bytes");
         let index = MediaIndex {
-            video: meridian_video::container::MediaVideoTrack {
-                codec: meridian_video::container::VideoCodec::H264,
+            video: meridian_media::container::MediaVideoTrack {
+                codec: meridian_media::container::VideoCodec::H264,
                 width: 16,
                 height: 16,
-                orientation: meridian_video::mp4::Orientation::Normal,
+                orientation: meridian_media::mp4::Orientation::Normal,
                 nal_length_size: 0,
-                parameter_sets: meridian_video::nal::ParameterSets::default(),
+                parameter_sets: meridian_media::nal::ParameterSets::default(),
                 parameter_sets_annex_b: Vec::new(),
                 duration: Duration::from_secs(1),
                 samples,
@@ -1465,7 +1465,7 @@ mod tests {
 
         let (reader, mut writer) = UnixStream::pair().expect("socket pair");
         writer.write_all(&[1]).expect("assert ready event");
-        let sample = meridian_video::mp4::VideoSample {
+        let sample = meridian_media::mp4::VideoSample {
             offset: 0,
             size: 4,
             dts: Duration::ZERO,
@@ -1675,9 +1675,9 @@ mod tests {
         }
 
         let mut harness = make_test_worker(Vec::new(), Box::new(StubDecoder));
-        if let Some(&codec) = meridian_video::live::supported_live_encoders().first() {
-            let mut encoder = meridian_video::live::LiveVideoEncoder::open(
-                meridian_video::live::LiveEncoderConfig {
+        if let Some(&codec) = meridian_media::live::supported_live_encoders().first() {
+            let mut encoder = meridian_media::live::LiveVideoEncoder::open(
+                meridian_media::live::LiveEncoderConfig {
                     codec,
                     width: 64,
                     height: 48,
@@ -1703,7 +1703,7 @@ mod tests {
             harness.worker.index.video.width = 64;
             harness.worker.index.video.height = 48;
             harness.worker.index.video.samples = vec![
-                meridian_video::mp4::VideoSample {
+                meridian_media::mp4::VideoSample {
                     offset: 0,
                     size: frame0.data.len() as u32,
                     dts: Duration::ZERO,
@@ -1711,7 +1711,7 @@ mod tests {
                     duration: Duration::from_millis(200),
                     keyframe: true,
                 },
-                meridian_video::mp4::VideoSample {
+                meridian_media::mp4::VideoSample {
                     offset: offset1,
                     size: frame1.data.len() as u32,
                     dts: Duration::from_millis(200),

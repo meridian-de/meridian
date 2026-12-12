@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use meridian_video::{
+use meridian_media::{
     audio::{AudioDecoder, AudioOutput},
     clock::PlaybackClock,
     container::{MediaIndex, VideoCodec},
@@ -240,7 +240,7 @@ pub(super) fn open_remote_source(source: StreamSource) -> Result<OpenedStream, V
 
 pub(super) fn fetch_remote_subtitles(
     source: &StreamSource,
-) -> Result<meridian_video::subtitles::Subtitles, VideoError> {
+) -> Result<meridian_media::subtitles::Subtitles, VideoError> {
     fetch_subtitles(source).map_err(|err| VideoError::Media(ArcError::new(err)))
 }
 

@@ -13,7 +13,7 @@ use std::{
 
 use meridian_config::groups;
 use meridian_locale::tr;
-use meridian_media::Playing;
+use meridian_mpris::Playing;
 use meridian_toolkit::{
     Align, Context, Display, Font, Insets, KeptPicture, Sender, Spring, Timer, View, WidgetLayout,
     WidgetLook, column, empty, icon, label, level, overlay, paint, picture, row,

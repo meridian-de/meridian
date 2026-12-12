@@ -38,7 +38,7 @@ Before a change goes in:
     crates/meridian-dmem/         keeps the focused app's video memory in place
     crates/meridian-displays/     the display layout, shared by the compositor and settings
     crates/meridian-accent/       the accent color, resolved alike by every part
-    crates/meridian-media/        what MPRIS players play
+    crates/meridian-mpris/        what MPRIS players play
     crates/meridian-motion/       the springs animations run on
     crates/meridian-i18n/         the Fluent catalog runtime and parameterized tr! macro
     crates/meridian-locale/       the session's Fluent catalog, default tr! macro and catalog checks

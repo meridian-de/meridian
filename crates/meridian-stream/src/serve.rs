@@ -16,8 +16,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use meridian_media::{nal, place::Range, video::Rate};
 use meridian_paired::List;
-use meridian_video::{nal, place::Range, video::Rate};
 use meridian_watchdog::Heart;
 use snow::HandshakeState;
 use wayland_client::protocol::wl_output::Transform;

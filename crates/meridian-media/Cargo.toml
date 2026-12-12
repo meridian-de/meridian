@@ -3,28 +3,62 @@ name = "meridian-media"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
-description = "What MPRIS players play, for the Meridian shell and lock screen"
+license = "MIT OR Apache-2.0"
+description = "Video and audio decode, encode, container demuxing, HTTP/HLS streaming, and subtitles for Meridian"
 repository.workspace = true
-publish = false
+readme = "README.md"
+keywords = ["media", "video", "audio", "streaming", "meridian"]
+categories = ["multimedia::video", "multimedia::audio", "os::linux-apis"]
+include = ["shaders/*.spv", "shaders/*.comp", "src/**", "LICENSE-MIT", "LICENSE-APACHE", "README.md"]
+autotests = false
+
+[features]
+default = ["video"]
+video = ["dep:ash", "dep:meridian-vulkan", "dep:openh264", "dep:rustix", "dep:wayland-client"]
+audio = ["dep:lewton", "dep:meridian-pipewire", "dep:opus", "dep:pipewire"]
+symphonia = ["dep:symphonia"]
+streaming = ["dep:meridian-network", "dep:ureq", "dep:url"]
 
 [dependencies]
-base64ct.workspace = true
-futures-util = { workspace = true, features = ["std"] }
-meridian-desktop.workspace = true
-meridian-dirs.workspace = true
-meridian-files.workspace = true
-meridian-loop.workspace = true
-meridian-network = { workspace = true, features = ["http"] }
-percent-encoding.workspace = true
-rustix = { workspace = true, features = ["fs"] }
-serde.workspace = true
+ash = { workspace = true, optional = true }
+lewton = { workspace = true, optional = true }
+libc.workspace = true
+meridian-network = { workspace = true, features = ["http"], optional = true }
+meridian-pipewire = { workspace = true, optional = true }
+meridian-vulkan = { workspace = true, optional = true }
+openh264 = { workspace = true, optional = true }
+opus = { workspace = true, optional = true }
+pipewire = { workspace = true, features = ["v1_2_0"], optional = true }
+libloading = "0.8"
+rustix = { workspace = true, features = ["event", "fs"], optional = true }
+symphonia = { workspace = true, optional = true }
+thiserror.workspace = true
 tracing.workspace = true
-zbus.workspace = true
+ureq = { workspace = true, optional = true }
+url = { workspace = true, optional = true }
+wayland-client = { workspace = true, optional = true }
 
 [dev-dependencies]
-meridian-testing.workspace = true
+meridian-glsl.workspace = true
 tempfile.workspace = true
 
 [lints]
 workspace = true
+
+# Each file in tests/ is a module of one binary, linked once. A test that
+# changes what its whole process shares (the environment, limits, what
+# children inherit) is a binary of its own.
+[[test]]
+name = "video"
+path = "tests/main.rs"
+required-features = ["video"]
+
+[[test]]
+name = "compiled"
+path = "tests/compiled.rs"
+required-features = ["video"]
+
+[package.metadata.docs.rs]
+default-features = true
+targets = ["x86_64-unknown-linux-gnu"]
+rustdoc-args = ["--cfg", "docsrs"]

@@ -77,8 +77,9 @@ meridian-locale = { path = "crates/meridian-locale" }
 meridian-log = { path = "crates/meridian-log" }
 meridian-loop = { path = "crates/meridian-loop", version = "0.1.2" }
 meridian-malloc = { path = "crates/meridian-malloc" }
-meridian-media = { path = "crates/meridian-media" }
+meridian-media = { path = "crates/meridian-media", version = "0.1.2" }
 meridian-modem = { path = "crates/meridian-modem" }
+meridian-mpris = { path = "crates/meridian-mpris" }
 meridian-motion = { path = "crates/meridian-motion", version = "0.1.2" }
 meridian-network = { path = "crates/meridian-network", version = "0.1.2" }
 meridian-paired = { path = "crates/meridian-paired" }
@@ -96,7 +97,6 @@ meridian-text = { path = "crates/meridian-text", version = "0.1.2" }
 meridian-time = { path = "crates/meridian-time", version = "0.1.2" }
 meridian-toolkit = { path = "crates/meridian-toolkit", version = "0.1.2" }
 meridian-typing = { path = "crates/meridian-typing" }
-meridian-video = { path = "crates/meridian-video", version = "0.1.2" }
 meridian-words = { path = "crates/meridian-words" }
 meridian-vulkan = { path = "crates/meridian-vulkan", version = "0.1.2" }
 meridian-watchdog = { path = "crates/meridian-watchdog" }

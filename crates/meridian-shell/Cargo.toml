@@ -32,7 +32,7 @@ meridian-icons.workspace = true
 meridian-log.workspace = true
 meridian-loop.workspace = true
 meridian-malloc.workspace = true
-meridian-media.workspace = true
+meridian-mpris.workspace = true
 meridian-modem.workspace = true
 meridian-motion.workspace = true
 meridian-network = { workspace = true, features = ["http"] }

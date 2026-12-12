@@ -124,8 +124,8 @@ fn run() -> Result<(), LoaderError> {
     // the loader works on, counted from files. A decoder that cannot be
     // loaded says so as a picture needs it.
     if kind(&data) == Kind::Heif {
-        let _ = meridian_video::de265::load();
-        let _ = meridian_video::dav1d::load();
+        let _ = meridian_media::de265::load();
+        let _ = meridian_media::dav1d::load();
     }
     let threads = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
     sandbox::enter()?;

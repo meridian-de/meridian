@@ -4,7 +4,7 @@
 
 use std::{collections::VecDeque, fs::File, io, os::fd::AsFd, time::Duration};
 
-use meridian_video::gpu::Planes;
+use meridian_media::gpu::Planes;
 use rustix::event::{PollFd, PollFlags, Timespec};
 use wayland_client::{
     Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum,
