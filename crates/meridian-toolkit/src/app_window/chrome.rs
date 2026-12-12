@@ -20,6 +20,8 @@ pub(super) struct Chrome<'a, M> {
     pub(super) window: &'a AppWindow,
     pub(super) told: Dispatch<M>,
     pub(super) close: Sink<M>,
+    pub(super) sidebar_toggle: Sink<M>,
+    pub(super) sidebar_away: Sink<M>,
     pub(super) info_toggle: Sink<M>,
     pub(super) menu: RefCell<Vec<Vec<MenuItem<M>>>>,
     pub(super) menu_footer: RefCell<Vec<MenuItem<M>>>,
@@ -247,7 +249,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         out: bool,
     ) -> View<M> {
         let docked = left_room > 0.0;
-        let away = self.told.sink(AppWindowMessage::SidebarAway);
+        let away = self.sidebar_away.clone();
         let top = self.panel_top();
         let rows = if narrow {
             away.clone().attach_picked(sidebar)
@@ -437,8 +439,8 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             let panel = away.clone().attach_shortcut(panel, "Escape");
             let panel = away.clone().attach_shortcut(panel, INFO_KEY);
             let panel = if self.sidebars.0.is_some() {
-                self.told
-                    .sink(AppWindowMessage::Sidebar)
+                self.sidebar_toggle
+                    .clone()
                     .attach_shortcut(panel, SIDEBAR_KEY)
             } else {
                 panel

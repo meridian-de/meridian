@@ -55,6 +55,8 @@ pub struct Body<M> {
     pub(super) info: Option<View<M>>,
     pub(super) sidebar_width: Option<(f32, f32)>,
     pub(super) info_width: Option<(f32, f32)>,
+    pub(super) sidebar_hidden_default: bool,
+    pub(super) sidebar_open: Option<(bool, M)>,
     pub(super) info_hidden_default: bool,
     pub(super) info_open: Option<(bool, M)>,
     pub(super) close: Option<M>,
@@ -88,6 +90,8 @@ impl<M> Body<M> {
             info: None,
             sidebar_width: None,
             info_width: None,
+            sidebar_hidden_default: false,
+            sidebar_open: None,
             info_hidden_default: false,
             info_open: None,
             close: None,
@@ -188,6 +192,20 @@ impl<M> Body<M> {
         let min = min.into().0;
         let max = max.into().0;
         self.info_width = Some((min.min(max), max.max(min)));
+        self
+    }
+
+    /// Starts the leading sidebar or list panel hidden on wide windows until toggled.
+    pub fn sidebar_hidden_by_default(mut self) -> Self {
+        self.sidebar_hidden_default = true;
+        self
+    }
+
+    /// Controls whether the leading sidebar or list panel is open; toggling it via
+    /// the toolbar button, window menu, F9, or dismissing a floating sheet sends
+    /// `on_toggle`.
+    pub fn sidebar_open(mut self, open: bool, on_toggle: M) -> Self {
+        self.sidebar_open = Some((open, on_toggle));
         self
     }
 

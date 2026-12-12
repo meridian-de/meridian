@@ -201,7 +201,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
                 } else {
                     tr!("show-sidebar")
                 };
-                MenuItem::with_sink(name, told.sink(AppWindowMessage::Sidebar))
+                MenuItem::with_sink(name, self.sidebar_toggle.clone())
             });
             let info = info.map(|shown| {
                 let name = if shown {
@@ -350,7 +350,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
     }
 
     fn sidebar_button(&self) -> View<M> {
-        let button: View<M> = self.told.sink(AppWindowMessage::Sidebar).attach_press(
+        let button: View<M> = self.sidebar_toggle.clone().attach_press(
             icon_button("sidebar-show-symbolic", tr!("show-sidebar"))
                 .on_toolbar()
                 .into(),

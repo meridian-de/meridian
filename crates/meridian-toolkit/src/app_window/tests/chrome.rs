@@ -1226,3 +1226,98 @@ fn narrow_body_list_scroll_has_top_fade_and_header_clearance() {
         "narrow Body::list scrolled content must start below header clearance >= {expected}, got {content_y}"
     );
 }
+
+#[test]
+fn body_sidebar_hidden_by_default_and_sidebar_open_control_visibility() {
+    use crate::{App, Context, testing::AppDriver};
+
+    struct DefaultHiddenApp {
+        last_open: std::cell::Cell<bool>,
+    }
+
+    impl App for DefaultHiddenApp {
+        type Message = ();
+
+        fn update(&mut self, (): ()) {}
+
+        fn body(&self, cx: &Context) -> Body<()> {
+            self.last_open.set(cx.sidebar_open());
+            Body::sidebar(label("Nav"), Page::new(label("Main")).title("Home"))
+                .sidebar_hidden_by_default()
+        }
+    }
+
+    #[derive(Clone)]
+    enum Msg {
+        Toggle,
+    }
+
+    struct ControlledSidebarApp {
+        open: bool,
+        toggles: usize,
+    }
+
+    impl App for ControlledSidebarApp {
+        type Message = Msg;
+
+        fn update(&mut self, message: Msg) {
+            match message {
+                Msg::Toggle => {
+                    self.toggles += 1;
+                    self.open = !self.open;
+                }
+            }
+        }
+
+        fn body(&self, _: &Context) -> Body<Msg> {
+            Body::sidebar(label("Nav"), Page::new(label("Main")).title("Home"))
+                .sidebar_open(self.open, Msg::Toggle)
+        }
+    }
+
+    let mut hidden_driver = AppDriver::with_size(960.0, 600.0, |_| DefaultHiddenApp {
+        last_open: std::cell::Cell::new(true),
+    });
+    hidden_driver.press("Window Menu");
+    assert!(
+        hidden_driver.shows("Show Sidebar"),
+        "sidebar_hidden_by_default must start hidden on wide windows"
+    );
+    hidden_driver.press("Show Sidebar");
+    assert!(
+        hidden_driver.with(|app| app.last_open.get()),
+        "first toggle must open a default-hidden sidebar"
+    );
+    hidden_driver.shortcut("F9");
+    assert!(
+        !hidden_driver.with(|app| app.last_open.get()),
+        "second toggle must hide the sidebar again"
+    );
+    hidden_driver.press("Window Menu");
+    assert!(hidden_driver.shows("Show Sidebar"));
+
+    let mut driver = AppDriver::with_size(960.0, 600.0, |_| ControlledSidebarApp {
+        open: false,
+        toggles: 0,
+    });
+    driver.press("Window Menu");
+    assert!(driver.shows("Show Sidebar"));
+    driver.press("Show Sidebar");
+    assert_eq!(driver.with(|app| (app.open, app.toggles)), (true, 1));
+    driver.press("Window Menu");
+    assert!(driver.shows("Hide Sidebar"));
+    driver.press("Hide Sidebar");
+    assert_eq!(driver.with(|app| (app.open, app.toggles)), (false, 2));
+
+    driver.shortcut("F9");
+    assert_eq!(driver.with(|app| (app.open, app.toggles)), (true, 3));
+    driver.shortcut("F9");
+    assert_eq!(driver.with(|app| (app.open, app.toggles)), (false, 4));
+
+    driver.resize(420.0, 600.0);
+    driver.press("Show Sidebar");
+    assert_eq!(driver.with(|app| (app.open, app.toggles)), (true, 5));
+
+    driver.shortcut("Escape");
+    assert_eq!(driver.with(|app| (app.open, app.toggles)), (false, 6));
+}
