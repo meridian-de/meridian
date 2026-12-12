@@ -1409,7 +1409,7 @@ impl Tool {
             shown.push(placed(
                 image_part(picture, (part[0], part[1], part[2], part[3]), 0)
                     .min_size(width, height)
-                    .radius(narrow(area.radius)),
+                    .exact_radius(narrow(area.radius)),
                 x,
                 y,
             ));
@@ -1419,7 +1419,7 @@ impl Tool {
             shown.push(placed(
                 empty()
                     .min_size(width, height)
-                    .radius(narrow(area.radius))
+                    .exact_radius(narrow(area.radius))
                     .border(2.0, WHITE),
                 x,
                 y,

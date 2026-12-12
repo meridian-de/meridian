@@ -1083,6 +1083,9 @@ pub(crate) enum CornerScaling {
     Concentric {
         simple: bool,
     },
+    /// Radii are already resolved in logical pixels and must not be scaled
+    /// again by the session corner scale.
+    Exact,
 }
 
 impl Look {
@@ -1127,6 +1130,7 @@ impl Look {
             }
         };
         match scaling {
+            CornerScaling::Exact => self.radii,
             CornerScaling::Concentric { simple } => self.radii.map(|radius| cap(radius, simple)),
             CornerScaling::Scaled { scale, simple } => {
                 let circle = (width - height).abs() < 0.5;

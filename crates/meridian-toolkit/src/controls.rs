@@ -1911,6 +1911,34 @@ mod tests {
     }
 
     #[test]
+    fn exact_radius_passes_through_without_session_corner_scaling() {
+        for (corner_scale, simple_corners) in [
+            (0.0, false),
+            (0.6, false),
+            (1.5, false),
+            (2.0, false),
+            (2.0, true),
+        ] {
+            let styled = Style::new(Choices {
+                corner_scale,
+                simple_corners,
+                ..Choices::default()
+            });
+            let view: View<()> = empty()
+                .min_size(120.0, 80.0)
+                .background([1.0; 4])
+                .exact_radius(23.0)
+                .styled_in(&styled);
+            let rect = rectangles(&drawn_edits(view, 120.0, 80.0))[0];
+            assert!(
+                rect.radii.iter().all(|&r| (r - 23.0).abs() < 1e-4),
+                "scale={corner_scale} simple={simple_corners}: got {:?}",
+                rect.radii
+            );
+        }
+    }
+
+    #[test]
     fn a_list_renders_as_a_flat_block_with_inset_dividers_and_unboxed_drops_them() {
         let dark = style(false);
         let rows = || (0..3).map(|_| empty::<()>().min_size(0.0, 50.0));
