@@ -92,6 +92,10 @@ fn cast(shadow: Shadow) -> Vec<String> {
 fn style(scheme: Scheme) -> Style {
     Style::new(Choices {
         scheme,
+        glass_tint: 0.0,
+        surface_tint: 0.0,
+        corner_scale: 1.0,
+        shadows: true,
         ..Choices::default()
     })
 }

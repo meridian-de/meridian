@@ -24,6 +24,7 @@ pub const GROUPS: &[Kind] = &[
     Kind::of::<groups::Search>(),
     Kind::of::<groups::Shortcuts>(),
     Kind::of::<groups::Sound>(),
+    Kind::of::<groups::StandaloneAppearance>(),
     Kind::of::<groups::Stream>(),
     Kind::of::<groups::Surfaces>(),
     Kind::of::<groups::Themes>(),

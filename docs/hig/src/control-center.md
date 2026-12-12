@@ -55,5 +55,5 @@ typed text.
 ## Along the top
 
 The battery and its level stand at the start of the card's top row, then the
-screenshot, edit, Settings, Lock and power buttons. Notifications follow the
-tiles as rows under a heading with Clear All.
+screenshot, edit, Settings, Lock and power buttons, backed by glass by default.
+Notifications follow the tiles as rows under a heading with Clear All.

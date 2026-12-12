@@ -1156,6 +1156,7 @@ mod tests {
     fn bars_over_a_page_are_glass_casting_the_bars_shadow() {
         let style = Style::new(Choices {
             glass: true,
+            shadows: true,
             ..Choices::default()
         });
         let crumb = Crumb {
@@ -1178,6 +1179,7 @@ mod tests {
     fn bars_over_a_page_without_glass_are_in_a_sidebar_s_shade() {
         let style = Style::new(Choices {
             glass: false,
+            shadows: true,
             ..Choices::default()
         });
         let crumb = Crumb {

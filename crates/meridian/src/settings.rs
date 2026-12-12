@@ -307,9 +307,9 @@ impl Default for Look {
             monospace_font: String::new(),
             icon_theme: "Adwaita".to_owned(),
             accent: meridian_accent::NAMED[0].color,
-            glass_tint: 0.0,
-            surface_tint: 0.0,
-            corner_scale: 1.0,
+            glass_tint: meridian_accent::glass_tint(0.5),
+            surface_tint: meridian_accent::surface_tint(0.5),
+            corner_scale: 1.5,
             simple_corners: false,
             cursor_theme: String::new(),
             cursor_size: 0,
@@ -466,7 +466,7 @@ impl Default for Animations {
         Self {
             enabled: true,
             speed: 1.0,
-            minimize: MinimizeEffect::Scale,
+            minimize: MinimizeEffect::MagicLamp,
             reduced: false,
         }
     }

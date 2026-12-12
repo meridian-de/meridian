@@ -144,7 +144,8 @@ fn a_view_cut_to_its_room_casts_its_shadow_outside_what_it_cuts() {
     let root = canvas.root.sent.group.as_ref().expect("drawn").0;
     assert!(clip_of(root).is_none(), "the shadow cut away");
     let inner = canvas.root.sent.cut.as_ref().expect("cut").0;
-    assert!(clip_of(inner).is_some_and(|clip| clip.radii == [8.0; 4]));
+    let scaled = 8.0 * meridian_style::Choices::default().corner_scale;
+    assert!(clip_of(inner).is_some_and(|clip| clip.radii == [scaled; 4]));
     assert_eq!(
         canvas.root.sent.cut_children,
         [group_of(&canvas.root.children[0])]

@@ -1247,6 +1247,7 @@ mod tests {
         Style::new(Choices {
             scheme: Scheme::Dark,
             glass,
+            shadows: true,
             ..Choices::default()
         })
     }
@@ -1537,6 +1538,7 @@ mod tests {
         let app = Style::new(Choices {
             scheme: Scheme::Dark,
             app: true,
+            shadows: true,
             ..Choices::default()
         });
         assert!(!app.glass);
@@ -1715,7 +1717,8 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
         };
-        let expected = meridian_style::control_radius(super::LEVEL);
+        let expected = (meridian_style::control_radius(super::LEVEL) * dark.corner_scale)
+            .min(super::LEVEL / (2.0 * meridian_style::CONTINUOUS));
         let normal = rectangles(0.5, 1.0);
         assert_eq!(normal.len(), 2);
         assert_eq!(normal[0].color[3], 0.15);

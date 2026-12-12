@@ -627,7 +627,7 @@ fn the_dock_is_told_how_round_windows_are() {
     } = docked();
     let heard = dock.heard();
     let corners = |radius: i32| move |told: &Told| matches!(told, Told::Corners { app_id, radius: told } if app_id == "left" && *told == radius);
-    heard.wait_for("left round", corners(15));
+    heard.wait_for("left round", corners(23));
     let mark = heard.mark();
     session.maximize(left.id, Switch::On);
     session.settle();
@@ -635,7 +635,7 @@ fn the_dock_is_told_how_round_windows_are() {
     let mark = heard.mark();
     session.maximize(left.id, Switch::Off);
     session.settle();
-    heard.wait_since(mark, "left round again", corners(15));
+    heard.wait_since(mark, "left round again", corners(23));
 }
 
 #[test]
@@ -1100,21 +1100,25 @@ fn a_window_coming_back_out_of_its_icon_casts_its_shadow_no_further_than_at_rest
             .max()
             .unwrap_or(0)
     };
-    let at_rest = reach(&session.screenshot(), window.y);
+    let middle = window.x + window.width / 2;
+    let rest = session.screenshot();
+    let at_rest = reach(&rest, window.y);
+    let titlebar = rest.pixel(middle, window.y + 4);
     session.minimize(window.id, Switch::On);
     session.settle();
     session.request(Request::Focus(window.id));
-    let white = |pixel: [u8; 3]| pixel.iter().all(|&channel| channel > 240);
-    let middle = window.x + window.width / 2;
     let deadline = Instant::now() + Duration::from_secs(4);
     let mut seen = 0;
     while Instant::now() < deadline && seen < 5 {
         let shot = session.screenshot();
         // Its top while it still pours out of the icon, below where it
-        // rests: found from above, as below it white breaks around the
-        // title.
+        // rests: found from above, as below it the titlebar breaks around
+        // the title.
         let Some(top) = (window.y - 10..window.y + window.height)
-            .find(|&y| white(shot.pixel(middle, y)) && white(shot.pixel(middle, y + 4)))
+            .find(|&y| {
+                close_to(shot.pixel(middle, y), titlebar)
+                    && close_to(shot.pixel(middle, y + 4), titlebar)
+            })
             .filter(|&top| top >= window.y + 10)
         else {
             continue;

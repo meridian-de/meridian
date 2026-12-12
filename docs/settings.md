@@ -144,7 +144,9 @@ found besides the apps), `shortcuts` (each action's shortcuts where they
 differ from those in [shortcuts](shortcuts.md), commands of one's own on
 shortcuts, and the shortcuts apps were allowed), `sound` (the volume keys' step and slider, louder
 than 100%, the sound theme, whether alerts and apps' bells are heard, how
-loud the desktop's sounds are, vibration), `stream` (asking
+loud the desktop's sounds are, vibration), `standalone-appearance` (corner
+size and simple corners for toolkit apps running under another compositor),
+`stream` (asking
 before each stream, live previews, the computer streamed from last), `surfaces`
 (accent tint on opaque surfaces, tint strength, and soft shadows), `themes`
 (the theme of GTK 3 apps, the icons, the cursor of each style and its
@@ -182,9 +184,29 @@ the same look over XSETTINGS.
 
 The portal also tells some groups whole, each under `org.meridian.GROUP`
 with its keys named as in its file: `appearance`, `fonts`, `glass`,
-`motion`, `themes` and `wallpaper-accent`, and of `panel` only the clock's
-keys. Apps built on Meridian's toolkit read the desktop's settings there
-when they run in a sandbox, whose settings folder is the app's own, or
+`motion`, `surfaces`, `themes` and `wallpaper-accent`, and of `panel` only the
+clock's keys. Apps built on Meridian's toolkit read the desktop's settings
+there when they run in a sandbox, whose settings folder is the app's own, or
 where `~/.config/meridian` is not there. Read so, they cannot be changed.
 No other group is told, and the panel's applets keep their settings to
 themselves.
+
+### Standalone appearance on another compositor
+
+When a toolkit app runs under another compositor whose Settings portal does
+not serve `org.meridian.appearance`, color scheme and accent color still
+follow the portal's `org.freedesktop.appearance` keys. Corner shape does not
+read `appearance.toml`, so machines running more than one session keep
+independent settings. Without a file of its own, corners default to
+`default` (15 px window corners) with circular arcs (`simple-corners = true`).
+Create `~/.config/meridian/standalone-appearance.toml` (honoring
+`$XDG_CONFIG_HOME/meridian/standalone-appearance.toml`) to override them:
+
+```toml
+# ~/.config/meridian/standalone-appearance.toml
+corners = "large"
+simple-corners = false
+```
+
+Invalid syntax or values log a warning and fall back to the standalone
+defaults (`corners = "default"`, `simple-corners = true`).

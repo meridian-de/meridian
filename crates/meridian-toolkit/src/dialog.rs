@@ -1394,6 +1394,7 @@ mod tests {
         let style = Style::new(Choices {
             scheme: Scheme::Dark,
             glass: false,
+            shadows: true,
             ..Choices::default()
         });
         let dialog: View<()> = super::dialog("Properties", (), crate::view::empty())
@@ -1488,6 +1489,7 @@ mod tests {
         let style = Style::new(Choices {
             scheme: Scheme::Dark,
             app: true,
+            shadows: true,
             ..Choices::default()
         });
         let toast: View<()> = super::toast("Saved", ()).into();

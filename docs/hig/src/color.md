@@ -52,11 +52,12 @@ page floats inset from the window's edges and casts the bars' shadow too;
 floating over a narrow window, it casts the cards'. The
 grays carry a trace of the accent's hue, so they lean its way.
 
-The person can tint these surfaces further with the accent, apart from the
-glass's own tint: the window's ground, the sidebar, raised parts and what
-floats, each mixed with up to {{#include values.txt:surface-tint}} of the
-accent, while text and hairlines keep their colors. An app names its
-surfaces by their part and gets the tint with them.
+These surfaces are tinted further with the accent by default at 50% strength
+(configurable or turned off in Settings, apart from the glass's own tint): the
+window's ground, the sidebar, raised parts and what floats, each mixed with up
+to {{#include values.txt:surface-tint}} of the accent, while text and hairlines
+keep their colors. An app names its surfaces by their part and gets the tint
+with them.
 
 A hairline, between groups and round an overlay, is
 {{#include values.txt:line}} of the text's color.

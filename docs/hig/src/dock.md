@@ -17,8 +17,8 @@ Dodge mode.
 
 ## Look
 
-The dock has the panel's styles, all but App Color. Its default is Floating Bar: a plate the
-size of its icons, {{#include shell-values.txt:dock-radius}} round. In any
+The dock has the panel's styles, all but App Color. Its default is Floating Islands:
+each group of applets on a separate plate, {{#include shell-values.txt:dock-radius}} round. In any
 style it can span its whole edge, its applets set at its start, middle or
 end.
 

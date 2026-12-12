@@ -139,7 +139,7 @@ impl Default for Dock {
             visibility: DockVisibility::Always,
             edge_landscape: DockEdge::Bottom,
             edge_portrait: DockEdge::Bottom,
-            style: EdgeStyle::FloatingBar,
+            style: EdgeStyle::Floating,
             solid_color: "#000000".to_owned(),
             icon_size: 48,
             current_workspace_only: false,
@@ -613,9 +613,8 @@ impl Default for Windows {
             overview_hides_top_bar: false,
             overview_hides_dock: false,
             overview_shows_desktop_icons: true,
-            // Read from the window's edge inwards on each side; the
-            // maximize button is where snap layouts open.
-            button_layout: "appmenu:minimize,maximize,close".to_owned(),
+            // Read from the window's edge inwards on each side.
+            button_layout: "appmenu:close".to_owned(),
         }
     }
 }
@@ -1142,7 +1141,7 @@ impl Default for ControlCenter {
             ]),
             visible_rows: 4,
             tint_tiles: true,
-            top_row_glass: false,
+            top_row_glass: true,
             auto_brightness_placed: false,
             mobile_data_placed: false,
             airplane_mode_placed: false,
@@ -1810,8 +1809,8 @@ impl Default for Wallpaper {
             picture: String::new(),
             dark_picture: String::new(),
             placement: Placement::Zoomed,
-            color: "#023c88".to_owned(),
-            second_color: "#5789ca".to_owned(),
+            color: "#0d5c63".to_owned(),
+            second_color: "#2e8b93".to_owned(),
             shading: Shading::Solid,
         }
     }
@@ -2060,7 +2059,7 @@ impl Default for Motion {
         Self {
             animations: true,
             speed: 1.0,
-            minimize_effect: MinimizeEffect::Scale,
+            minimize_effect: MinimizeEffect::MagicLamp,
             reduced_motion: false,
         }
     }
@@ -2075,9 +2074,9 @@ impl Group for Motion {
 #[serde(rename_all = "kebab-case")]
 pub enum MinimizeEffect {
     /// Shrunk into it.
-    #[default]
     Scale,
     /// Bent down into it, as through a funnel, when the icon is below.
+    #[default]
     MagicLamp,
 }
 
@@ -2117,7 +2116,7 @@ impl Default for Glass {
             clarity: 0.5,
             refraction: 0.5,
             refraction_outward: false,
-            tint: false,
+            tint: true,
             tint_strength: 0.5,
         }
     }
@@ -2147,9 +2146,9 @@ pub struct Surfaces {
 impl Default for Surfaces {
     fn default() -> Self {
         Self {
-            tint: false,
+            tint: true,
             tint_strength: 0.5,
-            shadows: true,
+            shadows: false,
         }
     }
 }
@@ -2194,7 +2193,7 @@ impl Default for Appearance {
             accent: Accent::Teal,
             accent_from_wallpaper: false,
             shell_dark: false,
-            corners: Corners::Default,
+            corners: Corners::Large,
             simple_corners: false,
         }
     }
@@ -2202,6 +2201,30 @@ impl Default for Appearance {
 
 impl Group for Appearance {
     const NAME: &'static str = "appearance";
+}
+
+/// Corner shape for toolkit apps running under another compositor, where
+/// the Settings portal does not serve `org.meridian.appearance`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Keys)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct StandaloneAppearance {
+    /// How round corners are: windows and every part in them.
+    pub corners: Corners,
+    /// Corners are circular arcs, not curves easing into their sides.
+    pub simple_corners: bool,
+}
+
+impl Default for StandaloneAppearance {
+    fn default() -> Self {
+        Self {
+            corners: Corners::Default,
+            simple_corners: true,
+        }
+    }
+}
+
+impl Group for StandaloneAppearance {
+    const NAME: &'static str = "standalone-appearance";
 }
 
 /// How round corners are, each step a share of the radii parts are drawn

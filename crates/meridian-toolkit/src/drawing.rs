@@ -134,17 +134,20 @@ impl Look {
 
 impl Default for Look {
     fn default() -> Self {
+        let defaults = meridian_style::Choices::default();
         Self {
             hinting: Hinting::default(),
             icon_theme: String::from("hicolor"),
-            accent: meridian_style::Choices::default().accent,
+            accent: defaults.accent,
             pace: Pace::default(),
             glass: [1.0; 4],
-            clarity: meridian_style::Choices::default().glass_clarity,
-            refraction: meridian_style::Choices::default().glass_refraction,
-            bend: meridian_renderer::glass::pane::Bend::Inward,
-            corner_scale: 1.0,
-            simple_corners: false,
+            clarity: defaults.glass_clarity,
+            refraction: defaults.glass_refraction,
+            bend: meridian_renderer::glass::pane::Bend::outward_if(
+                defaults.glass_refraction_outward,
+            ),
+            corner_scale: defaults.corner_scale,
+            simple_corners: defaults.simple_corners,
         }
     }
 }
