@@ -473,6 +473,7 @@ pub(crate) struct Sent {
     pub(crate) settled_cookies: Vec<(meridian_canvas::Channel, u32)>,
     pub(crate) settled_armed: bool,
     pub(crate) settled_now: bool,
+    pub(crate) subtree_settled_now: bool,
     pub(crate) content: Vec<(NodeId, NodeData)>,
     pub(crate) ring_group: Option<(NodeId, NodeData)>,
     pub(crate) ring: Option<(NodeId, NodeData)>,
@@ -1668,6 +1669,9 @@ impl<M> Node<M> {
     where
         M: Clone,
     {
+        if !std::mem::take(&mut self.sent.subtree_settled_now) {
+            return;
+        }
         if std::mem::take(&mut self.sent.settled_now)
             && let Some(message) = self.handlers.get().and_then(|h| h.settled.clone())
         {

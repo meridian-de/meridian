@@ -734,3 +734,49 @@ fn offset_velocity_and_on_settled_carry_velocity_and_deliver_cookie_message() {
     let _ = never_drawn.draw(None);
     assert_eq!(never_drawn.tell_settled(), []);
 }
+
+#[test]
+fn tell_settled_skips_clean_trees_and_preserves_preorder_and_deferred_delivery() {
+    let mut plain = Canvas::new(
+        crate::column![
+            empty().min_size(40.0, 20.0).key(1),
+            empty().min_size(40.0, 20.0).key(2),
+        ]
+        .into(),
+    );
+    let _ = plain.draw(None);
+    assert!(
+        !plain.root.sent.subtree_settled_now,
+        "views without on_settled leave subtree_settled_now clear"
+    );
+    assert_eq!(plain.tell_settled(), []);
+
+    let tree: View<u8> = crate::column![
+        crate::column![empty().min_size(20.0, 20.0).key(10).on_settled(2_u8)]
+            .key(1)
+            .on_settled(1_u8),
+        empty().min_size(20.0, 20.0).key(20).on_settled(3_u8),
+    ]
+    .into();
+    let mut root = crate::draw::drawn(tree, 200.0, 100.0);
+    assert!(root.sent.subtree_settled_now);
+    let mut told = Vec::new();
+    root.tell_settled(&mut told);
+    assert_eq!(told, [1, 2, 3]);
+    assert!(!root.sent.subtree_settled_now);
+    assert!(!root.children[0].sent.subtree_settled_now);
+    assert!(!root.children[1].sent.subtree_settled_now);
+
+    // Drawing again before tell_settled runs (e.g. hidden surface) preserves
+    // pending delivery even when the second draw hits the subtree_clean path.
+    let mut deferred =
+        Canvas::new(crate::column![empty().min_size(20.0, 20.0).key(30).on_settled(())].into());
+    let _ = deferred.draw(None);
+    let _ = deferred.draw(None);
+    assert!(deferred.root.sent.subtree_settled_now);
+    assert_eq!(deferred.tell_settled(), [()]);
+    assert!(!deferred.root.sent.subtree_settled_now);
+    let _ = deferred.draw(None);
+    assert!(!deferred.root.sent.subtree_settled_now);
+    assert_eq!(deferred.tell_settled(), []);
+}
