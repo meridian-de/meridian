@@ -338,6 +338,44 @@ pub(super) struct RunOptions {
     pub auto_play: bool,
 }
 
+pub(super) fn apply_mute_command(
+    shared: &SharedState,
+    audio_output: Option<&AudioOutput>,
+    muted: bool,
+) {
+    shared.muted.store(muted, Ordering::Release);
+    if let Some(output) = audio_output {
+        output.set_muted(muted);
+    }
+    shared.signal();
+}
+
+pub(super) fn apply_volume_command(
+    shared: &SharedState,
+    audio_output: Option<&AudioOutput>,
+    volume: f32,
+) {
+    let clamped = shared.set_volume(volume);
+    if let Some(output) = audio_output {
+        output.set_volume(clamped);
+    }
+    shared.signal();
+}
+
+pub(super) fn apply_rate_command(
+    shared: &SharedState,
+    clock: &mut PlaybackClock,
+    audio_output: Option<&AudioOutput>,
+    rate: f32,
+) {
+    let clamped = shared.set_rate(rate);
+    clock.set_rate(clamped, Instant::now());
+    if let Some(output) = audio_output {
+        output.set_rate(clamped);
+    }
+    shared.signal();
+}
+
 pub(super) fn run<R: MediaStream>(
     index: MediaIndex,
     mut stream: R,
@@ -360,18 +398,40 @@ pub(super) fn run<R: MediaStream>(
             return;
         }
     };
-    let (audio_track, audio_decoder, audio_output, initial_audio_cursor) =
+    let start_at = options.start_at;
+    let auto_play = options.auto_play;
+    let mut worker = init_worker(index, stream, decoder, pusher, shared, commands, options);
+    if start_at > Duration::ZERO {
+        worker.seek_to(start_at, None);
+    } else {
+        worker.present_initial_frame();
+    }
+    if auto_play && !worker.stopped && !worker.shared.has_error() {
+        let _ = worker.handle_command(Command::Play);
+    }
+    worker.event_loop();
+}
+
+fn init_worker<R: MediaStream>(
+    index: MediaIndex,
+    mut stream: R,
+    decoder: Box<dyn Decoder>,
+    pusher: FramePusher,
+    shared: Arc<SharedState>,
+    commands: Receiver<Command>,
+    options: RunOptions,
+) -> Worker<R> {
+    let (audio_track, audio_decoder, audio_output, audio_cursor) =
         open_audio_track(&index, &mut stream, 0, &options.media_name, &shared);
     shared
         .has_audio
         .store(audio_output.is_some(), Ordering::Release);
     shared.set_active_audio_track(audio_track);
-
     let (release_tx, release_rx) = mpsc::channel();
     let now = Instant::now();
     let mut clock = PlaybackClock::new(Duration::ZERO);
     clock.set_rate(shared.rate(), now);
-    let mut worker = Worker {
+    Worker {
         index,
         stream,
         media_name: options.media_name,
@@ -387,7 +447,7 @@ pub(super) fn run<R: MediaStream>(
         audio_decoder,
         audio_output,
         video_cursor: 0,
-        audio_cursor: initial_audio_cursor,
+        audio_cursor,
         pending_frame: None,
         playing: false,
         stopped: false,
@@ -398,16 +458,7 @@ pub(super) fn run<R: MediaStream>(
         audio_buf: Vec::new(),
         pcm_buf: Vec::new(),
         shm_buf: Vec::new(),
-    };
-    if options.start_at > Duration::ZERO {
-        worker.seek_to(options.start_at, None);
-    } else {
-        worker.present_initial_frame();
     }
-    if options.auto_play && !worker.stopped && !worker.shared.has_error() {
-        let _ = worker.handle_command(Command::Play);
-    }
-    worker.event_loop();
 }
 
 pub(super) fn open_hardware_first(
@@ -670,16 +721,7 @@ impl<R: MediaStream> Worker<R> {
         match command {
             Command::Play => self.cmd_play(),
             Command::Pause => {
-                let now = Instant::now();
-                let pos = self.master_clock();
-                self.clock.seek(pos, now);
-                self.clock.pause(now);
-                self.playing = false;
-                self.shared.playing.store(false, Ordering::Release);
-                if let Some(output) = &self.audio_output {
-                    output.set_paused(true);
-                }
-                self.shared.signal();
+                self.cmd_pause();
                 true
             }
             Command::Seek(target, generation) => {
@@ -687,28 +729,20 @@ impl<R: MediaStream> Worker<R> {
                 true
             }
             Command::SetMuted(muted) => {
-                self.shared.muted.store(muted, Ordering::Release);
-                if let Some(output) = &self.audio_output {
-                    output.set_muted(muted);
-                }
-                self.shared.signal();
+                apply_mute_command(&self.shared, self.audio_output.as_ref(), muted);
                 true
             }
             Command::SetVolume(volume) => {
-                let clamped = self.shared.set_volume(volume);
-                if let Some(output) = &self.audio_output {
-                    output.set_volume(clamped);
-                }
-                self.shared.signal();
+                apply_volume_command(&self.shared, self.audio_output.as_ref(), volume);
                 true
             }
             Command::SetRate(rate) => {
-                let clamped = self.shared.set_rate(rate);
-                self.clock.set_rate(clamped, Instant::now());
-                if let Some(output) = &self.audio_output {
-                    output.set_rate(clamped);
-                }
-                self.shared.signal();
+                apply_rate_command(
+                    &self.shared,
+                    &mut self.clock,
+                    self.audio_output.as_ref(),
+                    rate,
+                );
                 true
             }
             Command::SelectAudioTrack(track_idx) => {
@@ -719,6 +753,19 @@ impl<R: MediaStream> Worker<R> {
             Command::SelectQuality(_) => true,
             Command::Stop => false,
         }
+    }
+
+    fn cmd_pause(&mut self) {
+        let now = Instant::now();
+        let pos = self.master_clock();
+        self.clock.seek(pos, now);
+        self.clock.pause(now);
+        self.playing = false;
+        self.shared.playing.store(false, Ordering::Release);
+        if let Some(output) = &self.audio_output {
+            output.set_paused(true);
+        }
+        self.shared.signal();
     }
 
     fn cmd_play(&mut self) -> bool {

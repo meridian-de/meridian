@@ -969,21 +969,14 @@ fn open_hls_player(
 }
 
 #[cfg(feature = "streaming")]
-fn install_swapped_stream(
+fn start_swapped_worker(
     inner: &VideoPlayerInner,
     opened: stream::OpenedStream,
     media_name: String,
     start_at: Duration,
     auto_play: bool,
-) {
-    let _ = inner
-        .commands
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .send(Command::Stop);
-    drop(inner.worker.borrow_mut().take());
-    inner.shared.clear_error();
-    let started = match opened {
+) -> Result<(Sender<Command>, JoinHandle<()>), VideoError> {
+    match opened {
         stream::OpenedStream::Container { index, reader } => {
             *inner.transform.borrow_mut() =
                 Transform::from_wire(index.video.orientation.transform_wire()).unwrap_or_default();
@@ -1027,8 +1020,25 @@ fn install_swapped_stream(
                 },
             )
         }
-    };
-    match started {
+    }
+}
+
+#[cfg(feature = "streaming")]
+fn install_swapped_stream(
+    inner: &VideoPlayerInner,
+    opened: stream::OpenedStream,
+    media_name: String,
+    start_at: Duration,
+    auto_play: bool,
+) {
+    let _ = inner
+        .commands
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .send(Command::Stop);
+    drop(inner.worker.borrow_mut().take());
+    inner.shared.clear_error();
+    match start_swapped_worker(inner, opened, media_name, start_at, auto_play) {
         Ok((commands, worker)) => {
             *inner
                 .commands
