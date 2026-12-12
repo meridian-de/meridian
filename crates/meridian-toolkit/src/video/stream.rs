@@ -360,30 +360,65 @@ pub(super) fn run_hls(
     let initial_rendition = pick_default_rendition(&renditions);
     let mut audio_stream = open_rendition_stream(&stream, &renditions, initial_rendition);
     if !renditions.is_empty() {
-        let tracks = audio_tracks_from_renditions(&renditions);
         let mut catalog = shared
             .catalog
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        catalog.audio_tracks = tracks;
+        catalog.audio_tracks = audio_tracks_from_renditions(&renditions);
         catalog.active_audio_track = initial_rendition;
     }
-    if options.start_at > Duration::ZERO {
-        stream.seek(options.start_at);
+    let start_at = options.start_at;
+    let auto_play = options.auto_play;
+    if start_at > Duration::ZERO {
+        stream.seek(start_at);
         if let Some(audio) = &mut audio_stream {
-            audio.seek(options.start_at);
+            audio.seek(start_at);
         }
     }
+    let mut worker = init_hls_worker(
+        stream,
+        audio_stream,
+        renditions,
+        initial_rendition,
+        pusher,
+        shared,
+        commands,
+        options,
+    );
+    if start_at > Duration::ZERO {
+        worker.seek_to(start_at, None);
+    } else {
+        worker.present_initial_frame();
+    }
+    if auto_play && !worker.stopped && !worker.shared.has_error() {
+        let _ = worker.handle_command(Command::Play);
+    }
+    worker.event_loop();
+}
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "worker constructor bundles independent channel and stream handles"
+)]
+fn init_hls_worker(
+    stream: HlsStream,
+    audio_stream: Option<HlsStream>,
+    renditions: Vec<(usize, Rendition)>,
+    active_rendition: Option<usize>,
+    pusher: FramePusher,
+    shared: Arc<SharedState>,
+    commands: Receiver<Command>,
+    options: HlsRunOptions,
+) -> HlsWorker {
     let (release_tx, release_rx) = mpsc::channel();
     let now = Instant::now();
     let mut clock = PlaybackClock::new(options.start_at);
     clock.set_rate(shared.rate(), now);
-    let mut worker = HlsWorker {
+    HlsWorker {
         stream,
         audio_stream,
         renditions,
-        active_rendition: initial_rendition,
+        active_rendition,
         media_name: options.media_name,
         pusher,
         shared,
@@ -408,16 +443,7 @@ pub(super) fn run_hls(
         last_notify: now,
         pcm_buf: Vec::new(),
         shm_buf: Vec::new(),
-    };
-    if options.start_at > Duration::ZERO {
-        worker.seek_to(options.start_at, None);
-    } else {
-        worker.present_initial_frame();
     }
-    if options.auto_play && !worker.stopped && !worker.shared.has_error() {
-        let _ = worker.handle_command(Command::Play);
-    }
-    worker.event_loop();
 }
 
 fn pick_default_rendition(renditions: &[(usize, Rendition)]) -> Option<usize> {
@@ -613,16 +639,7 @@ impl HlsWorker {
         match command {
             Command::Play => self.cmd_play(),
             Command::Pause => {
-                let now = Instant::now();
-                let pos = self.master_clock();
-                self.clock.seek(pos, now);
-                self.clock.pause(now);
-                self.playing = false;
-                self.shared.playing.store(false, Ordering::Release);
-                if let Some(output) = &self.audio_output {
-                    output.set_paused(true);
-                }
-                self.shared.signal();
+                self.cmd_pause();
                 true
             }
             Command::Seek(target, generation) => {
@@ -630,28 +647,24 @@ impl HlsWorker {
                 true
             }
             Command::SetMuted(muted) => {
-                self.shared.muted.store(muted, Ordering::Release);
-                if let Some(output) = &self.audio_output {
-                    output.set_muted(muted);
-                }
-                self.shared.signal();
+                super::worker::apply_mute_command(&self.shared, self.audio_output.as_ref(), muted);
                 true
             }
             Command::SetVolume(volume) => {
-                let clamped = self.shared.set_volume(volume);
-                if let Some(output) = &self.audio_output {
-                    output.set_volume(clamped);
-                }
-                self.shared.signal();
+                super::worker::apply_volume_command(
+                    &self.shared,
+                    self.audio_output.as_ref(),
+                    volume,
+                );
                 true
             }
             Command::SetRate(rate) => {
-                let clamped = self.shared.set_rate(rate);
-                self.clock.set_rate(clamped, Instant::now());
-                if let Some(output) = &self.audio_output {
-                    output.set_rate(clamped);
-                }
-                self.shared.signal();
+                super::worker::apply_rate_command(
+                    &self.shared,
+                    &mut self.clock,
+                    self.audio_output.as_ref(),
+                    rate,
+                );
                 true
             }
             Command::SelectAudioTrack(idx) => {
@@ -664,6 +677,19 @@ impl HlsWorker {
             }
             Command::Stop => false,
         }
+    }
+
+    fn cmd_pause(&mut self) {
+        let now = Instant::now();
+        let pos = self.master_clock();
+        self.clock.seek(pos, now);
+        self.clock.pause(now);
+        self.playing = false;
+        self.shared.playing.store(false, Ordering::Release);
+        if let Some(output) = &self.audio_output {
+            output.set_paused(true);
+        }
+        self.shared.signal();
     }
 
     fn cmd_play(&mut self) -> bool {

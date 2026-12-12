@@ -338,6 +338,79 @@ fn solid_rect(rect: Rect, radius: f32, color: Color) -> NodeData {
     })
 }
 
+struct BarPalette {
+    bar_width: f32,
+    gap: f32,
+    height: f32,
+    corner: f32,
+    min_h: f32,
+    cap_h: f32,
+    bar_color: Color,
+    track_color: Option<Color>,
+    peak_markers: bool,
+    peak_color: Color,
+}
+
+fn push_bar_nodes(
+    nodes: &mut Vec<NodeData>,
+    palette: &BarPalette,
+    idx: usize,
+    value: f32,
+    peak: f32,
+) {
+    let x = idx as f32 * (palette.bar_width + palette.gap);
+    if let Some(track) = palette.track_color {
+        nodes.push(solid_rect(
+            Rect {
+                x,
+                y: 0.0,
+                width: palette.bar_width,
+                height: palette.height,
+            },
+            palette.corner,
+            track,
+        ));
+    }
+    let bar_h =
+        (palette.min_h + (palette.height - palette.min_h) * value).clamp(0.0, palette.height);
+    nodes.push(solid_rect(
+        Rect {
+            x,
+            y: palette.height - bar_h,
+            width: palette.bar_width,
+            height: bar_h,
+        },
+        palette.corner.min(bar_h * 0.5),
+        palette.bar_color,
+    ));
+    if palette.peak_markers {
+        // Keep peak node count fixed so scene edits update nodes in place
+        // without destroying or relisting group children.
+        let color = if peak > 0.001 {
+            palette.peak_color
+        } else {
+            [
+                palette.peak_color[0],
+                palette.peak_color[1],
+                palette.peak_color[2],
+                0.0,
+            ]
+        };
+        let peak_y =
+            (palette.height - peak * palette.height).clamp(0.0, palette.height - palette.cap_h);
+        nodes.push(solid_rect(
+            Rect {
+                x,
+                y: peak_y,
+                width: palette.bar_width,
+                height: palette.cap_h,
+            },
+            palette.corner.min(palette.cap_h * 0.5),
+            color,
+        ));
+    }
+}
+
 pub(crate) fn levels_nodes(spec: &LevelsSpec, place: Place, foreground: Color) -> Vec<NodeData> {
     if place.width <= 0.0 || place.height <= 0.0 {
         return Vec::new();
@@ -347,60 +420,23 @@ pub(crate) fn levels_nodes(spec: &LevelsSpec, place: Place, foreground: Color) -
         return Vec::new();
     }
     let (bar_width, gap) = bar_geometry(place.width, values.len(), spec.spacing);
-    let corner = spec.radius.min(bar_width * 0.5);
-    let bar_color = spec.color.over(foreground);
     let track_color = spec.track_color.map(|paint| paint.over(foreground));
-    let peak_color = spec.peak_color.over(foreground);
-    let min_h = spec.min_bar_height.clamp(0.0, place.height);
-    let cap_h = PEAK_CAP_HEIGHT.min(place.height);
+    let palette = BarPalette {
+        bar_width,
+        gap,
+        height: place.height,
+        corner: spec.radius.min(bar_width * 0.5),
+        min_h: spec.min_bar_height.clamp(0.0, place.height),
+        cap_h: PEAK_CAP_HEIGHT.min(place.height),
+        bar_color: spec.color.over(foreground),
+        track_color,
+        peak_markers: spec.peak_markers,
+        peak_color: spec.peak_color.over(foreground),
+    };
     let per_bar = 1 + usize::from(track_color.is_some()) + usize::from(spec.peak_markers);
     let mut nodes = Vec::with_capacity(values.len() * per_bar);
-
     for (idx, (&value, &peak)) in values.iter().zip(peaks.iter()).enumerate() {
-        let x = idx as f32 * (bar_width + gap);
-        if let Some(track) = track_color {
-            nodes.push(solid_rect(
-                Rect {
-                    x,
-                    y: 0.0,
-                    width: bar_width,
-                    height: place.height,
-                },
-                corner,
-                track,
-            ));
-        }
-        let bar_h = (min_h + (place.height - min_h) * value).clamp(0.0, place.height);
-        nodes.push(solid_rect(
-            Rect {
-                x,
-                y: place.height - bar_h,
-                width: bar_width,
-                height: bar_h,
-            },
-            corner.min(bar_h * 0.5),
-            bar_color,
-        ));
-        if spec.peak_markers {
-            // Keep peak node count fixed so scene edits update nodes in place
-            // without destroying or relisting group children.
-            let color = if peak > 0.001 {
-                peak_color
-            } else {
-                [peak_color[0], peak_color[1], peak_color[2], 0.0]
-            };
-            let peak_y = (place.height - peak * place.height).clamp(0.0, place.height - cap_h);
-            nodes.push(solid_rect(
-                Rect {
-                    x,
-                    y: peak_y,
-                    width: bar_width,
-                    height: cap_h,
-                },
-                corner.min(cap_h * 0.5),
-                color,
-            ));
-        }
+        push_bar_nodes(&mut nodes, &palette, idx, value, peak);
     }
     nodes
 }
