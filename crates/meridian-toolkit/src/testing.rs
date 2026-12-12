@@ -209,7 +209,7 @@ impl<C: Component + 'static> Driver<C> {
             changed |= self.component.poll_internal();
             if changed || !self.described {
                 self.describe();
-            } else if !had_messages {
+            } else if !self.drain_commands() && !had_messages {
                 return;
             }
         }
@@ -1061,7 +1061,14 @@ impl<C: Component + 'static> Driver<C> {
         self.surfaces = laid_out;
         let listed = self.component.subscriptions(&cx);
         self.subscribed.follow(listed, &self.sender);
+        self.drain_commands();
+    }
+
+    fn drain_commands(&mut self) -> bool {
         let commands = std::mem::take(&mut *self.sender.asks().commands.borrow_mut());
+        if commands.is_empty() {
+            return false;
+        }
         for command in commands {
             match command {
                 Command::Focus(key, typing) => {
@@ -1105,6 +1112,7 @@ impl<C: Component + 'static> Driver<C> {
                 Command::ReadClipboardFiles(done) => done(self.clipboard_files.clone()),
             }
         }
+        true
     }
 }
 
@@ -1695,6 +1703,63 @@ mod tests {
         assert!(
             drop_msg.contains("drop_files:") && drop_msg.contains("no drop handler"),
             "got: {drop_msg}"
+        );
+    }
+
+    #[test]
+    fn settle_drains_commands_when_update_changed_returns_false() {
+        #[derive(Clone)]
+        enum Msg {
+            FocusSecond,
+            CopyText,
+            OpenUri,
+        }
+
+        struct SilentCommands {
+            sender: Sender<Msg>,
+        }
+
+        impl App for SilentCommands {
+            type Message = Msg;
+
+            fn update(&mut self, _: Msg) {}
+
+            fn update_changed(&mut self, message: Msg) -> bool {
+                match message {
+                    Msg::FocusSecond => self.sender.focus("second"),
+                    Msg::CopyText => self.sender.copy_text("copied"),
+                    Msg::OpenUri => self.sender.open("https://example.invalid"),
+                }
+                false
+            }
+
+            fn body(&self, _: &Context) -> Body<Msg> {
+                Body::page(Page::new(crate::col![
+                    button("First").on_press(Msg::FocusSecond).key("first"),
+                    button("Second").on_press(Msg::CopyText).key("second"),
+                    button("Open").on_press(Msg::OpenUri).key("open"),
+                ]))
+            }
+        }
+
+        let mut driver = AppDriver::new(|sender| SilentCommands { sender });
+        driver.press("First");
+        assert_eq!(
+            driver.focused().as_deref(),
+            Some("Second"),
+            "focus command must be drained even when update_changed returns false"
+        );
+        driver.press("Second");
+        assert_eq!(
+            driver.clipboard_text(),
+            Some("copied"),
+            "copy_text command must be drained even when update_changed returns false"
+        );
+        driver.press("Open");
+        assert_eq!(
+            driver.opened(),
+            ["https://example.invalid"],
+            "open command must be drained even when update_changed returns false"
         );
     }
 }
