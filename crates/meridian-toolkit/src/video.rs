@@ -15,6 +15,8 @@
 //! ```
 
 mod controls;
+mod inhibit;
+mod mpris;
 mod poster;
 #[cfg(feature = "streaming")]
 mod stream;
@@ -34,7 +36,7 @@ use std::{
     path::Path,
     rc::Rc,
     sync::{
-        Arc, PoisonError,
+        Arc, Mutex, PoisonError,
         atomic::Ordering,
         mpsc::{self, Sender},
     },
@@ -61,6 +63,7 @@ pub use meridian_video::{
 pub use self::stream::{QualityOption, StreamOptions};
 use self::worker::{Command, MediaStream, SharedState, describe_audio_tracks};
 pub use self::{
+    mpris::{MprisIdentity, VideoMetadata},
     poster::{PosterFrame, extract_poster, extract_poster_png},
     subtitles::SubtitleTrackInfo,
 };
@@ -185,12 +188,58 @@ struct VideoPlayerInner {
     sink: FrameSink,
     transform: RefCell<Transform>,
     shared: Arc<SharedState>,
-    commands: RefCell<Sender<Command>>,
+    commands: Arc<Mutex<Sender<Command>>>,
     worker: RefCell<Option<JoinHandle<()>>>,
+    media_name: String,
+    inhibitor: Arc<inhibit::SleepInhibitor>,
+    metadata: Arc<Mutex<(VideoMetadata, u64)>>,
+    mpris: RefCell<Option<mpris::MprisHandle>>,
     #[cfg(feature = "streaming")]
     app_qualities: Option<stream::AppQualities>,
     #[cfg(feature = "streaming")]
     swap_gen: Cell<u64>,
+}
+
+impl VideoPlayerInner {
+    fn new(
+        sink: FrameSink,
+        transform: Transform,
+        shared: Arc<SharedState>,
+        commands: Sender<Command>,
+        worker: JoinHandle<()>,
+        media_name: String,
+        #[cfg(feature = "streaming")] app_qualities: Option<stream::AppQualities>,
+    ) -> Rc<Self> {
+        let inhibitor = Arc::new(inhibit::SleepInhibitor::new(
+            Arc::clone(&shared),
+            media_name.clone(),
+        ));
+        Rc::new(Self {
+            sink,
+            transform: RefCell::new(transform),
+            shared,
+            commands: Arc::new(Mutex::new(commands)),
+            worker: RefCell::new(Some(worker)),
+            media_name,
+            inhibitor,
+            metadata: Arc::new(Mutex::new((VideoMetadata::default(), 0))),
+            mpris: RefCell::new(None),
+            #[cfg(feature = "streaming")]
+            app_qualities,
+            #[cfg(feature = "streaming")]
+            swap_gen: Cell::new(0),
+        })
+    }
+
+    fn mpris_context(&self) -> mpris::MprisContext {
+        mpris::MprisContext {
+            shared: Arc::clone(&self.shared),
+            commands: Arc::clone(&self.commands),
+            inhibitor: Arc::clone(&self.inhibitor),
+            metadata: Arc::clone(&self.metadata),
+            media_name: self.media_name.clone(),
+        }
+    }
 }
 
 impl PartialEq for VideoPlayer {
@@ -381,35 +430,46 @@ impl VideoPlayer {
                 auto_play: false,
             },
         )?;
-        Ok(Self(Rc::new(VideoPlayerInner {
+        Ok(Self(VideoPlayerInner::new(
             sink,
-            transform: RefCell::new(transform),
+            transform,
             shared,
-            commands: RefCell::new(commands),
-            worker: RefCell::new(Some(worker)),
+            commands,
+            worker,
+            media_name.to_owned(),
             #[cfg(feature = "streaming")]
-            app_qualities: None,
-            #[cfg(feature = "streaming")]
-            swap_gen: Cell::new(0),
-        })))
+            None,
+        )))
     }
 
     fn send_cmd(&self, cmd: Command) {
-        let _ = self.0.commands.borrow().send(cmd);
+        let _ = self
+            .0
+            .commands
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .send(cmd);
     }
 
     /// Starts or resumes playback.
     pub fn play(&self) {
+        self.0.shared.stopped.store(false, Ordering::Release);
+        self.0.inhibitor.ensure_started();
         self.send_cmd(Command::Play);
     }
 
     /// Pauses playback at the current frame.
     pub fn pause(&self) {
+        self.0.shared.stopped.store(false, Ordering::Release);
         self.send_cmd(Command::Pause);
     }
 
     /// Stops playback immediately and asks the decode worker thread to exit.
     pub fn stop(&self) {
+        self.0.shared.playing.store(false, Ordering::Release);
+        self.0.shared.buffering.store(false, Ordering::Release);
+        self.0.shared.stopped.store(true, Ordering::Release);
+        self.0.shared.signal();
         self.send_cmd(Command::Stop);
     }
 
@@ -597,6 +657,50 @@ impl VideoPlayer {
         });
     }
 
+    /// Registers this player on the session D-Bus under `org.mpris.MediaPlayer2`
+    /// and `org.mpris.MediaPlayer2.Player`.
+    ///
+    /// Gracefully no-ops when no session bus is reachable. Replacing an active
+    /// registration unregisters the previous name first.
+    pub fn enable_mpris(&self, identity: MprisIdentity) {
+        *self.0.mpris.borrow_mut() = None;
+        let (handle, _) = mpris::MprisHandle::start(self.0.mpris_context(), identity, None);
+        *self.0.mpris.borrow_mut() = Some(handle);
+    }
+
+    /// Sets track metadata advertised over MPRIS (`xesam:title`, `xesam:artist`,
+    /// `xesam:album`, `mpris:artUrl`).
+    pub fn set_metadata(&self, metadata: VideoMetadata) {
+        {
+            let mut slot = self
+                .0
+                .metadata
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            slot.0 = metadata;
+            slot.1 = slot.1.wrapping_add(1);
+        }
+        self.0.shared.signal();
+    }
+
+    /// Attaches a private D-Bus connection for sleep inhibition tests.
+    #[cfg(feature = "testing")]
+    #[doc(hidden)]
+    pub fn attach_inhibit_bus(&self, bus: zbus::Connection) {
+        self.0.inhibitor.attach_bus(bus);
+    }
+
+    /// Starts MPRIS on a private D-Bus connection for tests, returning the claimed bus name.
+    #[cfg(feature = "testing")]
+    #[doc(hidden)]
+    pub fn enable_mpris_on_bus(&self, identity: MprisIdentity, bus: zbus::Connection) -> String {
+        *self.0.mpris.borrow_mut() = None;
+        let (handle, bus_name) =
+            mpris::MprisHandle::start(self.0.mpris_context(), identity, Some(bus));
+        *self.0.mpris.borrow_mut() = Some(handle);
+        bus_name
+    }
+
     /// Applies a [`VideoEvent`] emitted by [`video_player`] or [`Self::controls`].
     pub fn apply(&self, event: VideoEvent) {
         match event {
@@ -716,7 +820,13 @@ impl VideoPlayer {
 
 impl Drop for VideoPlayerInner {
     fn drop(&mut self) {
-        let _ = self.commands.borrow().send(Command::Stop);
+        *self.mpris.borrow_mut() = None;
+        self.inhibitor.shutdown();
+        let _ = self
+            .commands
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .send(Command::Stop);
         // Detach instead of joining on the UI main loop: the worker may be
         // waiting on main-loop dmabuf release callbacks or PipeWire teardown.
         drop(self.worker.borrow_mut().take());
@@ -786,20 +896,20 @@ fn open_container_player(
         sink.pusher(),
         Arc::clone(&shared),
         worker::RunOptions {
-            media_name,
+            media_name: media_name.clone(),
             start_at: options.start_at,
             auto_play: false,
         },
     )?;
-    Ok(VideoPlayer(Rc::new(VideoPlayerInner {
+    Ok(VideoPlayer(VideoPlayerInner::new(
         sink,
-        transform: RefCell::new(transform),
+        transform,
         shared,
-        commands: RefCell::new(commands),
-        worker: RefCell::new(Some(worker)),
+        commands,
+        worker,
+        media_name,
         app_qualities,
-        swap_gen: Cell::new(0),
-    })))
+    )))
 }
 
 #[cfg(feature = "streaming")]
@@ -840,20 +950,20 @@ fn open_hls_player(
         sink.pusher(),
         Arc::clone(&shared),
         stream::HlsRunOptions {
-            media_name,
+            media_name: media_name.clone(),
             start_at: options.start_at,
             auto_play: false,
         },
     )?;
-    Ok(VideoPlayer(Rc::new(VideoPlayerInner {
+    Ok(VideoPlayer(VideoPlayerInner::new(
         sink,
-        transform: RefCell::new(Transform::Normal),
+        Transform::Normal,
         shared,
-        commands: RefCell::new(commands),
-        worker: RefCell::new(Some(worker)),
+        commands,
+        worker,
+        media_name,
         app_qualities,
-        swap_gen: Cell::new(0),
-    })))
+    )))
 }
 
 #[cfg(feature = "streaming")]
@@ -864,7 +974,11 @@ fn install_swapped_stream(
     start_at: Duration,
     auto_play: bool,
 ) {
-    let _ = inner.commands.borrow().send(Command::Stop);
+    let _ = inner
+        .commands
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .send(Command::Stop);
     drop(inner.worker.borrow_mut().take());
     inner.shared.clear_error();
     let started = match opened {
@@ -914,7 +1028,10 @@ fn install_swapped_stream(
     };
     match started {
         Ok((commands, worker)) => {
-            *inner.commands.borrow_mut() = commands;
+            *inner
+                .commands
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = commands;
             *inner.worker.borrow_mut() = Some(worker);
             inner.shared.set_buffering(false, start_at);
             inner.shared.signal();
