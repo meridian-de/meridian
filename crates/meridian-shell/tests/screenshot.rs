@@ -809,6 +809,84 @@ fn a_window_chosen_is_outlined_round_as_it_is() {
     );
 }
 
+fn hovered_window_shot(
+    corners: groups::Corners,
+    simple_corners: bool,
+    fullscreen: bool,
+) -> (Image, i32, i32) {
+    let shots = Shots::start_with(Session::builder().config::<groups::Appearance>(move |a| {
+        a.corners = corners;
+        a.simple_corners = simple_corners;
+    }));
+    let compositor = shots.session.compositor();
+    if fullscreen {
+        compositor.fullscreen(shots.id, true);
+        compositor.settle();
+    }
+    let window = compositor.window(shots.id);
+    shots.open();
+    shots.choose(1);
+    let (mx, my) = (window.x + window.width / 2, window.y + window.height / 2);
+    compositor.move_pointer(mx, my);
+    compositor.settle();
+    (shots.screenshot(), window.x, window.y)
+}
+
+#[test]
+fn window_selection_corners_match_configured_level_and_shape() {
+    let is_bright_green = |[r, g, b]: [u8; 3]| r < 20 && b < 20 && g > 220;
+    let is_white = |[r, g, b]: [u8; 3]| r > 200 && g > 200 && b > 200;
+
+    // Largest (30 px) with continuous vs simple corners:
+    // (12, 12) lies inside r=30 for both shapes, while double-scaled r=60 dims it.
+    let (cont, cx, cy) = hovered_window_shot(groups::Corners::Largest, false, false);
+    assert!(
+        is_bright_green(cont.pixel(cx + 12, cy + 12)),
+        "Largest continuous highlight must not double-scale radius over window corner: {:?}",
+        cont.pixel(cx + 12, cy + 12)
+    );
+    let (simp, sx, sy) = hovered_window_shot(groups::Corners::Largest, true, false);
+    assert!(
+        is_bright_green(simp.pixel(sx + 12, sy + 12)),
+        "Largest simple highlight must not double-scale radius over window corner: {:?}",
+        simp.pixel(sx + 12, sy + 12)
+    );
+
+    // At (25, 0) along the top edge for r=30: simple circular arc (span 30) is already
+    // inside the white outline, whereas continuous superellipse (span 42) is still outside.
+    let simp_edge = simp.pixel(sx + 25, sy);
+    let cont_edge = cont.pixel(cx + 25, cy);
+    let sum = |[r, g, b]: [u8; 3]| u32::from(r) + u32::from(g) + u32::from(b);
+    assert!(
+        sum(simp_edge) > sum(cont_edge) + 120,
+        "simple arc must reach (25, 0) while continuous eases in: simple={simp_edge:?}, continuous={cont_edge:?}"
+    );
+
+    // Small (9 px, simple): (2, 2) lies outside r=9 (hypot(7,7)=9.9 > 9), while
+    // double-scaled r=5.4 places it inside the white outline.
+    let (small, smx, smy) = hovered_window_shot(groups::Corners::Small, true, false);
+    assert!(
+        !is_white(small.pixel(smx + 2, smy + 2)) && !is_bright_green(small.pixel(smx + 2, smy + 2)),
+        "Small highlight corner at (2, 2) must stay outside r=9: {:?}",
+        small.pixel(smx + 2, smy + 2)
+    );
+
+    // Square corners (Corners::None) and fullscreen windows (even under Largest) have r=0:
+    // (1, 1) sits directly on the 2 px white outline.
+    let (none, nx, ny) = hovered_window_shot(groups::Corners::None, false, false);
+    assert!(
+        is_white(none.pixel(nx + 1, ny + 1)),
+        "Corners::None highlight must keep square corner at (1, 1): {:?}",
+        none.pixel(nx + 1, ny + 1)
+    );
+    let (full, fx, fy) = hovered_window_shot(groups::Corners::Largest, false, true);
+    assert!(
+        is_white(full.pixel(fx + 1, fy + 1)),
+        "fullscreen window highlight must keep square corner at (1, 1): {:?}",
+        full.pixel(fx + 1, fy + 1)
+    );
+}
+
 impl Shots {
     fn choose_video(&self) {
         let (x, y) = self.mode_button(1);

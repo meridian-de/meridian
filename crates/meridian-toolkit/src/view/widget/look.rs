@@ -119,6 +119,20 @@ pub trait WidgetLook: Widget {
         })
     }
 
+    /// Rounds all four corners to `radius` logical pixels without scaling by
+    /// the session's corner scale, for shapes whose radius is already resolved
+    /// (such as a compositor-reported window corner radius).
+    #[must_use]
+    fn exact_radius(self, radius: impl Into<Length>) -> Self {
+        let radius = radius.into().0;
+        self.with_view(move |view| {
+            view.looks(move |look| {
+                look.radii = [radius; 4];
+                look.corner_scale = Some(crate::view::CornerScaling::Exact);
+            })
+        })
+    }
+
     /// Its corners as round as `outer`, the radius of what it is in,
     /// less the `gap` between them, so the gap stays even all the way
     /// round: the corner size scales the outer radius alone. A continuous
