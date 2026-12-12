@@ -1,9 +1,6 @@
 //! What a surface last drew, its laid-out views and what they take.
 
-use std::{
-    collections::HashMap,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 /// Delay before hovering a submenu trigger row opens its cascading popup.
 const SUBMENU_OPEN_DELAY: Duration = Duration::from_millis(120);
@@ -29,7 +26,6 @@ use crate::{
     focus::Clip,
     input,
     input::Frame,
-    picture,
     seat::Input,
     surface::{Bounds, Parent, Placement, PopupSurface, Room, Showing},
     tree::{Node, Place, Popover, Rest},
@@ -801,12 +797,7 @@ impl Drawn {
         let faded = {
             let mut fonts = display.shared().fonts.borrow_mut();
             let mut pictures = display.shared().pictures.borrow_mut();
-            let mut asking = picture::Asking {
-                pictures: &mut pictures,
-                asked: HashMap::new(),
-                asked_thumbnails: std::collections::HashSet::new(),
-                asked_bytes: std::collections::HashSet::new(),
-            };
+            let mut asking = self.pictures.begin(&mut pictures);
             let scheme_changed = self.style.is_some_and(|was| was.scheme != style.scheme);
             let mut drawing = Drawing {
                 typesetter: &mut *typesetter,
@@ -849,7 +840,7 @@ impl Drawn {
                 edits.push(Edit::Root(drawn));
                 self.root = drawn;
             }
-            self.pictures.drawn(display, asking);
+            asking.finish(display);
             faded
         };
         self.sent |= !edits.is_empty();
