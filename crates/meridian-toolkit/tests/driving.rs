@@ -863,3 +863,209 @@ fn search_combo_row_return_picks_first_match_and_ignores_empty_matches() {
         "popover should close after Return picks highlighted item"
     );
 }
+
+#[test]
+fn driver_shortcut_populates_latin_keysym_and_text() {
+    use meridian_toolkit::{Keystroke, Keysym};
+
+    #[derive(Default)]
+    struct KeyRecorder {
+        seen: Vec<Keystroke>,
+    }
+
+    impl App for KeyRecorder {
+        type Message = Keystroke;
+
+        fn update(&mut self, key: Keystroke) {
+            self.seen.push(key);
+        }
+
+        fn body(&self, _: &Context) -> Body<Keystroke> {
+            Body::page(Page::new(label("Keys")).title("Keys")).on_key(|key| Some(key.clone()))
+        }
+    }
+
+    let mut app = AppDriver::new(|_| KeyRecorder::default());
+    app.shortcut("a");
+    app.shortcut("<Shift>a");
+    app.shortcut("<Control>s");
+    app.shortcut("space");
+    app.shortcut("plus");
+    app.shortcut("Escape");
+
+    let seen = app.with(|a| a.seen.clone());
+    assert_eq!(seen.len(), 6);
+
+    assert_eq!(seen[0].keysym, Keysym::a);
+    assert_eq!(seen[0].plain, Keysym::a);
+    assert_eq!(seen[0].latin_keysym, Some(Keysym::a));
+    assert_eq!(seen[0].text, "a");
+
+    assert_eq!(seen[1].keysym, Keysym::A);
+    assert_eq!(seen[1].plain, Keysym::a);
+    assert_eq!(seen[1].latin_keysym, Some(Keysym::a));
+    assert_eq!(seen[1].text, "A");
+    assert!(seen[1].modifiers.shift);
+
+    assert_eq!(seen[2].keysym, Keysym::s);
+    assert_eq!(seen[2].plain, Keysym::s);
+    assert_eq!(seen[2].latin_keysym, Some(Keysym::s));
+    assert_eq!(seen[2].text, "");
+    assert!(seen[2].modifiers.control);
+
+    assert_eq!(seen[3].keysym, Keysym::space);
+    assert_eq!(seen[3].latin_keysym, Some(Keysym::space));
+    assert_eq!(seen[3].text, " ");
+
+    assert_eq!(seen[4].keysym, Keysym::plus);
+    assert_eq!(seen[4].latin_keysym, Some(Keysym::plus));
+    assert_eq!(seen[4].text, "+");
+
+    assert_eq!(seen[5].keysym, Keysym::Escape);
+    assert_eq!(seen[5].latin_keysym, None);
+    assert_eq!(seen[5].text, "");
+}
+
+#[test]
+fn non_exhaustive_event_structs_support_default_and_builders() {
+    use meridian_toolkit::{
+        Band, Drag, DragData, DragPhase, DropAction, DropData, DropEvent, DropPhase, Finger,
+        Keystroke, Keysym, Modifiers, Phase, Pinch, Placed, ScrollDelta, ScrollSource,
+    };
+
+    let ctrl = Modifiers {
+        control: true,
+        ..Modifiers::default()
+    };
+    let key = Keystroke::new(Keysym::s)
+        .plain(Keysym::s)
+        .text("s")
+        .modifiers(ctrl)
+        .pressed(true)
+        .repeat(true)
+        .keycode(31)
+        .latin_keysym(Keysym::s);
+    assert_eq!(
+        (
+            key.keysym,
+            key.plain,
+            key.text.as_str(),
+            key.keycode,
+            key.latin_keysym
+        ),
+        (Keysym::s, Keysym::s, "s", 31, Some(Keysym::s))
+    );
+    assert_eq!(Keystroke::default().keysym, Keysym::NoSymbol);
+
+    let pinch = Pinch::new(Phase::Moved, 1.5).x(12.0).y(34.0);
+    assert_eq!(
+        (pinch.phase, pinch.scale, pinch.x, pinch.y),
+        (Phase::Moved, 1.5, 12.0, 34.0)
+    );
+    assert!((Pinch::default().scale - 1.0).abs() < 1e-6);
+
+    let scroll = ScrollDelta::new(1.0, -2.0)
+        .notches(true)
+        .keys(ctrl)
+        .x(5.0)
+        .y(6.0)
+        .source(ScrollSource::Finger);
+    assert_eq!(
+        (scroll.dx, scroll.dy, scroll.notches, scroll.source),
+        (1.0, -2.0, true, ScrollSource::Finger)
+    );
+
+    let band = Band::new([1, 2, 3]).keys(ctrl).ended(true);
+    assert_eq!((band.cells.as_slice(), band.ended), (&[1, 2, 3][..], true));
+
+    let drag = Drag::new(DragPhase::Moved)
+        .finger(Finger::Touch(2))
+        .dx(4.0)
+        .dy(5.0)
+        .x(10.0)
+        .y(20.0)
+        .vx(30.0)
+        .vy(40.0)
+        .keys(ctrl);
+    assert_eq!(
+        (drag.finger, drag.phase, drag.vx, drag.vy),
+        (Finger::Touch(2), DragPhase::Moved, 30.0, 40.0)
+    );
+
+    let place = Placed {
+        x: 1.0,
+        y: 2.0,
+        width: 100.0,
+        height: 50.0,
+    };
+    let drop_ev = DropEvent::new(DragData::Files, DropPhase::Dropped(DropData::Files(vec![])))
+        .action(DropAction::Move)
+        .x(7.0)
+        .y(8.0)
+        .place(place);
+    assert_eq!(
+        (drop_ev.action, drop_ev.x, drop_ev.place),
+        (DropAction::Move, 7.0, place)
+    );
+    assert_eq!(DropEvent::default().phase, DropPhase::Over);
+}
+
+#[test]
+fn non_exhaustive_window_and_output_structs_support_default_and_builders() {
+    use meridian_toolkit::{
+        ColumnResize, ScrollBounds, WindowGeometry, WindowState, canvas::Transform,
+        notifications::NotificationAction, surface::Output,
+    };
+
+    let output = Output::new("eDP-1", 1920, 1080)
+        .description("Built-in")
+        .x(10)
+        .y(20)
+        .transform(Transform::_90)
+        .mode(3840, 2160);
+    assert_eq!(
+        (output.name.as_str(), output.x, output.y, output.mode),
+        ("eDP-1", 10, 20, Some((3840, 2160)))
+    );
+
+    let geom = WindowGeometry::new(800.0, 600.0)
+        .state(WindowState::default().maximized(true))
+        .output(output.clone());
+    assert_eq!(
+        (geom.width, geom.height, geom.state.maximized),
+        (800.0, 600.0, true)
+    );
+    assert_eq!(geom.output, Some(output));
+    assert_eq!(WindowGeometry::default().output, None);
+
+    let col = ColumnResize::new(2, 48.0).ended(true);
+    assert_eq!((col.column, col.wider, col.ended), (2, 48.0, true));
+
+    let action = NotificationAction::new("n1", "reply")
+        .target("thread-1")
+        .reply_text("hello")
+        .activation_token("tok");
+    assert_eq!(
+        (
+            action.id.as_str(),
+            action.action.as_str(),
+            action.target.as_deref(),
+            action.reply_text.as_deref(),
+            action.activation_token.as_deref(),
+        ),
+        ("n1", "reply", Some("thread-1"), Some("hello"), Some("tok"))
+    );
+
+    let bounds = ScrollBounds::new(300.0, 200.0, 500.0);
+    assert_eq!((bounds.max_offset, bounds.at_end), (300.0, true));
+    let custom = ScrollBounds::default()
+        .offset(10.0)
+        .viewport(100.0)
+        .content(400.0)
+        .max_offset(300.0)
+        .at_end(false);
+    assert_eq!(
+        (custom.offset, custom.max_offset, custom.at_end),
+        (10.0, 300.0, false)
+    );
+}

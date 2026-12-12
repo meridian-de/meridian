@@ -168,11 +168,40 @@ impl<M> TreeRow<M> {
 /// A column of a table resized by the edge of its title: how much wider
 /// than as the drag began it is to be, and whether it was let go of.
 #[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct ColumnResize {
     pub column: usize,
     pub wider: f32,
     pub ended: bool,
+}
+
+impl ColumnResize {
+    #[must_use]
+    pub fn new(column: usize, wider: f32) -> Self {
+        Self {
+            column,
+            wider,
+            ended: false,
+        }
+    }
+
+    #[must_use]
+    pub fn column(mut self, column: usize) -> Self {
+        self.column = column;
+        self
+    }
+
+    #[must_use]
+    pub fn wider(mut self, wider: f32) -> Self {
+        self.wider = wider;
+        self
+    }
+
+    #[must_use]
+    pub fn ended(mut self, ended: bool) -> Self {
+        self.ended = ended;
+        self
+    }
 }
 
 /// The column a table is sorted by, and which way.

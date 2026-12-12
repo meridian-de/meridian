@@ -1440,7 +1440,7 @@ impl PartialEq for Pictured {
 }
 
 /// Viewport, content length, and offset of a scroll view along its axis.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 #[non_exhaustive]
 pub struct ScrollBounds {
     pub offset: f32,
@@ -1448,6 +1448,50 @@ pub struct ScrollBounds {
     pub content: f32,
     pub max_offset: f32,
     pub at_end: bool,
+}
+
+impl ScrollBounds {
+    #[must_use]
+    pub fn new(offset: f32, viewport: f32, content: f32) -> Self {
+        let max_offset = (content - viewport).max(0.0);
+        Self {
+            offset,
+            viewport,
+            content,
+            max_offset,
+            at_end: offset >= max_offset - 0.5,
+        }
+    }
+
+    #[must_use]
+    pub fn offset(mut self, offset: f32) -> Self {
+        self.offset = offset;
+        self
+    }
+
+    #[must_use]
+    pub fn viewport(mut self, viewport: f32) -> Self {
+        self.viewport = viewport;
+        self
+    }
+
+    #[must_use]
+    pub fn content(mut self, content: f32) -> Self {
+        self.content = content;
+        self
+    }
+
+    #[must_use]
+    pub fn max_offset(mut self, max_offset: f32) -> Self {
+        self.max_offset = max_offset;
+        self
+    }
+
+    #[must_use]
+    pub fn at_end(mut self, at_end: bool) -> Self {
+        self.at_end = at_end;
+        self
+    }
 }
 
 /// How a [`FrameSink`] maps its buffer onto the widget bounds.
@@ -1513,7 +1557,7 @@ pub(crate) struct Popover<M> {
 
 /// Where a popover went, its top left from its view's, or where a view is
 /// laid out on its surface; and its size, in logical pixels.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Placed {
     pub x: f32,
     pub y: f32,

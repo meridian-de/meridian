@@ -172,7 +172,7 @@ pub fn listed(accelerators: &[String]) -> Vec<Vec<String>> {
         .collect()
 }
 
-fn is_latin(keysym: Keysym) -> bool {
+pub(crate) fn is_latin(keysym: Keysym) -> bool {
     let raw = keysym.raw();
     (0x0020..=0x007e).contains(&raw) || (0x00a0..=0x00ff).contains(&raw)
 }

@@ -263,7 +263,7 @@ impl Notification {
 }
 
 /// An action or inline reply invoked by the user on a notification.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct NotificationAction {
     pub id: String,
@@ -271,6 +271,47 @@ pub struct NotificationAction {
     pub target: Option<String>,
     pub reply_text: Option<String>,
     pub activation_token: Option<String>,
+}
+
+impl NotificationAction {
+    #[must_use]
+    pub fn new(id: impl Into<String>, action: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            action: action.into(),
+            ..Self::default()
+        }
+    }
+
+    #[must_use]
+    pub fn id(mut self, id: impl Into<String>) -> Self {
+        self.id = id.into();
+        self
+    }
+
+    #[must_use]
+    pub fn action(mut self, action: impl Into<String>) -> Self {
+        self.action = action.into();
+        self
+    }
+
+    #[must_use]
+    pub fn target(mut self, target: impl Into<String>) -> Self {
+        self.target = Some(target.into());
+        self
+    }
+
+    #[must_use]
+    pub fn reply_text(mut self, reply_text: impl Into<String>) -> Self {
+        self.reply_text = Some(reply_text.into());
+        self
+    }
+
+    #[must_use]
+    pub fn activation_token(mut self, activation_token: impl Into<String>) -> Self {
+        self.activation_token = Some(activation_token.into());
+        self
+    }
 }
 
 struct Tracked {
