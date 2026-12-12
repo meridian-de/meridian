@@ -301,3 +301,83 @@ fn animated_card_list_glides_outer_card_bounds_and_expander_siblings() {
         "inserting row into animated CardList glides outer card background bounds"
     );
 }
+
+#[test]
+fn holds_folds_short_circuits_non_folding_and_steady_scroll_subtrees() {
+    let plain_view = || -> View<()> {
+        crate::scroll(
+            crate::Axis::Down,
+            crate::column![
+                label("One").min_size(100.0, 40.0),
+                label("Two").min_size(100.0, 40.0),
+                label("Three").min_size(100.0, 40.0),
+            ],
+        )
+        .into()
+    };
+    let mut plain = Canvas::new(plain_view());
+    let _ = plain.draw(None);
+    assert!(!plain.root.holds.folds);
+    plain.root.sent.subtree_clean = false;
+    assert_eq!(
+        crate::draw::animate::mark_starting_folds(&mut plain.root),
+        None
+    );
+    assert_eq!(plain.root.sent.starting_fold, None);
+
+    // Tree containing a closed search_bar above a scrolling list keeps
+    // holds.folds true on the root while short-circuiting the scroll content
+    // and reporting no starting fold during steady scrolling.
+    let mixed_view = |open: bool| -> View<()> {
+        crate::column![
+            crate::search_bar(open, crate::search_entry("", "Find", |_| ())).key("search"),
+            crate::scroll(
+                crate::Axis::Down,
+                crate::column![
+                    label("A").min_size(100.0, 60.0),
+                    label("B").min_size(100.0, 60.0),
+                    label("C").min_size(100.0, 60.0),
+                ],
+            )
+            .key("list"),
+        ]
+        .into()
+    };
+    let mut mixed = Canvas::new(mixed_view(false));
+    let _ = mixed.draw(None);
+    assert!(!mixed.root.holds.folds);
+
+    // Opening the search bar marks a starting fold and animates.
+    let opened = mixed.draw(Some(mixed_view(true)));
+    assert!(
+        opened
+            .iter()
+            .any(|e| matches!(e, Edit::Animate(a) if a.channel == Channel::Bounds)),
+        "opening search_bar still triggers fold animation"
+    );
+    assert_eq!(mixed.root.sent.starting_fold, None);
+    assert!(mixed.root.holds.folds);
+    assert!(!mixed.root.children[1].holds.folds);
+
+    // Steady scroll frame with the open folding bar present reports no starting fold.
+    if let crate::tree::Shown::Scroll(scrolled) = &mut mixed.root.children[1].shown {
+        scrolled.offset = 24.0;
+    }
+    mixed.root.sent.subtree_clean = false;
+    mixed.root.children[1].sent.subtree_clean = false;
+    assert_eq!(
+        crate::draw::animate::mark_starting_folds(&mut mixed.root),
+        None
+    );
+    assert_eq!(mixed.root.sent.starting_fold, None);
+    let _ = mixed.draw(None);
+
+    // Closing the search bar folds via departing even after the child leaves.
+    let closed = mixed.draw(Some(mixed_view(false)));
+    assert!(
+        closed.iter().any(
+            |e| matches!(e, Edit::Animate(a) if a.channel == Channel::Bounds && a.target[3] == 0.0)
+        ),
+        "closing search_bar still folds clip height to 0"
+    );
+}

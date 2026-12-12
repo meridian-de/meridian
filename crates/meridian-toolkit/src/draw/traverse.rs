@@ -298,6 +298,7 @@ impl Drawing<'_> {
         self.pop_inherited(saved);
         node.sent.subtree_clean = steady(node) && children_clean;
         node.sent.subtree_settled_now = node.sent.settled_now || children_settled;
+        node.sent.starting_fold = None;
         Some(group)
     }
 
@@ -338,6 +339,7 @@ impl Drawing<'_> {
                 .children
                 .iter()
                 .any(|child| child.sent.subtree_settled_now);
+        node.sent.starting_fold = None;
         drawn
     }
 

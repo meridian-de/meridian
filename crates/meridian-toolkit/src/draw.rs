@@ -263,11 +263,13 @@ impl Drawing<'_> {
     }
 
     pub(crate) fn root<M>(&mut self, root: &mut Node<M>, fade: Option<Fade>) -> (NodeId, bool) {
+        animate::mark_starting_folds(root);
         let drawn = self.node(root, fade);
         #[cfg(debug_assertions)]
         {
             let afresh = std::mem::replace(&mut self.afresh, true);
             let mark = self.edits.len();
+            animate::mark_starting_folds(root);
             self.node(root, fade);
             assert!(
                 self.edits.len() == mark,
