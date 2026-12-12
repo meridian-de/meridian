@@ -161,7 +161,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             (content, sticky_over)
         } else if page.under_toolbar {
             let pinned_view = page.pinned.map(|pinned| {
-                add_vertical_margin(pinned.align(Align::Fill, Align::Start), bar_clearance, 0.0)
+                add_vertical_margin(align_pinned(pinned), bar_clearance, 0.0)
             });
             let pinned = match (pinned_view, sticky_over) {
                 (Some(p), Some(s)) => Some(crate::overlay![p, s].into()),
@@ -442,9 +442,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
 
     fn stack_with_pinned(pinned: Option<View<M>>, content: View<M>) -> View<M> {
         match pinned {
-            Some(pinned) => {
-                crate::column![pinned.align(Align::Fill, Align::Start), content.expand()].into()
-            }
+            Some(pinned) => crate::column![align_pinned(pinned), content.expand()].into(),
             None => content,
         }
     }
@@ -474,10 +472,18 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             )
             .covered(toolbar);
         match pinned {
-            Some(header) => view.pinned_header(header.align(Align::Fill, Align::Start)),
+            Some(header) => view.pinned_header(align_pinned(header)),
             None => view,
         }
     }
+}
+
+fn align_pinned<M>(mut view: View<M>) -> View<M> {
+    view.layout.align[1] = Align::Start;
+    if let Some(alt) = &mut view.alternate {
+        alt.layout.align[1] = Align::Start;
+    }
+    view
 }
 
 fn add_vertical_margin<M>(mut view: View<M>, top: f32, bottom: f32) -> View<M> {

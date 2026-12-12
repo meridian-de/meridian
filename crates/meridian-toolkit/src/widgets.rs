@@ -518,11 +518,12 @@ impl<M> Scroll<M> {
     /// Pins `header` directly below the top scroll inset so scrolled content
     /// starts and fades below it while the header stays fixed in view.
     pub fn pinned_header(self, header: impl IntoView<M>) -> Self {
-        use crate::view::WidgetLayout as _;
-        Self(
-            self.0
-                .pinned_header(header.into().align(crate::Align::Fill, crate::Align::Start)),
-        )
+        let mut header = header.into();
+        header.layout.align[1] = crate::Align::Start;
+        if let Some(alt) = &mut header.alternate {
+            alt.layout.align[1] = crate::Align::Start;
+        }
+        Self(self.0.pinned_header(header))
     }
 }
 

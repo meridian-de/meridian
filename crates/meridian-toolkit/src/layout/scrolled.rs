@@ -166,6 +166,38 @@ impl<M> Node<M> {
     }
 }
 
+fn lay_out_pinned<M>(
+    scrolled: &Scrolled,
+    rest_children: &mut [Node<M>],
+    whole: Place,
+    typesetter: &mut Typesetter,
+) -> f32 {
+    if scrolled.axis != Axis::Down {
+        return 0.0;
+    }
+    let Some(pinned) = rest_children.first_mut() else {
+        return 0.0;
+    };
+    let top = scrolled.base_covered;
+    let max_h = (whole.height - top).max(0.0);
+    pinned.window = None;
+    pinned.take_shape();
+    let natural_h = pinned
+        .measure(Axis::Down, Some(whole.width), typesetter)
+        .1
+        .min(max_h);
+    pinned.allocate(
+        Place {
+            x: 0.0,
+            y: top,
+            width: whole.width,
+            height: natural_h,
+        },
+        typesetter,
+    );
+    pinned.place.height + pinned.layout.margin.along(Axis::Down)
+}
+
 pub(super) fn lay_out_scrolled<M>(
     scrolled: &mut Scrolled,
     children: &mut [Node<M>],
@@ -176,24 +208,7 @@ pub(super) fn lay_out_scrolled<M>(
         return;
     };
     let Place { width, height, .. } = whole;
-    let pinned_h = if scrolled.axis == Axis::Down
-        && let Some(pinned) = rest_children.first_mut()
-    {
-        let top = scrolled.base_covered;
-        pinned.window = None;
-        pinned.allocate(
-            Place {
-                x: 0.0,
-                y: top,
-                width,
-                height: (height - top).max(0.0),
-            },
-            typesetter,
-        );
-        pinned.place.height + pinned.layout.margin.along(Axis::Down)
-    } else {
-        0.0
-    };
+    let pinned_h = lay_out_pinned(scrolled, rest_children, whole, typesetter);
     scrolled.pinned_height = pinned_h;
     scrolled.covered = scrolled.base_covered + pinned_h;
     scrolled.bar_ends.0 = scrolled.base_bar_start + pinned_h;
