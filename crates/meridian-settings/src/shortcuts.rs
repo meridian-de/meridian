@@ -31,7 +31,7 @@ const fn action(key: &'static str, title: &'static str, group: &'static str) -> 
     }
 }
 
-const ACTIONS: [Action; 56] = [
+const ACTIONS: [Action; 68] = [
     action("close", tr_noop!("close-window"), "windows"),
     action("switch-applications", tr_noop!("switch-windows"), "windows"),
     action(
@@ -95,6 +95,36 @@ const ACTIONS: [Action; 56] = [
         "workspaces",
     ),
     action(
+        "switch-to-workspace-5",
+        tr_noop!("switch-to-workspace-5"),
+        "workspaces",
+    ),
+    action(
+        "switch-to-workspace-6",
+        tr_noop!("switch-to-workspace-6"),
+        "workspaces",
+    ),
+    action(
+        "switch-to-workspace-7",
+        tr_noop!("switch-to-workspace-7"),
+        "workspaces",
+    ),
+    action(
+        "switch-to-workspace-8",
+        tr_noop!("switch-to-workspace-8"),
+        "workspaces",
+    ),
+    action(
+        "switch-to-workspace-9",
+        tr_noop!("switch-to-workspace-9"),
+        "workspaces",
+    ),
+    action(
+        "switch-to-workspace-10",
+        tr_noop!("switch-to-workspace-10"),
+        "workspaces",
+    ),
+    action(
         "switch-to-workspace-last",
         tr_noop!("switch-to-last-workspace"),
         "workspaces",
@@ -127,6 +157,36 @@ const ACTIONS: [Action; 56] = [
     action(
         "move-to-workspace-4",
         tr_noop!("move-window-to-workspace-4"),
+        "workspaces",
+    ),
+    action(
+        "move-to-workspace-5",
+        tr_noop!("move-window-to-workspace-5"),
+        "workspaces",
+    ),
+    action(
+        "move-to-workspace-6",
+        tr_noop!("move-window-to-workspace-6"),
+        "workspaces",
+    ),
+    action(
+        "move-to-workspace-7",
+        tr_noop!("move-window-to-workspace-7"),
+        "workspaces",
+    ),
+    action(
+        "move-to-workspace-8",
+        tr_noop!("move-window-to-workspace-8"),
+        "workspaces",
+    ),
+    action(
+        "move-to-workspace-9",
+        tr_noop!("move-window-to-workspace-9"),
+        "workspaces",
+    ),
+    action(
+        "move-to-workspace-10",
+        tr_noop!("move-window-to-workspace-10"),
         "workspaces",
     ),
     action(

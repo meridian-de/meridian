@@ -56,6 +56,7 @@ types in your layout.
 | --- | --- |
 | Super+Page Up, Super+Alt+Left, Ctrl+Alt+Left | Previous workspace |
 | Super+Page Down, Super+Alt+Right, Ctrl+Alt+Right | Next workspace |
+| Super+1 to Super+9, Super+0 | Workspaces 1 to 10 |
 | Super+Home | First workspace |
 | Super+End | Last workspace |
 | Shift with any of the above | Take the focused window there |

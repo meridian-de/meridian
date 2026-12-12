@@ -202,6 +202,9 @@ pub struct KeySyms {
     /// Latin letter of another layout: what a shortcut naming a letter is
     /// matched against on a layout without Latin letters.
     pub latin: Option<Keysym>,
+    /// The level-1 ASCII digit on layouts where top-row digits require Shift
+    /// (such as AZERTY or Czech), used as a fallback for digit shortcuts.
+    pub shifted_digit: Option<Keysym>,
 }
 
 impl KeySyms {
@@ -394,11 +397,34 @@ impl Keyboard {
                 })
                 .or(Some(first))
         });
+        let shifted_digit = self
+            .keymap
+            .key_get_syms_by_level(code, layout, 1)
+            .first()
+            .copied()
+            .filter(|sym| sym.key_char().is_some_and(|ch| ch.is_ascii_digit()));
         KeySyms {
             modified: self.state.key_get_syms(code).to_vec(),
             raw,
             latin,
+            shifted_digit,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn update_key_for_test(&mut self, code: Keycode, state: KeyState) {
+        let _ = self.update_key(code, state);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn select_layout_for_test(&mut self, layout: u32) {
+        let modifiers = self.modifiers.serialized;
+        let _ = self.set_mask(
+            modifiers.depressed,
+            modifiers.latched,
+            modifiers.locked,
+            layout % self.keymap.num_layouts().max(1),
+        );
     }
 
     fn update_key(&mut self, code: Keycode, state: KeyState) -> Option<Changed> {
