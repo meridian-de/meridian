@@ -631,8 +631,11 @@ impl Focus {
         let modal = modal(root).is_some();
         if modal && !self.in_modal {
             self.outside = self.node;
-        } else if !modal && self.in_modal && self.outside.is_some() {
-            self.node = self.outside.take();
+        } else if !modal && self.in_modal {
+            let outside = self.outside.take();
+            if asked.is_none() && outside.is_some() {
+                self.node = outside;
+            }
         }
         self.in_modal = modal;
         let scope = scope(root);
@@ -2789,6 +2792,79 @@ mod tests {
         assert_eq!(
             tap(&mut focus, &mut root, Keysym::End, false),
             [Told::Pressed(11)]
+        );
+    }
+
+    #[test]
+    fn explicit_focus_request_is_not_overwritten_on_modal_exit() {
+        let page = |show_modal: bool| -> View<Told> {
+            let base = crate::column![
+                empty()
+                    .min_size(10.0, 10.0)
+                    .on_press(Told::Pressed(0))
+                    .key("first"),
+                empty()
+                    .min_size(10.0, 10.0)
+                    .on_press(Told::Pressed(1))
+                    .key("second"),
+            ];
+            let over = show_modal.then(|| {
+                crate::overlay![
+                    empty()
+                        .min_size(10.0, 10.0)
+                        .on_press(Told::Pressed(2))
+                        .autofocus()
+                ]
+                .modal()
+                .key("sheet")
+            });
+            crate::overlay![base, ..over].into()
+        };
+
+        let mut root = Node::new(page(false));
+        let mut typesetter = Typesetter::default();
+        let mut ids = crate::draw::Ids::default();
+        let bounds = Place {
+            x: 0.0,
+            y: 0.0,
+            width: 100.0,
+            height: 100.0,
+        };
+        let mut focus = Focus::default();
+        focus.keyboard(true);
+        let mut told = Vec::new();
+        focus.allocate(&mut root, bounds, &mut typesetter);
+        crate::draw::unseen(&mut root, &mut typesetter, &mut ids);
+        tap(&mut focus, &mut root, Keysym::Tab, false);
+        assert_eq!(
+            tap(&mut focus, &mut root, Keysym::Return, false),
+            [Told::Pressed(0)]
+        );
+
+        // Open modal while first button holds focus.
+        root.update(page(true), &mut Vec::new());
+        focus.allocate(&mut root, bounds, &mut typesetter);
+        crate::draw::unseen(&mut root, &mut typesetter, &mut ids);
+        focus.tell(&mut root, &mut told);
+        assert_eq!(
+            tap(&mut focus, &mut root, Keysym::Return, false),
+            [Told::Pressed(2)]
+        );
+
+        // Close modal and explicitly request focus on the second button.
+        root.update(page(false), &mut Vec::new());
+        focus.allocate(&mut root, bounds, &mut typesetter);
+        crate::draw::unseen(&mut root, &mut typesetter, &mut ids);
+        assert!(root.ask_focus_keyed(crate::view::Key::of("second"), false));
+        focus.tell(&mut root, &mut told);
+        assert_eq!(
+            tap(&mut focus, &mut root, Keysym::Return, false),
+            [Told::Pressed(1)],
+            "explicit focus request must win over restored pre-modal focus"
+        );
+        assert!(
+            focus.outside.is_none(),
+            "pre-modal focus slot must be drained on modal exit"
         );
     }
 }
