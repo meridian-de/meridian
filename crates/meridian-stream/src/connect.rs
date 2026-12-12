@@ -17,11 +17,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use meridian_paired::{List, Machine};
-use meridian_video::{
+use meridian_media::{
     decode::{DecodeError, Decoder, Fed},
     nal,
 };
+use meridian_paired::{List, Machine};
 use rustix::{
     event::{EventfdFlags, PollFd, PollFlags, eventfd, poll},
     io::Errno,
@@ -1790,7 +1790,7 @@ impl Player {
     fn is_size_changed(error: &DecodeError) -> bool {
         matches!(
             error,
-            DecodeError::SizeChanged | DecodeError::Gpu(meridian_video::gpu::GpuError::SizeChanged)
+            DecodeError::SizeChanged | DecodeError::Gpu(meridian_media::gpu::GpuError::SizeChanged)
         )
     }
 

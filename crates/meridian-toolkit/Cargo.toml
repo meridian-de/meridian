@@ -16,9 +16,9 @@ autotests = false
 default = ["own-drawing"]
 own-drawing = ["dep:meridian-renderer", "dep:meridian-vulkan"]
 audio = ["dep:meridian-pipewire", "dep:opus"]
-video = ["audio", "dep:meridian-video"]
-streaming = ["video", "meridian-video/streaming"]
-symphonia = ["meridian-video/symphonia"]
+video = ["audio", "dep:meridian-media"]
+streaming = ["video", "meridian-media/streaming"]
+symphonia = ["meridian-media/symphonia"]
 testing = []
 verify-layout = []
 
@@ -38,6 +38,7 @@ meridian-dirs.workspace = true
 meridian-files.workspace = true
 meridian-i18n.workspace = true
 meridian-loop.workspace = true
+meridian-media = { workspace = true, features = ["audio"], optional = true }
 meridian-motion.workspace = true
 meridian-picture.workspace = true
 meridian-pipewire = { workspace = true, optional = true }
@@ -45,7 +46,6 @@ meridian-protocols = { workspace = true, features = ["client"] }
 meridian-renderer = { workspace = true, optional = true }
 meridian-style = { workspace = true, features = ["settings"] }
 meridian-text.workspace = true
-meridian-video = { workspace = true, features = ["audio"], optional = true }
 meridian-vulkan = { workspace = true, optional = true }
 opus = { workspace = true, optional = true }
 png.workspace = true

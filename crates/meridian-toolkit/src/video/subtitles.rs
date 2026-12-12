@@ -1,7 +1,7 @@
 use std::time::Duration;
 
+use meridian_media::subtitles::Subtitles;
 use meridian_text::Font;
-use meridian_video::subtitles::Subtitles;
 
 use super::VideoError;
 use crate::{

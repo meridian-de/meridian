@@ -47,10 +47,10 @@ use std::{
 };
 
 use meridian_canvas::Transform;
-use meridian_video::container::MediaIndex;
+use meridian_media::container::MediaIndex;
 #[cfg(feature = "streaming")]
-pub use meridian_video::stream::http::{StreamHeaders, StreamSource};
-pub use meridian_video::{
+pub use meridian_media::stream::http::{StreamHeaders, StreamSource};
+pub use meridian_media::{
     clock::{PLAYBACK_RATES, clamp_rate},
     container::VideoCodec,
     live::{
@@ -844,14 +844,14 @@ fn spawn_container_worker<R: MediaStream>(
 ) -> Result<(Sender<Command>, JoinHandle<()>), VideoError> {
     let (commands, rx) = mpsc::channel();
     let worker = thread::Builder::new()
-        .name("meridian-video".to_owned())
+        .name("meridian-media".to_owned())
         .spawn(move || worker::run(index, stream, pusher, shared, rx, options))?;
     Ok((commands, worker))
 }
 
 #[cfg(feature = "streaming")]
 fn spawn_hls_worker(
-    hls: meridian_video::stream::hls::HlsStream,
+    hls: meridian_media::stream::hls::HlsStream,
     pusher: crate::FramePusher,
     shared: Arc<SharedState>,
     options: stream::HlsRunOptions,
@@ -866,7 +866,7 @@ fn spawn_hls_worker(
 #[cfg(feature = "streaming")]
 fn open_container_player(
     index: MediaIndex,
-    reader: meridian_video::stream::http::HttpReader,
+    reader: meridian_media::stream::http::HttpReader,
     media_name: String,
     options: &StreamOptions,
     initial_app_q: Option<usize>,
@@ -916,7 +916,7 @@ fn open_container_player(
 
 #[cfg(feature = "streaming")]
 fn open_hls_player(
-    hls: meridian_video::stream::hls::HlsStream,
+    hls: meridian_media::stream::hls::HlsStream,
     media_name: String,
     options: &StreamOptions,
     initial_app_q: Option<usize>,

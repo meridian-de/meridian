@@ -1,7 +1,7 @@
 //! High-profile H.264 (8x8dct, CABAC, JVT scaling matrices, B-frames) decoded
 //! on the GPU via `VK_KHR_video_decode_h264` and on the CPU via `libavcodec`.
 
-use meridian_video::{
+use meridian_media::{
     avcodec,
     container::VideoCodec,
     decode::{DecodeBuffers, Decoder, cpu::CpuDecoder},
@@ -182,10 +182,10 @@ fn cpu_decoder_drains_more_than_four_frames_without_dropping() {
     for (pts, data) in &packets {
         loop {
             match decoder.feed(*pts, data).expect("feed") {
-                meridian_video::decode::Fed::Accepted | meridian_video::decode::Fed::Skipped => {
+                meridian_media::decode::Fed::Accepted | meridian_media::decode::Fed::Skipped => {
                     break;
                 }
-                meridian_video::decode::Fed::Full => {
+                meridian_media::decode::Fed::Full => {
                     let (slot, out_pts) = decoder
                         .take()
                         .expect("take on full")

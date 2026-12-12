@@ -166,8 +166,8 @@ an app built on it needs (meridian-toolkit, -toolkit-book, -toolkit-demo,
 -config, -config-derive, -desktop, -dirs, -files, -loop, -device, -network,
 -picture, -picture-loader, -pipewire, and -time) are under the MIT license or
 the Apache License 2.0, at your option, in each crate's LICENSE-MIT and
-LICENSE-APACHE, so apps under any license can use them, as is meridian-video,
-which encodes and decodes video. The protocol definitions in
+LICENSE-APACHE, so apps under any license can use them, as is meridian-media,
+which encodes, decodes, and streams video and audio. The protocol definitions in
 `crates/meridian-protocols/protocols/` are under the MIT license written in each,
 as is that crate, so any client or compositor can implement them.
 The word lists in `data/words/` are drawn from

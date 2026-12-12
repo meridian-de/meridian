@@ -1,5 +1,5 @@
-//! Frames of the compositor on the GPU: taken in from dmabufs, converted to
-//! NV12 by a compute shader and encoded through Vulkan Video.
+//! Video and audio decode, encode, container demuxing, HTTP/HLS streaming,
+//! subtitles, and GPU pixel-format conversion for Meridian.
 
 #[cfg(feature = "audio")]
 pub mod audio;

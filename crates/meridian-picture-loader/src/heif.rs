@@ -13,7 +13,7 @@ use std::{
     },
 };
 
-use meridian_video::{
+use meridian_media::{
     dav1d::{Dav1d, Dav1dError},
     de265::{De265, De265Error},
     planes::{Colour, Planes},
@@ -743,11 +743,11 @@ fn check_hevc_sps(unit: &[u8], item: u32, max_pixels: u32) -> Result<(), HeifErr
         return Ok(());
     }
     let nal_type = (unit[0] >> 1) & 0x3F;
-    if nal_type != meridian_video::h265::SPS {
+    if nal_type != meridian_media::h265::SPS {
         return Ok(());
     }
     let (width, height) =
-        meridian_video::h265::sps_size(unit).map_err(|_| HeifError::Coding(item))?;
+        meridian_media::h265::sps_size(unit).map_err(|_| HeifError::Coding(item))?;
     let pixels = u64::from(width) * u64::from(height);
     if width == 0 || height == 0 || pixels > u64::from(max_pixels) {
         return Err(HeifError::Size { width, height });
@@ -1023,7 +1023,7 @@ mod tests {
         }
         write_ue(&mut bits, width);
         write_ue(&mut bits, height);
-        let mut nal = vec![meridian_video::h265::SPS << 1, 1];
+        let mut nal = vec![meridian_media::h265::SPS << 1, 1];
         for chunk in bits.chunks(8) {
             let mut byte = 0u8;
             for (i, &bit) in chunk.iter().enumerate() {

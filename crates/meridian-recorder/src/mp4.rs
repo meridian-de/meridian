@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use meridian_video::nal::Codec;
+use meridian_media::nal::Codec;
 
 const VIDEO_TRACK: u32 = 1;
 const AUDIO_TRACK: u32 = 2;

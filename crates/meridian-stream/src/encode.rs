@@ -14,7 +14,7 @@ use std::{
 };
 
 use ash::vk;
-use meridian_video::{
+use meridian_media::{
     Quality,
     convert::Converter,
     cpu::{self, CpuError, Openh264},

@@ -15,7 +15,7 @@ use std::{
     time::Duration,
 };
 
-use meridian_video::clock::PLAYBACK_RATES;
+use meridian_media::clock::PLAYBACK_RATES;
 use zbus::{
     fdo,
     object_server::SignalEmitter,

@@ -12,7 +12,7 @@ use std::{path::PathBuf, process::ExitCode};
 
 use clap::{Parser, ValueEnum};
 
-use meridian_video::place::Area;
+use meridian_media::place::Area;
 
 use crate::{
     capture::Source,
@@ -26,7 +26,7 @@ enum Quality {
     Standard,
 }
 
-impl From<Quality> for meridian_video::Quality {
+impl From<Quality> for meridian_media::Quality {
     fn from(quality: Quality) -> Self {
         match quality {
             Quality::High => Self::High,

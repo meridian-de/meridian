@@ -49,7 +49,7 @@ Five Cargo features control optional dependency boundaries:
   `video::extract_poster_png`), camera portal and PipeWire capture
   (`meridian_toolkit::camera`), and realtime video codecs
   (`video::LiveVideoEncoder`, `video::LiveVideoDecoder`) backed by
-  `meridian-video` and PipeWire.
+  `meridian-media` and PipeWire.
 - `testing` (opt-in, for `[dev-dependencies]`): exposes
   `meridian_toolkit::testing` (`AppDriver` and `Driver`) for headless tests
   without a compositor or GPU.

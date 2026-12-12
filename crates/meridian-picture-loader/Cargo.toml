@@ -20,7 +20,7 @@ image = { workspace = true, features = ["bmp", "gif", "ico", "jpeg", "png", "tif
 jxl-oxide.workspace = true
 landlock.workspace = true
 libc.workspace = true
-meridian-video.workspace = true
+meridian-media.workspace = true
 moxcms.workspace = true
 resvg = { workspace = true, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
 rustix = { workspace = true, features = ["process", "thread"] }

@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use meridian_video::gpu::Planes;
+use meridian_media::gpu::Planes;
 
 use crate::net::wire::WantedDisplay;
 use rustix::{

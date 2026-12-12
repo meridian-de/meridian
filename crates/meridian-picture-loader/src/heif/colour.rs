@@ -1,6 +1,6 @@
 //! A decoded picture's luma and chroma made sRGB pixels.
 
-use meridian_video::planes::{Chroma, Colour, Plane, Planes, Siting};
+use meridian_media::planes::{Chroma, Colour, Plane, Planes, Siting};
 use moxcms::{
     CicpColorPrimaries, CicpProfile, ColorProfile, Layout, MatrixCoefficients,
     TransferCharacteristics, TransformOptions,

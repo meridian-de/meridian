@@ -1,14 +1,14 @@
 [package]
-name = "meridian-video"
+name = "meridian-media"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license = "MIT OR Apache-2.0"
-description = "Frames of the Meridian compositor converted and encoded on the GPU through Vulkan Video"
+description = "Video and audio decode, encode, container demuxing, HTTP/HLS streaming, and subtitles for Meridian"
 repository.workspace = true
 readme = "README.md"
-keywords = ["video", "vulkan", "h264", "av1", "meridian"]
-categories = ["multimedia::video", "os::linux-apis"]
+keywords = ["media", "video", "audio", "streaming", "meridian"]
+categories = ["multimedia::video", "multimedia::audio", "os::linux-apis"]
 include = ["shaders/*.spv", "shaders/*.comp", "src/**", "LICENSE-MIT", "LICENSE-APACHE", "README.md"]
 autotests = false
 

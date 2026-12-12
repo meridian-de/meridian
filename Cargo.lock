@@ -3313,6 +3313,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "meridian-media"
+version = "0.1.2"
+dependencies = [
+ "ash",
+ "lewton",
+ "libc",
+ "libloading",
+ "meridian-glsl",
+ "meridian-network",
+ "meridian-pipewire",
+ "meridian-vulkan",
+ "openh264",
+ "opus",
+ "pipewire",
+ "rustix 1.1.6",
+ "symphonia",
+ "tempfile",
+ "thiserror",
+ "tracing",
+ "ureq",
+ "url",
+ "wayland-client",
+]
+
+[[package]]
 name = "meridian-modem"
 version = "0.1.2"
 dependencies = [
@@ -3397,8 +3422,8 @@ dependencies = [
  "jxl-oxide",
  "landlock",
  "libc",
+ "meridian-media",
  "meridian-picture",
- "meridian-video",
  "moxcms",
  "resvg",
  "rustix 1.1.6",
@@ -3517,9 +3542,9 @@ dependencies = [
  "drm",
  "gbm",
  "hound",
+ "meridian-media",
  "meridian-pipewire",
  "meridian-testing",
- "meridian-video",
  "openh264",
  "opus",
  "pipewire",
@@ -3702,11 +3727,11 @@ dependencies = [
  "meridian-locale",
  "meridian-log",
  "meridian-loop",
+ "meridian-media",
  "meridian-paired",
  "meridian-protocols",
  "meridian-realtime",
  "meridian-testing",
- "meridian-video",
  "meridian-vulkan",
  "meridian-watchdog",
  "opus",
@@ -3837,6 +3862,7 @@ dependencies = [
  "meridian-files",
  "meridian-i18n",
  "meridian-loop",
+ "meridian-media",
  "meridian-motion",
  "meridian-picture",
  "meridian-pipewire",
@@ -3845,7 +3871,6 @@ dependencies = [
  "meridian-style",
  "meridian-testing",
  "meridian-text",
- "meridian-video",
  "meridian-vulkan",
  "opus",
  "png",
@@ -3888,31 +3913,6 @@ dependencies = [
  "wayland-client",
  "wayland-protocols-misc",
  "xkbcommon",
-]
-
-[[package]]
-name = "meridian-video"
-version = "0.1.2"
-dependencies = [
- "ash",
- "lewton",
- "libc",
- "libloading",
- "meridian-glsl",
- "meridian-network",
- "meridian-pipewire",
- "meridian-vulkan",
- "openh264",
- "opus",
- "pipewire",
- "rustix 1.1.6",
- "symphonia",
- "tempfile",
- "thiserror",
- "tracing",
- "ureq",
- "url",
- "wayland-client",
 ]
 
 [[package]]
