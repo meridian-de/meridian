@@ -24,13 +24,48 @@ pub(super) enum Panel<M> {
 
 /// Logical dimensions, compositor state, and active output reported by
 /// [`Body::on_window_change`].
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 #[non_exhaustive]
 pub struct WindowGeometry {
     pub width: f32,
     pub height: f32,
     pub state: WindowState,
     pub output: Option<crate::surface::Output>,
+}
+
+impl WindowGeometry {
+    #[must_use]
+    pub fn new(width: f32, height: f32) -> Self {
+        Self {
+            width,
+            height,
+            ..Self::default()
+        }
+    }
+
+    #[must_use]
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = width;
+        self
+    }
+
+    #[must_use]
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = height;
+        self
+    }
+
+    #[must_use]
+    pub fn state(mut self, state: WindowState) -> Self {
+        self.state = state;
+        self
+    }
+
+    #[must_use]
+    pub fn output(mut self, output: crate::surface::Output) -> Self {
+        self.output = Some(output);
+        self
+    }
 }
 
 /// What an [`App`](crate::App) window shows: a single [`Page`]

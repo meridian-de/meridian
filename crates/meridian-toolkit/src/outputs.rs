@@ -22,7 +22,7 @@ pub(crate) const VERSIONS: std::ops::RangeInclusive<u32> = 4..=4;
 
 /// A display, where it is among the others and as wide and tall as
 /// surfaces on it are laid out.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Output {
     /// Its connector's, as `eDP-1`.
@@ -37,6 +37,66 @@ pub struct Output {
     pub transform: Transform,
     /// Current physical mode `(width, height)` in pixels, once reported.
     pub mode: Option<(i32, i32)>,
+}
+
+impl Output {
+    #[must_use]
+    pub fn new(name: impl Into<String>, width: i32, height: i32) -> Self {
+        Self {
+            name: name.into(),
+            width,
+            height,
+            ..Self::default()
+        }
+    }
+
+    #[must_use]
+    pub fn name(mut self, name: impl Into<String>) -> Self {
+        self.name = name.into();
+        self
+    }
+
+    #[must_use]
+    pub fn description(mut self, description: impl Into<String>) -> Self {
+        self.description = description.into();
+        self
+    }
+
+    #[must_use]
+    pub fn x(mut self, x: i32) -> Self {
+        self.x = x;
+        self
+    }
+
+    #[must_use]
+    pub fn y(mut self, y: i32) -> Self {
+        self.y = y;
+        self
+    }
+
+    #[must_use]
+    pub fn width(mut self, width: i32) -> Self {
+        self.width = width;
+        self
+    }
+
+    #[must_use]
+    pub fn height(mut self, height: i32) -> Self {
+        self.height = height;
+        self
+    }
+
+    #[must_use]
+    pub fn transform(mut self, transform: Transform) -> Self {
+        self.transform = transform;
+        self
+    }
+
+    #[must_use]
+    pub fn mode(mut self, width: i32, height: i32) -> Self {
+        self.mode = Some((width, height));
+        self
+    }
 }
 
 /// What an output was told last, and what of it is in effect since the

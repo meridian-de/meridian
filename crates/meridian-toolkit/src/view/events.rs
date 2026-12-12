@@ -37,6 +37,82 @@ pub struct Keystroke {
     pub latin_keysym: Option<Keysym>,
 }
 
+impl Default for Keystroke {
+    fn default() -> Self {
+        Self {
+            keysym: Keysym::NoSymbol,
+            plain: Keysym::NoSymbol,
+            text: String::new(),
+            modifiers: Modifiers::default(),
+            pressed: false,
+            repeat: false,
+            keycode: 0,
+            latin_keysym: None,
+        }
+    }
+}
+
+impl Keystroke {
+    /// Creates a pressed keystroke for `keysym` with `plain` set to `keysym`.
+    #[must_use]
+    pub fn new(keysym: Keysym) -> Self {
+        Self {
+            keysym,
+            plain: keysym,
+            pressed: true,
+            ..Self::default()
+        }
+    }
+
+    #[must_use]
+    pub fn keysym(mut self, keysym: Keysym) -> Self {
+        self.keysym = keysym;
+        self
+    }
+
+    #[must_use]
+    pub fn plain(mut self, plain: Keysym) -> Self {
+        self.plain = plain;
+        self
+    }
+
+    #[must_use]
+    pub fn text(mut self, text: impl Into<String>) -> Self {
+        self.text = text.into();
+        self
+    }
+
+    #[must_use]
+    pub fn modifiers(mut self, modifiers: Modifiers) -> Self {
+        self.modifiers = modifiers;
+        self
+    }
+
+    #[must_use]
+    pub fn pressed(mut self, pressed: bool) -> Self {
+        self.pressed = pressed;
+        self
+    }
+
+    #[must_use]
+    pub fn repeat(mut self, repeat: bool) -> Self {
+        self.repeat = repeat;
+        self
+    }
+
+    #[must_use]
+    pub fn keycode(mut self, keycode: u32) -> Self {
+        self.keycode = keycode;
+        self
+    }
+
+    #[must_use]
+    pub fn latin_keysym(mut self, latin_keysym: Keysym) -> Self {
+        self.latin_keysym = Some(latin_keysym);
+        self
+    }
+}
+
 /// The modifiers held as a key is pressed.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct Modifiers {
@@ -154,10 +230,56 @@ pub struct Pinch {
     pub y: f32,
 }
 
+impl Default for Pinch {
+    fn default() -> Self {
+        Self {
+            phase: Phase::Down,
+            scale: 1.0,
+            x: 0.0,
+            y: 0.0,
+        }
+    }
+}
+
+impl Pinch {
+    #[must_use]
+    pub fn new(phase: Phase, scale: f32) -> Self {
+        Self {
+            phase,
+            scale,
+            ..Self::default()
+        }
+    }
+
+    #[must_use]
+    pub fn phase(mut self, phase: Phase) -> Self {
+        self.phase = phase;
+        self
+    }
+
+    #[must_use]
+    pub fn scale(mut self, scale: f32) -> Self {
+        self.scale = scale;
+        self
+    }
+
+    #[must_use]
+    pub fn x(mut self, x: f32) -> Self {
+        self.x = x;
+        self
+    }
+
+    #[must_use]
+    pub fn y(mut self, y: f32) -> Self {
+        self.y = y;
+        self
+    }
+}
+
 /// The wheel or a touchpad scrolling over a view, rightward and down: by
 /// notches of a wheel, else by logical pixels, with the modifiers held,
 /// and where on the surface the pointer is.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 #[non_exhaustive]
 pub struct ScrollDelta {
     pub dx: f32,
@@ -167,6 +289,59 @@ pub struct ScrollDelta {
     pub x: f32,
     pub y: f32,
     pub source: ScrollSource,
+}
+
+impl ScrollDelta {
+    #[must_use]
+    pub fn new(dx: f32, dy: f32) -> Self {
+        Self {
+            dx,
+            dy,
+            ..Self::default()
+        }
+    }
+
+    #[must_use]
+    pub fn dx(mut self, dx: f32) -> Self {
+        self.dx = dx;
+        self
+    }
+
+    #[must_use]
+    pub fn dy(mut self, dy: f32) -> Self {
+        self.dy = dy;
+        self
+    }
+
+    #[must_use]
+    pub fn notches(mut self, notches: bool) -> Self {
+        self.notches = notches;
+        self
+    }
+
+    #[must_use]
+    pub fn keys(mut self, keys: Modifiers) -> Self {
+        self.keys = keys;
+        self
+    }
+
+    #[must_use]
+    pub fn x(mut self, x: f32) -> Self {
+        self.x = x;
+        self
+    }
+
+    #[must_use]
+    pub fn y(mut self, y: f32) -> Self {
+        self.y = y;
+        self
+    }
+
+    #[must_use]
+    pub fn source(mut self, source: ScrollSource) -> Self {
+        self.source = source;
+        self
+    }
 }
 
 /// Where a drag is on its way.
@@ -183,12 +358,40 @@ pub enum DragPhase {
 
 /// The cells of a lazy grid a band the pointer draws over it covers, the
 /// modifiers held as its press came down, and whether it was let go of.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Band {
     pub cells: Vec<usize>,
     pub keys: Modifiers,
     pub ended: bool,
+}
+
+impl Band {
+    #[must_use]
+    pub fn new(cells: impl Into<Vec<usize>>) -> Self {
+        Self {
+            cells: cells.into(),
+            ..Self::default()
+        }
+    }
+
+    #[must_use]
+    pub fn cells(mut self, cells: impl Into<Vec<usize>>) -> Self {
+        self.cells = cells.into();
+        self
+    }
+
+    #[must_use]
+    pub fn keys(mut self, keys: Modifiers) -> Self {
+        self.keys = keys;
+        self
+    }
+
+    #[must_use]
+    pub fn ended(mut self, ended: bool) -> Self {
+        self.ended = ended;
+        self
+    }
 }
 
 /// A view dragged, by which finger, how far from where it came down on
@@ -208,6 +411,86 @@ pub struct Drag {
     pub keys: Modifiers,
 }
 
+impl Default for Drag {
+    fn default() -> Self {
+        Self {
+            finger: Finger::Pointer,
+            phase: DragPhase::Began,
+            dx: 0.0,
+            dy: 0.0,
+            x: 0.0,
+            y: 0.0,
+            vx: 0.0,
+            vy: 0.0,
+            keys: Modifiers::default(),
+        }
+    }
+}
+
+impl Drag {
+    #[must_use]
+    pub fn new(phase: DragPhase) -> Self {
+        Self {
+            phase,
+            ..Self::default()
+        }
+    }
+
+    #[must_use]
+    pub fn finger(mut self, finger: Finger) -> Self {
+        self.finger = finger;
+        self
+    }
+
+    #[must_use]
+    pub fn phase(mut self, phase: DragPhase) -> Self {
+        self.phase = phase;
+        self
+    }
+
+    #[must_use]
+    pub fn dx(mut self, dx: f32) -> Self {
+        self.dx = dx;
+        self
+    }
+
+    #[must_use]
+    pub fn dy(mut self, dy: f32) -> Self {
+        self.dy = dy;
+        self
+    }
+
+    #[must_use]
+    pub fn x(mut self, x: f32) -> Self {
+        self.x = x;
+        self
+    }
+
+    #[must_use]
+    pub fn y(mut self, y: f32) -> Self {
+        self.y = y;
+        self
+    }
+
+    #[must_use]
+    pub fn vx(mut self, vx: f32) -> Self {
+        self.vx = vx;
+        self
+    }
+
+    #[must_use]
+    pub fn vy(mut self, vy: f32) -> Self {
+        self.vy = vy;
+        self
+    }
+
+    #[must_use]
+    pub fn keys(mut self, keys: Modifiers) -> Self {
+        self.keys = keys;
+        self
+    }
+}
+
 /// Text or files carried by a drag over a view that takes them, from
 /// wherever: what they are, what happens to them there, and where on the
 /// view's surface.
@@ -224,6 +507,66 @@ pub struct DropEvent {
     /// Where the view it is carried over is on its surface, to tell where
     /// in the view it is.
     pub place: Placed,
+}
+
+impl Default for DropEvent {
+    fn default() -> Self {
+        Self {
+            carried: DragData::Text(None),
+            phase: DropPhase::Over,
+            action: DropAction::default(),
+            x: 0.0,
+            y: 0.0,
+            place: Placed::default(),
+        }
+    }
+}
+
+impl DropEvent {
+    #[must_use]
+    pub fn new(carried: DragData, phase: DropPhase) -> Self {
+        Self {
+            carried,
+            phase,
+            ..Self::default()
+        }
+    }
+
+    #[must_use]
+    pub fn carried(mut self, carried: DragData) -> Self {
+        self.carried = carried;
+        self
+    }
+
+    #[must_use]
+    pub fn phase(mut self, phase: DropPhase) -> Self {
+        self.phase = phase;
+        self
+    }
+
+    #[must_use]
+    pub fn action(mut self, action: DropAction) -> Self {
+        self.action = action;
+        self
+    }
+
+    #[must_use]
+    pub fn x(mut self, x: f32) -> Self {
+        self.x = x;
+        self
+    }
+
+    #[must_use]
+    pub fn y(mut self, y: f32) -> Self {
+        self.y = y;
+        self
+    }
+
+    #[must_use]
+    pub fn place(mut self, place: Placed) -> Self {
+        self.place = place;
+        self
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -1150,12 +1150,28 @@ fn subtree_has_key<M>(node: &Node<M>, key: Key, in_keyed: bool, target: &Node<M>
 fn parse_shortcut(accelerator: &str) -> Keystroke {
     let parsed = meridian_desktop::accelerator::parse(accelerator)
         .unwrap_or_else(|| panic!("shortcut: invalid accelerator {accelerator:?}"));
-    let keysym = xkb::keysym_from_name(parsed.key, xkb::KEYSYM_CASE_INSENSITIVE);
+    let raw = xkb::keysym_from_name(parsed.key, xkb::KEYSYM_CASE_INSENSITIVE);
     assert!(
-        keysym != Keysym::NoSymbol,
+        raw != Keysym::NoSymbol,
         "shortcut: unknown key {:?} in accelerator {accelerator:?}",
         parsed.key
     );
+    let plain = match raw.key_char() {
+        Some(ch) if ch.is_ascii_uppercase() => {
+            xkb::utf32_to_keysym(u32::from(ch.to_ascii_lowercase()))
+        }
+        _ => raw,
+    };
+    let keysym = if parsed.shift {
+        match plain.key_char() {
+            Some(ch) if ch.is_ascii_lowercase() => {
+                xkb::utf32_to_keysym(u32::from(ch.to_ascii_uppercase()))
+            }
+            _ => raw,
+        }
+    } else {
+        raw
+    };
     let modifiers = Modifiers {
         shift: parsed.shift,
         control: parsed.control,
@@ -1163,15 +1179,24 @@ fn parse_shortcut(accelerator: &str) -> Keystroke {
         logo: parsed.super_key,
         ..Modifiers::default()
     };
+    let text = if modifiers.control || modifiers.alt || modifiers.logo {
+        String::new()
+    } else {
+        match keysym.key_char() {
+            Some(ch) if !ch.is_control() => ch.to_string(),
+            _ => String::new(),
+        }
+    };
+    let latin_keysym = crate::accelerator::is_latin(plain).then_some(plain);
     Keystroke {
         keysym,
-        plain: keysym,
-        text: String::new(),
+        plain,
+        text,
         modifiers,
         pressed: true,
         repeat: false,
         keycode: 0,
-        latin_keysym: None,
+        latin_keysym,
     }
 }
 
