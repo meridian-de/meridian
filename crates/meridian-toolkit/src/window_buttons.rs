@@ -20,6 +20,12 @@ use crate::view::{
     WidgetMotion, WindowControl, icon, row,
 };
 
+#[derive(Clone, Copy)]
+pub(crate) enum Backdrop {
+    Flat(Option<Color>),
+    Floating,
+}
+
 /// The window's `buttons` in a row as the session orders them, closing it
 /// telling `close`. Maximize shows restoring while the window is
 /// maximized, and is left out where the compositor offers no maximizing.
@@ -29,7 +35,12 @@ pub fn window_buttons<M: Clone>(
     state: WindowState,
     close: &M,
 ) -> View<M> {
-    window_buttons_sink(buttons, state, &Sink::Tell(close.clone()), None)
+    window_buttons_sink(
+        buttons,
+        state,
+        &Sink::Tell(close.clone()),
+        Backdrop::Flat(None),
+    )
 }
 
 #[track_caller]
@@ -37,8 +48,9 @@ pub(crate) fn window_buttons_sink<M: Clone>(
     buttons: &[WindowButton],
     state: WindowState,
     close: &Sink<M>,
-    backdrop: Option<Color>,
+    backdrop: Backdrop,
 ) -> View<M> {
+    let floating = matches!(backdrop, Backdrop::Floating);
     let shown = buttons
         .iter()
         .filter(|&&button| button != WindowButton::Maximize || !state.no_maximize);
@@ -52,7 +64,7 @@ pub(crate) fn window_buttons_sink<M: Clone>(
             WindowButton::Maximize => ("window-maximize-symbolic", tr!("maximize")),
             WindowButton::Close => ("window-close-symbolic", tr!("close")),
         };
-        let circle = circle(name, called, at_rest);
+        let circle = circle(name, called, at_rest, floating);
         match button {
             WindowButton::Minimize => circle.on_press_window(WindowControl::Minimize),
             WindowButton::Maximize => circle.on_press_window(WindowControl::Maximize),
@@ -65,10 +77,13 @@ pub(crate) fn window_buttons_sink<M: Clone>(
         .min_size(0.0, ROW)
         .into();
     match backdrop {
-        Some(bg) => buttons.styled(move |look, style| {
+        Backdrop::Floating => buttons.styled(|look, style| {
+            look.foreground = Some(Paint::Color(style.floating.foreground));
+        }),
+        Backdrop::Flat(Some(bg)) => buttons.styled(move |look, style| {
             look.foreground = contrast_ink_on(bg, style).map(Paint::Color);
         }),
-        None => buttons,
+        Backdrop::Flat(None) => buttons,
     }
 }
 
@@ -101,20 +116,18 @@ fn contrast_ink_on(backdrop: Color, style: &meridian_style::Style) -> Option<Col
 #[track_caller]
 pub(crate) fn close_button_sink<M: Clone>(close: Sink<M>) -> View<M> {
     closing(
-        circle("window-close-symbolic", tr!("close"), AT_REST),
+        circle("window-close-symbolic", tr!("close"), AT_REST, false),
         close,
     )
 }
 
 #[track_caller]
-fn circle<M>(name: &'static str, called: String, at_rest: f32) -> View<M> {
-    crate::overlay![icon(name, SYMBOL).align(Align::Center, Align::Center)]
+fn circle<M>(name: &'static str, called: String, at_rest: f32, floating: bool) -> View<M> {
+    let base: View<M> = crate::overlay![icon(name, SYMBOL).align(Align::Center, Align::Center)]
         .min_size(CIRCLE, CIRCLE)
         .radius(CIRCLE / 2.0)
         .foreground(Paint::Foreground(at_rest))
         .hover_foreground(Paint::Foreground(1.0))
-        .background(Paint::Foreground(FILL))
-        .border(1.0, Paint::Foreground(RIM))
         .color_transition(Spring::QUICK)
         .press_scale()
         .hit_slop(Insets {
@@ -126,7 +139,19 @@ fn circle<M>(name: &'static str, called: String, at_rest: f32) -> View<M> {
         .accessible_name(called)
         .align(Align::Center, Align::Center)
         .key(name)
-        .into()
+        .into();
+    if floating {
+        base.styled(|look, style| {
+            look.fill = Some(style.floating.background.into());
+            look.border = Some((1.0, style.floating.rim.into()));
+            look.box_shadow = style
+                .shadows_enabled
+                .then(|| crate::controls::cast(style.shadows.bar));
+        })
+    } else {
+        base.background(Paint::Foreground(FILL))
+            .border(1.0, Paint::Foreground(RIM))
+    }
 }
 
 fn closing<M: Clone>(circle: View<M>, close: Sink<M>) -> View<M> {
