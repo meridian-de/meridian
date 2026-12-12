@@ -1188,3 +1188,41 @@ fn cramped_view_switcher_moves_to_pinned_below_toolbar_and_returns_when_wider() 
         "dropped switcher ({sw:?}) must sit above existing pinned header ({pn:?})"
     );
 }
+
+#[test]
+fn narrow_body_list_scroll_has_top_fade_and_header_clearance() {
+    let _loop = meridian_loop::Loop::new().expect("loop");
+    let mut win = AppWindow::on_run(None, About::default(), &noop_run());
+    win.update(AppWindowMessage::Sized(400.0, 600.0));
+    let body = Body::list(
+        crate::scroll(
+            Axis::Down,
+            crate::column![empty::<()>().min_size(0.0, 800.0).key("list-content")],
+        ),
+        None,
+        (),
+    )
+    .list_title("Threads");
+    let surface = win.managed_window(
+        "list",
+        WindowOptions::default(),
+        body,
+        noop_run(),
+        Rc::new(|| {}),
+        1.0,
+    );
+    let root = drawn(surface.into_root(), 400.0, 600.0);
+    let (list_pane, _, _) = find_key(&root, Key::of("list")).expect("narrow list pane");
+    let scrolled = crate::draw::find_scroll(list_pane).expect("narrow list scroll");
+    let (_, _, content_y) = find_key(&root, Key::of("list-content")).expect("list content");
+    let expected = crate::app_window::TOOLBAR;
+    assert!(
+        scrolled.covered >= expected - 0.5,
+        "narrow Body::list scroll must set top fade clearance >= {expected}, got {}",
+        scrolled.covered
+    );
+    assert!(
+        content_y >= expected - 0.5,
+        "narrow Body::list scrolled content must start below header clearance >= {expected}, got {content_y}"
+    );
+}

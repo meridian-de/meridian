@@ -160,9 +160,9 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             ));
             (content, sticky_over)
         } else if page.under_toolbar {
-            let pinned_view = page.pinned.map(|pinned| {
-                add_vertical_margin(align_pinned(pinned), bar_clearance, 0.0)
-            });
+            let pinned_view = page
+                .pinned
+                .map(|pinned| add_vertical_margin(align_pinned(pinned), bar_clearance, 0.0));
             let pinned = match (pinned_view, sticky_over) {
                 (Some(p), Some(s)) => Some(crate::overlay![p, s].into()),
                 (p, s) => p.or(s),
@@ -313,10 +313,20 @@ impl<M: Clone + 'static> Chrome<'_, M> {
                 self.page(page, true, Some(back.clone()), true, false)
                     .key("detail")
             });
-            let first: View<M> = crate::column![self.narrow_list_top(), list.expand()]
-                .background(paint::WINDOW)
-                .key("list")
-                .into();
+            let mut list = list;
+            let top_bar = self.narrow_list_top();
+            let first: View<M> =
+                if apply_narrow_list_scroll(&mut list, self.window.toolbar_height()) {
+                    crate::overlay![list.expand(), top_bar]
+                        .background(paint::WINDOW)
+                        .key("list")
+                        .into()
+                } else {
+                    crate::column![top_bar, list.expand()]
+                        .background(paint::WINDOW)
+                        .key("list")
+                        .into()
+                };
             let first = if has_detail {
                 first.enabled(false).hidden_from_access()
             } else {
@@ -484,6 +494,23 @@ fn align_pinned<M>(mut view: View<M>) -> View<M> {
         alt.layout.align[1] = Align::Start;
     }
     view
+}
+
+fn apply_narrow_list_scroll<M>(view: &mut View<M>, clearance: f32) -> bool {
+    let crate::view::Kind::Scroll(scroll) = &mut view.kind else {
+        return false;
+    };
+    if scroll.axis != Axis::Down {
+        return false;
+    }
+    scroll.covered = scroll.covered.max(clearance);
+    scroll.bar_ends.start = scroll.bar_ends.start.max(clearance);
+    scroll.bar_ends.start_corner = crate::view::CornerClearance::None;
+    scroll.content.layout.margin.top += clearance;
+    if let Some(alt) = &mut scroll.content.alternate {
+        alt.layout.margin.top += clearance;
+    }
+    true
 }
 
 fn add_vertical_margin<M>(mut view: View<M>, top: f32, bottom: f32) -> View<M> {

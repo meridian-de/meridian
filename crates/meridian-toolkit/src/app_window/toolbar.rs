@@ -336,6 +336,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
                 left,
             })
             .min_size(0.0, navigation::capsule_height())
+            .align(Align::Fill, Align::Start)
             .window_handle()
             .key("narrow-list-top")
     }
