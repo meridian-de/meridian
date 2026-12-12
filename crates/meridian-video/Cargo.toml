@@ -16,6 +16,7 @@ autotests = false
 default = ["video"]
 video = ["dep:ash", "dep:meridian-vulkan", "dep:openh264", "dep:rustix", "dep:wayland-client"]
 audio = ["dep:lewton", "dep:meridian-pipewire", "dep:opus", "dep:pipewire"]
+symphonia = ["dep:symphonia"]
 
 [dependencies]
 ash = { workspace = true, optional = true }
@@ -28,6 +29,7 @@ opus = { workspace = true, optional = true }
 pipewire = { workspace = true, features = ["v1_2_0"], optional = true }
 libloading = "0.8"
 rustix = { workspace = true, features = ["event", "fs"], optional = true }
+symphonia = { workspace = true, optional = true }
 thiserror.workspace = true
 tracing.workspace = true
 wayland-client = { workspace = true, optional = true }

@@ -10,7 +10,7 @@ use crate::nal::{Codec, ParameterSets};
 
 use super::{
     AudioCodec, AudioSample, AudioTrack, Mp4Error, Orientation, VideoSample, VideoTrack,
-    boxes::Cursor, label,
+    boxes::Cursor, flac_stream_info, label,
 };
 
 // Matches mkv::MAX_TRACKS; covers multi-angle, multi-audio, and subtitle tracks.
@@ -517,11 +517,48 @@ fn parse_audio_entry(kind: [u8; 4], body: &[u8]) -> Result<TrackKind, Mp4Error> 
         2 => cursor.skip(36)?,
         _ => {}
     }
-    match &kind {
-        b"mp4a" => parse_mp4a_children(&mut cursor, sample_rate, channels),
-        b"Opus" => parse_opus_children(&mut cursor, sample_rate, channels),
-        _ => Ok(TrackKind::Other),
+    let codec = match &kind {
+        b"mp4a" => return parse_mp4a_children(&mut cursor, sample_rate, channels),
+        b"Opus" => return parse_opus_children(&mut cursor, sample_rate, channels),
+        b".mp3" => AudioCodec::Mp3,
+        b"ac-3" => AudioCodec::Ac3,
+        b"ec-3" => AudioCodec::Eac3,
+        b"fLaC" => AudioCodec::Flac {
+            stream_info: child_full_box(&mut cursor, *b"dfLa")?
+                .and_then(flac_stream_info)
+                .ok_or(Mp4Error::Malformed("FLAC entry without STREAMINFO"))?,
+        },
+        b"alac" => AudioCodec::Alac {
+            config: child_full_box(&mut cursor, *b"alac")?
+                .ok_or(Mp4Error::Malformed("ALAC entry without configuration"))?
+                .to_vec(),
+        },
+        b"sowt" | b"twos" => AudioCodec::Pcm {
+            bits: 16,
+            float: false,
+            big_endian: &kind == b"twos",
+        },
+        _ => return Ok(TrackKind::Other),
+    };
+    Ok(TrackKind::Audio(AudioDescriptor {
+        codec,
+        sample_rate,
+        channels,
+        pre_skip: 0,
+    }))
+}
+
+/// The body after the version and flags of the first child box `kind`.
+fn child_full_box<'a>(
+    cursor: &mut Cursor<'a>,
+    kind: [u8; 4],
+) -> Result<Option<&'a [u8]>, Mp4Error> {
+    while let Some((child_kind, child_body)) = cursor.next_child()? {
+        if child_kind == kind {
+            return Ok(child_body.get(4..));
+        }
     }
+    Ok(None)
 }
 
 fn parse_mp4a_children(
@@ -529,21 +566,41 @@ fn parse_mp4a_children(
     sample_rate: u32,
     channels: u8,
 ) -> Result<TrackKind, Mp4Error> {
-    let mut asc = None;
+    let mut esds = None;
     while let Some((child_kind, child_body)) = cursor.next_child()? {
         if &child_kind == b"esds" {
-            asc = parse_esds(child_body)?;
+            esds = parse_esds(child_body)?;
         }
     }
-    let Some(config) = asc else {
-        return Ok(TrackKind::Other);
+    // ISO/IEC 14496-1 objectTypeIndication values.
+    let codec = match esds {
+        Some(Esds {
+            object_type: 0x40 | 0x66..=0x68,
+            specific: Some(config),
+        }) => AudioCodec::Aac { config },
+        Some(Esds {
+            object_type: 0x69 | 0x6b,
+            ..
+        }) => AudioCodec::Mp3,
+        Some(Esds {
+            object_type: 0xa5, ..
+        }) => AudioCodec::Ac3,
+        Some(Esds {
+            object_type: 0xa6, ..
+        }) => AudioCodec::Eac3,
+        _ => return Ok(TrackKind::Other),
     };
     Ok(TrackKind::Audio(AudioDescriptor {
-        codec: AudioCodec::Aac { config },
+        codec,
         sample_rate,
         channels,
         pre_skip: 0,
     }))
+}
+
+struct Esds {
+    object_type: u8,
+    specific: Option<Vec<u8>>,
 }
 
 fn parse_opus_children(
@@ -573,10 +630,10 @@ fn parse_opus_children(
     }))
 }
 
-fn parse_esds(body: &[u8]) -> Result<Option<Vec<u8>>, Mp4Error> {
+fn parse_esds(body: &[u8]) -> Result<Option<Esds>, Mp4Error> {
     let mut cursor = Cursor::new(body);
     let _ = cursor.full_box()?;
-    extract_decoder_specific_info(&mut cursor, 0)
+    extract_decoder_config(&mut cursor, 0, None)
 }
 
 fn read_descriptor_len(cursor: &mut Cursor<'_>) -> Result<usize, Mp4Error> {
@@ -591,10 +648,14 @@ fn read_descriptor_len(cursor: &mut Cursor<'_>) -> Result<usize, Mp4Error> {
     Ok(len)
 }
 
-fn extract_decoder_specific_info(
+/// Walks the `ES_Descriptor` tree for the `DecoderConfigDescriptor` (tag 4)
+/// and the `DecoderSpecificInfo` (tag 5) inside it; `object_type` is the
+/// enclosing tag 4's `objectTypeIndication`.
+fn extract_decoder_config(
     cursor: &mut Cursor<'_>,
     depth: usize,
-) -> Result<Option<Vec<u8>>, Mp4Error> {
+    object_type: Option<u8>,
+) -> Result<Option<Esds>, Mp4Error> {
     if depth >= MAX_DESCRIPTOR_DEPTH {
         return Err(Mp4Error::Limit("esds descriptor nesting exceeds limit"));
     }
@@ -605,38 +666,52 @@ fn extract_decoder_specific_info(
         let mut inner = Cursor::new(payload);
         match tag {
             0x03 => {
-                inner.skip(2)?;
-                let flags = inner.u8()?;
-                if flags & 0x80 != 0 {
-                    inner.skip(2)?;
-                }
-                if flags & 0x40 != 0 {
-                    let url_len = usize::from(inner.u8()?);
-                    inner.skip(url_len)?;
-                }
-                if flags & 0x20 != 0 {
-                    inner.skip(2)?;
-                }
-                if let Some(config) = extract_decoder_specific_info(&mut inner, depth + 1)? {
+                skip_es_descriptor_header(&mut inner)?;
+                if let Some(config) = extract_decoder_config(&mut inner, depth + 1, object_type)? {
                     return Ok(Some(config));
                 }
             }
             0x04 => {
-                inner.skip(13)?;
-                if let Some(config) = extract_decoder_specific_info(&mut inner, depth + 1)? {
-                    return Ok(Some(config));
-                }
+                let indication = inner.u8()?;
+                inner.skip(12)?;
+                let nested = extract_decoder_config(&mut inner, depth + 1, Some(indication))?;
+                return Ok(Some(nested.unwrap_or(Esds {
+                    object_type: indication,
+                    specific: None,
+                })));
             }
             0x05 => {
+                let Some(object_type) = object_type else {
+                    continue;
+                };
                 if payload.len() > MAX_CONFIG_BYTES {
                     return Err(Mp4Error::Limit("AAC AudioSpecificConfig too large"));
                 }
-                return Ok(Some(payload.to_vec()));
+                return Ok(Some(Esds {
+                    object_type,
+                    specific: Some(payload.to_vec()),
+                }));
             }
             _ => {}
         }
     }
     Ok(None)
+}
+
+fn skip_es_descriptor_header(cursor: &mut Cursor<'_>) -> Result<(), Mp4Error> {
+    cursor.skip(2)?;
+    let flags = cursor.u8()?;
+    if flags & 0x80 != 0 {
+        cursor.skip(2)?;
+    }
+    if flags & 0x40 != 0 {
+        let url_len = usize::from(cursor.u8()?);
+        cursor.skip(url_len)?;
+    }
+    if flags & 0x20 != 0 {
+        cursor.skip(2)?;
+    }
+    Ok(())
 }
 
 fn parse_stts(body: &[u8], out: &mut Vec<(u32, u32)>) -> Result<(), Mp4Error> {
@@ -1308,4 +1383,80 @@ fn ticks_to_duration(ticks: u64, timescale: u32) -> Duration {
     let scale = u128::from(timescale.max(1));
     let nanos = (u128::from(ticks) * 1_000_000_000) / scale;
     Duration::from_nanos(u64::try_from(nanos).unwrap_or(u64::MAX))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn boxed(kind: [u8; 4], body: &[u8]) -> Vec<u8> {
+        [
+            &u32::try_from(body.len() + 8).unwrap().to_be_bytes()[..],
+            &kind,
+            body,
+        ]
+        .concat()
+    }
+
+    fn entry_codec(kind: [u8; 4], children: &[u8]) -> Result<Option<AudioCodec>, Mp4Error> {
+        let mut body = vec![0u8; 16];
+        body.extend_from_slice(&1u16.to_be_bytes());
+        body.extend_from_slice(&16u16.to_be_bytes());
+        body.extend_from_slice(&[0; 4]);
+        body.extend_from_slice(&(44_100u32 << 16).to_be_bytes());
+        body.extend_from_slice(children);
+        Ok(match parse_audio_entry(kind, &body)? {
+            TrackKind::Audio(descriptor) => Some(descriptor.codec),
+            _ => None,
+        })
+    }
+
+    fn esds(object_type: u8, specific: &[u8]) -> Vec<u8> {
+        let mut config = vec![
+            0x04,
+            u8::try_from(13 + 2 + specific.len()).unwrap(),
+            object_type,
+        ];
+        config.extend_from_slice(&[0; 12]);
+        config.extend_from_slice(&[0x05, u8::try_from(specific.len()).unwrap()]);
+        config.extend_from_slice(specific);
+        let mut descriptor = vec![0x03, u8::try_from(3 + config.len()).unwrap(), 0, 1, 0];
+        descriptor.extend_from_slice(&config);
+        boxed(*b"esds", &[&[0u8; 4][..], &descriptor].concat())
+    }
+
+    #[test]
+    fn sample_entries_and_object_types_name_their_codecs() {
+        assert_eq!(entry_codec(*b".mp3", &[]).unwrap(), Some(AudioCodec::Mp3));
+        assert_eq!(entry_codec(*b"ac-3", &[]).unwrap(), Some(AudioCodec::Ac3));
+        assert_eq!(
+            entry_codec(*b"mp4a", &esds(0x6b, &[])).unwrap(),
+            Some(AudioCodec::Mp3)
+        );
+        assert_eq!(
+            entry_codec(*b"mp4a", &esds(0x40, &[0x12, 0x08])).unwrap(),
+            Some(AudioCodec::Aac {
+                config: vec![0x12, 0x08],
+            })
+        );
+        assert_eq!(entry_codec(*b"mp4a", &esds(0x20, &[])).unwrap(), None);
+        let dfla = boxed(
+            *b"dfLa",
+            &[&[0u8; 4][..], &[0x80, 0, 0, 34], &[5; 34]].concat(),
+        );
+        assert_eq!(
+            entry_codec(*b"fLaC", &dfla).unwrap(),
+            Some(AudioCodec::Flac {
+                stream_info: vec![5; 34],
+            })
+        );
+        assert!(matches!(
+            entry_codec(*b"fLaC", &[]),
+            Err(Mp4Error::Malformed(_))
+        ));
+        assert!(matches!(
+            entry_codec(*b"alac", &[]),
+            Err(Mp4Error::Malformed(_))
+        ));
+    }
 }

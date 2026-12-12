@@ -1,14 +1,25 @@
-//! Audio decoding (Opus + runtime-loaded `libfdk-aac.so.2`) and PipeWire F32LE
-//! playback sink with a sample-counted master clock for A/V sync.
+//! Audio decoding and a PipeWire F32LE playback sink with a sample-counted
+//! master clock for A/V sync.
+//!
+//! Opus decodes through `libopus` and Vorbis through `lewton`. With the
+//! `symphonia` feature AAC-LC, MP3, FLAC, ALAC and PCM decode in pure Rust,
+//! and [`symphonia::AudioFile`] plays whole audio files and streams. AAC
+//! otherwise decodes through runtime-loaded `libfdk-aac.so.2`, and whatever
+//! no other backend takes (HE-AAC without `libfdk-aac`, AC-3, E-AC-3) through
+//! runtime-loaded `libavcodec`.
 
 #![expect(
     unsafe_code,
     reason = "libfdk-aac is loaded dynamically from the system's shared library"
 )]
 
+#[cfg(feature = "symphonia")]
+pub mod symphonia;
+
 use std::{
+    borrow::Cow,
     collections::VecDeque,
-    ffi::{c_int, c_uint, c_void},
+    ffi::{CStr, c_int, c_uint, c_void},
     ptr::NonNull,
     sync::{
         Arc, Mutex, OnceLock, PoisonError,
@@ -28,7 +39,10 @@ use pipewire::{
     stream::{StreamFlags, StreamRc},
 };
 
-use crate::mp4::{AudioCodec, AudioTrack};
+use crate::{
+    avcodec::{AvcodecAudio, AvcodecError},
+    mp4::{AudioCodec, AudioTrack},
+};
 
 const FDK_LIBRARY: &str = "libfdk-aac.so.2";
 const TT_MP4_RAW: c_int = 0;
@@ -39,6 +53,8 @@ const AAC_TPDEC_CLEAR_BUFFER: c_int = 0x0603;
 const AAC_MAX_CHANNELS: usize = 8;
 const OUTPUT_MAX_CHANNELS: usize = 2;
 const AAC_MAX_FRAME_SAMPLES: usize = 4096 * AAC_MAX_CHANNELS;
+/// MPEG-4 audio object type of AAC-LC in an `AudioSpecificConfig`.
+const AAC_LC: u8 = 2;
 const OPUS_RATE: u32 = 48_000;
 const OPUS_MAX_FRAME: usize = 5760;
 const MAX_QUEUED_MILLIS: usize = 500;
@@ -60,6 +76,15 @@ pub enum AudioError {
     Thread(#[from] std::io::Error),
     #[error("unsupported channel count: {0}")]
     Channels(u8),
+    #[error(transparent)]
+    Avcodec(#[from] AvcodecError),
+    #[cfg(feature = "symphonia")]
+    #[error("audio decoding failed: {0}")]
+    Symphonia(#[from] ::symphonia::core::errors::Error),
+    #[error("no decoder in this build handles {0}")]
+    Unsupported(&'static str),
+    #[error("the audio stream has no track {0}")]
+    NoTrack(usize),
 }
 
 #[repr(C)]
@@ -247,7 +272,7 @@ impl AacDecoder {
         self.channels = out_channels;
         let frames = (head.frame_size.max(0) as usize).min(self.pcm_i16.len() / decoded_channels);
         let pcm = &self.pcm_i16[..frames * decoded_channels];
-        append_pcm_i16_downmixed(pcm, decoded_channels, out);
+        append_downmixed(pcm, decoded_channels, out, i16_sample);
         Ok(())
     }
 
@@ -266,33 +291,41 @@ impl Drop for AacDecoder {
     }
 }
 
-fn append_pcm_i16_downmixed(pcm: &[i16], channels: usize, out: &mut Vec<f32>) {
+fn i16_sample(sample: i16) -> f32 {
+    f32::from(sample) / 32768.0
+}
+
+/// Appends interleaved `pcm` of `channels` channels to `out` as `f32` in
+/// `-1.0..=1.0`, folding layouts wider than stereo into two channels.
+fn append_downmixed<S: Copy>(
+    pcm: &[S],
+    channels: usize,
+    out: &mut Vec<f32>,
+    to_f32: impl Fn(S) -> f32,
+) {
     if channels <= OUTPUT_MAX_CHANNELS {
-        out.reserve(pcm.len());
-        for &sample in pcm {
-            out.push(f32::from(sample) / 32768.0);
-        }
+        out.extend(pcm.iter().map(|&sample| to_f32(sample)));
         return;
     }
     let frames = pcm.len() / channels;
     out.reserve(frames * OUTPUT_MAX_CHANNELS);
     for frame in pcm.chunks_exact(channels) {
         // Fold multichannel layouts (typically C, L, R, Ls, Rs, LFE) into stereo.
-        let mut left = f32::from(frame[0]);
-        let mut right = f32::from(frame[1]);
+        let mut left = to_f32(frame[0]);
+        let mut right = to_f32(frame[1]);
         if channels >= 3 {
-            let center = f32::from(frame[2]) * 0.707;
+            let center = to_f32(frame[2]) * 0.707;
             left += center;
             right += center;
         }
         for pair in frame[3..].chunks(2) {
-            left += f32::from(pair[0]) * 0.5;
+            left += to_f32(pair[0]) * 0.5;
             if let Some(&r) = pair.get(1) {
-                right += f32::from(r) * 0.5;
+                right += to_f32(r) * 0.5;
             }
         }
-        out.push((left / 32768.0).clamp(-1.0, 1.0));
-        out.push((right / 32768.0).clamp(-1.0, 1.0));
+        out.push(left.clamp(-1.0, 1.0));
+        out.push(right.clamp(-1.0, 1.0));
     }
 }
 
@@ -337,7 +370,7 @@ impl VorbisDecoder {
             )
             .map_err(|err| AudioError::Vorbis(err.to_string()))?;
         let src_channels = usize::from(self.ident.audio_channels).max(1);
-        append_pcm_i16_downmixed(&decoded.samples, src_channels, out);
+        append_downmixed(&decoded.samples, src_channels, out, i16_sample);
         Ok(())
     }
 
@@ -346,7 +379,7 @@ impl VorbisDecoder {
     }
 }
 
-/// Decodes container audio packets (Opus, AAC, or Vorbis) into interleaved `f32` PCM.
+/// Decodes container audio packets into interleaved `f32` PCM of at most two channels.
 pub struct AudioDecoder(AudioDecoderInner);
 
 enum AudioDecoderInner {
@@ -359,6 +392,12 @@ enum AudioDecoderInner {
     },
     Aac(Box<AacDecoder>),
     Vorbis(Box<VorbisDecoder>),
+    #[cfg(feature = "symphonia")]
+    Symphonia(Box<symphonia::PacketDecoder>),
+    Avcodec {
+        decoder: Box<AvcodecAudio>,
+        scratch: Vec<f32>,
+    },
 }
 
 impl AudioDecoder {
@@ -368,31 +407,12 @@ impl AudioDecoder {
     /// When the codec library is unavailable or rejects the track parameters.
     pub fn open(track: &AudioTrack) -> Result<Self, AudioError> {
         let inner = match &track.codec {
-            AudioCodec::Opus => {
-                let opus_channels = match track.channels {
-                    1 => opus::Channels::Mono,
-                    2 => opus::Channels::Stereo,
-                    other => return Err(AudioError::Channels(other)),
-                };
-                let channels = usize::from(track.channels);
-                let decoder = opus::Decoder::new(OPUS_RATE, opus_channels)?;
-                let pre_skip = usize::from(track.pre_skip);
-                AudioDecoderInner::Opus {
-                    decoder,
-                    channels,
-                    skip_remaining: pre_skip,
-                    pre_skip,
-                    scratch: vec![0.0f32; OPUS_MAX_FRAME * channels],
-                }
-            }
-            AudioCodec::Aac { config } => AudioDecoderInner::Aac(Box::new(AacDecoder::new(
-                config,
-                track.sample_rate,
-                track.channels,
-            )?)),
+            AudioCodec::Opus => open_opus(track)?,
+            AudioCodec::Aac { config } => open_aac(track, config)?,
             AudioCodec::Vorbis { headers } => {
                 AudioDecoderInner::Vorbis(Box::new(VorbisDecoder::new(headers)?))
             }
+            _ => open_lossless_or_avcodec(track)?,
         };
         Ok(Self(inner))
     }
@@ -402,6 +422,9 @@ impl AudioDecoder {
             AudioDecoderInner::Opus { .. } => OPUS_RATE,
             AudioDecoderInner::Aac(decoder) => decoder.sample_rate,
             AudioDecoderInner::Vorbis(decoder) => decoder.sample_rate,
+            #[cfg(feature = "symphonia")]
+            AudioDecoderInner::Symphonia(decoder) => decoder.sample_rate(),
+            AudioDecoderInner::Avcodec { decoder, .. } => decoder.sample_rate(),
         }
     }
 
@@ -410,6 +433,11 @@ impl AudioDecoder {
             AudioDecoderInner::Opus { channels, .. } => *channels,
             AudioDecoderInner::Aac(decoder) => decoder.channels,
             AudioDecoderInner::Vorbis(decoder) => decoder.out_channels,
+            #[cfg(feature = "symphonia")]
+            AudioDecoderInner::Symphonia(decoder) => decoder.channels(),
+            AudioDecoderInner::Avcodec { decoder, .. } => {
+                decoder.channels().clamp(1, OUTPUT_MAX_CHANNELS)
+            }
         }
     }
 
@@ -436,6 +464,14 @@ impl AudioDecoder {
             }
             AudioDecoderInner::Aac(decoder) => decoder.decode(packet, out),
             AudioDecoderInner::Vorbis(decoder) => decoder.decode(packet, out),
+            #[cfg(feature = "symphonia")]
+            AudioDecoderInner::Symphonia(decoder) => decoder.decode(packet, out),
+            AudioDecoderInner::Avcodec { decoder, scratch } => {
+                scratch.clear();
+                decoder.decode(packet, scratch)?;
+                append_downmixed(scratch, decoder.channels(), out, |sample| sample);
+                Ok(())
+            }
         }
     }
 
@@ -453,8 +489,102 @@ impl AudioDecoder {
             }
             AudioDecoderInner::Aac(decoder) => decoder.reset(),
             AudioDecoderInner::Vorbis(decoder) => decoder.reset(),
+            #[cfg(feature = "symphonia")]
+            AudioDecoderInner::Symphonia(decoder) => decoder.reset(),
+            AudioDecoderInner::Avcodec { decoder, .. } => decoder.reset(),
         }
     }
+}
+
+fn open_opus(track: &AudioTrack) -> Result<AudioDecoderInner, AudioError> {
+    let opus_channels = match track.channels {
+        1 => opus::Channels::Mono,
+        2 => opus::Channels::Stereo,
+        other => return Err(AudioError::Channels(other)),
+    };
+    let channels = usize::from(track.channels);
+    let decoder = opus::Decoder::new(OPUS_RATE, opus_channels)?;
+    let pre_skip = usize::from(track.pre_skip);
+    Ok(AudioDecoderInner::Opus {
+        decoder,
+        channels,
+        skip_remaining: pre_skip,
+        pre_skip,
+        scratch: vec![0.0f32; OPUS_MAX_FRAME * channels],
+    })
+}
+
+/// AAC-LC decodes in pure Rust when the build has it; HE-AAC, and AAC-LC
+/// without it, through `libfdk-aac` and then `libavcodec`.
+fn open_aac(track: &AudioTrack, config: &[u8]) -> Result<AudioDecoderInner, AudioError> {
+    if config.first().map(|byte| byte >> 3) == Some(AAC_LC)
+        && let Some(decoder) = open_symphonia(track)
+    {
+        return Ok(decoder);
+    }
+    match AacDecoder::new(config, track.sample_rate, track.channels) {
+        Ok(decoder) => Ok(AudioDecoderInner::Aac(Box::new(decoder))),
+        Err(error) => {
+            tracing::debug!(%error, "libfdk-aac cannot decode the track, trying libavcodec");
+            open_avcodec(track, c"aac", config)
+        }
+    }
+}
+
+fn open_lossless_or_avcodec(track: &AudioTrack) -> Result<AudioDecoderInner, AudioError> {
+    if let Some(decoder) = open_symphonia(track) {
+        return Ok(decoder);
+    }
+    let (name, extradata): (&CStr, Cow<'_, [u8]>) = match &track.codec {
+        AudioCodec::Mp3 => (c"mp3float", Cow::Borrowed(&[])),
+        AudioCodec::Flac { stream_info } => (c"flac", Cow::Borrowed(stream_info)),
+        AudioCodec::Alac { config } => (c"alac", Cow::Owned(alac_atom(config))),
+        AudioCodec::Ac3 => (c"ac3", Cow::Borrowed(&[])),
+        AudioCodec::Eac3 => (c"eac3", Cow::Borrowed(&[])),
+        codec => return Err(AudioError::Unsupported(codec.name())),
+    };
+    open_avcodec(track, name, &extradata)
+}
+
+/// The pure-Rust decoder for `track`, when the build has one that takes it.
+#[cfg(feature = "symphonia")]
+fn open_symphonia(track: &AudioTrack) -> Option<AudioDecoderInner> {
+    match symphonia::PacketDecoder::open(track) {
+        Ok(decoder) => Some(AudioDecoderInner::Symphonia(Box::new(decoder))),
+        Err(error) => {
+            tracing::debug!(%error, "no pure-Rust decoder takes the track");
+            None
+        }
+    }
+}
+
+#[cfg(not(feature = "symphonia"))]
+fn open_symphonia(_track: &AudioTrack) -> Option<AudioDecoderInner> {
+    None
+}
+
+fn open_avcodec(
+    track: &AudioTrack,
+    name: &CStr,
+    extradata: &[u8],
+) -> Result<AudioDecoderInner, AudioError> {
+    let decoder = AvcodecAudio::new(
+        name,
+        extradata,
+        track.sample_rate,
+        usize::from(track.channels),
+    )?;
+    Ok(AudioDecoderInner::Avcodec {
+        decoder: Box::new(decoder),
+        scratch: Vec::new(),
+    })
+}
+
+/// `ALACSpecificConfig` wrapped in the `alac` atom `libavcodec` expects as
+/// extradata.
+fn alac_atom(config: &[u8]) -> Vec<u8> {
+    let size = u32::try_from(config.len() + 12).unwrap_or(u32::MAX);
+    [&size.to_be_bytes()[..], b"alac", &[0; 4], config].concat()
 }
 
 struct AudioBuffer {
@@ -841,7 +971,7 @@ mod tests {
         // One 6-channel frame downmixes to 2 stereo samples.
         let six_ch = [8192i16, -8192, 4096, 0, 0, 0];
         let mut out = Vec::new();
-        append_pcm_i16_downmixed(&six_ch, 6, &mut out);
+        append_downmixed(&six_ch, 6, &mut out, i16_sample);
         assert_eq!(out.len(), 2);
         assert!(out[0] > 0.25);
         assert!(out[1] < 0.0);

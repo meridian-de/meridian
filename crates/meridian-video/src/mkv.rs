@@ -1,5 +1,6 @@
 //! Pure-Rust EBML / Matroska / `WebM` demuxer supporting H.264, H.265, VP8, VP9,
-//! and AV1 video tracks plus Opus, Vorbis, and AAC audio tracks.
+//! and AV1 video tracks plus Opus, Vorbis, AAC, MP3, FLAC, ALAC, AC-3, E-AC-3
+//! and PCM audio tracks.
 
 use std::{
     io::{self, Read, Seek, SeekFrom},
@@ -9,8 +10,8 @@ use std::{
 use crate::{
     container::VideoCodec,
     mp4::{
-        AudioCodec, AudioSample, AudioTrack, Mp4Error, Orientation, VideoSample, label, parse_avcc,
-        parse_hvcc,
+        AudioCodec, AudioSample, AudioTrack, Mp4Error, Orientation, VideoSample, flac_stream_info,
+        label, parse_avcc, parse_hvcc,
     },
     nal::ParameterSets,
 };
@@ -44,6 +45,7 @@ const ID_PROJECTION_POSE_ROLL: u32 = 0x7675;
 const ID_AUDIO: u32 = 0xE1;
 const ID_SAMPLING_FREQUENCY: u32 = 0xB5;
 const ID_CHANNELS: u32 = 0x9F;
+const ID_BIT_DEPTH: u32 = 0x6264;
 const ID_CLUSTER: u32 = 0x1F43_B675;
 const ID_TIMESTAMP: u32 = 0xE7;
 const ID_SIMPLE_BLOCK: u32 = 0xA3;
@@ -118,6 +120,7 @@ struct RawTrack {
     orientation: Orientation,
     sample_rate: u32,
     channels: u8,
+    bit_depth: u8,
     language: Vec<u8>,
     language_bcp47: Vec<u8>,
     name: Vec<u8>,
@@ -138,6 +141,7 @@ impl Default for RawTrack {
             orientation: Orientation::Normal,
             sample_rate: 48_000,
             channels: 2,
+            bit_depth: 0,
             // The Matroska specification's default for an absent Language.
             language: b"eng".to_vec(),
             language_bcp47: Vec::new(),
@@ -368,17 +372,7 @@ fn build_video_track(raw: &RawTrack) -> Result<Option<MkvVideoTrack>, MkvError> 
 }
 
 fn build_audio_track(raw: &RawTrack) -> Result<Option<AudioTrack>, MkvError> {
-    let codec = if raw.codec_id == "A_OPUS" {
-        AudioCodec::Opus
-    } else if raw.codec_id == "A_VORBIS" {
-        AudioCodec::Vorbis {
-            headers: parse_vorbis_codec_private(&raw.codec_private)?,
-        }
-    } else if raw.codec_id == "A_AAC" || raw.codec_id.starts_with("A_AAC/") {
-        AudioCodec::Aac {
-            config: raw.codec_private.clone(),
-        }
-    } else {
+    let Some(codec) = audio_codec(raw)? else {
         return Ok(None);
     };
     let pre_skip = if matches!(codec, AudioCodec::Opus) {
@@ -397,6 +391,40 @@ fn build_audio_track(raw: &RawTrack) -> Result<Option<AudioTrack>, MkvError> {
         language: label(&raw.language_bcp47).or_else(|| label(&raw.language)),
         title: label(&raw.name),
     }))
+}
+
+fn audio_codec(raw: &RawTrack) -> Result<Option<AudioCodec>, MkvError> {
+    let pcm = |float, big_endian| {
+        (raw.bit_depth > 0).then_some(AudioCodec::Pcm {
+            bits: raw.bit_depth,
+            float,
+            big_endian,
+        })
+    };
+    let codec = match raw.codec_id.as_str() {
+        "A_OPUS" => AudioCodec::Opus,
+        "A_VORBIS" => AudioCodec::Vorbis {
+            headers: parse_vorbis_codec_private(&raw.codec_private)?,
+        },
+        id if id == "A_AAC" || id.starts_with("A_AAC/") => AudioCodec::Aac {
+            config: raw.codec_private.clone(),
+        },
+        "A_MPEG/L3" => AudioCodec::Mp3,
+        "A_FLAC" => AudioCodec::Flac {
+            stream_info: flac_stream_info(&raw.codec_private)
+                .ok_or(MkvError::Malformed("FLAC CodecPrivate without STREAMINFO"))?,
+        },
+        "A_ALAC" => AudioCodec::Alac {
+            config: raw.codec_private.clone(),
+        },
+        "A_AC3" => AudioCodec::Ac3,
+        "A_EAC3" => AudioCodec::Eac3,
+        "A_PCM/INT/LIT" => return Ok(pcm(false, false)),
+        "A_PCM/INT/BIG" => return Ok(pcm(false, true)),
+        "A_PCM/FLOAT/IEEE" => return Ok(pcm(true, false)),
+        _ => return Ok(None),
+    };
+    Ok(Some(codec))
 }
 
 fn parse_vorbis_codec_private(bytes: &[u8]) -> Result<[Vec<u8>; 3], MkvError> {
@@ -557,6 +585,9 @@ fn parse_audio_settings(bytes: &[u8], track: &mut RawTrack) -> Result<(), MkvErr
             }
             ID_CHANNELS => {
                 track.channels = u8::try_from(read_uint_be(payload)?).unwrap_or(2);
+            }
+            ID_BIT_DEPTH => {
+                track.bit_depth = u8::try_from(read_uint_be(payload)?).unwrap_or(0);
             }
             _ => {}
         }
@@ -1402,6 +1433,42 @@ mod tests {
             .map(|track| track.samples.iter().map(|sample| sample.size).collect())
             .collect();
         assert_eq!(sizes, [vec![2, 3], vec![3], vec![]]);
+    }
+
+    #[test]
+    fn audio_codec_ids_map_to_codecs_and_reject_incomplete_setups() {
+        let raw = |codec_id: &str, codec_private: &[u8], bit_depth: u8| RawTrack {
+            codec_id: codec_id.to_owned(),
+            codec_private: codec_private.to_vec(),
+            bit_depth,
+            ..RawTrack::default()
+        };
+        let codec = |track: RawTrack| audio_codec(&track).expect("parses");
+        assert_eq!(codec(raw("A_MPEG/L3", &[], 0)), Some(AudioCodec::Mp3));
+        assert_eq!(codec(raw("A_EAC3", &[], 0)), Some(AudioCodec::Eac3));
+        assert_eq!(
+            codec(raw("A_PCM/INT/BIG", &[], 24)),
+            Some(AudioCodec::Pcm {
+                bits: 24,
+                float: false,
+                big_endian: true,
+            })
+        );
+        assert_eq!(codec(raw("A_PCM/INT/LIT", &[], 0)), None);
+        assert_eq!(codec(raw("A_TRUEHD", &[], 0)), None);
+
+        let mut flac_private = b"fLaC\x80\x00\x00\x22".to_vec();
+        flac_private.extend_from_slice(&[7; 34]);
+        assert_eq!(
+            codec(raw("A_FLAC", &flac_private, 0)),
+            Some(AudioCodec::Flac {
+                stream_info: vec![7; 34],
+            })
+        );
+        assert!(matches!(
+            audio_codec(&raw("A_FLAC", b"fLaC", 0)),
+            Err(MkvError::Malformed(_))
+        ));
     }
 
     #[test]
