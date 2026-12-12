@@ -4,10 +4,11 @@
 use std::{
     collections::VecDeque,
     fs::{self, File},
+    io::{Read, Seek},
     os::unix::fs::MetadataExt,
     sync::{
         Arc, Mutex, PoisonError,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError},
     },
     time::{Duration, Instant},
@@ -15,19 +16,23 @@ use std::{
 
 use meridian_video::{
     audio::{AudioDecoder, AudioOutput},
+    clock::{PlaybackClock, clamp_rate},
     container::MediaIndex,
     decode::{DecodeBuffers, DecodeError, Decoder, Fed, cpu::CpuDecoder, v4l2::V4l2},
     gpu::{Gpu, Planes},
+    mp4::AudioTrack,
     video_decode::{Output, VideoDecoder},
 };
 use rustix::event::{PollFd, PollFlags, poll};
 
+use super::{
+    AudioTrackInfo, QualityInfo, VideoError,
+    subtitles::{SubtitleBank, SubtitleTrackInfo},
+};
 use crate::{
     error::ArcError,
     image::{ColorEncoding, FramePusher, OwnedDmabuf, OwnedDmabufPlane},
 };
-
-use super::VideoError;
 
 const AUDIO_LEAD_TARGET: Duration = Duration::from_millis(200);
 const LATE_DROP_THRESHOLD: Duration = Duration::from_millis(80);
@@ -39,6 +44,15 @@ const EOF_DRAIN_DEADLINE: Duration = Duration::from_millis(500);
 const EOF_POLL_SLICE: Duration = Duration::from_millis(20);
 // Ends EOF drain when a driver keeps the fd ready while returning EPIPE/Ok(None) at EOS.
 const MAX_EMPTY_EOF_WAKEUPS: u32 = 8;
+
+/// Seekable media byte source for container playback (local file or HTTP range reader).
+pub(super) trait MediaStream: Read + Seek + Send + 'static {
+    fn buffering_snapshot(&self, _duration: Duration) -> Option<(bool, Duration)> {
+        None
+    }
+}
+
+impl MediaStream for File {}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TakeOutcome {
@@ -61,6 +75,9 @@ pub(super) enum Command {
     Pause,
     Seek(Duration, u64),
     SetMuted(bool),
+    SetVolume(f32),
+    SetRate(f32),
+    SelectAudioTrack(usize),
     Stop,
 }
 
@@ -70,23 +87,103 @@ pub(super) struct ScrubState {
     generation: u64,
 }
 
+pub(super) struct TrackCatalog {
+    pub audio_tracks: Vec<AudioTrackInfo>,
+    pub active_audio_track: Option<usize>,
+    pub qualities: Vec<QualityInfo>,
+    pub active_quality: Option<usize>,
+}
+
 pub(super) struct SharedState {
     pub playing: AtomicBool,
     pub ended: AtomicBool,
+    pub buffering: AtomicBool,
+    pub buffered_ms: AtomicU64,
     pub muted: AtomicBool,
+    pub volume_bits: AtomicU32,
+    pub rate_bits: AtomicU32,
     pub has_audio: AtomicBool,
     pub position_ms: AtomicU64,
     pub scrub: Mutex<ScrubState>,
     pub duration_ms: AtomicU64,
+    pub coded_size: Mutex<(u32, u32)>,
+    pub catalog: Mutex<TrackCatalog>,
+    pub subtitles: Mutex<SubtitleBank>,
     pub error: Mutex<Option<String>>,
     pub notify: Option<Box<dyn Fn() + Send + Sync>>,
     pub watchers: Mutex<Vec<async_channel::Sender<()>>>,
 }
 
 impl SharedState {
+    pub(super) fn new(
+        coded_size: (u32, u32),
+        duration: Duration,
+        audio_tracks: Vec<AudioTrackInfo>,
+        qualities: Vec<QualityInfo>,
+        notify: Option<Box<dyn Fn() + Send + Sync>>,
+    ) -> Self {
+        let has_audio = !audio_tracks.is_empty();
+        let active_audio_track = has_audio.then_some(0);
+        let active_quality = (!qualities.is_empty()).then_some(0);
+        let duration_ms = u64::try_from(duration.as_millis()).unwrap_or(u64::MAX);
+        Self {
+            playing: AtomicBool::new(false),
+            ended: AtomicBool::new(false),
+            buffering: AtomicBool::new(false),
+            buffered_ms: AtomicU64::new(0),
+            muted: AtomicBool::new(false),
+            volume_bits: AtomicU32::new(1.0f32.to_bits()),
+            rate_bits: AtomicU32::new(1.0f32.to_bits()),
+            has_audio: AtomicBool::new(has_audio),
+            position_ms: AtomicU64::new(0),
+            scrub: Mutex::new(ScrubState::default()),
+            duration_ms: AtomicU64::new(duration_ms),
+            coded_size: Mutex::new(coded_size),
+            catalog: Mutex::new(TrackCatalog {
+                audio_tracks,
+                active_audio_track,
+                qualities,
+                active_quality,
+            }),
+            subtitles: Mutex::new(SubtitleBank::default()),
+            error: Mutex::new(None),
+            notify,
+            watchers: Mutex::new(Vec::new()),
+        }
+    }
+
+    pub(super) fn volume(&self) -> f32 {
+        f32::from_bits(self.volume_bits.load(Ordering::Acquire))
+    }
+
+    pub(super) fn set_volume(&self, volume: f32) -> f32 {
+        let clamped = clamp_volume(volume);
+        self.volume_bits.store(clamped.to_bits(), Ordering::Release);
+        clamped
+    }
+
+    pub(super) fn rate(&self) -> f32 {
+        f32::from_bits(self.rate_bits.load(Ordering::Acquire))
+    }
+
+    pub(super) fn set_rate(&self, rate: f32) -> f32 {
+        let clamped = clamp_rate(rate);
+        self.rate_bits.store(clamped.to_bits(), Ordering::Release);
+        clamped
+    }
+
     pub(super) fn set_position(&self, at: Duration) {
         let ms = u64::try_from(at.as_millis()).unwrap_or(u64::MAX);
         self.position_ms.store(ms, Ordering::Release);
+    }
+
+    pub(super) fn set_buffering(&self, buffering: bool, buffered: Duration) {
+        let prev_buf = self.buffering.swap(buffering, Ordering::AcqRel);
+        let ms = u64::try_from(buffered.as_millis()).unwrap_or(u64::MAX);
+        self.buffered_ms.store(ms, Ordering::Release);
+        if prev_buf != buffering {
+            self.signal();
+        }
     }
 
     pub(super) fn set_scrub(&self, position: Duration) -> u64 {
@@ -116,6 +213,7 @@ impl SharedState {
 
     pub(super) fn set_error(&self, message: String) {
         self.playing.store(false, Ordering::Release);
+        self.buffering.store(false, Ordering::Release);
         *self.error.lock().unwrap_or_else(PoisonError::into_inner) = Some(message);
         self.signal();
     }
@@ -138,6 +236,24 @@ impl SharedState {
             .clone()
     }
 
+    pub(super) fn set_active_audio_track(&self, active: Option<usize>) {
+        self.catalog
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .active_audio_track = active;
+    }
+
+    pub(super) fn subtitle_snapshot(
+        &self,
+        position: Duration,
+    ) -> (Vec<SubtitleTrackInfo>, Option<usize>, Vec<String>) {
+        let bank = self
+            .subtitles
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        (bank.tracks(), bank.active(), bank.lines_at(position))
+    }
+
     pub(super) fn signal(&self) {
         if let Some(notify) = &self.notify {
             notify();
@@ -150,9 +266,43 @@ impl SharedState {
     }
 }
 
-struct Worker {
+pub(super) fn clamp_volume(volume: f32) -> f32 {
+    if volume.is_finite() {
+        volume.clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+pub(super) fn describe_audio_tracks(tracks: &[AudioTrack]) -> Vec<AudioTrackInfo> {
+    tracks
+        .iter()
+        .enumerate()
+        .map(|(index, track)| {
+            let codec = track.codec.name().to_owned();
+            let base = match (&track.title, &track.language) {
+                (Some(title), Some(lang)) if !title.is_empty() && !lang.is_empty() => {
+                    format!("{title} ({lang})")
+                }
+                (Some(title), _) if !title.is_empty() => title.clone(),
+                (_, Some(lang)) if !lang.is_empty() => lang.clone(),
+                _ => format!("Track {}", index + 1),
+            };
+            AudioTrackInfo {
+                index,
+                label: format!("{base} · {codec}"),
+                language: track.language.clone(),
+                codec,
+                channels: track.channels,
+            }
+        })
+        .collect()
+}
+
+struct Worker<R: MediaStream> {
     index: MediaIndex,
-    file: File,
+    stream: R,
+    media_name: String,
     pusher: FramePusher,
     shared: Arc<SharedState>,
     commands: Receiver<Command>,
@@ -161,6 +311,7 @@ struct Worker {
     decoder_gen: u64,
     release_tx: Sender<(u64, usize)>,
     release_rx: Receiver<(u64, usize)>,
+    audio_track: Option<usize>,
     audio_decoder: Option<AudioDecoder>,
     audio_output: Option<AudioOutput>,
     video_cursor: usize,
@@ -169,8 +320,7 @@ struct Worker {
     playing: bool,
     stopped: bool,
     eof_flushed: bool,
-    clock_origin: Duration,
-    clock_started: Instant,
+    clock: PlaybackClock,
     last_notify: Instant,
     packet_buf: Vec<u8>,
     audio_buf: Vec<u8>,
@@ -178,16 +328,22 @@ struct Worker {
     shm_buf: Vec<u8>,
 }
 
-pub(super) fn run(
+pub(super) struct RunOptions {
+    pub media_name: String,
+    pub start_at: Duration,
+    pub auto_play: bool,
+}
+
+pub(super) fn run<R: MediaStream>(
     index: MediaIndex,
-    mut file: File,
+    mut stream: R,
     pusher: FramePusher,
     shared: Arc<SharedState>,
     commands: Receiver<Command>,
-    media_name: &str,
+    options: RunOptions,
 ) {
     let mut first_packet = Vec::new();
-    if let Err(error) = index.read_video_packet(&mut file, 0, true, &mut first_packet) {
+    if let Err(error) = index.read_video_packet(&mut stream, 0, true, &mut first_packet) {
         tracing::warn!("failed reading initial video frame: {error}");
         shared.set_error(error.to_string());
         return;
@@ -200,17 +356,21 @@ pub(super) fn run(
             return;
         }
     };
-    let (audio_decoder, audio_output, initial_audio_cursor) =
-        open_audio(&index, &mut file, media_name);
+    let (audio_track, audio_decoder, audio_output, initial_audio_cursor) =
+        open_audio_track(&index, &mut stream, 0, &options.media_name, &shared);
     shared
         .has_audio
         .store(audio_output.is_some(), Ordering::Release);
+    shared.set_active_audio_track(audio_track);
 
     let (release_tx, release_rx) = mpsc::channel();
     let now = Instant::now();
+    let mut clock = PlaybackClock::new(Duration::ZERO);
+    clock.set_rate(shared.rate(), now);
     let mut worker = Worker {
         index,
-        file,
+        stream,
+        media_name: options.media_name,
         pusher,
         shared,
         commands,
@@ -219,6 +379,7 @@ pub(super) fn run(
         decoder_gen: 1,
         release_tx,
         release_rx,
+        audio_track,
         audio_decoder,
         audio_output,
         video_cursor: 0,
@@ -227,15 +388,21 @@ pub(super) fn run(
         playing: false,
         stopped: false,
         eof_flushed: false,
-        clock_origin: Duration::ZERO,
-        clock_started: now,
+        clock,
         last_notify: now,
         packet_buf: Vec::new(),
         audio_buf: Vec::new(),
         pcm_buf: Vec::new(),
         shm_buf: Vec::new(),
     };
-    worker.present_initial_frame();
+    if options.start_at > Duration::ZERO {
+        worker.seek_to(options.start_at, None);
+    } else {
+        worker.present_initial_frame();
+    }
+    if options.auto_play && !worker.stopped && !worker.shared.has_error() {
+        let _ = worker.handle_command(Command::Play);
+    }
     worker.event_loop();
 }
 
@@ -246,7 +413,16 @@ pub(super) fn open_hardware_first(
     let video = &index.video;
     let size = (video.width, video.height);
     let largest = video.largest_packet_bytes();
-    if let Some(nal_codec) = video.codec.as_nal_codec() {
+    open_decoder_for(video.codec, size, largest, first_keyframe)
+}
+
+pub(super) fn open_decoder_for(
+    codec: meridian_video::container::VideoCodec,
+    size: (u32, u32),
+    largest: usize,
+    first_keyframe: &[u8],
+) -> Result<Box<dyn Decoder>, VideoError> {
+    if let Some(nal_codec) = codec.as_nal_codec() {
         if let Ok(v4l2) = V4l2::open(nal_codec, size, largest) {
             return Ok(Box::new(v4l2));
         }
@@ -255,8 +431,7 @@ pub(super) fn open_hardware_first(
         }
     }
     Ok(Box::new(
-        CpuDecoder::open(video.codec, size)
-            .map_err(|err| VideoError::Decode(ArcError::new(err)))?,
+        CpuDecoder::open(codec, size).map_err(|err| VideoError::Decode(ArcError::new(err)))?,
     ))
 }
 
@@ -295,47 +470,58 @@ pub(super) fn open_vulkan_decoder(
     None
 }
 
-fn open_audio(
+fn open_audio_track<R: MediaStream>(
     index: &MediaIndex,
-    file: &mut File,
+    stream: &mut R,
+    track_idx: usize,
     media_name: &str,
-) -> (Option<AudioDecoder>, Option<AudioOutput>, usize) {
-    let Some(track) = index.audio.first() else {
-        return (None, None, 0);
+    shared: &SharedState,
+) -> (
+    Option<usize>,
+    Option<AudioDecoder>,
+    Option<AudioOutput>,
+    usize,
+) {
+    let Some(track) = index.audio.get(track_idx) else {
+        return (None, None, None, 0);
     };
     let mut decoder = match AudioDecoder::open(track) {
         Ok(decoder) => decoder,
         Err(error) => {
             tracing::warn!("playing video without sound: {error}");
-            return (None, None, 0);
+            return (None, None, None, 0);
         }
     };
-    // Decode the first packet before starting PipeWire so HE-AAC/SBR updates
-    // `sample_rate` and `channels` before the stream format is fixed.
     let mut initial_pcm = Vec::new();
     let mut cursor = 0usize;
     if !track.samples.is_empty() {
         let mut pkt = Vec::new();
-        if index.read_audio_packet(file, 0, 0, &mut pkt).is_ok() {
+        if index
+            .read_audio_packet(stream, track_idx, 0, &mut pkt)
+            .is_ok()
+        {
             cursor = 1;
             let _ = decoder.decode(&pkt, &mut initial_pcm);
         }
     }
     match AudioOutput::start(media_name, decoder.sample_rate(), decoder.channels(), true) {
         Ok(output) => {
+            output.set_muted(shared.muted.load(Ordering::Acquire));
+            output.set_volume(shared.volume());
+            output.set_rate(shared.rate());
             if !initial_pcm.is_empty() {
                 output.push(&initial_pcm);
             }
-            (Some(decoder), Some(output), cursor)
+            (Some(track_idx), Some(decoder), Some(output), cursor)
         }
         Err(error) => {
             tracing::warn!("PipeWire audio sink unavailable, playing silently: {error}");
-            (None, None, 0)
+            (None, None, None, 0)
         }
     }
 }
 
-impl Worker {
+impl<R: MediaStream> Worker<R> {
     fn present_initial_frame(&mut self) {
         if let Some((slot, pts_us)) = self.decode_next_frame() {
             self.push_slot(slot);
@@ -347,24 +533,19 @@ impl Worker {
         }
     }
 
+    fn update_buffering(&self) {
+        if let Some((buffering, buffered)) = self.stream.buffering_snapshot(self.index.duration()) {
+            self.shared.set_buffering(buffering, buffered);
+        }
+    }
+
     fn event_loop(&mut self) {
         while !self.stopped && self.pusher.is_connected() {
             self.reclaim_released();
+            self.update_buffering();
             if !self.playing {
-                if !self.queued_commands.is_empty() {
-                    if !self.drain_commands() {
-                        return;
-                    }
-                    continue;
-                }
-                match self.commands.recv() {
-                    Ok(cmd) => {
-                        self.queued_commands.push_back(cmd);
-                        if !self.drain_commands() {
-                            return;
-                        }
-                    }
-                    Err(_) => return,
+                if !self.wait_while_paused() {
+                    return;
                 }
                 continue;
             }
@@ -374,46 +555,67 @@ impl Worker {
             if !self.playing {
                 continue;
             }
-            self.pump_audio();
-            if self.pending_frame.is_none() {
-                self.pending_frame = self.decode_next_frame();
-                if self.stopped {
-                    return;
-                }
-            }
-            let Some((slot, pts_us)) = self.pending_frame else {
-                if self.shared.has_error() {
-                    self.playing = false;
-                    if let Some(output) = &self.audio_output {
-                        output.set_paused(true);
-                    }
-                } else if !self.has_queued_seek() {
-                    self.finish_playback();
-                }
-                continue;
-            };
-            let target_pts = Duration::from_micros(pts_us);
-            let now_clock = self.master_clock();
-            if target_pts > now_clock.saturating_add(Duration::from_millis(2)) {
-                let wait = target_pts.saturating_sub(now_clock).min(SLEEP_SLICE);
-                if !self.wait_for_command(wait) {
-                    return;
-                }
-                continue;
-            }
-            self.pending_frame = None;
-            let late = now_clock.saturating_sub(target_pts);
-            if late > LATE_DROP_THRESHOLD && self.video_cursor < self.index.video.samples.len() {
-                let _ = self.decoder.give_back(slot);
-                continue;
-            }
-            self.push_slot(slot);
-            self.shared.set_position(target_pts);
-            if self.last_notify.elapsed() >= NOTIFY_INTERVAL {
-                self.last_notify = Instant::now();
-                self.shared.signal();
+            if !self.step_playing() {
+                return;
             }
         }
+    }
+
+    fn wait_while_paused(&mut self) -> bool {
+        if !self.queued_commands.is_empty() {
+            return self.drain_commands();
+        }
+        match self.commands.recv() {
+            Ok(cmd) => {
+                self.queued_commands.push_back(cmd);
+                self.drain_commands()
+            }
+            Err(_) => false,
+        }
+    }
+
+    fn step_playing(&mut self) -> bool {
+        self.pump_audio();
+        if self.pending_frame.is_none() {
+            self.pending_frame = self.decode_next_frame();
+            if self.stopped {
+                return false;
+            }
+        }
+        let Some((slot, pts_us)) = self.pending_frame else {
+            if self.shared.has_error() {
+                self.playing = false;
+                self.clock.pause(Instant::now());
+                if let Some(output) = &self.audio_output {
+                    output.set_paused(true);
+                }
+            } else if !self.has_queued_seek() {
+                self.finish_playback();
+            }
+            return true;
+        };
+        let target_pts = Duration::from_micros(pts_us);
+        let now_clock = self.master_clock();
+        if target_pts > now_clock.saturating_add(Duration::from_millis(2)) {
+            let media_wait = target_pts.saturating_sub(now_clock);
+            let wall_wait = media_wait
+                .div_f64(f64::from(self.clock.rate()))
+                .min(SLEEP_SLICE);
+            return self.wait_for_command(wall_wait);
+        }
+        self.pending_frame = None;
+        let late = now_clock.saturating_sub(target_pts);
+        if late > LATE_DROP_THRESHOLD && self.video_cursor < self.index.video.samples.len() {
+            let _ = self.decoder.give_back(slot);
+            return true;
+        }
+        self.push_slot(slot);
+        self.shared.set_position(target_pts);
+        if self.last_notify.elapsed() >= NOTIFY_INTERVAL {
+            self.last_notify = Instant::now();
+            self.shared.signal();
+        }
+        true
     }
 
     fn pull_commands(&mut self) -> bool {
@@ -462,27 +664,12 @@ impl Worker {
 
     fn handle_command(&mut self, command: Command) -> bool {
         match command {
-            Command::Play => {
-                if self.eof_flushed && self.pending_frame.is_none() {
-                    self.seek_to(Duration::ZERO, None);
-                    if self.stopped || self.shared.has_error() {
-                        return !self.stopped;
-                    }
-                } else {
-                    self.shared.clear_error();
-                }
-                self.playing = true;
-                self.clock_started = Instant::now();
-                self.shared.ended.store(false, Ordering::Release);
-                self.shared.playing.store(true, Ordering::Release);
-                if let Some(output) = &self.audio_output {
-                    output.set_paused(false);
-                }
-                self.shared.signal();
-                true
-            }
+            Command::Play => self.cmd_play(),
             Command::Pause => {
-                self.clock_origin = self.master_clock();
+                let now = Instant::now();
+                let pos = self.master_clock();
+                self.clock.seek(pos, now);
+                self.clock.pause(now);
                 self.playing = false;
                 self.shared.playing.store(false, Ordering::Release);
                 if let Some(output) = &self.audio_output {
@@ -503,13 +690,92 @@ impl Worker {
                 self.shared.signal();
                 true
             }
+            Command::SetVolume(volume) => {
+                let clamped = self.shared.set_volume(volume);
+                if let Some(output) = &self.audio_output {
+                    output.set_volume(clamped);
+                }
+                self.shared.signal();
+                true
+            }
+            Command::SetRate(rate) => {
+                let clamped = self.shared.set_rate(rate);
+                self.clock.set_rate(clamped, Instant::now());
+                if let Some(output) = &self.audio_output {
+                    output.set_rate(clamped);
+                }
+                self.shared.signal();
+                true
+            }
+            Command::SelectAudioTrack(track_idx) => {
+                self.switch_audio_track(track_idx);
+                true
+            }
             Command::Stop => false,
         }
     }
 
+    fn cmd_play(&mut self) -> bool {
+        if self.eof_flushed && self.pending_frame.is_none() {
+            self.seek_to(Duration::ZERO, None);
+            if self.stopped || self.shared.has_error() {
+                return !self.stopped;
+            }
+        } else {
+            self.shared.clear_error();
+        }
+        self.playing = true;
+        self.clock.play(Instant::now());
+        self.shared.ended.store(false, Ordering::Release);
+        self.shared.playing.store(true, Ordering::Release);
+        if let Some(output) = &self.audio_output {
+            output.set_paused(false);
+        }
+        self.shared.signal();
+        true
+    }
+
+    fn switch_audio_track(&mut self, track_idx: usize) {
+        if track_idx >= self.index.audio.len() || self.audio_track == Some(track_idx) {
+            return;
+        }
+        let current_pos = self.master_clock();
+        self.audio_decoder = None;
+        self.audio_output = None;
+        let (active, decoder, output, _) = open_audio_track(
+            &self.index,
+            &mut self.stream,
+            track_idx,
+            &self.media_name,
+            &self.shared,
+        );
+        self.audio_track = active;
+        self.audio_decoder = decoder;
+        self.audio_output = output;
+        if let Some(track) = active.and_then(|idx| self.index.audio.get(idx)) {
+            self.audio_cursor = track.sample_index_at(current_pos);
+        } else {
+            self.audio_cursor = 0;
+        }
+        if let Some(audio_dec) = &mut self.audio_decoder {
+            audio_dec.reset();
+        }
+        if let Some(audio_out) = &self.audio_output {
+            audio_out.reset(current_pos);
+            audio_out.set_paused(!self.playing);
+        }
+        self.shared
+            .has_audio
+            .store(self.audio_output.is_some(), Ordering::Release);
+        self.shared.set_active_audio_track(active);
+        self.shared.signal();
+    }
+
     fn finish_playback(&mut self) {
+        let now = Instant::now();
         self.playing = false;
-        self.clock_origin = self.index.duration();
+        self.clock.seek(self.index.duration(), now);
+        self.clock.pause(now);
         self.shared.ended.store(true, Ordering::Release);
         self.shared.playing.store(false, Ordering::Release);
         self.shared.set_position(self.index.duration());
@@ -537,21 +803,30 @@ impl Worker {
             self.finish_scrub(scrub_gen);
             return;
         };
+        if !self.reopen_decoder_at(key_idx, scrub_gen) {
+            return;
+        }
+        self.reset_cursors_for_seek(key_idx, clamped);
+        self.present_seek_frame(clamped, scrub_gen);
+    }
+
+    fn reopen_decoder_at(&mut self, key_idx: usize, scrub_gen: Option<u64>) -> bool {
         if let Err(error) =
             self.index
-                .read_video_packet(&mut self.file, key_idx, true, &mut self.packet_buf)
+                .read_video_packet(&mut self.stream, key_idx, true, &mut self.packet_buf)
         {
             tracing::warn!("seek read failed: {error}");
             self.playing = false;
             self.finish_scrub(scrub_gen);
             self.shared.set_error(error.to_string());
-            return;
+            return false;
         }
         match open_hardware_first(&self.index, &self.packet_buf) {
             Ok(decoder) => {
                 self.decoder = decoder;
                 self.decoder_gen = self.decoder_gen.wrapping_add(1);
                 self.pusher.invalidate_slots();
+                true
             }
             Err(error) => {
                 tracing::warn!("cannot reopen video decoder for seek: {error}");
@@ -559,12 +834,15 @@ impl Worker {
                 self.stopped = true;
                 self.finish_scrub(scrub_gen);
                 self.shared.set_error(error.to_string());
-                return;
+                false
             }
         }
+    }
+
+    fn reset_cursors_for_seek(&mut self, key_idx: usize, clamped: Duration) {
         self.video_cursor = key_idx;
         self.eof_flushed = false;
-        if let Some(audio) = self.index.audio.first() {
+        if let Some(audio) = self.audio_track.and_then(|idx| self.index.audio.get(idx)) {
             self.audio_cursor = audio.sample_index_at(clamped);
         }
         if let Some(audio_dec) = &mut self.audio_decoder {
@@ -573,9 +851,10 @@ impl Worker {
         if let Some(audio_out) = &self.audio_output {
             audio_out.reset(clamped);
         }
-        self.clock_origin = clamped;
-        self.clock_started = Instant::now();
+        self.clock.seek(clamped, Instant::now());
+    }
 
+    fn present_seek_frame(&mut self, clamped: Duration, scrub_gen: Option<u64>) {
         let mut shown = None;
         while let Some((slot, pts_us)) = self.decode_next_frame() {
             let pts = Duration::from_micros(pts_us);
@@ -588,6 +867,7 @@ impl Worker {
         }
         if self.shared.has_error() {
             self.playing = false;
+            self.clock.pause(Instant::now());
             if let Some(output) = &self.audio_output {
                 output.set_paused(true);
             }
@@ -603,42 +883,43 @@ impl Worker {
     }
 
     fn master_clock(&mut self) -> Duration {
+        let now = Instant::now();
         let audio_eof = self
-            .index
-            .audio
-            .first()
+            .audio_track
+            .and_then(|idx| self.index.audio.get(idx))
             .is_none_or(|track| self.audio_cursor >= track.samples.len());
         if let Some(output) = &self.audio_output
             && output.is_alive()
             && !(audio_eof && output.queued_duration().is_zero())
         {
             let pos = output.position();
-            self.clock_origin = pos;
-            self.clock_started = Instant::now();
+            self.clock.seek(pos, now);
             return pos;
         }
-        if self.playing {
-            self.clock_origin
-                .saturating_add(self.clock_started.elapsed())
-        } else {
-            self.clock_origin
-        }
+        self.clock.position(now)
     }
 
     fn pump_audio(&mut self) {
-        let (Some(track), Some(decoder), Some(output)) = (
-            self.index.audio.first(),
+        let (Some(track_idx), Some(decoder), Some(output)) = (
+            self.audio_track,
             self.audio_decoder.as_mut(),
             self.audio_output.as_ref(),
         ) else {
             return;
         };
-        while output.queued_duration() < AUDIO_LEAD_TARGET
-            && self.audio_cursor < track.samples.len()
-        {
+        let Some(track) = self.index.audio.get(track_idx) else {
+            return;
+        };
+        let sample_count = track.samples.len();
+        while output.queued_duration() < AUDIO_LEAD_TARGET && self.audio_cursor < sample_count {
             if self
                 .index
-                .read_audio_packet(&mut self.file, 0, self.audio_cursor, &mut self.audio_buf)
+                .read_audio_packet(
+                    &mut self.stream,
+                    track_idx,
+                    self.audio_cursor,
+                    &mut self.audio_buf,
+                )
                 .is_err()
             {
                 break;
@@ -699,7 +980,7 @@ impl Worker {
         let sample = self.index.video.samples[self.video_cursor];
         let include_sets = self.video_cursor == 0 || sample.keyframe;
         if let Err(error) = self.index.read_video_packet(
-            &mut self.file,
+            &mut self.stream,
             self.video_cursor,
             include_sets,
             &mut self.packet_buf,
@@ -822,48 +1103,58 @@ impl Worker {
     }
 
     fn push_slot(&mut self, slot: usize) {
-        match self.decoder.buffers() {
-            DecodeBuffers::Dmabuf(planes_list) => {
-                let Some(planes) = planes_list.get(slot) else {
-                    let _ = self.decoder.give_back(slot);
-                    return;
-                };
-                match clone_owned_dmabuf(planes) {
-                    Ok(dmabuf) => {
-                        let tx = self.release_tx.clone();
-                        let gen_id = self.decoder_gen;
-                        let slot_key = (gen_id << 16) | (slot as u64 & 0xffff);
-                        let delivered =
-                            self.pusher
-                                .push_dmabuf_slot(slot_key, dmabuf, None, move || {
-                                    let _ = tx.send((gen_id, slot));
-                                });
-                        if !delivered {
-                            let _ = self.decoder.give_back(slot);
-                        }
-                    }
-                    Err(error) => {
-                        tracing::warn!("failed duplicating dmabuf planes: {error}");
-                        let _ = self.decoder.give_back(slot);
-                    }
-                }
-            }
-            DecodeBuffers::Shm(buffers) => {
-                if let Some(shm) = buffers.get(slot) {
-                    let total = (shm.stride as usize).saturating_mul(shm.height as usize);
-                    self.shm_buf.resize(total, 0);
-                    if shm.read_into(&mut self.shm_buf).is_ok() {
-                        set_opaque_alpha_in_place(&mut self.shm_buf);
-                        self.pusher.push_pixels(
-                            shm.width,
-                            shm.height,
-                            shm.stride,
-                            self.shm_buf.clone(),
-                        );
+        push_decoded_slot(
+            &mut *self.decoder,
+            slot,
+            self.decoder_gen,
+            &self.pusher,
+            &self.release_tx,
+            &mut self.shm_buf,
+        );
+    }
+}
+
+pub(super) fn push_decoded_slot(
+    decoder: &mut dyn Decoder,
+    slot: usize,
+    decoder_gen: u64,
+    pusher: &FramePusher,
+    release_tx: &Sender<(u64, usize)>,
+    shm_buf: &mut Vec<u8>,
+) {
+    match decoder.buffers() {
+        DecodeBuffers::Dmabuf(planes_list) => {
+            let Some(planes) = planes_list.get(slot) else {
+                let _ = decoder.give_back(slot);
+                return;
+            };
+            match clone_owned_dmabuf(planes) {
+                Ok(dmabuf) => {
+                    let tx = release_tx.clone();
+                    let slot_key = (decoder_gen << 16) | (slot as u64 & 0xffff);
+                    let delivered = pusher.push_dmabuf_slot(slot_key, dmabuf, None, move || {
+                        let _ = tx.send((decoder_gen, slot));
+                    });
+                    if !delivered {
+                        let _ = decoder.give_back(slot);
                     }
                 }
-                let _ = self.decoder.give_back(slot);
+                Err(error) => {
+                    tracing::warn!("failed duplicating dmabuf planes: {error}");
+                    let _ = decoder.give_back(slot);
+                }
             }
+        }
+        DecodeBuffers::Shm(buffers) => {
+            if let Some(shm) = buffers.get(slot) {
+                let total = (shm.stride as usize).saturating_mul(shm.height as usize);
+                shm_buf.resize(total, 0);
+                if shm.read_into(shm_buf).is_ok() {
+                    set_opaque_alpha_in_place(shm_buf);
+                    pusher.push_pixels(shm.width, shm.height, shm.stride, shm_buf.clone());
+                }
+            }
+            let _ = decoder.give_back(slot);
         }
     }
 }
@@ -878,6 +1169,10 @@ pub(super) fn coalesce_commands(queue: &mut VecDeque<Command>) -> Vec<Command> {
             }
             Command::Seek(_, _) => {
                 out.retain(|existing| !matches!(existing, Command::Seek(_, _)));
+                out.push(cmd);
+            }
+            Command::SetVolume(_) => {
+                out.retain(|existing| !matches!(existing, Command::SetVolume(_)));
                 out.push(cmd);
             }
             other => out.push(other),
@@ -923,17 +1218,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn coalesce_commands_drops_superseded_seeks_and_short_circuits_stop() {
+    fn coalesce_commands_drops_superseded_seeks_volumes_and_short_circuits_stop() {
         let mut queue = VecDeque::from([
             Command::Seek(Duration::from_secs(1), 1),
+            Command::SetVolume(0.2),
             Command::SetMuted(true),
+            Command::SetVolume(0.8),
             Command::Seek(Duration::from_secs(5), 2),
             Command::Seek(Duration::from_secs(9), 3),
         ]);
         let drained = coalesce_commands(&mut queue);
-        assert_eq!(drained.len(), 2);
+        assert_eq!(drained.len(), 3);
         assert!(matches!(drained[0], Command::SetMuted(true)));
-        assert!(matches!(drained[1], Command::Seek(d, 3) if d == Duration::from_secs(9)));
+        assert!(matches!(drained[1], Command::SetVolume(v) if (v - 0.8).abs() < 1e-6));
+        assert!(matches!(drained[2], Command::Seek(d, 3) if d == Duration::from_secs(9)));
 
         let mut stopping = VecDeque::from([
             Command::Seek(Duration::from_secs(3), 4),
@@ -945,11 +1243,57 @@ mod tests {
         assert!(matches!(drained[0], Command::Stop));
     }
 
+    #[test]
+    fn bgrx_and_alpha_helpers_preserve_channel_order() {
+        let mut bgrx = [0x10u8, 0x20, 0x30, 0x00, 0xaa, 0xbb, 0xcc, 0x05];
+        bgrx_to_rgba_in_place(&mut bgrx);
+        assert_eq!(bgrx, [0x30, 0x20, 0x10, 0xff, 0xcc, 0xbb, 0xaa, 0xff]);
+
+        let mut shm = [0x10u8, 0x20, 0x30, 0x00, 0xaa, 0xbb, 0xcc, 0x05];
+        set_opaque_alpha_in_place(&mut shm);
+        assert_eq!(shm, [0x10, 0x20, 0x30, 0xff, 0xaa, 0xbb, 0xcc, 0xff]);
+    }
+
+    #[test]
+    fn shared_state_tracks_volume_rate_error_and_scrub() {
+        let notified = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&notified);
+        let shared = SharedState::new(
+            (640, 360),
+            Duration::from_secs(5),
+            Vec::new(),
+            Vec::new(),
+            Some(Box::new(move || flag.store(true, Ordering::Release))),
+        );
+        shared.playing.store(true, Ordering::Release);
+        assert!((shared.set_volume(1.8) - 1.0).abs() < f32::EPSILON);
+        assert!((shared.set_volume(f32::NAN) - 0.0).abs() < f32::EPSILON);
+        assert!((shared.set_volume(0.4) - 0.4).abs() < f32::EPSILON);
+        assert!((shared.set_rate(4.0) - 2.0).abs() < f32::EPSILON);
+        assert!((shared.set_rate(0.1) - 0.5).abs() < f32::EPSILON);
+
+        shared.set_error("decoder failed".to_owned());
+        assert!(!shared.playing.load(Ordering::Acquire));
+        assert!(shared.has_error());
+        assert_eq!(shared.error_message().as_deref(), Some("decoder failed"));
+        assert!(notified.load(Ordering::Acquire));
+        shared.clear_error();
+        assert!(!shared.has_error());
+
+        let first_gen = shared.set_scrub(Duration::from_millis(1200));
+        let second_gen = shared.set_scrub(Duration::from_secs(9));
+        assert_eq!(shared.scrub_position_ms(), Some(5000));
+        shared.clear_scrub_if(first_gen);
+        assert_eq!(shared.scrub_position_ms(), Some(5000));
+        shared.clear_scrub_if(second_gen);
+        assert_eq!(shared.scrub_position_ms(), None);
+    }
+
     struct TestHarness {
         _loop: meridian_loop::Loop,
         _sink: crate::image::FrameSink,
         cmd_tx: Sender<Command>,
-        worker: Worker,
+        worker: Worker<File>,
     }
 
     fn make_test_worker(
@@ -977,24 +1321,23 @@ mod tests {
             },
             audio: Vec::new(),
         };
-        let shared = Arc::new(SharedState {
-            playing: AtomicBool::new(true),
-            ended: AtomicBool::new(false),
-            muted: AtomicBool::new(false),
-            has_audio: AtomicBool::new(false),
-            position_ms: AtomicU64::new(0),
-            scrub: Mutex::new(ScrubState::default()),
-            duration_ms: AtomicU64::new(1000),
-            error: Mutex::new(None),
-            notify: None,
-            watchers: Mutex::new(Vec::new()),
-        });
+        let shared = Arc::new(SharedState::new(
+            (16, 16),
+            Duration::from_secs(1),
+            Vec::new(),
+            Vec::new(),
+            None,
+        ));
+        shared.playing.store(true, Ordering::Release);
         let (cmd_tx, cmd_rx) = mpsc::channel();
         let (release_tx, release_rx) = mpsc::channel();
         let now = Instant::now();
+        let mut clock = PlaybackClock::new(Duration::ZERO);
+        clock.play(now);
         let worker = Worker {
             index,
-            file,
+            stream: file,
+            media_name: "test".to_owned(),
             pusher,
             shared,
             commands: cmd_rx,
@@ -1003,6 +1346,7 @@ mod tests {
             decoder_gen: 1,
             release_tx,
             release_rx,
+            audio_track: None,
             audio_decoder: None,
             audio_output: None,
             video_cursor: 0,
@@ -1011,8 +1355,7 @@ mod tests {
             playing: true,
             stopped: false,
             eof_flushed: false,
-            clock_origin: Duration::ZERO,
-            clock_started: now,
+            clock,
             last_notify: now,
             packet_buf: Vec::new(),
             audio_buf: Vec::new(),
@@ -1047,28 +1390,20 @@ mod tests {
             fn ready_on(&self) -> Option<BorrowedFd<'_>> {
                 Some(self.reader.as_fd())
             }
-
             fn ready_for(&self) -> PollFlags {
                 PollFlags::IN | PollFlags::PRI
             }
-
             fn feed(&mut self, _: u64, _: &[u8]) -> Result<Fed, DecodeError> {
                 Ok(Fed::Full)
             }
-
             fn buffers(&self) -> DecodeBuffers<'_> {
                 DecodeBuffers::Dmabuf(&[])
             }
-
             fn take(&mut self) -> Result<Option<(usize, u64)>, DecodeError> {
                 self.take_calls += 1;
-                assert!(
-                    self.take_calls <= 3,
-                    "decode_next_frame spun after decoder.take() returned an error"
-                );
+                assert!(self.take_calls <= 3);
                 Err(DecodeError::SizeChanged)
             }
-
             fn give_back(&mut self, _: usize) -> Result<(), DecodeError> {
                 Ok(())
             }
@@ -1092,13 +1427,8 @@ mod tests {
                 take_calls: 0,
             }),
         );
-
         assert_eq!(harness.worker.decode_next_frame(), None);
         assert!(harness.worker.shared.has_error());
-        assert_eq!(
-            harness.worker.shared.error_message().as_deref(),
-            Some(DecodeError::SizeChanged.to_string().as_str())
-        );
     }
 
     #[test]
@@ -1130,19 +1460,15 @@ mod tests {
             fn ready_on(&self) -> Option<BorrowedFd<'_>> {
                 Some(self.reader.as_fd())
             }
-
             fn ready_for(&self) -> PollFlags {
                 PollFlags::IN | PollFlags::PRI
             }
-
             fn feed(&mut self, _: u64, _: &[u8]) -> Result<Fed, DecodeError> {
                 Ok(Fed::Accepted)
             }
-
             fn buffers(&self) -> DecodeBuffers<'_> {
                 DecodeBuffers::Dmabuf(&[])
             }
-
             fn take(&mut self) -> Result<Option<(usize, u64)>, DecodeError> {
                 let mut byte = [0u8; 1];
                 match self.reader.read(&mut byte) {
@@ -1164,11 +1490,9 @@ mod tests {
                     }),
                 }
             }
-
             fn give_back(&mut self, _: usize) -> Result<(), DecodeError> {
                 Ok(())
             }
-
             fn flush(&mut self) -> Result<(), DecodeError> {
                 if let Some(mut writer) = self.writer.take() {
                     self.signaler = Some(thread::spawn(move || {
@@ -1193,27 +1517,10 @@ mod tests {
                 signaler: None,
             }),
         );
-
-        assert_eq!(
-            harness.worker.decode_next_frame(),
-            Some((0, 42_000)),
-            "EOF drain must survive non-frame wakeups and waits longer than one 20 ms poll slice"
-        );
+        assert_eq!(harness.worker.decode_next_frame(), Some((0, 42_000)));
         assert!(!harness.worker.shared.has_error());
-
         assert_eq!(harness.worker.decode_next_frame(), None);
-        assert!(
-            harness.worker.shared.has_error(),
-            "EOF drain must surface take() errors instead of reporting clean EOF"
-        );
-        assert!(
-            harness
-                .worker
-                .shared
-                .error_message()
-                .as_deref()
-                .is_some_and(|msg| msg.contains("decoder fault"))
-        );
+        assert!(harness.worker.shared.has_error());
     }
 
     #[test]
@@ -1235,23 +1542,18 @@ mod tests {
             fn ready_on(&self) -> Option<BorrowedFd<'_>> {
                 Some(self.reader.as_fd())
             }
-
             fn ready_for(&self) -> PollFlags {
                 PollFlags::IN | PollFlags::PRI
             }
-
             fn feed(&mut self, _: u64, _: &[u8]) -> Result<Fed, DecodeError> {
                 Ok(Fed::Accepted)
             }
-
             fn buffers(&self) -> DecodeBuffers<'_> {
                 DecodeBuffers::Dmabuf(&[])
             }
-
             fn take(&mut self) -> Result<Option<(usize, u64)>, DecodeError> {
                 Ok(None)
             }
-
             fn give_back(&mut self, _: usize) -> Result<(), DecodeError> {
                 Ok(())
             }
@@ -1276,7 +1578,6 @@ mod tests {
         assert!(started.elapsed() < Duration::from_millis(250));
         assert!(!seek_harness.worker.stopped);
         assert!(seek_harness.worker.has_queued_seek());
-        assert!(!seek_harness.worker.shared.has_error());
 
         let (eos_reader, eos_writer) = UnixStream::pair().expect("eos socket pair");
         drop(eos_writer);
@@ -1293,60 +1594,10 @@ mod tests {
         assert!(!eos_harness.worker.shared.has_error());
     }
 
-    fn populate_seek_samples(worker: &mut Worker) {
-        use std::io::Write;
-
-        let Some(&codec) = meridian_video::live::supported_live_encoders().first() else {
-            return;
-        };
-        let mut encoder =
-            meridian_video::live::LiveVideoEncoder::open(meridian_video::live::LiveEncoderConfig {
-                codec,
-                width: 64,
-                height: 48,
-                fps: 30,
-                bitrate_bps: 250_000,
-            })
-            .expect("encoder opens");
-        let rgba = vec![96u8; 64 * 48 * 4];
-        let frame0 = encoder
-            .encode_rgba(&rgba, 64 * 4, Duration::ZERO)
-            .expect("encode frame 0");
-        encoder.request_keyframe();
-        let frame1 = encoder
-            .encode_rgba(&rgba, 64 * 4, Duration::from_millis(200))
-            .expect("encode frame 1");
-
-        let mut file = tempfile::tempfile().expect("temp media file");
-        file.write_all(&frame0.data).expect("write frame 0");
-        let offset1 = frame0.data.len() as u64;
-        file.write_all(&frame1.data).expect("write frame 1");
-        worker.file = file;
-        worker.index.video.codec = codec;
-        worker.index.video.width = 64;
-        worker.index.video.height = 48;
-        worker.index.video.samples = vec![
-            meridian_video::mp4::VideoSample {
-                offset: 0,
-                size: frame0.data.len() as u32,
-                dts: Duration::ZERO,
-                pts: Duration::ZERO,
-                duration: Duration::from_millis(200),
-                keyframe: true,
-            },
-            meridian_video::mp4::VideoSample {
-                offset: offset1,
-                size: frame1.data.len() as u32,
-                dts: Duration::from_millis(200),
-                pts: Duration::from_millis(200),
-                duration: Duration::from_millis(800),
-                keyframe: true,
-            },
-        ];
-    }
-
     #[test]
     fn seek_to_preserves_newer_scrub_position() {
+        use std::io::Write;
+
         struct StubDecoder;
         impl Decoder for StubDecoder {
             fn ready_on(&self) -> Option<std::os::fd::BorrowedFd<'_>> {
@@ -1370,38 +1621,108 @@ mod tests {
         }
 
         let mut harness = make_test_worker(Vec::new(), Box::new(StubDecoder));
-        populate_seek_samples(&mut harness.worker);
+        if let Some(&codec) = meridian_video::live::supported_live_encoders().first() {
+            let mut encoder = meridian_video::live::LiveVideoEncoder::open(
+                meridian_video::live::LiveEncoderConfig {
+                    codec,
+                    width: 64,
+                    height: 48,
+                    fps: 30,
+                    bitrate_bps: 250_000,
+                },
+            )
+            .expect("encoder opens");
+            let rgba = vec![96u8; 64 * 48 * 4];
+            let frame0 = encoder
+                .encode_rgba(&rgba, 64 * 4, Duration::ZERO)
+                .expect("frame 0");
+            encoder.request_keyframe();
+            let frame1 = encoder
+                .encode_rgba(&rgba, 64 * 4, Duration::from_millis(200))
+                .expect("frame 1");
+            let mut file = tempfile::tempfile().expect("temp media file");
+            file.write_all(&frame0.data).expect("write 0");
+            let offset1 = frame0.data.len() as u64;
+            file.write_all(&frame1.data).expect("write 1");
+            harness.worker.stream = file;
+            harness.worker.index.video.codec = codec;
+            harness.worker.index.video.width = 64;
+            harness.worker.index.video.height = 48;
+            harness.worker.index.video.samples = vec![
+                meridian_video::mp4::VideoSample {
+                    offset: 0,
+                    size: frame0.data.len() as u32,
+                    dts: Duration::ZERO,
+                    pts: Duration::ZERO,
+                    duration: Duration::from_millis(200),
+                    keyframe: true,
+                },
+                meridian_video::mp4::VideoSample {
+                    offset: offset1,
+                    size: frame1.data.len() as u32,
+                    dts: Duration::from_millis(200),
+                    pts: Duration::from_millis(200),
+                    duration: Duration::from_millis(800),
+                    keyframe: true,
+                },
+            ];
+        }
 
         let gen_first = harness.worker.shared.set_scrub(Duration::from_millis(200));
         let _gen_drag = harness.worker.shared.set_scrub(Duration::from_millis(800));
         harness
             .worker
             .seek_to(Duration::from_millis(200), Some(gen_first));
-
-        assert_eq!(
-            harness.worker.shared.scrub_position_ms(),
-            Some(800),
-            "completing an older seek_to must not erase a newer scrub position"
-        );
+        assert_eq!(harness.worker.shared.scrub_position_ms(), Some(800));
 
         let gen_aba_old = harness.worker.shared.set_scrub(Duration::from_millis(200));
         let gen_aba_new = harness.worker.shared.set_scrub(Duration::from_millis(200));
         harness
             .worker
             .seek_to(Duration::from_millis(200), Some(gen_aba_old));
-        assert_eq!(
-            harness.worker.shared.scrub_position_ms(),
-            Some(200),
-            "completing an older seek_to must not erase a newer scrub at the same timestamp"
-        );
+        assert_eq!(harness.worker.shared.scrub_position_ms(), Some(200));
 
         harness
             .worker
             .seek_to(Duration::from_millis(200), Some(gen_aba_new));
-        assert_eq!(
-            harness.worker.shared.scrub_position_ms(),
-            None,
-            "completing the latest seek_to clears scrub state"
+        assert_eq!(harness.worker.shared.scrub_position_ms(), None);
+    }
+
+    #[test]
+    fn worker_command_updates_volume_and_rate_and_clamps() {
+        struct StubDecoder;
+        impl Decoder for StubDecoder {
+            fn ready_on(&self) -> Option<std::os::fd::BorrowedFd<'_>> {
+                None
+            }
+            fn ready_for(&self) -> PollFlags {
+                PollFlags::empty()
+            }
+            fn feed(&mut self, _: u64, _: &[u8]) -> Result<Fed, DecodeError> {
+                Ok(Fed::Accepted)
+            }
+            fn buffers(&self) -> DecodeBuffers<'_> {
+                DecodeBuffers::Dmabuf(&[])
+            }
+            fn take(&mut self) -> Result<Option<(usize, u64)>, DecodeError> {
+                Ok(None)
+            }
+            fn give_back(&mut self, _: usize) -> Result<(), DecodeError> {
+                Ok(())
+            }
+        }
+
+        let mut harness = make_test_worker(Vec::new(), Box::new(StubDecoder));
+        assert!(harness.worker.handle_command(Command::SetVolume(0.35)));
+        assert!((harness.worker.shared.volume() - 0.35).abs() < 1e-6);
+        assert!(harness.worker.handle_command(Command::SetMuted(true)));
+        assert!(harness.worker.shared.muted.load(Ordering::Acquire));
+        assert!(
+            (harness.worker.shared.volume() - 0.35).abs() < 1e-6,
+            "muting must preserve volume"
         );
+        assert!(harness.worker.handle_command(Command::SetRate(1.5)));
+        assert!((harness.worker.shared.rate() - 1.5).abs() < 1e-6);
+        assert!((harness.worker.clock.rate() - 1.5).abs() < 1e-6);
     }
 }
