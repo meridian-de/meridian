@@ -620,7 +620,7 @@ pub(super) fn lay_out_cells<M>(
     children: &mut Vec<Node<M>>,
     dropped: &mut Vec<Node<M>>,
     window: Option<(Axis, f32, f32)>,
-) {
+) -> bool {
     #[cfg(debug_assertions)]
     if window.is_none() && lazy.count > UNBOUNDED_LAZY_WARN_COUNT && !lazy.warned_unbounded {
         lazy.warned_unbounded = true;
@@ -647,7 +647,7 @@ pub(super) fn lay_out_cells<M>(
         && lazy.built.iter().all(|at| wanted.contains(at))
     {
         lazy.laid_window = win_bits;
-        return;
+        return false;
     }
     let (mut kept, left): (Vec<_>, Vec<_>) = lazy
         .built
@@ -679,6 +679,7 @@ pub(super) fn lay_out_cells<M>(
     }
     lazy.laid_window = win_bits;
     lazy.laid_raised = lazy.raised;
+    true
 }
 
 /// Builds visible rows of a variable-height [`LazyRows`], caches their measured
@@ -690,7 +691,7 @@ pub(super) fn lay_out_rows<M>(
     window: Option<(Axis, f32, f32)>,
     width: f32,
     typesetter: &mut Typesetter,
-) {
+) -> bool {
     #[cfg(debug_assertions)]
     if window.is_none() && lazy.count > UNBOUNDED_LAZY_WARN_COUNT && !lazy.warned_unbounded {
         lazy.warned_unbounded = true;
@@ -760,6 +761,7 @@ pub(super) fn lay_out_rows<M>(
         }
     }
     lazy.laid_window = window.map(|(axis, start, end)| (axis, start.to_bits(), end.to_bits()));
+    !same_rows
 }
 
 impl<M> Node<M> {

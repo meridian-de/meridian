@@ -948,12 +948,19 @@ fn asks_menu(keystroke: &Keystroke) -> bool {
 }
 
 fn holding<'a, M>(node: &'a Node<M>, id: NodeId, path: &mut Vec<&'a Node<M>>) -> bool {
+    if let Some(found) = crate::input::holding_indexed(node, id, path) {
+        return found;
+    }
+    holding_dfs(node, id, path)
+}
+
+fn holding_dfs<'a, M>(node: &'a Node<M>, id: NodeId, path: &mut Vec<&'a Node<M>>) -> bool {
     path.push(node);
     if id_of(node) == Some(id) {
         return true;
     }
     for child in node.children.iter().filter(|child| node.shown.shows(child)) {
-        if holding(child, id, path) {
+        if holding_dfs(child, id, path) {
             return true;
         }
     }

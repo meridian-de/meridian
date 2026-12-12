@@ -294,15 +294,29 @@ impl<M> Node<M> {
     }
 
     pub(crate) fn update(&mut self, view: View<M>, gone: &mut Vec<Self>) -> bool {
-        self.update_with(view, gone, false)
+        let (changed, structure_changed) = self.update_with(view, gone, false);
+        if structure_changed {
+            self.sent.invalidate_index();
+        }
+        changed
     }
 
-    fn update_with(&mut self, view: View<M>, gone: &mut Vec<Self>, slide_out: bool) -> bool {
+    fn update_with(
+        &mut self,
+        view: View<M>,
+        gone: &mut Vec<Self>,
+        slide_out: bool,
+    ) -> (bool, bool) {
+        let was_scroll = matches!(self.shown, Shown::Scroll(_));
         let (mut changed, children) = self.update_self(view, gone);
+        let mut structure_changed = was_scroll != matches!(self.shown, Shown::Scroll(_));
         let child_slide_out =
             matches!(&self.shown, Shown::Scroll(scrolled) if scrolled.paged.is_some());
         if let Some(children) = children {
-            changed |= self.update_children(children, gone, slide_out, child_slide_out);
+            let (children_changed, children_restructured) =
+                self.update_children(children, gone, slide_out, child_slide_out);
+            changed |= children_changed;
+            structure_changed |= children_restructured;
         }
         if changed {
             self.measured.clear();
@@ -315,7 +329,7 @@ impl<M> Node<M> {
             self.sent.subtree_clean = false;
         }
         self.sum();
-        changed
+        (changed, structure_changed)
     }
 
     fn update_self(&mut self, view: View<M>, gone: &mut Vec<Self>) -> (bool, Option<Vec<View<M>>>) {
@@ -448,7 +462,7 @@ impl<M> Node<M> {
         gone: &mut Vec<Self>,
         slide_out: bool,
         child_slide_out: bool,
-    ) -> bool {
+    ) -> (bool, bool) {
         #[cfg(debug_assertions)]
         warn_duplicate_sibling_keys(&views);
         // Each in its place, as most are from one generation to the next:
@@ -462,12 +476,18 @@ impl<M> Node<M> {
             });
         if in_place {
             let mut changed = false;
+            let mut structure_changed = false;
             for (node, view) in self.children.iter_mut().zip(views) {
-                changed |= node.update_with(view, gone, child_slide_out);
+                let (c, s) = node.update_with(view, gone, child_slide_out);
+                changed |= c;
+                structure_changed |= s;
             }
-            return changed;
+            return (changed, structure_changed);
         }
-        self.update_children_reordered(views, gone, slide_out, child_slide_out)
+        (
+            self.update_children_reordered(views, gone, slide_out, child_slide_out),
+            true,
+        )
     }
 
     fn update_children_reordered(
@@ -491,7 +511,7 @@ impl<M> Node<M> {
                 kept[found].take()
             });
             let child = if let Some(mut node) = found {
-                changed |= node.update_with(view, gone, child_slide_out);
+                changed |= node.update_with(view, gone, child_slide_out).0;
                 node
             } else {
                 changed = true;

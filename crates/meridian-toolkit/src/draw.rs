@@ -71,6 +71,7 @@ pub(crate) struct Ids {
     freed: Vec<NodeId>,
     cookie: u32,
     full: bool,
+    revision: u64,
 }
 
 const ROOM: usize = 1024;
@@ -81,6 +82,7 @@ impl Ids {
     }
 
     fn take(&mut self) -> NodeId {
+        self.revision = self.revision.wrapping_add(1);
         self.free.pop().unwrap_or_else(|| {
             self.last += 1;
             NodeId(NonZeroU32::new(self.last).expect("fewer nodes than ids"))
@@ -263,6 +265,7 @@ impl Drawing<'_> {
     }
 
     pub(crate) fn root<M>(&mut self, root: &mut Node<M>, fade: Option<Fade>) -> (NodeId, bool) {
+        let rev_before = self.ids.revision;
         animate::mark_starting_folds(root);
         let drawn = self.node(root, fade);
         #[cfg(debug_assertions)]
@@ -277,6 +280,9 @@ impl Drawing<'_> {
                 &self.edits[mark..]
             );
             self.afresh = afresh;
+        }
+        if self.ids.revision != rev_before || root.sent.index.as_ref().is_none_or(|i| !i.valid) {
+            root.rebuild_index();
         }
         drawn
     }
@@ -374,6 +380,7 @@ impl Drawing<'_> {
     }
 
     fn destroy(&mut self, id: NodeId) {
+        self.ids.revision = self.ids.revision.wrapping_add(1);
         self.edits.push(Edit::Destroy(id));
         self.ids.freed.push(id);
     }

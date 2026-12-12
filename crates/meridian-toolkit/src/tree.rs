@@ -7,7 +7,7 @@ mod update;
 
 use std::{
     any::Any,
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     panic::Location,
     rc::Rc,
     time::{Duration, Instant},
@@ -505,9 +505,68 @@ pub(crate) struct Sent {
     pub(crate) listed: bool,
     pub(crate) drawn_from: Option<DrawnFrom>,
     pub(crate) subtree_clean: bool,
+    pub(crate) index: Option<Box<NodeIndex>>,
     pub(crate) caret: Option<(NodeId, NodeData)>,
     pub(crate) caret_text: usize,
     pub(crate) blinking_since: Option<Instant>,
+}
+
+#[derive(Default)]
+pub(crate) struct NodeIndex {
+    pub(crate) valid: bool,
+    entries: HashMap<NodeId, (u32, u16)>,
+    steps: Vec<usize>,
+    scrolls: Vec<(NodeId, u32, u16)>,
+}
+
+impl NodeIndex {
+    pub(crate) fn path(&self, id: NodeId) -> Option<&[usize]> {
+        let &(start, len) = self.entries.get(&id)?;
+        let start = start as usize;
+        self.steps.get(start..start + usize::from(len))
+    }
+
+    pub(crate) fn scrolls(&self) -> impl Iterator<Item = (NodeId, &[usize])> {
+        self.scrolls.iter().filter_map(|&(id, start, len)| {
+            let start = start as usize;
+            Some((id, self.steps.get(start..start + usize::from(len))?))
+        })
+    }
+
+    fn rebuild<M>(&mut self, root: &Node<M>) {
+        self.entries.clear();
+        self.steps.clear();
+        self.scrolls.clear();
+        let mut stack = Vec::new();
+        self.record(root, &mut stack);
+        self.valid = true;
+    }
+
+    fn record<M>(&mut self, node: &Node<M>, stack: &mut Vec<usize>) {
+        if let Some((id, _)) = node.sent.group
+            && let (Ok(start), Ok(len)) =
+                (u32::try_from(self.steps.len()), u16::try_from(stack.len()))
+        {
+            self.steps.extend_from_slice(stack);
+            self.entries.insert(id, (start, len));
+            if matches!(node.shown, Shown::Scroll(_)) {
+                self.scrolls.push((id, start, len));
+            }
+        }
+        for (idx, child) in node.children.iter().enumerate() {
+            stack.push(idx);
+            self.record(child, stack);
+            stack.pop();
+        }
+    }
+}
+
+impl Sent {
+    pub(crate) fn invalidate_index(&mut self) {
+        if let Some(index) = self.index.as_deref_mut() {
+            index.valid = false;
+        }
+    }
 }
 
 #[derive(Default)]
@@ -1667,6 +1726,12 @@ impl<M> Node<M> {
         if changed {
             self.sent.subtree_clean = false;
         }
+    }
+
+    pub(crate) fn rebuild_index(&mut self) {
+        let mut index = self.sent.index.take().unwrap_or_default();
+        index.rebuild(self);
+        self.sent.index = Some(index);
     }
 
     pub(crate) fn tell_settled(&mut self, told: &mut Vec<M>)
