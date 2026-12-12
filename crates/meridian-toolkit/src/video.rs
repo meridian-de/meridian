@@ -1,10 +1,12 @@
-//! Hardware-accelerated video player widget, first-frame poster extraction
-//! (MP4 and WebM/MKV: H.264 / H.265 / VP8 / VP9 / AV1 + AAC / Opus / Vorbis /
-//! MP3 / FLAC / ALAC / PCM / AC-3 / E-AC-3), subtitle overlay rendering, and
-//! realtime video codec handles for calls.
+//! Hardware-accelerated video player widget, HTTP(S) range and HLS streaming,
+//! first-frame poster extraction (MP4 and `WebM`/MKV: H.264 / H.265 / VP8 / VP9
+//! / AV1 + AAC / Opus / Vorbis / MP3 / FLAC / ALAC / PCM / AC-3 / E-AC-3),
+//! timed subtitle overlay rendering, playback sleep inhibition, MPRIS2 session
+//! controls, and realtime video codec handles for calls.
 //!
 //! Requires the `video` Cargo feature; HTTP(S) range and HLS playback require
-//! the `streaming` feature.
+//! the `streaming` feature. Enable opt-in `symphonia` for extra software audio
+//! codecs (`MP3`, `FLAC`, `ALAC`, `Vorbis`, `PCM`).
 //!
 //! ```no_run
 //! use meridian_toolkit::video::{VideoPlayer, video_player};
