@@ -149,7 +149,7 @@ skrifa = "0.49"
 snow = { version = "0.10", features = ["ring-accelerated"] }
 spake2 = "0.4"
 subtle = "2.6"
-symphonia = { version = "0.5", default-features = false, features = ["aac", "alac", "flac", "isomp4", "mkv", "mp3", "ogg", "pcm", "vorbis", "wav"] }
+symphonia = { version = "0.6", default-features = false, features = ["aac", "alac", "flac", "isomp4", "mkv", "mp3", "ogg", "pcm", "vorbis", "wav"] }
 syn = { version = "3.0", features = ["full"] }
 tempfile = "3.27"
 thiserror = "2.0"
